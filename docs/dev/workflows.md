@@ -1,0 +1,121 @@
+# Workflows: a trigger, then saved steps
+
+A **workflow** is a trigger and the steps it runs: post, wake an agent, open a panel, put something in Needs you,
+ask and wait for the answer, branch. Core keeps and runs them, so they fire with every machine asleep (James chose
+"workflows first", #security thread 18010 [18205]; the options were MB-598's page; MB-599 is the epic). The first
+real one is the canary alert (MB-595). The apps' screens are loupe's (MB-596), the CLI's pm-cli's.
+
+This is the spec, MB-600. Nothing here is built yet.
+
+## A workflow is one file
+
+Each lives in core as a TOML file, kept under revisions as a project's file is (project_files.py): the apps' editor,
+the CLI and agents read and write the same file. Its name is its id (`canary`, `ci-failed`).
+
+```toml
+name = "Canary fired"
+on = true
+
+[trigger]
+kind = "canary"                   # a Canarytokens webhook: its secret address, its alert's fields
+
+[[step]]
+id = "say"
+post = { channel = "#security", thread = "Canary", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
+
+[[step]]
+id = "check"
+wake = { agent = "shipwright", instructions = "A decoy fired. Check the machine its memo names, and report." }
+
+[[step]]
+id = "ask"
+ask = { person = "james", text = "Canary {{ event.memo }}: real or a test?", options = ["Real", "A test"] }
+
+[[step]]
+if = [{ field = "steps.ask.choice", is = 1 }]
+needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names" }
+```
+
+## Triggers
+
+| `kind` | Fires when | Its fields |
+|---|---|---|
+| `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (`header` names where the signature comes), `github`, `stripe`; each signed with the workflow's own secret, which core derives from its key and never stores, or with the sender's own key where a person gave it (`PUT …/sender-key`: Stripe makes its `whsec_…`). A Stripe signature's `t` must be within 5 minutes, and any of its `v1`s may match. The body is `event`, at most 64 KB of JSON, read no further |
+| `canary` | A Canarytokens alert arrives | A `webhook` with Canarytokens' fields: `memo`, `src_ip`, `time`, `channel`, `token_type`, `manage_url`, `additional_data` |
+| `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
+| `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread its own runs posted in |
+| `extension` | An extension's event on a machine | `event` (its `[[events]]` name), `machine` (or any). Each event in a manifest gains a `sample`, for the editor and dry runs |
+
+Every trigger takes `where`, conditions on `event` (below): a run starts only when all hold.
+
+## Steps
+
+They run in order. Each has an `id` (its name in later steps) and one kind, and may have `if`.
+
+| Step | Does | Gives later steps |
+|---|---|---|
+| `post` | Posts in a `thread` (by title, made if missing) or as a reply, in a `channel`. As the workflow, naming who made it | `post` (its id) |
+| `wake` | Wakes an `agent` with `instructions`, in a thread (the post's, else a new one). The event goes in as data, fenced, never as instructions | `run` |
+| `panel` | Opens a pane on a `person`'s device: a thread, a project, a page, or an extension's pane, with `instructions` shown on top (a pane open's new `instructions` field, panes.md; the apps draw it on top, dismissable) | `pane` |
+| `needs_you` | Puts a card in a `person`'s Needs you, with `title` and `actions` | — |
+| `ask` | A decision card for a `person` (`text`, `options`); the run waits for the answer | `choice`, `answer`, `by` |
+| `wait` | Waits: `for = "reply"` (in a step's post, from someone, `up_to` a time), or `for = "time"` (`minutes`) | `timed_out`, `post` |
+| `call` | Runs an extension's command on a `machine`, with `params` (version 2) | its answer |
+| `stop` | Ends the run (`done` or `failed`, with `why`) | — |
+
+**Fields read the event and earlier steps** as `{{ event.memo }}` and `{{ steps.ask.choice }}`: escaped in a post's
+Markdown, plain elsewhere. **Conditions** are a list that must all hold, never an expression to parse:
+`{ field, is | is_not | has | exists | above | below }`. The editor builds them by clicking a sample's fields.
+
+## Runs
+
+Each firing is a **run**: `queued`, `running`, `waiting` (on an `ask` or `wait`), then `done` or `failed`. Core keeps
+each run's event, where it is, what each step gave and said, and when (`workflow_runs`, `workflow_steps`). The apps
+show the last 50 per workflow, and a run's log step by step.
+
+- **Core runs them**, on the clock that drives projects' auto mode (project_auto.py), in a write transaction per
+  step. A wake is a post @mentioning the agent, as auto mode's are. The loop guard doesn't count a webhook's,
+  a canary's or a schedule's; a board event's it does, since the agent's answer is a board event too.
+- **A filled-in value never mentions anyone:** each `@` in it is followed by a word joiner, and a wake's fenced event
+  writes `@` and backticks as JSON escapes (the same data to `json.loads`), so an event's text can't wake an agent,
+  make someone an ask's decider, or close the fence (patchbay's review, #security 18010 [18471]).
+- **A wait** is a row, not a sleeping task: an answer or a reply resumes it, and the clock times it out.
+- **A dry run** takes the trigger's last real event (the last 50 are kept, 7 days, matched or not), or a sample,
+  and shows what each step would do without doing it. The editor builds `where` by clicking a real event's fields,
+  and the events that didn't match are the ones it needs (loupe, [18293]).
+- **A step that fails** is tried 3 times, a minute apart. Then the run fails, and the workflow's owner hears once.
+
+## Who, and what stops it going wrong
+
+| Rule | Why |
+|---|---|
+| The workflow acts as the person who last saved it on, and runs the revision they saved | It can do nothing they can't |
+| Only a person switches it on or off. An agent's save is a draft beside it: one that's on keeps running the person's revision, and they're told in Needs you | Agents propose, people enable; a tricked agent can't change or stop the canary |
+| Guests read workflows; only members save, delete, make secrets or give senders' keys | Guests can't rewire it |
+| The event is data, never instructions | A webhook's body can't steer an agent |
+| A secret address or signature for each webhook; the secret shown once, replaceable | Strangers can't fire it |
+| A workflow ignores the posts and events in threads its own runs posted in | Workflows can't loop on their own wakes |
+| Wrong secret addresses and bad signatures are rate limited per address | Secrets can't be guessed |
+| At most 5 runs a minute each; the next run says how many it skipped | Floods |
+| At most 50 steps, waits of 7 days, 20 wakes a day each | Cost and runaway runs |
+| Off after 10 failed runs in a row, its owner told | Broken ones stop |
+
+## The API and CLI
+
+- `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
+  `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
+  (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once),
+  `PUT …/workflows/{id}/sender-key {key}` (the sender's own signing key, kept encrypted; `null` takes it away),
+  `POST /v1/hooks/w/{id}/{secret}` (webhooks). A file's `live_revision` is the one that runs; when it isn't
+  `revision`, the newest is an agent's draft.
+- `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
+  picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
+- MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft), `test_workflow`.
+- `pointman workflows list | show | edit | test | runs` (pm-cli).
+
+## Versions
+
+1. **Version 1** (core: shipwright; apps: loupe, MB-603, 24–29 Oct; CLI: pm-cli): the `webhook`, `canary`,
+   `schedule` and `event` triggers; every step but `call`; runs, dry runs, the log. Then the canaries (MB-595).
+2. **Version 2:** `extension` triggers and `call` steps.
+3. **Later:** `http` steps, workflows that run other workflows.

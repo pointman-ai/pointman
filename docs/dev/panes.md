@@ -445,6 +445,11 @@ an optional `state`, where it's at, and either side writes it.
 | `terminal` (a shell) | none: who may read or type there is the node's to say (`term_ctl driver`, [agent-terminals.md](agent-terminals.md)) |
 | an extension's | any object, for the extension (its pane's own `state`) |
 
+Any pane can also carry `instructions`: text the app draws on top of it, dismissable, for the person
+looking at it. A workflow's panel step sets it (docs/dev/workflows.md, FLOW-3), with `opened_by: "board"`.
+Text of at most 4,000 characters, shown as written (no Markdown run, no links opened); dismissing it
+drops the field with the app's next layout save.
+
 - **Agent → app.** `update_pane(pane, state)` merges the fields into the pane's state and saves a layout
   version (`layout.updated`, audited as `layout.updated` with the fields' names). The app follows at once:
   switches the view, opens the card, applies the filter, scrolls to the post. Undo works as for any

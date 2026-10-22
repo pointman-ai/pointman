@@ -1195,6 +1195,12 @@ _FILLER = {"you", "so", "much", "very", "great", "perfect", "nice", "cool", "awe
            "the", "help", "super", "really", "many", "heaps", "loads", "was", "exactly", "what", "i", "needed", "wanted"}
 
 
+def _workflow_wake(mark) -> bool:
+    """A workflow's post, not counted by the loop guard: a webhook's, a canary's or a schedule's. A board event's
+    counts, since the agent's answer is a board event too (FLOW-3)."""
+    return bool(mark) and isinstance(mark, dict) and mark.get("trigger") != "event"
+
+
 def is_thanks(body: str) -> bool:
     """A message that only says thanks ("Perfect, thanks! That's all."): nothing for an agent
     to do, so it shouldn't start a session. Anything with a question, a request or a
@@ -1254,6 +1260,8 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "why": why, "author": author["handle"], "author_kind": author["kind"], "files": files,
             "job": (db.loads(row["meta"], {}) or {}).get("job"),
             "ready": bool((db.loads(row["meta"], {}) or {}).get("ready")),    # auto mode's alert (project_auto.py)
+            # a workflow's wake, but for a board event's (workflow_runs.py: those count for the loop guard)
+            "workflow": _workflow_wake((db.loads(row["meta"], {}) or {}).get("workflow")),
             "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
             "body": row["body"][:4000], "length": len(row["body"] or ""),
             "root": root, "thanks": is_thanks(row["body"]),

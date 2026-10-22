@@ -28,7 +28,8 @@ from .v1 import common as v1common
 from .v1 import items as v1items
 from .v1 import permissions as v1permissions
 from .v1 import project_files as v1files
-from .v1.models import ItemChanges, NewItem, NewMove, ProjectFileIn
+from .v1 import workflows as v1workflows
+from .v1.models import ItemChanges, NewItem, NewMove, ProjectFileIn, WorkflowFileIn, WorkflowTestIn
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -109,6 +110,7 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 SURE_WAIT = float(env("SURE_WAIT", "30"))
 # read_project's header lines (its revision, and its items' posts), and any copies of them an earlier edit saved
 REVISION_LINE = re.compile(r"\A(?:# [A-Z][A-Z0-9]{1,9} · (?:revision \d+|posts about its items:)[^\n]*\n)+")
+WORKFLOW_LINE = re.compile(r"\A# [a-z][a-z0-9-]{0,47} · revision \d+[^\n]*\n")     # read_workflow's, not the file's
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
              "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project", "find_items"}
 
@@ -2742,6 +2744,71 @@ def build(ctx) -> MCPServer:
             made = ", ".join(f"{r} ({s})" for s, r in (out.get("created") or {}).items() if r)
             return (f"Applied to {out['project']}: {len(ops)} change(s) ({done})"
                     + (f"; new: {made}" if made else "") + f". Revision {out['revision']}:\n{out['text']}")
+
+    # ------------------------------------------------------------ workflows (docs/dev/workflows.md; FLOW-3)
+
+    def wf_call(fn, **args):
+        try:
+            return fn(**args)
+        except v1common.ApiError as e:
+            problems = (getattr(e, "more", None) or {}).get("problems") or ()
+            raise ToolError("\n".join([e.message] + [f"- {x.get('at') or 'the file'}: {x['message']}" for x in problems])
+                            if problems else e.message) from None
+
+    @mcp.tool()
+    async def list_workflows(context: Context) -> str:
+        """The workspace's workflows (docs/dev/workflows.md): each one's name, whether it's on, its trigger and its
+        last run. read_workflow shows one's file."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            rows = wf_call(v1workflows.list_workflows, w=w, p=p, c=conn)
+            if not rows:
+                return "No workflows yet: save_workflow makes one."
+            return "\n".join(f"- {r.name} ({r.title}): {'on' if r.on else 'off'}, {r.trigger or '?'} trigger, revision "
+                             f"{r.revision}" + (f", last run {r.last_run} at {r.last_run_at}" if r.last_run else "")
+                             for r in rows)
+
+    @mcp.tool()
+    async def read_workflow(name: str, context: Context) -> str:
+        """A workflow's TOML file, its revision on the first line. Change it with save_workflow."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            f = wf_call(v1workflows.get_workflow_file, name=name, response=Response(), w=w, p=p, c=conn)
+            runs = (f" · revision {f.live_revision} runs; this is a draft"
+                    if f.on and f.live_revision and f.live_revision != f.revision else "")
+            return f"# {f.name} · revision {f.revision} · {'on' if f.on else 'off'}{runs}\n{f.text}"
+
+    @mcp.tool()
+    async def save_workflow(name: str, text: str, context: Context, revision: int | None = None) -> str:
+        """Save a workflow's whole file (a new name makes one): `name`, `on`, a [trigger] (webhook, canary, schedule
+        with cron and zone, or a board event, with `where` conditions), then [[step]]s (post, wake, panel, needs_you,
+        ask, wait, stop, each with an optional `if`). Fields read the event and earlier steps as {{ event.memo }}
+        and {{ steps.ask.choice }}. It's checked whole, and every problem says where. Yours is a draft: it switches
+        nothing. One that's off stays off, and one that's on keeps running the revision a person saved, until a
+        person saves yours. revision: the one read_workflow gave."""
+        text = WORKFLOW_LINE.sub("", text)
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            out = wf_call(v1workflows.put_workflow_file, name=name, body=WorkflowFileIn(text=text), response=Response(),
+                          if_match=None if revision is None else str(revision), dry_run=False, w=w, p=p, c=conn)
+            if out.draft and out.on:
+                state = f"a draft; revision {out.live_revision} still runs until a person saves yours"
+            elif out.draft:
+                state = "a draft, off until a person saves it on"
+            else:
+                state = "on" if out.on else "off"
+            return f"Saved {out.name}, revision {out.revision}: {state}."
+
+    @mcp.tool()
+    async def test_workflow(name: str, context: Context, event: dict | None = None, text: str | None = None) -> str:
+        """A dry run: what each step of a workflow would do with `event` (else the last event its trigger saw, else
+        a sample), doing none of it. text: try an unsaved file instead."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            got = wf_call(v1workflows.test_workflow, name=name, body=WorkflowTestIn(event=event, text=text), w=w, p=p,
+                          c=conn)
+            return "With " + json.dumps(got["event"])[:500] + ":\n" + "\n".join(
+                f"{n}. {x['id']} ({x['kind']}): {x['would']}" for n, x in enumerate(got["steps"], 1))
 
     # ------------------------------------------------------------ GitHub (github_app.py)
 
