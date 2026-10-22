@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
 ID = r"^[a-z][a-z0-9_]{1,31}$"
 RESERVED_IDS = {"terminal", "session", "agents"}
@@ -623,6 +623,9 @@ class Client(_Strict):
     protocol: Literal["claude-stream", "codex-exec", "text", "acp"] = Field(
         description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
                     "once the ACP host lands, AGC-35)")
+    live: StrictBool = Field(default=False, description="whether its agents can join a voice call: a live session "
+                                                        "takes words mid-turn, streams its text and stops when asked "
+                                                        "(docs/dev/call.md, AGC-69), as claude-stream does")
     home_env: str | None = Field(default=None, pattern=ENV, description="the env var naming its own home, one per "
                                                                          "agent: CODEX_HOME")
     api_keys: list[Annotated[str, Field(pattern=ENV)]] = Field(
@@ -647,6 +650,12 @@ class Client(_Strict):
                                  "(home_env)")
             if self.run and any("{home}" in item for item in self.run.args):
                 raise ValueError("client.run.args: {home} is its home: say which env var names it (home_env)")
+        return self
+
+    @model_validator(mode="after")
+    def _live(self) -> Client:
+        if self.live and self.protocol != "claude-stream":
+            raise ValueError('client.live: a live session takes words mid-turn, as protocol = "claude-stream" does')
         return self
 
     @model_validator(mode="after")

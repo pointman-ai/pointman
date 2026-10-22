@@ -62,6 +62,10 @@ impl ClientSpec for Claude {
         true
     }
 
+    fn live(&self) -> bool {
+        true
+    }
+
     fn mcp(&self) -> McpVia {
         McpVia::File
     }

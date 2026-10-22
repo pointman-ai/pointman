@@ -52,6 +52,9 @@ pub struct Manifest {
     pub npm: Option<String>,
     pub binaries: Vec<String>,
     pub protocol: Protocol,
+    /// whether its agents can join a voice call ([`ClientSpec::live`])
+    #[serde(default)]
+    pub live: bool,
     #[serde(default)]
     pub home_env: Option<String>,
     #[serde(default)]
@@ -255,6 +258,9 @@ impl Manifest {
         }
         if let Some(h) = self.home_env.as_deref().filter(|h| !env_name(h)) {
             return Err(format!("client.home_env: {h:?} isn't an environment variable's name"));
+        }
+        if self.live && self.protocol != Protocol::ClaudeStream {
+            return Err("client.live: a live session takes words mid-turn, as protocol = \"claude-stream\" does".into());
         }
         if self.api_keys.len() > 16 {
             return Err("client.api_keys: 16 at most".into());
@@ -569,6 +575,10 @@ impl ClientSpec for ManifestClient {
         matches!(self.m.protocol, Protocol::Text | Protocol::ClaudeStream) && self.m.run.is_some()
     }
 
+    fn live(&self) -> bool {
+        self.m.live && self.runs()
+    }
+
     fn mcp(&self) -> McpVia {
         match self.m.mcp.as_ref().map(|m| m.via) {
             Some(McpWay::Flag) => McpVia::File,
@@ -874,6 +884,8 @@ mod tests {
         let toy = |from: &str, to: &str| TOY.replace(from, to);
         refused(&toy("protocol = \"text\"", "protocol = \"text\"\ncolour = \"red\""), "unknown field");
         refused(&toy("protocol = \"text\"", "protocol = \"telepathy\""), "unknown variant");
+        refused(&toy("protocol = \"text\"", "protocol = \"text\"\nlive = true"), "client.live");
+        refused(&toy("protocol = \"text\"", "protocol = \"text\"\nlive = \"yes\""), "invalid type");
         refused(&toy("[\"toy\", \"toy-cli\"]", "[\"Toy CLI\"]"), "isn't a program's name");
         refused(&toy("\"TOY_HOME\"", "\"toy-home\""), "client.home_env");
         refused(&toy("package = \"@toy/cli\"\n", ""), "client.install.package: needed");
@@ -947,7 +959,7 @@ mod tests {
             ("toy", "Toy CLI", &["toy", "toy-cli"][..])
         );
         assert_eq!(c.client().source, Source::Npm { package: "@toy/cli" });
-        assert!(c.runs() && !c.resident() && !c.hooks() && c.mcp() == McpVia::Home);
+        assert!(c.runs() && !c.resident() && !c.hooks() && !c.live() && c.mcp() == McpVia::Home);
         assert_eq!(c.not_inherited(), ["TOY_API_KEY"]);
         assert!(c.said_limit("Your TOY QUOTA is spent") && !c.said_limit("boom"));
         let state = std::env::temp_dir().join(format!("mb-clientmanifest-{}", std::process::id()));
@@ -986,6 +998,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&state);
     }
 
+    #[test]
+    fn a_client_whose_manifest_says_live_can_join_a_call_once_it_runs() {
+        let stream = TOY
+            .replace("protocol = \"text\"", "protocol = \"claude-stream\"\nlive = true")
+            .replace("\"-p\", \"{prompt}\", ", "");
+        let c = ManifestClient::new(Path::new("/ext"), &stream).unwrap();
+        assert!(c.runs() && c.live());
+        // with no command line the node can't run it, so it can't join one either
+        let unrun = stream.split("[client.run]").next().unwrap().to_string();
+        let c = ManifestClient::new(Path::new("/ext"), &unrun).unwrap();
+        assert!(!c.runs() && !c.live());
+        assert!(!ManifestClient::new(Path::new("/ext"), TOY).unwrap().live(), "not unless it says so");
+    }
+
     /// The same lines core refuses (tests/test_clients.py), from the same file: what core takes, the node runs.
     #[test]
     fn the_node_refuses_what_core_refuses() {
@@ -999,7 +1025,6 @@ mod tests {
         }
     }
 
-    /// A text run's keeper reads every line it prints, bytes that aren't UTF-8 and all, to its end.
     #[test]
     fn a_possessive_repeat_is_told_from_an_escaped_or_lazy_one() {
         assert!(possessive("spent*+") && possessive("a++") && possessive("a?+") && possessive("a{2}+"));
@@ -1007,6 +1032,7 @@ mod tests {
         assert!(!possessive("(?i)quota spent") && !possessive(r"\d+ hours?"));
     }
 
+    /// A text run's keeper reads every line it prints, bytes that aren't UTF-8 and all, to its end.
     #[test]
     fn a_text_runs_keeper_reads_past_a_line_that_isnt_utf8() {
         let logs = std::env::temp_dir().join(format!("mb-keep-text-{}", std::process::id()));
@@ -1046,6 +1072,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{}: {e}", c.name));
             assert_eq!(m.binaries, c.binaries, "{}", c.name);
             assert_eq!(m.protocol, spec.protocol(), "{}", c.name);
+            assert_eq!(m.live, spec.live(), "{}: live", c.name);
             assert_eq!(m.npm.as_deref(), Some(c.npm), "{}", c.name);
             let i = &m.install;
             match c.source {

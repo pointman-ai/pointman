@@ -113,6 +113,9 @@ def test_a_client_is_data_and_stands_alone():
     (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Extra inputs"),
     (("permissions = { auto", "permissions = { bypass = [], auto"), "client.run.permissions.bypass: Extra inputs"),
     (('from = "binary"', 'from_ = "binary"'), "client.install.from: Field required"),
+    # live: true or false, and only for a client whose session takes words mid-turn (AGC-69)
+    (('protocol = "text"', 'protocol = "text"\nlive = "yes"'), "client.live: Input should be a valid boolean"),
+    (('protocol = "text"', 'protocol = "text"\nlive = true'), "client.live: a live session takes words mid-turn"),
     # the patterns
     (('binaries = ["aider", "aider-chat"]', "binaries = []"), "client.binaries: List should have at least 1 item"),
     (('binaries = ["aider", "aider-chat"]', 'binaries = ["a", "b", "c", "d", "e"]'), "at most 4 items"),
@@ -208,6 +211,14 @@ def test_where_the_prompt_goes_agrees_with_args():
     assert manifest.parse(stdin.replace(*no_prompt)).client.run.prompt == "stdin"
 
 
+def test_a_client_that_says_live_can_join_a_call():
+    """AGC-69: its agents can join a voice call when its session takes words mid-turn, as claude-stream's does; no
+    client is live unless its manifest says so."""
+    stream = FULL.replace('protocol = "text"', 'protocol = "claude-stream"\nlive = true').replace(', "{prompt}"]', "]")
+    assert manifest.parse(stream).client.live is True
+    assert manifest.parse(FULL).client.live is False
+
+
 def test_a_config_file_and_home_need_home_env():
     no_home = FULL.replace('home_env = "AIDER_HOME"\n', "").replace('via = "file"\nfile = "CONVENTIONS.md"',
                                                                      'via = "prompt"')
@@ -241,6 +252,7 @@ def test_the_catalogue_s_three_clients_are_v2():
     assert (gemini.npm, gemini.binaries, gemini.protocol, gemini.home_env) == \
         ("@google/gemini-cli", ["gemini"], "acp", None)
     assert gemini.api_keys == ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"]
+    assert (claude.live, codex.live, gemini.live) == (True, False, False), "Claude Code's agents join calls (AGC-69)"
     assert (gemini.install.from_, gemini.install.package, gemini.sign_in.how, gemini.sign_in.check, gemini.mcp.via) == \
         ("npm", "@google/gemini-cli", "gemini", [], "none")
 
