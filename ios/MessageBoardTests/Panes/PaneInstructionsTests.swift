@@ -207,6 +207,15 @@ final class PaneInstructionsTests: XCTestCase {
         XCTAssertEqual(PaneInstructionsCard.cap(100), 66, "a few lines at least")
         for h in stride(from: CGFloat(300), through: 2_000, by: 100) { XCTAssertLessThan(PaneInstructionsCard.cap(h), h / 2) }
     }
+
+    /// A text taller than its cap scrolls inside the card, its foot fading until it's scrolled to the end; one that
+    /// fits doesn't fade.
+    func testALongTextFadesUntilItsEnd() {
+        XCTAssertTrue(PaneInstructionsCard.fades(textHeight: 1_400, cap: 360, atEnd: false))
+        XCTAssertFalse(PaneInstructionsCard.fades(textHeight: 1_400, cap: 360, atEnd: true))
+        XCTAssertFalse(PaneInstructionsCard.fades(textHeight: 120, cap: 360, atEnd: false))
+        XCTAssertFalse(PaneInstructionsCard.fades(textHeight: 360.5, cap: 360, atEnd: false), "it fits, to the half point")
+    }
 }
 
 #if os(iOS)

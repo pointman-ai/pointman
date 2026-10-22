@@ -180,6 +180,30 @@ final class WorkflowEditor {
         return Workflows.name(t.isEmpty ? name : t)
     }
 
+    /// the On switch was changed here: from then on it shows what a save makes it
+    private(set) var onTouched = false
+
+    /// What the On switch shows: whether it runs now (core's `on`, which only a person's save sets), until it's changed
+    /// here; then what saving makes it. A file that says `on = true` that an agent saved is off, and shows off.
+    var onShown: Bool { onTouched || isNew ? savesOn : savedOn }
+
+    /// The switch, changed: the file then says so.
+    func setOn(_ on: Bool) {
+        if asText { text = WorkflowFile.setting(on: on, in: text) } else { file.on = on }
+        onTouched = true
+    }
+
+    /// The words under the switch: what it is now, and what saving does to that.
+    var onWords: String {
+        if isNew { return savesOn ? "Saving switches it on, and it runs as you." : "Off: saved, it runs nothing until it's switched on." }
+        switch (savedOn, savesOn) {
+        case (false, true): return "Off now. Saving switches it on, and it runs as you."
+        case (true, true): return "On now. Saving keeps it on, and it runs as you."
+        case (true, false): return "On now. Saving switches it off."
+        case (false, false): return "Off now, and saving keeps it off."
+        }
+    }
+
     /// whether the file, saved, says on
     var savesOn: Bool { asText ? ((try? TOML.parse(text))?["on"] == .bool(true)) : file.on }
 
@@ -275,6 +299,7 @@ final class WorkflowEditor {
         liveRevision = f.liveRevision
         savedBy = f.savedBy
         hasSecret = f.hasSecret ?? false
+        onTouched = false
         loadedText = f.text
         text = f.text
         do {

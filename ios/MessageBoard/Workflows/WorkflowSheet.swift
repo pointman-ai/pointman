@@ -135,8 +135,7 @@ struct WorkflowSheet: View {
         case "workflows.as_text":
             editor.page = .make
             editor.toggleText()
-        case "workflows.switch_file":
-            if editor.asText { editor.text = WorkflowFile.setting(on: !editor.savesOn, in: editor.text) } else { editor.file.on.toggle() }
+        case "workflows.switch_file": editor.setOn(!editor.onShown)
         default: return false
         }
         return true
@@ -276,10 +275,13 @@ struct WorkflowNames: View {
             }
             HStack {
                 if !editor.asText {
-                    Toggle("On", isOn: $editor.file.on).toggleStyle(.switch)
+                    // whether it runs now, not what the file says: an agent's `on = true` switches nothing until a
+                    // person saves it, and the words say what saving does
+                    Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) })).toggleStyle(.switch)
                         .accessibilityIdentifier("workflow-on")
-                    Text(editor.file.on ? "Saved by you, it runs as you." : "Off: it runs nothing.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Text(editor.onWords)
+                        .font(.callout).foregroundStyle(editor.onShown == editor.savesOn ? .secondary : Tone.warm)
+                        .accessibilityIdentifier("workflow-on-words")
                 }
                 Spacer()
                 Button(editor.asText ? "Edit the fields" : "Edit the file") { editor.toggleText() }
@@ -984,24 +986,27 @@ struct WorkflowDraftDiff: View {
                 let counts = WorkflowDiff.counts(diff)
                 Text("\(counts.added) \(counts.added == 1 ? "line" : "lines") added, \(counts.removed) taken out")
                     .font(.callout).foregroundStyle(.secondary)
-                ScrollView([.vertical, .horizontal]) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(diff.enumerated()), id: \.offset) { _, line in
-                            HStack(spacing: Space.s) {
-                                Text(line.change == .added ? "+" : line.change == .removed ? "−" : " ")
-                                    .foregroundStyle(line.change == .added ? Tone.done : line.change == .removed ? Tone.needsYou : .secondary)
-                                    .frame(width: 12)
-                                Text(line.text.isEmpty ? " " : line.text)
-                            }
-                            .font(.callout.monospaced())
-                            .padding(.horizontal, Space.s).padding(.vertical, 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(line.change == .added ? Tone.done.opacity(Fill.chip) : line.change == .removed ? Tone.needsYou.opacity(Fill.chip) : .clear)
+                // every line whole: a person accepts it as themselves, so nothing of it is cut off. Long lines wrap
+                // under their own start (a hanging indent), the − or + in its gutter beside the first
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(diff.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                            Text(line.change == .added ? "+" : line.change == .removed ? "−" : " ")
+                                .foregroundStyle(line.change == .added ? Tone.done : line.change == .removed ? Tone.needsYou : .secondary)
+                                .frame(width: 12)
+                            Text(verbatim: line.text.isEmpty ? " " : line.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .font(.callout.monospaced())
+                        .padding(.horizontal, Space.s).padding(.vertical, 1)
+                        .background(line.change == .added ? Tone.done.opacity(Fill.chip) : line.change == .removed ? Tone.needsYou.opacity(Fill.chip) : .clear)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(line.change == .added ? "added: " : line.change == .removed ? "taken out: " : "")\(line.text)")
                     }
-                    .textSelection(.enabled)
                 }
-                .frame(minHeight: 200, maxHeight: 420)
+                .textSelection(.enabled)
+                .padding(.vertical, Space.xs)
                 .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
                 .accessibilityIdentifier("workflow-diff")
             } else {
@@ -1212,7 +1217,8 @@ struct WorkflowLogPage: View {
                     if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.caption).foregroundStyle(.tertiary) }
                 }
             }
-            if let error = run.error {
+            // why it failed shows once: on the step that failed, else (a run that failed between steps) under the run
+            if let error = run.error, !run.log.contains(where: { $0.error != nil }) {
                 Text(Workflows.stepLine(error)).font(.callout).foregroundStyle(Tone.needsYou)
             }
             DisclosureGroup(isExpanded: Binding(get: { open.contains(run.id) }, set: { if $0 { open.insert(run.id) } else { open.remove(run.id) } })) {

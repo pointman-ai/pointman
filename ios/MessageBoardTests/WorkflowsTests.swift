@@ -303,6 +303,30 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertEqual(offDraft.acceptWords, "Accept · switches it off")
     }
 
+    /// The canary as it was on 22 Oct: its file says `on = true`, but shipwright (an agent) saved it, so it's off. The
+    /// switch shows off, and says that saving switches it on, as you; never "it runs as you" as if it did now.
+    func testAnAgentsOnTrueShowsOffWithWhatSavingDoes() {
+        let e = WorkflowEditor(name: "canary", file: .init(hasSecret: true, liveRevision: nil, name: "canary", on: false, revision: 2,
+                                                           savedBy: "shipwright", text: Self.canary))
+        XCTAssertTrue(e.file.on, "the file says on = true")
+        XCTAssertFalse(e.onShown, "it's off: the switch shows off")
+        XCTAssertEqual(e.onWords, "Off now. Saving switches it on, and it runs as you.")
+        XCTAssertEqual(e.saveWords, "Save and switch on · runs as you")
+        XCTAssertFalse(e.draftWaiting)
+        // switched off here, the switch shows what saving makes it, and the words say so
+        e.setOn(false)
+        XCTAssertFalse(e.onShown)
+        XCTAssertEqual(e.onWords, "Off now, and saving keeps it off.")
+        XCTAssertTrue(e.toml(contains: "on = false"))
+        e.setOn(true)
+        XCTAssertTrue(e.onShown)
+        // one that's on, its file saying off (an agent's draft that would stop it)
+        let stop = WorkflowEditor(name: "canary", file: .init(liveRevision: 2, name: "canary", on: true, revision: 3, savedBy: "shipwright",
+                                                              text: Self.canary.replacingOccurrences(of: "on = true", with: "on = false")))
+        XCTAssertTrue(stop.onShown)
+        XCTAssertEqual(stop.onWords, "On now. Saving switches it off.")
+    }
+
     /// A file just read isn't changed, however it was written (the fields write it back their own way), so an agent's
     /// draft opens as Accept; an edit to a field, or to the text, changes it.
     func testAFileJustReadIsntChanged() {
@@ -464,4 +488,8 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertTrue(e.stepLines.allSatisfy { $0.count <= 199 + "… (cut short)".count && $0.hasSuffix("(cut short)") })
         XCTAssertTrue(e.stepLines[11].hasPrefix("12 12"))
     }
+}
+
+private extension WorkflowEditor {
+    func toml(contains s: String) -> Bool { currentText.contains(s) }
 }

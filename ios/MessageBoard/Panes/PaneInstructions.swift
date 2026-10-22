@@ -99,6 +99,15 @@ struct PaneInstructionsCard: View {
     let hide: () -> Void
     /// the text's own height, laid out at the card's width
     @State private var textHeight: CGFloat = 0
+    /// scrolled to the text's end
+    @State private var atEnd = false
+
+    /// how tall the fade at the foot is, while there's more below
+    static let fade: CGFloat = 28
+
+    /// The foot fades while there's more of the text below than shows: a long text says it goes on (loupe, 18010
+    /// [18896]: it stopped at "Step 7" with nothing to say there was more).
+    static func fades(textHeight: CGFloat, cap: CGFloat, atEnd: Bool) -> Bool { textHeight > cap + 1 && !atEnd }
 
     /// Under half the pane, so the pane always shows below the card; a few lines at least.
     static func cap(_ height: CGFloat) -> CGFloat { max(66, min(height * 0.4, 360)) }
@@ -120,6 +129,17 @@ struct PaneInstructionsCard: View {
             }
             .scrollIndicators(textHeight > cap ? .visible : .hidden)
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 2
+            } action: { _, end in atEnd = end }
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    if Self.fades(textHeight: textHeight, cap: cap, atEnd: atEnd) {
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+                    }
+                }
+            }
             .frame(height: min(textHeight, cap))
             .accessibilityIdentifier("pane-instructions-text")
             HStack(spacing: Space.s) {

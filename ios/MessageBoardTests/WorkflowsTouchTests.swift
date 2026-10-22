@@ -175,12 +175,20 @@ final class WorkflowsRenderTests: XCTestCase {
                 let e = error.map { #", "error": \#(json($0))"# } ?? ""
                 return #"{"id": \#(id), "state": "\#(state)", "step": 2, "revision": 4, "started_at": "\#(iso(ago))", "updated_at": "\#(iso(ago - 30))", "log": [\#(log)], "event": \#(pr)\#(e)}"#
             }
-            let said = #"{"id": "say", "kind": "post", "at": \#(now - 14 * 60), "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
-            let woke = #"{"id": "review", "kind": "wake", "at": \#(now - 14 * 60 + 2), "did": "Woke @shipwright in that thread"}"#
-            let busy = #"{"id": "review", "kind": "wake", "at": \#(now - 3 * 3600), "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
-            return ok("[" + [run(12, "done", ago: 14 * 60, said + ", " + woke),
-                             run(11, "failed", ago: 3 * 3600, said + ", " + busy, error: "review: @shipwright was busy in another session"),
-                             run(10, "done", ago: 26 * 3600, said + ", " + woke)].joined(separator: ", ") + "]")
+            // each run's steps at its own times: the post as it started, the wake a moment later (or three tries later)
+            func said(_ ago: TimeInterval) -> String {
+                #"{"id": "say", "kind": "post", "at": \#(now - ago + 1), "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
+            }
+            func woke(_ ago: TimeInterval) -> String {
+                #"{"id": "review", "kind": "wake", "at": \#(now - ago + 3), "did": "Woke @shipwright in that thread"}"#
+            }
+            func busy(_ ago: TimeInterval) -> String {
+                #"{"id": "review", "kind": "wake", "at": \#(now - ago + 182), "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
+            }
+            return ok("[" + [run(12, "done", ago: 14 * 60, said(14 * 60) + ", " + woke(14 * 60)),
+                             run(11, "failed", ago: 3 * 3600, said(3 * 3600) + ", " + busy(3 * 3600),
+                                 error: "review: @shipwright was busy in another session; tried 3 times, gave up"),
+                             run(10, "done", ago: 26 * 3600, said(26 * 3600) + ", " + woke(26 * 3600))].joined(separator: ", ") + "]")
         }
         if path.contains("/runs") || path.contains("/events") { return ok("[]") }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -190,6 +198,7 @@ final class WorkflowsRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://workflows-render-\(UUID().uuidString).example")!, token: "mb_workflows_renders")
         let schema = WorkflowsTests.schemaJSON
         BoardV1.answer(api, with: StubTransport { method, path, _ in Self.answer(method, path, schema: schema) })
+        WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
         let model = AppModel(api: api)
         // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
         model.channels = ["general", "security", "message-board"].enumerated().compactMap { i, name in
@@ -282,5 +291,30 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("editor", in: dir, wait: 3.5, columns(sheet: ("pr-review", .make)))
         try await shoot("draft", in: dir, wait: 3.5, columns(sheet: ("task-review", .make)))
         try await shoot("log", in: dir, wait: 3.5, columns(sheet: ("pr-review", .log)))
+    }
+}
+
+/// The render stand-in's plain requests (WorkflowCalls: a dry run, a save), which go on their own wire: what each step
+/// of the PR workflow would do, and a save that took.
+final class WorkflowsRenderCore: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        var status = 404
+        var body = #"{"error": {"code": "not_found", "message": "Not Found"}}"#
+        if request.httpMethod == "POST", url.path.hasSuffix("/test") {
+            status = 200
+            body = #"{"event": {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "base": {"ref": "main"}, "draft": false, "user": {"login": "octocat"}}}, "steps": [{"id": "say", "kind": "post", "would": "post in #message-board › PR 42: Add the canary webhook: Opened by octocat"}, {"id": "review", "kind": "wake", "would": "wake @shipwright: Review it: https://github.com/acme/app/pull/42, “Add the canary webhook” by octocat."}]}"#
+        } else if request.httpMethod == "PUT", url.path.hasSuffix("/toml") {
+            status = 200
+            body = #"{"name": "pr-review", "revision": 5, "on": true, "draft": false, "live_revision": 5, "saved": true}"#
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
