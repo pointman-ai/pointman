@@ -153,9 +153,10 @@ def open_group(request: Request, c: sqlite3.Connection, w: Workspace, p, body: N
                                       pane=body.open, target=target, context=context, each=True)
         except panes.Refused as e:
             raise refused(e) from None
-        for machine, (pid, rid, at) in zip(live, opened):
+        for n, (machine, (pid, rid, at)) in enumerate(zip(live, opened)):
             streams.panes.add(pid, p.member_id, machine, rid, keys[machine], token_id=p.token_id,
-                              extension=body.extension, pane=body.open, person=p.handle)
+                              extension=body.extension, pane=body.open, person=p.handle,
+                              group_of=opened[0][0] if n else None)
             snap = snaps[machine]
             group.append(PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine,
                                  state="opening", format=snap["format"] if snap else None,
@@ -191,7 +192,7 @@ def get_pane(pane: str, request: Request, w: Workspace = Depends(workspace), p=D
 async def close_pane(pane: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
                      c: sqlite3.Connection = Depends(conn)):
     """Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
-    stream)."""
+    stream). A group's first (EXT-65) closes its members still open with it, even when it had closed already."""
     import asyncio
 
     row = await asyncio.to_thread(mine, c, w, p, pane)
@@ -202,6 +203,7 @@ async def close_pane(pane: str, request: Request, w: Workspace = Depends(workspa
         await relay.close(live, "closed", node=ctl, apps={**ctl, "op": "closed"})
     elif row["closed_at"] is None:
         await asyncio.to_thread(panes.record_close, c, row["id"], "closed")
+    await relay.close_group(row["id"], p.member_id, "closed")
     return Response(status_code=204)
 
 

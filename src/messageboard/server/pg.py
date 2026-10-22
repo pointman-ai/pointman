@@ -2422,11 +2422,13 @@ CREATE TABLE IF NOT EXISTS panes (
     close_reason text,
     token_id bigint,                    -- the app token that opened it (panes_held, after a restart too)
     bytes_down bigint,                  -- a video or call pane's, on its direct paths, as its node counted them
-    bytes_up bigint                     -- a call pane's mic, likewise (call.md)
+    bytes_up bigint,                    -- a call pane's mic, likewise (call.md)
+    group_of bigint                     -- a group's member (EXT-65): its first pane, whose close by its person closes it
 );
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS token_id bigint;
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_down bigint;
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_up bigint;
+ALTER TABLE panes ADD COLUMN IF NOT EXISTS group_of bigint;
 -- who controls a pane now (docs/dev/panes.md, "Remote control"; EXT-58): {machine, extension, pane, by, until,
 -- reason} as its node last said, `until` null once nobody does. Each change is a pane.controlled for its person's
 -- apps, which show the banner on the Mac being controlled

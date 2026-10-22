@@ -20,6 +20,12 @@ checks and passes to the node. Core relays only their `pane_ctl`: where the node
 is attached (one that's direct is never idle here), and how many bytes went down its paths (and, for a call, up
 them), recorded when it closes.
 
+A pane that opens on every node (`machines = "all"`, EXT-65) opens as a group: one ordinary pane per machine, each
+member after the first recording the first as its `group_of`. Its person closing the first (a close from their app,
+DELETE, or the app's `panes_held` leaving it out) closes the rest too, as today's apps know only the first
+(loupe, thread 17979 [18911]). A member closed alone, or the first's node going away, closes nothing else
+(waterfall, [18915]): the apps keep showing the other machines meanwhile.
+
 A pane outlives a dropped node stream, and core's own restart: it waits RESUME_SECONDS for its node to
 come back and claim it (`pane_ctl resume`, straight after the node's hello), holding the apps' frames
 meanwhile, and the node sends its content afresh. One nobody claims closes then, as `node_gone` (or
@@ -246,7 +252,8 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
                context: dict, opened_by: int | None = None, sealed: dict | None = None,
                each: bool = False) -> list[tuple[int, int, float]]:
     """open_pane on each of `machines` at once (a group, EXT-65), all of them or none: within OPEN_PER_PERSON
-    together, in one transaction. Each is an ordinary pane, with its own record, job and audit."""
+    together, in one transaction. Each is an ordinary pane, with its own record, job and audit; each after the first
+    has the first as its `group_of`."""
     fmt = (sealed["format"] or VIDEO) if sealed else None
     t = db.now()
     out = []
@@ -258,10 +265,10 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
         for machine in machines:
             key = key_of(extension, pane, target, machine if each else None)
             pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
-                                                      target, key, opened_at, token_id, format)
-                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                      target, key, opened_at, token_id, format, group_of)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                                 (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
-                                 t, p.token_id, fmt)).fetchone()
+                                 t, p.token_id, fmt, out[0][0] if out else None)).fetchone()
             params = {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
                       "context": context, "viewer": {"person": p.handle}}
             if sealed:
@@ -657,6 +664,7 @@ class Live:
     bytes_down: int | None = None     # a direct-only pane's, as its node's `closed` counted them
     bytes_up: int | None = None       # a call pane's mic, likewise
     controlled_until: int | None = None   # someone controls it until then (unix seconds), as its node says (EXT-58)
+    group_of: int | None = None       # a group's member (EXT-65): its first pane, whose close by its person closes it
 
 
 class Relay:
@@ -676,12 +684,12 @@ class Relay:
 
     def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
             extension: str = "", pane: str = "", person: str = "", direct_only: bool = False,
-            expects: str | None = None) -> None:
+            expects: str | None = None, group_of: int | None = None) -> None:
         now = time.monotonic()
         with self.lock:
             self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None),
                                   token_id=token_id, extension=extension, pane=pane, person=person,
-                                  direct_only=direct_only, expects=expects)
+                                  direct_only=direct_only, expects=expects, group_of=group_of)
 
     def restore(self, rows: list[dict]) -> None:
         """At start (run): the panes the last core had open wait for their nodes' claims, as if each node had
@@ -698,7 +706,7 @@ class Relay:
                     title=r["title"], content=content, saved=content is not None, filled=True,
                     as_of=r["snap_as_of"] or wall, apps_left=None if r["member_id"] in apps else now,
                     away=now, away_reason="core restarted", direct_only=r["format"] in DIRECT_ONLY,
-                    expects=r["format"] if r["format"] in DIRECT_ONLY else None)
+                    expects=r["format"] if r["format"] in DIRECT_ONLY else None, group_of=r["group_of"])
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent pane.open: that node holds the pane now."""
@@ -734,6 +742,8 @@ class Relay:
             # theirs. Said, so the app reopens it rather than showing it frozen (the same answer either way)
             if app.send is not None and got[1].get("op") != "close":
                 await app.send({"t": "pane_ctl", "id": got[1]["id"], "op": "closed", "reason": "gone"})
+            elif got[1].get("op") == "close":     # a group's first, gone already (its node away): its members go now
+                await self.close_group(got[0], app.member_id, got[1]["reason"] or "closed in the app")
             return
         out = got[1]
         control = out["t"] == "pane" and out["event"].get("kind") in CONTROL_INPUTS
@@ -746,6 +756,7 @@ class Relay:
             if out.get("op") == "close":
                 reason = out["reason"] or "closed in the app"
                 await self.close(p, reason, apps={**out, "op": "closed", "reason": reason})
+                await self.close_group(p.id, p.member_id, reason)
             return
         if out["t"] == "pane":
             if out["seq"] <= p.up.get(app.conn_id, -1):
@@ -762,6 +773,7 @@ class Relay:
         if out.get("op") == "close":
             reason = out["reason"] or "closed in the app"
             await self.close(p, reason, apps={**out, "op": "closed", "reason": reason})
+            await self.close_group(p.id, p.member_id, reason)
 
     async def from_node(self, node, msg: dict) -> None:
         if msg.get("t") == "pane_ctl" and msg.get("op") == "resume":
@@ -941,6 +953,14 @@ class Relay:
             pass
         log.info("pane pane_%d on %s closed: %s", p.id, p.machine, reason)
 
+    async def close_group(self, first: int, member_id: int, reason: str) -> None:
+        """A group's first pane closed by its person (EXT-65): each of its members still open closes with it, told to
+        its node and the apps as one close is. Only its person's close comes here, never its node's going: closing a
+        member alone, or the first's node going away, closes nothing else (waterfall, thread 17979 [18915])."""
+        for m in [m for m in list(self.live.values()) if m.group_of == first and m.member_id == member_id]:
+            ctl = {"t": "pane_ctl", "id": f"pane_{m.id}", "op": "close", "reason": reason}
+            await self.close(m, reason, node=ctl, apps={**ctl, "op": "closed"})
+
     def _record(self, pid: int, reason: str, fmt: str | None, title: str | None, bytes_down: int | None = None,
                 bytes_up: int | None = None) -> None:
         conn = db.connect(self.db_path)
@@ -1067,7 +1087,8 @@ class Relay:
         """An app's `panes_held` (loupe, thread 5179 [6170]): the panes it shows now, sent once per stream
         connection when no open is under way. Its token's other open panes are ones it lost (a force-quit or
         a crash, back within APP_GRACE_SECONDS, or an open whose answer never reached it): closed. Any opened
-        in the last HELD_GRACE seconds are spared, as their open may have crossed the list on its way."""
+        in the last HELD_GRACE seconds are spared, as their open may have crossed the list on its way. A group's
+        first it leaves out is one it closed: its members close too (EXT-65), listed or not."""
         ids = msg.get("ids")
         if app.token_id is None or not isinstance(ids, list):
             return
@@ -1077,6 +1098,7 @@ class Relay:
                   if p.token_id == app.token_id and p.id not in keep and now - p.opened >= HELD_GRACE]:
             ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "close", "reason": "app let go"}
             await self.close(p, "app let go", node=ctl)
+            await self.close_group(p.id, p.member_id, "app let go")
 
     def app_left(self, member_id: int) -> None:
         """One of a person's app streams closed: with none left, their panes close soon."""

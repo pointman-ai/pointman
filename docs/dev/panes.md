@@ -84,6 +84,12 @@ spec; keep the two in step.
    - Each member is an ordinary pane: its own frames, inputs, close and claim. The apps draw the group as one
      view.
    - It opens whole or not at all: every member counts against the 32 open at once.
+   - **Closing the first closes the group** (loupe, 17979 [18911]: today's apps know only the first). Each
+     member after the first records it as `group_of`. Its person closing the first closes every member still
+     open, each told to its node and the apps as one close is. That's a DELETE, the app's `pane_ctl close`, or
+     an app's `panes_held` leaving it out, even once the first has closed already. A member closed alone closes
+     only itself, and the first's node going away closes nothing else: the apps go on showing the other
+     machines (waterfall, [18915]). An app closing a member core has closed already changes nothing (DELETE: 204).
    - Naming a `machine` opens just that one, with `group: null`, as does any pane not declared `all`.
    - With no node on the stream: the away members alone (409 when none has a snapshot).
    - Each machine's snapshot is its own: an `all` pane's key has the machine in it (Kept when the node is away).
