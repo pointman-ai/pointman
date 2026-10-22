@@ -1781,10 +1781,10 @@
 		};
 		EDEB0431F4475BC6FD66EF3B /* XCRemoteSwiftPackageReference "iroh-ffi" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/n0-computer/iroh-ffi";
+			repositoryURL = "https://github.com/pointman-ai/iroh-ffi";
 			requirement = {
 				kind = exactVersion;
-				version = 1.1.0;
+				version = "1.1.1-pointman.1";
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

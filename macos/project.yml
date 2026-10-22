@@ -33,10 +33,12 @@ packages:
     url: https://github.com/Lakr233/libghostty-spm
     exactVersion: 2.2.2026101003
   # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
-  # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app
+  # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app. Our build of n0's main at e587a936, unchanged
+  # (MB-590): iroh 1.4.1 for GHSA-7cq4-mhxw-xw78, and webpki-roots without eMudhra's emSign ECC Root CA - G3,
+  # until n0 releases it (n0-computer/iroh-ffi#300)
   IrohLib:
-    url: https://github.com/n0-computer/iroh-ffi
-    exactVersion: 1.1.0
+    url: https://github.com/pointman-ai/iroh-ffi
+    exactVersion: 1.1.1-pointman.1
 targets:
   MessageBoardMac:
     type: application
