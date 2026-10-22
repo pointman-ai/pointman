@@ -112,6 +112,8 @@ NOT_IN_POSTS = {
     "credential": "a post's blocks can't ask for a credential: request_secret does",
     "review": "a post's blocks can't have a review: it's a pane's (docs/dev/review.md). Show the change as a diff, "
               "and open the review with /review",
+    "waterfall": "a post's blocks can't have a waterfall: it's a pane's (docs/dev/panes.md). Open the trace with "
+                 "/trace, or post its totals as stats",
 }
 INPUTS = {"tap": "nothing answers a tap on a post (a list item's link opens)", "more": "nothing answers it on a post: "
           "give every item, with limit for how many show first", "swipe": "nothing answers a swipe on a post"}

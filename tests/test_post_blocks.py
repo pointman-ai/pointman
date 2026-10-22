@@ -105,9 +105,10 @@ def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     # nothing that takes input: no extension answers a post (loupe, [16416])
     assert refused(c, scene, thr, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
         "blocks[0]: a post's blocks can't have buttons: ask with options= (a decision) instead"
-    for kind in ("tabs", "checklist", "form", "credential", "review"):
+    for kind in ("tabs", "checklist", "form", "credential", "review", "waterfall"):
         assert "a post's blocks can't" in refused(c, scene, thr, [{"type": kind, "id": "x"}])
     assert "open the review with /review" in refused(c, scene, thr, [{"type": "review", "id": "rv"}])   # a pane's
+    assert "Open the trace with /trace" in refused(c, scene, thr, [{"type": "waterfall", "id": "tr"}])   # EXT-54
     assert "nothing answers a tap" in refused(c, scene, thr, [
         {"type": "table", "id": "t", "columns": ["a"], "rows": [], "tap": True}])
     assert refused(c, scene, thr, [{"type": "list", "id": "l", "items": [

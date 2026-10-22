@@ -213,6 +213,7 @@ table` (get_message shows them as JSON).
 | `credential` | `form` (one of the extension's `[[credentials]]`), `title`, `label` | The extension's credentials form, opened in place in the pane: Sign in where the form can (MB-216), or paste a value, sealed on the device as `/rota add` is. Once it's in the vault the pane gets `tap` with the block's id and `"added"`. No secret ever passes through the pane |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 | `review` | `review`, `rev`, `files_rev`, `machine`, `folder`, `thread`, `title`, `source`, `uncommitted`, `files` (as `diff`'s), `threads: [{id, path, side, line, end, state, outdated, events}]`, `rounds: [{id, n, title, answers, files, state, reason}]`, `waiting`, `outbox` | A review of a diff: comments as conversations on its lines, and agents' rounds to accept or reject ([review.md](review.md#the-review-block), EXT-15). A pane's only, never a post's. Its inputs and keys are review.md's. An app posts an `outbox` only under a key it made itself |
+| `waterfall` | `title`, `state` (`live`, `done`), `started`, `totals`, `spans: [{id, parent, kind, name, detail, agent, model, service, start_ms, end_ms, cost_usd, tokens_in, tokens_out, tokens_cached, state, input, output}]` | Agents' work as timed bars: a tree of agents, their runs, and the runs' model and tool calls, growing while it's live ([below](#the-waterfall-block), EXT-54). A pane's only, never a post's |
 
 - **`tone`** (stat, meter, ring, list items and their swipes, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
   (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
@@ -224,6 +225,58 @@ table` (get_message shows them as JSON).
   left out, and the pane's `problems` say why, so its author sees it.
 - **The vocabulary grows rarely, through loupe,** and every extension shares each addition. A new
   block is a change to the apps, never to an extension.
+
+### The waterfall block
+
+Agents' work as a live trace (James, #extensions "agent-visualizers", 17979 [17980]; the shape is loupe's, [18057]; EXT-49,
+EXT-52 to 54). It's a tree of agents, their runs, and each run's model and tool calls, drawn as timed bars. The trace
+extension sends it in its `trace` pane, opened with `/trace` or an agent's `open_pane`. It's a pane's only: a post that
+has one is refused.
+
+```json
+{"type": "waterfall", "id": "tr", "title": "Security check, 22 Oct", "state": "live", "started": "2026-10-22T02:18:00Z",
+ "totals": {"ms": 4512000, "cost_usd": 69.41, "tokens": 2460000, "tokens_cached": 216000000, "llm_calls": 514,
+            "tool_calls": 590, "errors": 15},
+ "spans": [{"id": "a:pm-cli", "parent": null, "kind": "agent", "name": "@pm-cli", "agent": "pm-cli",
+            "model": "claude-opus-5-5", "start_ms": 108724, "end_ms": null, "cost_usd": 7.11, "state": "running"},
+           {"id": "r:5220", "parent": "a:pm-cli", "kind": "run", "name": "Run 5220", "agent": "pm-cli",
+            "start_ms": 108730, "end_ms": null, "state": "running"},
+           {"id": "l:1", "parent": "r:5220", "kind": "llm", "name": "Model call", "detail": "Bash, Read",
+            "agent": "pm-cli", "model": "claude-opus-5-5", "start_ms": 109566, "end_ms": 114908, "cost_usd": null,
+            "tokens_in": 1407, "tokens_out": 7, "tokens_cached": 649347, "state": "ok"}]}
+```
+
+| Field | What it is |
+|---|---|
+| `state` | `live` while the trace grows, `done` once it's finished |
+| `started` | When it starts, as an ISO time. Every `start_ms` and `end_ms` counts ms from it |
+| `totals` | `ms`, `cost_usd`, `tokens`, `tokens_cached`, `llm_calls`, `tool_calls`, `errors`: the stat tiles |
+| A span's `kind` | `agent`, `run`, `llm` (a model call), `tool`, or `task` (a sub-agent) |
+| `name`, `detail` | What it is. A model call is named "Model call", with the tools it asked for as its `detail` ("Bash, Read"), so the apps can group repeats |
+| `agent`, `model` or `service` | Whose span it is, and its model or service, for its icon |
+| `end_ms` | Null while it runs |
+| `cost_usd` | Null when it isn't known |
+| `tokens_in`, `tokens_out`, `tokens_cached` | A model call's tokens |
+| A span's `state` | `running`, `ok` or `error` |
+| `input`, `output` | At most 300 characters each, and only once asked for (below) |
+
+- **Spans only append,** sorted by start, each after its parent, so a span's index never changes. The patches are
+  `add /b/tr/spans/-`, then `replace` of `/b/tr/spans/<n>/end_ms`, `…/state` and `…/cost_usd`, `/b/tr/totals` and
+  `/b/tr/state`.
+- **Input and output come when asked for.** A `set` carries none, which keeps a trace inside a pane's 1 MiB. ↩ on a
+  span sends `{kind: "open", block, span}`, and the extension patches `spans/<n>/input` and `output`.
+- **What the node checks** (node/src/extensions/panes.rs), on a `set` and on the result of every patch:
+  - a `title`, and a `state` of `live` or `done`;
+  - `totals`' numbers aren't below 0;
+  - at most 10,000 spans, each with an `id` unique among them;
+  - each span's `parent` is null or a span before it;
+  - each span's `kind` and `state` are one of theirs, and it has a `name`;
+  - `start_ms` is a number, 0 or more; `end_ms`, costs and tokens are null or a number, 0 or more;
+  - `input` and `output` are at most 300 characters.
+
+  A patch that breaks any of these is dropped whole, as any pane's is. The node doesn't check that spans are in start
+  order, or that a span ends after it starts. A live trace can break either, and a refused append would put every
+  later span's index out by one. So the apps draw by `start_ms`, and clamp a bar that ends before it starts.
 
 ## Boards
 

@@ -103,6 +103,11 @@ const MAX_ID: usize = 128;
 const CATEGORIES: [&str; 7] = ["triage", "backlog", "todo", "active", "review", "done", "dropped"];
 /// What a form's field may be. Never a secret: `secret-ref` names a vault item for the app's own sheet.
 const FIELD_KINDS: [&str; 5] = ["text", "secret-ref", "select", "toggle", "number"];
+/// A waterfall's spans: what each is, how it's going, how many, and how much of its input and output it shows.
+const SPAN_KINDS: [&str; 5] = ["agent", "run", "llm", "tool", "task"];
+const SPAN_STATES: [&str; 3] = ["running", "ok", "error"];
+const MAX_SPANS: usize = 10_000;
+const SPAN_TEXT: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -160,6 +165,46 @@ fn is_text(v: &Value) -> bool {
 
 fn is_text_or_number(v: &Value) -> bool {
     v.is_string() || v.is_number()
+}
+
+/// A number that can't be below 0: a time in ms, a cost, a count.
+fn is_amount(v: &Value) -> bool {
+    v.as_f64().is_some_and(|n| n >= 0.0)
+}
+
+/// One of a waterfall's spans, given the ids of the spans before it. Only what the apps' tree and bars rely on:
+/// a live trace's spans can start out of order, or end a ms before they start, and a patch that didn't check
+/// would leave every later one's index wrong.
+fn span(s: &Map<String, Value>, before: &HashSet<&str>) -> Result<(), String> {
+    let field = |k: &str, ok: fn(&Value) -> bool, need: bool, want: &str| match s.get(k) {
+        None | Some(Value::Null) if !need => Ok(()),
+        Some(v) if ok(v) => Ok(()),
+        _ => Err(format!("{k} must be {want}")),
+    };
+    field("kind", |v| v.as_str().is_some_and(|k| SPAN_KINDS.contains(&k)), true, "agent, run, llm, tool or task")?;
+    field("name", is_text, true, "text")?;
+    field("state", |v| v.as_str().is_some_and(|k| SPAN_STATES.contains(&k)), true, "running, ok or error")?;
+    field("start_ms", is_amount, true, "a number of ms, 0 or more")?;
+    field("end_ms", is_amount, false, "null or a number of ms, 0 or more")?;
+    for k in ["detail", "agent", "model", "service"] {
+        field(k, is_text, false, "text")?;
+    }
+    for k in ["cost_usd", "tokens_in", "tokens_out", "tokens_cached"] {
+        field(k, is_amount, false, "null or a number, 0 or more")?;
+    }
+    for k in ["input", "output"] {
+        field(
+            k,
+            |v| v.as_str().is_some_and(|t| t.chars().count() <= SPAN_TEXT),
+            false,
+            "text of at most 300 characters",
+        )?;
+    }
+    match s.get("parent") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(p)) if before.contains(p.as_str()) => Ok(()),
+        Some(p) => Err(format!("parent {p} must be null or a span before it")),
+    }
 }
 
 /// One block's own fields, not its children's (the spec's table, "Blocks, version 2").
@@ -288,6 +333,32 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
                 },
                 "null or a post: key, thread and text",
             )
+        }
+        // agents' work as timed spans, live: a tree of agents, runs, model and tool calls (docs/dev/panes.md, "The
+        // waterfall block"; EXT-54). Spans only append, each after its parent
+        "waterfall" => {
+            has("title", is_text, "text")?;
+            has("state", |v| v == "live" || v == "done", "live or done")?;
+            opt("started", is_text, "an ISO time")?;
+            opt(
+                "totals",
+                |v| v.as_object().is_some_and(|t| t.values().all(|n| n.is_null() || is_amount(n))),
+                "an object of numbers, none below 0",
+            )?;
+            let spans = b.get("spans").and_then(Value::as_array).ok_or_else(|| bad("spans", "a list"))?;
+            if spans.len() > MAX_SPANS {
+                return Err(bad("spans", &format!("at most {MAX_SPANS}")));
+            }
+            let mut before = HashSet::new();
+            for (n, s) in spans.iter().enumerate() {
+                let o = s.as_object().ok_or_else(|| bad("spans", "a list of objects"))?;
+                let sid = id_of(o.get("id")).ok_or_else(|| format!("{ty} block {id:?}: spans/{n} has no id"))?;
+                span(o, &before).map_err(|why| format!("{ty} block {id:?}: spans/{n} ({sid:?}): {why}"))?;
+                if !before.insert(sid) {
+                    return Err(format!("{ty} block {id:?}: spans/{n}: a second span with the id {sid:?}"));
+                }
+            }
+            Ok(())
         }
         "image" => {
             has("file", is_text, "an asset's id or a URL")?;
@@ -1873,6 +1944,130 @@ mod tests {
             ("outbox", json!("post this")),
         ] {
             assert!(with(k, v.clone()).unwrap_err().contains(&format!("{k} must be")), "{k}: {v}");
+        }
+    }
+
+    /// A trace as the trace extension sends it (loupe's shape, 17979 [18057]): an agent, its run, a model call
+    /// and the tool call it asked for.
+    fn waterfall_block() -> Value {
+        json!({"type": "waterfall", "id": "tr", "title": "Security check, 22 Oct", "state": "live",
+               "started": "2026-10-22T02:18:00Z",
+               "totals": {"ms": 6100, "cost_usd": 0.12, "tokens": 1414, "tokens_cached": 649_347, "llm_calls": 1,
+                          "tool_calls": 1, "errors": 0},
+               "spans": [
+                   {"id": "a:pm-cli", "parent": null, "kind": "agent", "name": "@pm-cli", "detail": "", "agent": "pm-cli",
+                    "model": "claude-opus-5-5", "start_ms": 0, "end_ms": null, "cost_usd": 0.12, "state": "running"},
+                   {"id": "r:5220", "parent": "a:pm-cli", "kind": "run", "name": "Run 5220", "agent": "pm-cli",
+                    "start_ms": 10, "end_ms": null, "state": "running"},
+                   {"id": "l:1", "parent": "r:5220", "kind": "llm", "name": "Model call", "detail": "Bash, Read",
+                    "agent": "pm-cli", "model": "claude-opus-5-5", "start_ms": 842, "end_ms": 6184.5, "cost_usd": null,
+                    "tokens_in": 1407, "tokens_out": 7, "tokens_cached": 649_347, "state": "ok", "output": null},
+                   {"id": "t:1", "parent": "r:5220", "kind": "tool", "name": "Bash", "detail": "git log -3",
+                    "agent": "pm-cli", "service": "shell", "start_ms": 6190, "end_ms": null, "state": "running"}]})
+    }
+
+    #[test]
+    fn a_waterfall_block_checks_its_spans_tree() {
+        let whole = waterfall_block();
+        assert!(block_fields(whole.as_object().unwrap()).is_ok());
+        let with = |k: &str, v: Value| {
+            let mut b = whole.clone();
+            b[k] = v;
+            block_fields(b.as_object().unwrap())
+        };
+        let span_with = |n: usize, k: &str, v: Value| {
+            let mut b = whole.clone();
+            b["spans"][n][k] = v;
+            block_fields(b.as_object().unwrap())
+        };
+        for k in ["started", "totals"] {
+            let mut b = whole.clone();
+            b.as_object_mut().unwrap().remove(k);
+            assert!(block_fields(b.as_object().unwrap()).is_ok(), "{k} is optional");
+        }
+        assert!(with("spans", json!([])).is_ok());
+        assert!(with("state", json!("done")).is_ok());
+        // what a live trace does: a span that starts before the one above it, one that ends a ms before it starts
+        assert!(span_with(3, "start_ms", json!(5)).is_ok());
+        assert!(span_with(2, "end_ms", json!(841)).is_ok());
+        assert!(span_with(3, "input", json!("é".repeat(300))).is_ok());
+        for (k, v, says) in [
+            ("title", json!(null), "title must be text"),
+            ("state", json!("running"), "state must be live or done"),
+            ("totals", json!({"ms": -1}), "totals must be"),
+            ("totals", json!([1]), "totals must be"),
+            ("spans", json!({"a": 1}), "spans must be a list"),
+            ("spans", json!([1]), "spans must be a list of objects"),
+            ("spans", json!((0..10_001).map(|n| json!({"id": n.to_string()})).collect::<Vec<_>>()), "at most 10000"),
+        ] {
+            let why = with(k, v.clone()).unwrap_err();
+            assert!(why.contains(says), "{k}: {v}: {why}");
+        }
+        for (n, k, v, says) in [
+            (2, "id", json!(null), "spans/2 has no id"),
+            (2, "id", json!("r:5220"), "a second span with the id \"r:5220\""),
+            (1, "parent", json!("l:1"), "parent \"l:1\" must be null or a span before it"),
+            (1, "parent", json!("r:5220"), "must be null or a span before it"),
+            (1, "parent", json!(7), "parent 7 must be"),
+            (2, "kind", json!("handoff"), "kind must be agent, run, llm, tool or task"),
+            (2, "kind", json!(null), "kind must be"),
+            (2, "name", json!(5), "name must be text"),
+            (2, "state", json!("done"), "state must be running, ok or error"),
+            (2, "start_ms", json!(null), "start_ms must be a number of ms"),
+            (2, "start_ms", json!(-3), "start_ms must be"),
+            (2, "end_ms", json!("6184"), "end_ms must be null or a number"),
+            (2, "cost_usd", json!(-0.5), "cost_usd must be null or a number, 0 or more"),
+            (2, "tokens_out", json!("7"), "tokens_out must be"),
+            (3, "service", json!(["shell"]), "service must be text"),
+            (3, "output", json!("x".repeat(301)), "output must be text of at most 300 characters"),
+        ] {
+            let why = span_with(n, k, v.clone()).unwrap_err();
+            assert!(why.contains(says) && why.starts_with("waterfall block \"tr\": spans/"), "{n} {k}: {v}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_waterfall_grows_by_patches_and_one_that_breaks_its_tree_changes_nothing() {
+        let mut content = json!([waterfall_block()]);
+        let add = |id: &str, parent: &str| {
+            json!({"op": "add", "path": "/b/tr/spans/-", "value": {"id": id, "parent": parent, "kind": "tool",
+                   "name": "Read", "start_ms": 7000, "end_ms": null, "state": "running"}})
+        };
+        // the tool call ends, a new one starts, the totals and the trace's state move: the shape's own patches
+        apply(
+            &mut content,
+            Format::Blocks,
+            vec![
+                json!({"op": "replace", "path": "/b/tr/spans/3/end_ms", "value": 6950}),
+                json!({"op": "replace", "path": "/b/tr/spans/3/state", "value": "error"}),
+                add("t:2", "r:5220"),
+                json!({"op": "replace", "path": "/b/tr/totals", "value": {"ms": 7000, "tool_calls": 2, "errors": 1}}),
+                json!({"op": "replace", "path": "/b/tr/spans/2/cost_usd", "value": 0.04}),
+            ],
+        )
+        .unwrap();
+        assert_eq!(content[0]["spans"].as_array().unwrap().len(), 5);
+        assert_eq!((&content[0]["spans"][3]["state"], &content[0]["spans"][4]["id"]), (&json!("error"), &json!("t:2")));
+        // an input shown once asked for, then the trace done
+        apply(
+            &mut content,
+            Format::Blocks,
+            vec![
+                json!({"op": "add", "path": "/b/tr/spans/4/input", "value": "{\"file_path\": \"node/src/gc.rs\"}"}),
+                json!({"op": "replace", "path": "/b/tr/state", "value": "done"}),
+            ],
+        )
+        .unwrap();
+        let before = content.clone();
+        for ops in [
+            vec![add("t:3", "nobody")],
+            vec![add("t:2", "r:5220")],
+            vec![add("t:3", "r:5220"), json!({"op": "replace", "path": "/b/tr/spans/5/state", "value": "stuck"})],
+            vec![json!({"op": "add", "path": "/b/tr/spans/4/output", "value": "x".repeat(301)})],
+        ] {
+            let why = apply(&mut content, Format::Blocks, ops.clone()).unwrap_err();
+            assert!(why.contains("spans/"), "{ops:?}: {why}");
+            assert_eq!(content, before, "{ops:?} changed nothing");
         }
     }
 
