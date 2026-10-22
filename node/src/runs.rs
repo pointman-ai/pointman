@@ -14,17 +14,24 @@
 //!   its steps, posts into it, and its end, even one that came while the node was down. On Linux, systemd
 //!   stops the unit's whole cgroup, keepers too: there the next node reports such a run failed rather
 //!   than leaving it running in core forever.
+//! - **Live sessions** (a voice call's, docs/dev/call.md "Live sessions"; VOICE-6): a run whose input stays open
+//!   after each turn, given no first message, its output read every 20 ms. What it says as it goes goes to the
+//!   extension that joined it ([`LiveOut`]): `agents.text`, `agents.tool`, `agents.turn` and, once, `agents.left`,
+//!   numbered by one `seq` from 0. The extension's `say`s go into its input, an interrupt stops its turn, and a
+//!   leave closes its input, which ends it. It never carries on elsewhere (another account, after a restart): a
+//!   node started later closes one it picks up at its turn's end, as any run.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tokio::process::Command;
 use tracing::{info, warn};
 
-use crate::clientspec::{ClientSpec, Event, Outcome};
+use crate::clientspec::{ClientSpec, Event, LiveEvent, Outcome};
 use crate::jobs;
 use crate::stream::Stream;
 
@@ -197,6 +204,13 @@ fn file(logs: &Path, run_id: i64, ext: &str) -> PathBuf {
 /// What a run's keeper is told to end its session with: its input closes, as at a `result`.
 const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
 
+/// Where a live session's events go (the extension that joined it): a method and its params. False once nothing
+/// takes them (the extension stopped), and the session leaves.
+pub type LiveOut = Arc<dyn Fn(&'static str, Value) -> bool + Send + Sync>;
+/// How often a live session's output is read (a run's otherwise): its words go on to be spoken.
+const LIVE_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+const RUN_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// How often a run moves to another account after hitting its account's limit (wake.py's MAX_MOVES, MB-42).
 const MAX_MOVES: u32 = 2;
 /// How long a post into a run's input waits for its first byte to go in (its keeper starting, or the pipe
@@ -355,9 +369,10 @@ pub fn keep_stream(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
         Err(e) => return fail(format!("starting {program}: {e}")),
     };
     // a session that says nothing at all in its first minutes never started: stopped, so its run ends
-    // and the node starts it again (Runs::follow), rather than holding the agent's wakes for good
+    // and the node starts it again (Runs::follow), rather than holding the agent's wakes for good. Not one
+    // given no first message (a live session): it waits to be spoken to, and says nothing till then
     let spoke = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
+    if p("prompt").exists() {
         let (spoke, pid, log, stuck, exit) = (spoke.clone(), child.id() as i32, p("log"), p("stuck"), p("exit"));
         std::thread::spawn(move || {
             let grace = start_grace();
@@ -441,6 +456,40 @@ struct Live {
     open: Arc<std::sync::atomic::AtomicBool>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     input: Input,
+    /// A live session's: where what it says goes, and why it's leaving once it is.
+    out: Option<Out>,
+}
+
+/// A live session's way to the extension that joined it.
+#[derive(Clone)]
+struct Out {
+    send: LiveOut,
+    seq: Arc<AtomicU64>,
+    leaving: Arc<Mutex<Option<String>>>,
+}
+
+impl Out {
+    fn new(send: LiveOut) -> Out {
+        Out { send, seq: Arc::default(), leaving: Arc::default() }
+    }
+
+    /// The next event, numbered: false once nothing takes them.
+    fn emit(&self, run_id: i64, method: &'static str, mut params: Value) -> bool {
+        params["live"] = json!(run_id);
+        params["seq"] = json!(self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        (self.send)(method, params)
+    }
+
+    /// Why it ended, for `agents.left`: the leave's reason, else how the run ended.
+    fn reason(&self, stopped: bool, status: &str, limited: bool) -> &'static str {
+        match () {
+            _ if self.leaving.lock().unwrap().is_some() => "left",
+            _ if stopped => "stopped",
+            _ if limited => "limit",
+            _ if status == "failed" => "error",
+            _ => "ended",
+        }
+    }
 }
 
 /// Ends a run's process group: the keeper, the session and what it started. A keeper that hasn't made its
@@ -541,6 +590,9 @@ struct Meta {
     /// its keeper starts, so a second reboot can't loop it).
     #[serde(default)]
     restarted: bool,
+    /// A live session's (VOICE-6): it never carries on.
+    #[serde(default)]
+    live: bool,
 }
 
 fn claude_client() -> String {
@@ -574,7 +626,12 @@ pub struct Start<'a> {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
     pub folder: &'a Path,
+    /// Its first message: none for a live session, which waits to be spoken to.
     pub prompt: &'a str,
+    /// A live session's: where what it says goes, and what's added to its system prompt
+    /// ([`Runs::system_file`], its command line names it).
+    pub live: Option<LiveOut>,
+    pub system: Option<String>,
 }
 
 impl Runs {
@@ -653,7 +710,8 @@ impl Runs {
             } else {
                 Keeper::Pid(pid as i32)
             };
-            self.follow(spec, meta, keeper, stopped, launch);
+            // a live session's extension went with the node that started it: it ends at its turn's end
+            self.follow(spec, meta, keeper, stopped, launch, None);
         }
     }
 
@@ -673,7 +731,14 @@ impl Runs {
         };
         let p = |ext: &str| file(&self.logs, s.run_id, ext);
         spec.ready(&self.logs, s.run_id)?;
-        std::fs::write(p("prompt"), user_line(s.prompt)).map_err(|e| format!("the run's prompt: {e}"))?;
+        if s.prompt.is_empty() {
+            let _ = std::fs::remove_file(p("prompt"));
+        } else {
+            std::fs::write(p("prompt"), user_line(s.prompt)).map_err(|e| format!("the run's prompt: {e}"))?;
+        }
+        if let Some(system) = &s.system {
+            std::fs::write(self.system_file(s.run_id), system).map_err(|e| format!("the run's system prompt: {e}"))?;
+        }
         let _ = std::fs::remove_file(p("in"));
         let fifo = std::ffi::CString::new(p("in").as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) } != 0 {
@@ -702,10 +767,16 @@ impl Runs {
             moves: 0,
             launch: spec.carries_on().then(|| launch.clone()),
             restarted: false,
+            live: s.live.is_some(),
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
-        self.follow(spec, meta, Keeper::Child(child), false, Some(launch));
+        self.follow(spec, meta, Keeper::Child(child), false, Some(launch), s.live.map(Out::new));
         Ok(pid.unwrap_or_default())
+    }
+
+    /// Where a live session's addition to its system prompt is kept (its command line names it).
+    pub fn system_file(&self, run_id: i64) -> PathBuf {
+        file(&self.logs, run_id, "system.md")
     }
 
     /// A keeper for one part of a run: `<keeper> run-keep` in a session of its own, with the run's folder
@@ -758,6 +829,7 @@ impl Runs {
         mut keeper: Keeper,
         stopped: bool,
         launch: Option<Launch>,
+        out: Option<Out>,
     ) {
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
@@ -773,6 +845,7 @@ impl Runs {
                 open: open.clone(),
                 stopped: stop.clone(),
                 input: input.clone(),
+                out: out.clone(),
             },
         );
         let me = self.clone();
@@ -786,8 +859,10 @@ impl Runs {
             let mut retried = false;
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
+            // a live session never carries on: not on another account, not after a restart (its call is gone)
+            let carries_on = spec.carries_on() && !meta.live;
             let ending = loop {
-                let seen = me.part(spec, run_id, &mut keeper, &open, &input, &mut told).await;
+                let seen = me.part(spec, run_id, &mut keeper, &open, &input, &mut told, out.as_ref()).await;
                 input.part.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // its turn's end no longer goes in
                 let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
                 let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
@@ -806,7 +881,7 @@ impl Runs {
                     && seen.result.is_none()
                     && !p("stuck").exists()
                     && ended_by_signal(&p("exit"));
-                if spec.carries_on() && status == "failed" && !stopped && restart_ended && !meta.restarted {
+                if carries_on && status == "failed" && !stopped && restart_ended && !meta.restarted {
                     // the machine restarted partway through: the same session carries on, once
                     if let Some(next) = me.carry_on_after_restart(spec, &mut meta, launch.as_ref()).await {
                         keeper = Keeper::Child(next);
@@ -816,7 +891,7 @@ impl Runs {
                 }
                 let unsaved = !fresh
                     && (spec.never_saved(&tail.join(" | ")) || error.as_deref().is_some_and(|e| spec.never_saved(e)));
-                if spec.carries_on() && status == "failed" && !stopped && unsaved {
+                if carries_on && status == "failed" && !stopped && unsaved {
                     // a resume of a session that was never saved: a new one, under the same id, once
                     fresh = true;
                     if let Some(next) = me.start_again(spec, &mut meta, launch.as_ref(), true, false).await {
@@ -825,7 +900,7 @@ impl Runs {
                         continue;
                     }
                 }
-                if spec.carries_on() && status == "failed" && !stopped && !retried && p("stuck").exists() {
+                if carries_on && status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
                     if let Some(next) = me.start_again(spec, &mut meta, launch.as_ref(), fresh, moves > 0).await {
@@ -834,7 +909,7 @@ impl Runs {
                         continue;
                     }
                 }
-                if spec.carries_on()
+                if carries_on
                     && status == "failed"
                     && !stopped
                     && moves < MAX_MOVES
@@ -864,6 +939,14 @@ impl Runs {
             }
             me.ended_now(run_id);
             me.live.lock().unwrap().remove(&run_id);
+            if let Some(out) = &out {
+                // the extension hears it's gone, and why, last
+                let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+                let limited = hit_limit(spec.last_limits(&p("json")).as_ref(), error.as_deref());
+                let reason = out.reason(stopped, status, limited);
+                out.emit(run_id, "agents.left", json!({"reason": reason, "error": error}));
+                info!("run {run_id}: live session of @{} left ({reason})", meta.handle);
+            }
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
                 None => info!("run {run_id} {status}"),
@@ -887,7 +970,9 @@ impl Runs {
                 jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
             if reported {
                 // kept otherwise: the node started next reports it again
-                for ext in ["meta.json", "in", "prompt", "exit", "stopped", "stuck", "queue", "closed", "queue-lock"] {
+                for ext in
+                    ["meta.json", "in", "prompt", "exit", "stopped", "stuck", "queue", "closed", "queue-lock", "system.md"]
+                {
                     let _ = std::fs::remove_file(p(ext));
                 }
             }
@@ -904,6 +989,7 @@ impl Runs {
         open: &std::sync::atomic::AtomicBool,
         input: &Input,
         told: &mut Option<(String, u64)>,
+        out: Option<&Out>,
     ) -> Seen {
         let p = |ext: &str| file(&self.logs, run_id, ext);
         let mut pos = 0u64;
@@ -911,6 +997,9 @@ impl Runs {
         let mut seen = Seen::new(spec);
         let mut stepped = false;
         let mut last_look = false;
+        // a live session's tool calls by id, for their ends' names; and whether the extension still takes them
+        let mut tools: HashMap<String, String> = HashMap::new();
+        let mut heard = true;
         loop {
             let more = read_from(&p("json"), pos);
             pos += more.len() as u64;
@@ -919,7 +1008,15 @@ impl Runs {
                 let line: Vec<u8> = pending.drain(..=i).collect();
                 let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
                 stepped |= seen.take(&line);
-                if seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(out) = out.filter(|_| heard) {
+                    heard = self.live_said(run_id, out, spec.live_events(&line), &mut tools);
+                    if !heard {
+                        // nothing takes what it says: it leaves
+                        warn!("run {run_id}: its live session's extension is gone: it leaves");
+                        let _ = self.leave(run_id, "the extension that joined it is gone").await;
+                    }
+                }
+                if out.is_none() && seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     // its turn is over: closing its input ends the session. After any post being written, and
                     // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
                     let (fifo, input) = (p("in"), input.clone());
@@ -955,7 +1052,7 @@ impl Runs {
                 last_look = true; // one more read for what it said last
                 continue;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            tokio::time::sleep(if out.is_some() { LIVE_EVERY } else { RUN_EVERY }).await;
         }
         if let Keeper::Child(c) = keeper {
             let _ = c.wait().await;
@@ -1201,7 +1298,18 @@ impl Runs {
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(format!("run {run_id} has finished its turn"));
         }
-        let (fifo, line) = (file(&self.logs, run_id, "in"), user_line(text).trim_end().to_string());
+        self.write_line(run_id, user_line(text).trim_end().to_string(), open, input).await.map(|_| run_id)
+    }
+
+    /// One line into the run's input while it's open, whole, after any other write, on the blocking pool.
+    async fn write_line(
+        &self,
+        run_id: i64,
+        line: String,
+        open: Arc<std::sync::atomic::AtomicBool>,
+        input: Input,
+    ) -> Result<(), String> {
+        let fifo = file(&self.logs, run_id, "in");
         let said = tokio::task::spawn_blocking(move || {
             let _one = input.writing.lock().unwrap();
             if !open.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1212,7 +1320,7 @@ impl Runs {
         .await
         .map_err(|e| format!("giving run {run_id} the posts: {e}"))?;
         match said {
-            Some(Said::In) => Ok(run_id),
+            Some(Said::In) => Ok(()),
             None => Err(format!("run {run_id} has finished its turn")),
             Some(_) => Err(format!("giving run {run_id} the posts: its input pipe is gone")),
         }
@@ -1226,6 +1334,10 @@ impl Runs {
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
             };
+            if l.out.is_some() {
+                // James's pick 6 (thread 17032 [17048]): its other posts wait until the call ends
+                return Err(format!("@{handle} is in a call (run {id}): its posts wait until it ends"));
+            }
             (*id, l.open.clone(), l.input.clone(), l.spec)
         };
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1254,6 +1366,74 @@ impl Runs {
         }
         warn!("run {id}: stopped");
         Some(*id)
+    }
+
+    /// A live session's input, and its spec: refused for a run that isn't one.
+    fn live_input(&self, run_id: i64) -> Result<(Arc<std::sync::atomic::AtomicBool>, Input, Out, &'static dyn ClientSpec), String> {
+        let live = self.live.lock().unwrap();
+        let l = live.get(&run_id).ok_or_else(|| format!("no live session {run_id} here"))?;
+        let out = l.out.clone().ok_or_else(|| format!("run {run_id} isn't a live session"))?;
+        Ok((l.open.clone(), l.input.clone(), out, l.spec))
+    }
+
+    /// Words into a live session, mid-turn too: during a tool they reach it at the tool's result, in that turn;
+    /// while it only writes, at its turn's end (measured, docs/dev/call.md).
+    pub async fn say(&self, run_id: i64, text: &str) -> Result<(), String> {
+        let (open, input, _, _) = self.live_input(run_id)?;
+        self.say_to(run_id, text, open, input).await.map(|_| ())
+    }
+
+    /// A live session's turn stopped now (a barge-in): the session goes on, and its turn's `agents.turn` comes with
+    /// what it had said.
+    pub async fn interrupt(&self, run_id: i64) -> Result<(), String> {
+        let (open, input, _, spec) = self.live_input(run_id)?;
+        let line = spec.interrupt_line().ok_or("its client can't be interrupted")?;
+        self.write_line(run_id, line, open, input).await
+    }
+
+    /// A live session leaves: its input closes, which ends it, and the run's done. `why` is the log's.
+    pub async fn leave(&self, run_id: i64, why: &str) -> Result<(), String> {
+        let (open, input, out, _) = self.live_input(run_id)?;
+        if out.leaving.lock().unwrap().replace(why.to_string()).is_some() {
+            return Ok(()); // leaving already
+        }
+        info!("run {run_id}: its live session leaves: {why}");
+        let fifo = file(&self.logs, run_id, "in");
+        let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
+        tokio::task::spawn_blocking(move || {
+            let _one = input.writing.lock().unwrap();
+            open.store(false, std::sync::atomic::Ordering::SeqCst);
+            let still = || input.part.load(std::sync::atomic::Ordering::SeqCst) == part;
+            say_whole(&fifo, END_INPUT, END_WAIT, still)
+        })
+        .await
+        .map_err(|e| format!("leaving run {run_id}: {e}"))
+        .and_then(|said| match said {
+            Said::In => Ok(()),
+            _ => Err(format!("run {run_id}'s input pipe is gone")),
+        })
+    }
+
+    /// What a live session said in one line, on to the extension as events: false once nothing takes them.
+    fn live_said(&self, run_id: i64, out: &Out, said: Vec<LiveEvent>, tools: &mut HashMap<String, String>) -> bool {
+        for e in said {
+            let (method, params) = match e {
+                LiveEvent::Text(text) => ("agents.text", json!({"text": text})),
+                LiveEvent::ToolStart { id, name } => {
+                    tools.insert(id, name.clone());
+                    ("agents.tool", json!({"name": name, "state": "start"}))
+                }
+                LiveEvent::ToolEnd { id } => {
+                    let name = tools.remove(&id).unwrap_or_default();
+                    ("agents.tool", json!({"name": name, "state": "end"}))
+                }
+                LiveEvent::Turn(text) => ("agents.turn", json!({"text": text})),
+            };
+            if !out.emit(run_id, method, params) {
+                return false;
+            }
+        }
+        true
     }
 }
 

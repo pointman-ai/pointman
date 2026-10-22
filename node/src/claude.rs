@@ -1,14 +1,21 @@
 //! Claude Code, as a client the node runs agents on (clientspec.rs): Anthropic's native build, a resident session in a
 //! terminal with the board's channel or a run as `claude -p` with stream-json in and out, the node's MCP config file
 //! (`--mcp-config`), its hooks and server rules in `--settings`, and a run that carries on in its session
-//! (`--resume`) when it fails partway.
+//! (`--resume`) when it fails partway. A voice call's live session (VOICE-6) is a run whose words stream as they
+//! come (`--include-partial-messages`) and whose turn a `control_request` interrupts.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::clients::{Client, Search, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
+use crate::clientspec::{
+    Check, ClientSpec, CommandLine, Event, LiveEvent, McpVia, Outcome, Protocol, Session, SignIn,
+};
+
+/// Each interrupt's request id.
+static INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
 pub static CLIENT: Client = Client {
     name: "claude",
@@ -159,6 +166,63 @@ impl ClientSpec for Claude {
     fn open_elsewhere(&self, session_id: &str) -> Option<i64> {
         crate::moves::running(&crate::moves::claude_dir(), session_id)
     }
+
+    /// A resumed session sends the system prompt its first request recorded, whatever a later launch passes, unless
+    /// the record is off: so the call's addition is taken only with `--system-prompt-snapshot off` (Claude Code
+    /// 2.1.306, measured on mac-m4: "NONE" without it, the added word with it). Off records nothing, so the agent's
+    /// next run resumes as before.
+    fn live_argv(&self, run: Vec<String>, system_file: Option<&Path>, effort: Option<&str>) -> Option<Vec<String>> {
+        let mut a = run;
+        a.push("--include-partial-messages".into());
+        if let Some(f) = system_file {
+            a.extend(["--system-prompt-snapshot".into(), "off".into()]);
+            a.extend(["--append-system-prompt-file".into(), f.to_string_lossy().into_owned()]);
+        }
+        if let Some(e) = effort {
+            a.extend(["--effort".into(), e.to_string()]);
+        }
+        Some(a)
+    }
+
+    /// Its own words only: a subagent's (`parent_tool_use_id` set) are never spoken, and nor is its thinking.
+    fn live_events(&self, line: &str) -> Vec<LiveEvent> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        if !v["parent_tool_use_id"].is_null() {
+            return Vec::new();
+        }
+        let text = |x: &Value| x.as_str().unwrap_or_default().to_string();
+        match v["type"].as_str() {
+            Some("stream_event") => {
+                let e = &v["event"];
+                match e["type"].as_str() {
+                    Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
+                        Some(text(&e["delta"]["text"])).filter(|t| !t.is_empty()).map(LiveEvent::Text).into_iter().collect()
+                    }
+                    Some("content_block_start") if e["content_block"]["type"] == "tool_use" => {
+                        let b = &e["content_block"];
+                        vec![LiveEvent::ToolStart { id: text(&b["id"]), name: text(&b["name"]) }]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Some("user") => {
+                let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+                blocks
+                    .iter()
+                    .filter(|b| b["type"] == "tool_result")
+                    .map(|b| LiveEvent::ToolEnd { id: text(&b["tool_use_id"]) })
+                    .collect()
+            }
+            Some("result") => vec![LiveEvent::Turn(text(&v["result"]))],
+            _ => Vec::new(),
+        }
+    }
+
+    fn interrupt_line(&self) -> Option<String> {
+        let n = INTERRUPTS.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = format!("pointman-interrupt-{}-{n}", std::process::id());
+        Some(json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}).to_string())
+    }
 }
 
 /// The `-p` command line from a resident one (`wakes::argv`, prompt first): stream-json in and out.
@@ -255,5 +319,54 @@ mod tests {
         );
         assert!(Claude.events("not json").is_empty());
         assert!(Claude.never_saved("No conversation found with session ID: 3b64"));
+    }
+
+    /// Lines as Claude Code 2.1.306 wrote them with `--include-partial-messages` (mac-m4, 22 Oct).
+    #[test]
+    fn a_live_sessions_stream_as_it_goes() {
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant","content":[]}},"parent_tool_use_id":null}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Hmm"}},"parent_tool_use_id":null}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hi there!"}},"parent_tool_use_id":null}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01","name":"Bash","input":{}}},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi there!"}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a subagent's"}},"parent_tool_use_id":"toolu_09"}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01","type":"tool_result","content":"done"}]},"parent_tool_use_id":null}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there! Done.","stop_reason":"end_turn"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":null}"#,
+        ];
+        let said: Vec<LiveEvent> = lines.iter().flat_map(|l| Claude.live_events(l)).collect();
+        assert_eq!(
+            said,
+            [
+                LiveEvent::Text("Hi there!".into()),
+                LiveEvent::ToolStart { id: "toolu_01".into(), name: "Bash".into() },
+                LiveEvent::ToolEnd { id: "toolu_01".into() },
+                LiveEvent::Turn("Hi there! Done.".into()),
+                LiveEvent::Turn("".into()),
+            ],
+            "its words and tools, never its thinking, a subagent's words, or the whole message again"
+        );
+        let live = Claude.live_argv(a(&["claude", "-p", "--resume", "3b64"]), Some(Path::new("/l/run-7.system.md")), Some("low"));
+        assert_eq!(
+            live.unwrap(),
+            a(&[
+                "claude",
+                "-p",
+                "--resume",
+                "3b64",
+                "--include-partial-messages",
+                "--system-prompt-snapshot",
+                "off",
+                "--append-system-prompt-file",
+                "/l/run-7.system.md",
+                "--effort",
+                "low"
+            ])
+        );
+        let i: Value = serde_json::from_str(&Claude.interrupt_line().unwrap()).unwrap();
+        assert_eq!((i["type"].as_str(), i["request"]["subtype"].as_str()), (Some("control_request"), Some("interrupt")));
+        assert_ne!(Claude.interrupt_line(), Claude.interrupt_line(), "each its own request id");
+        assert!(Claude.live());
     }
 }
