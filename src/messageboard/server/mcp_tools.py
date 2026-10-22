@@ -1353,23 +1353,30 @@ def build(ctx) -> MCPServer:
                     raise ToolError(str(e)) from None
                 if not (title or "").strip():
                     raise ToolError("A new thread needs a short title (or pass thread_id to post in one).")
+            deadline = time.monotonic() + max(0, min(wait_seconds, 300))
             try:
                 with db.transaction(conn):
                     started = deliveries.start(conn, ctx.streams, member_id=p.member_id, handle=p.handle,
                                                machine=machine, workspace_id=audit.workspace_of(conn, p.member_id),
                                                path=path, to=to, into=into, thread_id=thread_id,
                                                channel_id=channel_id, title=title, text=text)
+                    if wait_seconds > 0:
+                        deliveries.follow(conn, started["id"], True)
             except deliveries.Refused as e:
                 raise ToolError(str(e)) from None
         whom = f"@{started['to_agent']} on {started['to_machine']}" if started["to_agent"] else started["to_machine"]
         name = PurePosixPath(path.strip()).name
-        deadline = time.monotonic() + max(0, min(wait_seconds, 300))
         changes = getattr(ctx, "changes", None)
         while True:
             seen = changes.jobs if changes else None
+            left = deadline - time.monotonic()
             async with session(context) as (conn, p, url):
-                d = deliveries.out(conn, conn.execute("SELECT * FROM requests WHERE id = ?",
-                                                      (started["id"],)).fetchone())
+                with db.transaction(conn):
+                    d = deliveries.out(conn, conn.execute("SELECT * FROM requests WHERE id = ?",
+                                                          (started["id"],)).fetchone())
+                    if d["status"] not in ("done", "failed") and wait_seconds > 0:
+                        # a failure while this waits is said here, not posted; once it stops waiting, it's posted
+                        deliveries.follow(conn, started["id"], left > 0 and not (changes and changes.closing))
                 if d["status"] == "done":
                     got = d["delivered"]
                     out = f"Delivered {name} to {whom} ({got['via']}): {got['path']}"
@@ -1378,7 +1385,6 @@ def build(ctx) -> MCPServer:
                     return out
             if d["status"] == "failed":
                 raise ToolError(f"Couldn't deliver {name} to {whom}: {d['job']['message'] or 'it failed'}")
-            left = deadline - time.monotonic()
             if left <= 0 or (changes and changes.closing):
                 job = d["job"]
                 now = f"{job['kind']} {job['status']}" + (f": {job['message']}" if job["message"] else "")

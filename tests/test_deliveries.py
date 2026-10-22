@@ -8,7 +8,7 @@ import hashlib
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, mcp_tools
+from messageboard.server import db, deliveries, mcp_tools
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id
 from tests.test_node_sessions import command, node
@@ -258,6 +258,36 @@ def test_no_relay_when_the_receiver_says_so_and_a_failure_wakes_nobody(core):
         (f"couldn't deliver C0028.mov to editor on mac-m4: {SENT} isn't under root or a send folder", [])]
 
 
+def test_a_failure_share_file_is_waiting_on_is_said_by_the_tool_not_posted(core):
+    """MB-593 (loupe, thread 649 [18070]): while share_file waits on a delivery (a lease it renews each time it looks),
+    a failure isn't posted: the tool says it to its caller, so a line as the sender would only repeat it. Once the
+    tool stops waiting, a failure is posted as before."""
+    c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
+    with node(c, studio, STUDIO), node(c, mac, MAC):
+        one = deliver(c, studio, thread_id=tid).json()["id"]
+        with db.transaction(conn):
+            deliveries.follow(conn, one, True)
+        finish(c, studio, one, "failed", f"{SENT} is outside the folders this may publish from (~/Documents/youtube)")
+        assert c.get(f"/api/deliveries/{one}", headers=james).json()["status"] == "failed"
+
+        two = deliver(c, studio, thread_id=tid).json()["id"]          # waited on, then let go: posted
+        with db.transaction(conn):
+            deliveries.follow(conn, two, True)
+            deliveries.follow(conn, two, False)
+        finish(c, studio, two, "failed", "the disk is full")
+
+        three = deliver(c, studio, thread_id=tid).json()["id"]        # a lease that ran out: posted
+        with db.transaction(conn):
+            deliveries.follow(conn, three, True)
+            params = db.loads(conn.execute("SELECT params FROM requests WHERE id = ?", (three,)).fetchone()[0])
+            conn.execute("UPDATE requests SET params = ? WHERE id = ?",
+                         (db.dumps({**params, "followed_until": db.now() - 1}), three))
+        finish(c, studio, three, "failed", "studio went to sleep")
+    lines = [m["body"] for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if m["id"] != tid]
+    assert lines == ["couldn't deliver C0028.mov to editor on mac-m4: the disk is full",
+                     "couldn't deliver C0028.mov to editor on mac-m4: studio went to sleep"]
+
+
 def test_an_offer_with_iroh_off_goes_straight_to_the_relay(core):
     """file.offer done with `offer: null` (iroh is off on studio): no direct fetch can work, so job 2 is the upload."""
     c, conn, studio, mac = (core[k] for k in ("c", "conn", "studio", "mac"))
@@ -319,6 +349,15 @@ def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
         assert (one["kind"], one["machine"], one["created_by"]) == ("file.offer", "studio", "scene")
         assert one["params"]["path"] == "~/renders/C0028.mov"
         assert one["params"]["delivery"]["post"] == {"thread_id": tid}
+        assert "followed_until" not in one["params"]          # it didn't wait, so a failure is posted
+        text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to="@editor", thread_id=tid,
+                         wait_seconds=1)
+        waited = jobs(conn)[-1]
+        assert not err and "a failure is posted too" in text, text
+        assert waited["params"]["followed_until"] == 0        # it stopped waiting: a failure now is posted
+        finish(c, studio, waited["id"], "failed", "the disk is full")
+        assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["body"] == \
+            "couldn't deliver C0029.mov to editor on mac-m4: the disk is full"
         assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'publish'").fetchone()[0] == 0
         finish(c, studio, one["id"], **offered(path="/home/j/renders/C0028.mov"))   # ~ as studio's node found it
         finish(c, mac, jobs(conn)[-1]["id"], path="/Users/j/Pointman/Inbox/renders/C0028.mov", sha256=SHA,

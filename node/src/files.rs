@@ -634,9 +634,23 @@ pub(crate) fn inside(given: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
         bail!("{} isn't a file", given.display());
     }
     if !roots.iter().any(|r| real.starts_with(r)) {
-        bail!("{} is outside the folders this may publish from", given.display());
+        // which folders it may, so the sender can move the file there (loupe, thread 649 [18070]; MB-593)
+        let may = folders(roots, &crate::config::home());
+        bail!("{} is outside the folders this may publish from: {may}", given.display());
     }
     Ok(real)
+}
+
+/// Folders as people type them: `~/…` under `home`.
+fn folders(roots: &[PathBuf], home: &Path) -> String {
+    let shown: Vec<String> = roots
+        .iter()
+        .map(|r| match r.strip_prefix(home) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => r.display().to_string(),
+        })
+        .collect();
+    shown.join(", ")
 }
 
 /// A file's sha256 (hex) and size, read off the async threads.
@@ -1310,5 +1324,23 @@ mod tests {
         let (h, n) = hash_file(&p).await.unwrap();
         assert_eq!(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn a_file_outside_the_folders_says_which_it_may_send_from() {
+        let root = std::env::temp_dir().join(format!("mb-593-{}", std::process::id()));
+        let (send, elsewhere) = (root.join("send"), root.join("elsewhere"));
+        std::fs::create_dir_all(&send).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(send.join("ok.sh"), "x").unwrap();
+        std::fs::write(elsewhere.join("heavy.sh"), "x").unwrap();
+        let roots = vec![send.canonicalize().unwrap()];
+        assert!(inside(&send.join("ok.sh"), &roots).is_ok());
+        let why = inside(&elsewhere.join("heavy.sh"), &roots).unwrap_err().to_string();
+        let _ = std::fs::remove_dir_all(&root);
+        let at = roots[0].display().to_string();
+        assert!(why.ends_with(&format!("heavy.sh is outside the folders this may publish from: {at}")), "{why}");
+        let roots = [PathBuf::from("/Users/j/Documents/youtube"), PathBuf::from("/opt/renders")];
+        assert_eq!(folders(&roots, Path::new("/Users/j")), "~/Documents/youtube, /opt/renders");
     }
 }

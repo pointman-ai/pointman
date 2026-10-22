@@ -21,7 +21,8 @@ caption, by, path}`, and from job 2 on `id` (job 1's) and `file` (what job 1 off
 sender; a delivery to a machine with neither posts nothing) that names the agent, which wakes it (PFE-21). Sent
 directly, the bytes aren't on the board: the blob's row says where they are (`held_on`), /media answers 404 with that,
 and an upload of the same bytes later stores them and clears it. A delivery that fails posts one line saying why, with
-no mention, so nobody's woken for it.
+no mention, so nobody's woken for it, unless share_file is still waiting on it: then the tool tells its caller, and
+nothing is posted (`follow`; MB-593).
 """
 
 from __future__ import annotations
@@ -38,6 +39,9 @@ OFFER, FETCH, UPLOAD = "file.offer", "file.fetch", "file.upload"
 KINDS = (OFFER, FETCH, UPLOAD)
 OPEN = ("queued", "running")
 ENDED = ("done", "failed", "cancelled")
+# A share_file waiting on its delivery renews this each time it looks (every 5 s at most): while it holds, a failure
+# isn't posted, since the tool says it to its caller (loupe, thread 649 [18070]; MB-593)
+FOLLOW_LEASE = 15.0
 HEX64 = re.compile(r"[0-9a-f]{64}")       # a sha256, an iroh ID, an offer's key
 MAX_INTO = 8                              # parts of `into`, a folder under D's inbox
 MAX_HELD = 8                              # places a held blob's row remembers
@@ -251,8 +255,27 @@ def _fail(conn, job, delivery: dict, why: str, path: str | None = None) -> None:
     _failed(conn, job, delivery, why, path)
 
 
+def follow(conn, delivery_id: int, waiting: bool) -> None:
+    """Inside a transaction: share_file is waiting on this delivery (for FOLLOW_LEASE more seconds), or has stopped."""
+    row = conn.execute("SELECT params FROM requests WHERE id = ?", (delivery_id,)).fetchone()
+    params = (db.loads(row["params"], {}) or {}) if row else {}
+    if row is None or not isinstance(params, dict):
+        return
+    params["followed_until"] = db.now() + FOLLOW_LEASE if waiting else 0
+    conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(params), delivery_id))
+
+
+def _followed(conn, delivery_id: int | None) -> bool:
+    row = conn.execute("SELECT params FROM requests WHERE id = ?", (delivery_id,)).fetchone() if delivery_id else None
+    params = (db.loads(row["params"], {}) or {}) if row else {}
+    return isinstance(params, dict) and (params.get("followed_until") or 0) > db.now()
+
+
 def _failed(conn, job, delivery: dict, why: str, path: str | None = None) -> None:
-    """The delivery failed: one line where its post would have gone, with no mention, so nobody's woken for it."""
+    """The delivery failed: one line where its post would have gone, with no mention, so nobody's woken for it. None
+    while share_file is waiting on it: the tool says it to its caller, so a line would only repeat it."""
+    if _followed(conn, delivery.get("id") or job["id"]):
+        return
     name = (delivery.get("file") or {}).get("name") or PurePosixPath(path or delivery.get("path") or "file").name
     agent, machine = _agent(delivery), delivery.get("to_machine")
     line = f"couldn't deliver {name} to {f'{agent} on {machine}' if agent else machine}: {why}"
