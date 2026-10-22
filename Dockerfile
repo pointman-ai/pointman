@@ -34,10 +34,14 @@ COPY themes ./themes
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"
-# the system store distrusts emSign ECC Root CA - G3, whose intermediate's key was compromised (MB-588; Mozilla and
-# certifi 2026.10.19 dropped it), until Debian's ca-certificates does: Python's ssl defaults and curl read this store
-RUN sed -i 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|!mozilla/emSign_ECC_Root_CA_-_G3.crt|' /etc/ca-certificates.conf \
-    && update-ca-certificates --fresh >/dev/null && ! ls /etc/ssl/certs | grep -q emSign_ECC_Root_CA_-_G3
+# the system store distrusts what certifi 2026.10.19 (Mozilla's list) no longer has, until Debian's ca-certificates
+# drops them too (MB-588): emSign ECC Root CA - G3, whose intermediate's key was compromised, and Comodo's AAA root,
+# which one of the bad chains is cross-signed to (irohnix, thread 17856 [17895]). Python's ssl defaults and curl read
+# this store; httpx reads certifi. The build fails if either is still there
+RUN sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt$|!&|' \
+        /etc/ca-certificates.conf \
+    && update-ca-certificates --fresh >/dev/null \
+    && ! ls /etc/ssl/certs | grep -q -e emSign_ECC_Root_CA_-_G3 -e Comodo_AAA_Services_root
 # not root (Pod Security `restricted` in the cluster, deploy/cluster): uid and gid 10001 own /data, so a new volume or
 # emptyDir starts writable. The board and the cloud service on the server keep their root-owned volumes, so compose
 # runs them as `user: "0:0"`; the cells (deploy/cells) have no volume and run as 10001.
