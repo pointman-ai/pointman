@@ -5922,6 +5922,15 @@
       "title": "Cols",
       "type": "integer"
      },
+     "command": {
+      "description": "shell: the one line it runs, as an interactive shell would, instead of a prompt (EXT-16). At most 1024 characters, no control characters; only in a signed open, and signed",
+      "examples": [
+       "nvim ."
+      ],
+      "maxLength": 1024,
+      "title": "Command",
+      "type": "string"
+     },
      "driver": {
       "description": "shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until",
       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -5995,7 +6004,7 @@
      },
      "signed": {
       "$ref": "#/components/schemas/Signed",
-      "description": "op \"terminal.open\", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)"
+      "description": "op \"terminal.open\", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex); and command, when there's one"
      }
     },
     "required": [
@@ -7112,7 +7121,7 @@
      },
      "extension": {
       "additionalProperties": true,
-      "description": "an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}",
+      "description": "an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?, asked_on? (the asking app's device), pane? {open, at}: the pane its answer opened, at that address on that device (EXT-16)}",
       "title": "Extension",
       "type": "object"
      },
@@ -9203,6 +9212,11 @@
    "TerminalOut": {
     "description": "A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md).",
     "properties": {
+     "command": {
+      "description": "shell: the line it runs, when it was opened with one",
+      "title": "Command",
+      "type": "string"
+     },
      "device": {
       "$ref": "#/components/schemas/TerminalDevice",
       "description": "the device that opened it; null once its app is gone"

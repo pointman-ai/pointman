@@ -8404,6 +8404,10 @@ extension Components {
         internal struct NewTerminal: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewTerminal/cols`.
             internal var cols: Swift.Int
+            /// shell: the one line it runs, as an interactive shell would, instead of a prompt (EXT-16). At most 1024 characters, no control characters; only in a signed open, and signed
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/command`.
+            internal var command: Swift.String?
             /// shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/driver`.
@@ -8454,7 +8458,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/sealed_key`.
             internal var sealedKey: Swift.String
-            /// op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
+            /// op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex); and command, when there's one
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/signed`.
             internal var signed: Components.Schemas.Signed?
@@ -8462,6 +8466,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - cols:
+            ///   - command: shell: the one line it runs, as an interactive shell would, instead of a prompt (EXT-16). At most 1024 characters, no control characters; only in a signed open, and signed
             ///   - driver: shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until
             ///   - driverMode: what the driver may do: read it, or type and read
             ///   - driverUntil: until when the driver may type: unix seconds, at most 8 h ahead
@@ -8473,9 +8478,10 @@ extension Components {
             ///   - paneRef: the layout pane's `ref` this opens, for routing an agent's typing; not signed
             ///   - rows:
             ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
-            ///   - signed: op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
+            ///   - signed: op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex); and command, when there's one
             internal init(
                 cols: Swift.Int,
+                command: Swift.String? = nil,
                 driver: Swift.String? = nil,
                 driverMode: Components.Schemas.NewTerminal.DriverModePayload? = nil,
                 driverUntil: Swift.Int? = nil,
@@ -8490,6 +8496,7 @@ extension Components {
                 signed: Components.Schemas.Signed? = nil
             ) {
                 self.cols = cols
+                self.command = command
                 self.driver = driver
                 self.driverMode = driverMode
                 self.driverUntil = driverUntil
@@ -8505,6 +8512,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case cols
+                case command
                 case driver
                 case driverMode = "driver_mode"
                 case driverUntil = "driver_until"
@@ -9962,7 +9970,7 @@ extension Components {
             internal var decision: Components.Schemas.DecisionOut?
             /// - Remark: Generated from `#/components/schemas/PostOut/edited_at`.
             internal var editedAt: Swift.String?
-            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
+            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?, asked_on? (the asking app's device), pane? {open, at}: the pane its answer opened, at that address on that device (EXT-16)}
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/extension`.
             internal struct ExtensionPayload: Codable, Hashable, Sendable {
@@ -9982,7 +9990,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
+            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?, asked_on? (the asking app's device), pane? {open, at}: the pane its answer opened, at that address on that device (EXT-16)}
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/extension`.
             internal var _extension: Components.Schemas.PostOut.ExtensionPayload?
@@ -10080,7 +10088,7 @@ extension Components {
             ///   - createdAt:
             ///   - decision:
             ///   - editedAt:
-            ///   - _extension: an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
+            ///   - _extension: an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?, asked_on? (the asking app's device), pane? {open, at}: the pane its answer opened, at that address on that device (EXT-16)}
             ///   - files: the files attached, in order
             ///   - id:
             ///   - item: the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it
@@ -12683,6 +12691,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalOut`.
         internal struct TerminalOut: Codable, Hashable, Sendable {
+            /// shell: the line it runs, when it was opened with one
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/command`.
+            internal var command: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalOut/folder`.
             internal var folder: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalOut/handle`.
@@ -12700,6 +12712,7 @@ extension Components {
             /// Creates a new `TerminalOut`.
             ///
             /// - Parameters:
+            ///   - command: shell: the line it runs, when it was opened with one
             ///   - folder:
             ///   - handle:
             ///   - id:
@@ -12707,6 +12720,7 @@ extension Components {
             ///   - machine:
             ///   - openedAt:
             internal init(
+                command: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
                 id: Swift.String,
@@ -12714,6 +12728,7 @@ extension Components {
                 machine: Swift.String,
                 openedAt: Swift.String
             ) {
+                self.command = command
                 self.folder = folder
                 self.handle = handle
                 self.id = id
@@ -12722,6 +12737,7 @@ extension Components {
                 self.openedAt = openedAt
             }
             internal enum CodingKeys: String, CodingKey {
+                case command
                 case folder
                 case handle
                 case id
