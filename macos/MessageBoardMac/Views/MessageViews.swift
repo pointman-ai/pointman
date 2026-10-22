@@ -743,8 +743,9 @@ struct Composer: View {
     var sendsWhileUploading = false
     var onSend: () -> Void
     @State private var importing = false
-    /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
-    @State private var secret: SecretDraft?
+    /// /secrets add NAME, or an extension's `/github add`: the form that stores it instead of a post (Support/Secrets.swift).
+    /// The Navigator keeps it by thread, so it and its sign-in outlive this box (EXT-64); here only without one.
+    @State private var ownSecret: SecretDraft?
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
     @State private var picker = MentionPicker()
@@ -754,6 +755,10 @@ struct Composer: View {
     @State private var home = WindowHome()
     @FocusState private var focused: Bool
 
+    private var secret: Binding<SecretDraft?> {
+        guard let nav, let thread = mentions.thread else { return $ownSecret }
+        return nav.secretForm(thread)
+    }
     private var vimOn: Bool { model.config?.composeVim ?? false }
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
@@ -878,7 +883,7 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
-        .secretCommands($text, draft: $secret, thread: mentions.thread) { line in
+        .secretCommands($text, draft: secret, thread: mentions.thread, kept: mentions.thread.flatMap { nav?.secretForms[$0] }) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
@@ -904,7 +909,7 @@ struct Composer: View {
     private func takeSecret() -> Bool {
         guard let taken = SecretDraft.taken(from: text, model: model, thread: mentions.thread) else { return false }
         text = ""
-        secret = taken
+        secret.wrappedValue = taken
         return true
     }
 

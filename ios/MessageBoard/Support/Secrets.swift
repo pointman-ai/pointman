@@ -103,6 +103,24 @@ struct SecretDraft: Identifiable {
     }
 }
 
+/// A reply box's form while it's open, kept outside the views that draw it (the Mac's Navigator keeps one per thread): what's
+/// typed in it, and its sign-in with the link it opened and the code typed for it. A sign-in's page opening beside the thread
+/// re-places the thread's panel, which rebuilt the reply box, and the form went, the code GitHub's page asks for with it
+/// (James, thread 17421 [18748]; EXT-64). In memory only, never saved: the value is a secret.
+@MainActor @Observable
+final class KeptSecretForm {
+    /// the form as it opened (the reply box's draft)
+    var draft: SecretDraft
+    /// what's typed in it since (SecretSheet), and its sign-in (SignInSection): read as the form's views are made again, so
+    /// typing redraws nothing
+    @ObservationIgnored var typed: SecretDraft?
+    @ObservationIgnored var signIn: ExtensionSignIn.State?
+    @ObservationIgnored var opened: String?
+    @ObservationIgnored var code = ""
+
+    init(_ draft: SecretDraft) { self.draft = draft }
+}
+
 /// Storing a secret from the app: core makes the version and says which machines to seal it for,
 /// the app seals it to each, and core keeps the sealed copies ([2333]). Core never has the value.
 enum VaultWrite {
@@ -207,6 +225,8 @@ struct SecretSheet: View {
     var close: (() -> Void)? = nil
     /// a reply box's: given the stored item's name once it's in, it posts that name's pointer there (SecretCommands)
     var onPointer: ((String) -> Void)? = nil
+    /// a reply box's form kept outside it (KeptSecretForm, the Mac): what's typed goes there too, to come back as it was
+    var kept: KeptSecretForm? = nil
     @State private var others = ""
     #if os(macOS)
     @State private var picker = MentionPicker()
@@ -256,9 +276,11 @@ struct SecretSheet: View {
             }
             if let form = draft.form { formFields(form) } else { secretFields }
         }
+        .onChange(of: [draft.name, draft.label, draft.value]) { _, _ in kept?.typed = draft }
         .onAppear {
             others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
+            guard kept?.signIn == nil else { return }         // back as its sign-in's page opened: the keys stay there
             if draft.form?.form.asksLabel == true {
                 labelFocused = true
             } else if draft.value.isEmpty && draft.form?.form.signIn != true {
@@ -329,7 +351,7 @@ struct SecretSheet: View {
             if f.form.asksLabel {
                 Section { labelField } footer: { labelProblem(f) }
             }
-            SignInSection(form: f, label: draft.label, go: signInGo) { signedIn($0, f) }
+            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept) { signedIn($0, f) }
         }
         Section {
             if f.form.asksLabel && !signs { labelField }
@@ -480,6 +502,8 @@ struct SignInSection: View {
     let label: String
     /// bumped by Return in the form's label: starts the sign-in as the button would
     var go = 0
+    /// the reply box's form it's in, kept outside it (the Mac): made again, it carries on with the same sign-in from there
+    let kept: KeptSecretForm?
     var onDone: (ExtensionSignIn.State) -> Void
     @State private var now: ExtensionSignIn.State?
     @State private var code = ""
@@ -489,13 +513,16 @@ struct SignInSection: View {
     @FocusState private var codeFocused: Bool
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
-    init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil,
+    init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
          onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
         self.go = go
+        self.kept = kept
         self.onDone = onDone
-        _now = State(initialValue: now)
+        _now = State(initialValue: kept?.signIn ?? now)
+        _opened = State(initialValue: kept?.opened)
+        _code = State(initialValue: kept?.code ?? "")
     }
 
     private var labelOK: Bool { !form.form.asksLabel || CredentialForm.validLabel(label) }
@@ -553,6 +580,7 @@ struct SignInSection: View {
         .onChange(of: now?.state) { _, state in
             if state == "code" { codeFocused = true }    // back from the page: paste, Return
         }
+        .onChange(of: code) { _, typed in kept?.code = typed }
     }
 
     private func start() async {
@@ -598,16 +626,20 @@ struct SignInSection: View {
     }
 
     /// The link opens once, when it first arrives; once the value is stored, the page it opened goes too
-    /// (`signInDone`; James, Rota thread 8028).
+    /// (`signInDone`; James, Rota thread 8028). Kept first: on the Mac the page's panel re-places the thread's, and this form
+    /// is made again from `kept`.
     private func show(_ s: ExtensionSignIn.State) {
         now = s
+        kept?.signIn = s
         if s.state == "code", let link = s.url, opened != link, let url = URL(string: link) {
             opened = link
+            kept?.opened = link
             openPage(url)
         }
         if s.state == "done" {
             if let link = opened {
                 opened = nil
+                kept?.opened = nil
                 NotificationCenter.default.post(name: .signInDone, object: URL(string: link)?.absoluteString ?? link)
             }
             onDone(s)
@@ -702,10 +734,11 @@ struct SecretRequestCard: View {
 extension View {
     /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the box
     /// empties and the form opens; a value typed with it (pasted whole) is sealed and stored at once, never
-    /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box.
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?,
+    /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open
+    /// form kept outside the box (the Mac), which it's made again from.
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?, kept: KeptSecretForm? = nil,
                         post: @escaping (String) -> Void) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, thread: thread, post: post))
+        modifier(SecretCommands(text: text, draft: draft, thread: thread, kept: kept, post: post))
     }
 }
 
@@ -714,6 +747,7 @@ private struct SecretCommands: ViewModifier {
     @Binding var text: String
     @Binding var draft: SecretDraft?
     let thread: Int?
+    let kept: KeptSecretForm?
     let post: (String) -> Void
 
     func body(content: Content) -> some View {
@@ -736,7 +770,7 @@ private struct SecretCommands: ViewModifier {
                 }
             }
             .modifier(SecretFormPlace(draft: Binding(get: { draft?.needsForm == true ? draft : nil }, set: { draft = $0 }),
-                                      above: true, onStored: {}, onPointer: pointer))
+                                      above: true, onStored: {}, onPointer: pointer, kept: kept))
     }
 
     /// Once a secret's in, by either way: `/secrets add NAME pointman://secret/NAME` from the box, never the bare
@@ -787,6 +821,8 @@ private struct SecretFormPlace: ViewModifier {
     let onStored: () -> Void
     /// a reply box's (SecretCommands): given the stored item's name, posts its pointer
     var onPointer: ((String) -> Void)? = nil
+    /// a reply box's form kept outside it (the Mac): the form's made again as it was
+    var kept: KeptSecretForm? = nil
 
     func body(content: Content) -> some View {
         #if os(macOS)
@@ -804,7 +840,8 @@ private struct SecretFormPlace: ViewModifier {
     #if os(macOS)
     @ViewBuilder private var form: some View {
         if let d = draft {
-            SecretSheet(draft: d, onStored: onStored, close: { draft = nil }, onPointer: onPointer)
+            let kept = kept?.draft.id == d.id ? kept : nil
+            SecretSheet(draft: kept?.typed ?? d, onStored: onStored, close: { draft = nil }, onPointer: onPointer, kept: kept)
                 .id(d.id)
                 .padding(.horizontal, above ? 16 : 0)
                 .transition(.move(edge: above ? .bottom : .top).combined(with: .opacity))
