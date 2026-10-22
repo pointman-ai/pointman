@@ -89,9 +89,39 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
   app drops what it has buffered up to that seq, and anything older still arriving.
 - **On a path:** events first, then sound in order. Each way keeps up to 500 ms of sound per path and drops
   the oldest past that. Never newest-wins: a gap in a voice is heard.
+- **Events wait for a path; sound doesn't.** An event sent while no path is attached is sealed then and kept,
+  the last 64, for the next path to attach, so an app that attaches after the call started still hears who's
+  in. Sound with no path attached goes nowhere and spends no seq.
+- **What ends a path** (not the pane): a frame that doesn't open under the key with the direction and seq its
+  nonce gives, a direction that isn't the app's (`2`, `4`), a mic frame whose seq inside isn't its nonce's,
+  text after `call_attached`, or a frame over 128 KiB. A control of a kind other than `mute` or `hand` is taken
+  (its seq counts) and dropped.
+- **Sizes:** one Opus packet is at most 4000 bytes (libopus's largest), down or up; a control at most 4 KiB.
+- **One key, one open, ever** (shipwright, [18948]). Each direction counts from 0 under the pane's key, so a
+  second open under it would seal sound under nonces already used. The node writes each key's SHA-256 down
+  (owner-only, the latest 10,000) before it seals anything under it, and refuses an open whose key it has seen:
+  while its pane is open, and after the node restarts too ("this pane's key has been used before"). A call pane
+  doesn't outlive its node's process: core closes it when the node comes back without it, and the app opens a
+  new one with a fresh key.
 - **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
-- **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh), and a path with nothing
-  heard for 15 s is dropped. No path for 60 s: the node closes the pane (`no_viewer`).
+- **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh, which the node answers with
+  one), and a path with nothing heard for 15 s is dropped. No path for 60 s: the node closes the pane
+  (`no_viewer`).
+
+### Known answers
+
+For the apps to check theirs against (from Python's `cryptography`; node/src/call.rs tests them): key bytes
+0…31, a 3-byte packet `fc ff fe`, captured_ms 1760576400123.
+
+| Frame | Bytes (hex) |
+|---|---|
+| Sound, direction 2, seq 7 | `000000020000000000000007f82b23073b441d4d3289693023f6173218741c40ba5e893e219f810112a3c501791ee1` |
+| Mic, direction 3, seq 0 | `000000030000000000000000c9a8e9d404e9a85411a9ddcc767ce223ef7a6b61338d22882fc01ca0de207f52451368` |
+| Event `{"kind":"flush"}`, direction 4, seq 0 | `0000000400000000000000005a59001362dd694d2eddfbfe1248437f09beb63d1f36381507f41d86b282193c` |
+
+The attach key is `96bef9e77af871a7cb77daa58d61d4c032354a1457091b97edfda9efef8f966f`. For `pane_40`, with the
+node's challenge bytes 16…31 and the app's 32…47, the app's proof is
+`wjmufAO6WwD0lOCj1Hf0/p1mXSs9BjkIWZqplZtqraE=` and the node's `DaiTjarawpD4hMuVvm9ZM7JUP0+brhIsO5xnbtlo3WM=`.
 
 ## Events (direction 4)
 
@@ -119,7 +149,7 @@ come later: an app ignores a kind or a field it doesn't know.
 ## Counts
 
 - The node's `closed` carries `bytes_down` (what its paths wrote) and `bytes_up` (what they read), on the
-  wire, nonces and tags included.
+  wire, nonces and tags included: every frame read counts, a mic frame's copy on a second path too.
 - Core records both (`panes.bytes_down`, `panes.bytes_up` and the audit), also when they come after a close
   the app or core made: core waits 60 s for them, as for video.
 
@@ -128,10 +158,15 @@ come later: an app ignores a kind or a field it doesn't know.
 | Method | From | Params |
 |---|---|---|
 | `pane.open` | node | as for every pane; answer `{format: "call", title, call: {down, up}}` |
-| `pane.audio` | extension | `{pane, captured_ms, opus}`: one packet, base64 |
+| `pane.audio` | extension | `{pane, captured_ms, opus}`: one packet, base64, at most 4000 bytes |
 | `pane.mic` | node | `{pane, seq, captured_ms, opus}`: one packet, base64, in order |
 | `pane.flush` | extension | `{pane}`: a barge-in. The node drops queued sound and sends `flush` |
 | `pane.event` | extension | `{pane, event}`: a JSON object, at most 64 KiB, sealed to the app |
 | `pane.input` | node | `{pane, seq, event: {kind: "mute" \| "hand", …}}`: the app's controls |
 | `pane.viewers` | node | `{pane, attached}`, as video's |
 | `pane.close` | node | `{pane, reason}` |
+
+The node takes `pane.audio`, `pane.flush` and `pane.event` in the order the extension sent them, as it reads
+them, so a flush drops only the sound sent before it, and an event goes ahead of the sound sent after it. One
+that can't go (not one packet, an event over 64 KiB or without a `kind`, a `flush` event of its own) is
+dropped and logged, at most a line every 5 s.

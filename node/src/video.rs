@@ -100,7 +100,7 @@ pub fn seal_sound(cipher: &ChaCha20Poly1305, seq: u64, captured_ms: u64, aac: &[
     out
 }
 
-/// What the pane's task hears of its paths.
+/// What the pane's task hears of its paths (a call pane's too: call.rs).
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// How many paths are attached now.
@@ -110,6 +110,27 @@ pub enum Event {
     Hint(Value),
     /// Where the node can be reached now (iroh came up, or its relay changed), for `pane_ctl direct`.
     Reach(Value),
+    /// A call's mic, the next packet in order: `{seq, captured_ms, opus}`, for the extension's `pane.mic`.
+    Mic(Value),
+    /// A call's control from its app (`{kind: "mute" | "hand", …}`), under the app's seq, for `pane.input`.
+    Control(u64, Value),
+}
+
+/// A pane the node's direct paths reach (a video pane, a call pane): told where the node can be reached once
+/// iroh comes up or its relay changes.
+pub trait Reachable: Send + Sync {
+    fn reach(&self, direct: Value);
+    fn is_closed(&self) -> bool;
+}
+
+impl Reachable for Video {
+    fn reach(&self, direct: Value) {
+        Video::reach(self, direct)
+    }
+
+    fn is_closed(&self) -> bool {
+        Video::is_closed(self)
+    }
 }
 
 /// Why a frame from the extension didn't go.
@@ -441,7 +462,12 @@ impl Videos {
         let reader = async {
             while let Some(h) = wire.rx.recv().await {
                 *heard.lock().unwrap() = Instant::now();
-                let Heard::Text(t) = h else { continue };
+                let t = match h {
+                    Heard::Text(t) => t,
+                    Heard::Alive => continue,
+                    // a video pane's app sends text only
+                    Heard::Binary(_) => break,
+                };
                 if t.trim().is_empty() {
                     continue;
                 }
