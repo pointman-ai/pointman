@@ -249,6 +249,11 @@ class Tool(_Strict):
 class Event(_Strict):
     name: str = Field(description="<extension id>.<noun>")
     description: str = Field(min_length=1)
+    # a field of its data the node keeps it by (docs/dev/review.md, "The node's socket"; EXT-23): the latest per name
+    # and that field's value, so two reviews' `review.changed` never overwrite each other. The node's alone: core
+    # never sees a keyed event
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$",
+                            description="a field of the event's data: the node keeps its latest per value of it")
 
 
 class Files(_Strict):

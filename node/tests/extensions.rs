@@ -92,6 +92,16 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
                 answers.append(json.loads(sys.stdin.readline()))
             send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answers": answers}}})
+        elif p["kind"] == "demo.change":
+            # the events it's told to send, in order (EXT-23's keyed and plain ones)
+            for data in p["params"].get("data", []):
+                send_event(p["params"]["event"], data)
+            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"sent": len(p["params"].get("data", []))}}})
+        elif p["kind"] == "demo.fail":
+            failed = {"id": cid, "error": "the diff changed at rev 9: get the review again"}
+            if "code" in p["params"]:
+                failed["code"] = p["params"]["code"]
+            send({"jsonrpc": "2.0", "method": "failed", "params": failed})
         else:
             send({"jsonrpc": "2.0", "method": "done",
                   "params": {"id": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
@@ -324,7 +334,7 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
 }
 
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
-/// (`agents.sessions`: the session each resumes and its latest run's thread), and one whose permissions say `post` posts text in a thread as the machine (`board.post`), kept as its own post so
+/// (`agents.sessions`: the session each resumes, its latest run's thread and folder, EXT-23), and one whose permissions say `post` posts text in a thread as the machine (`board.post`), kept as its own post so
 /// it can read the post back. Without them, each is refused before core is asked.
 #[tokio::test]
 async fn agents_sessions_and_board_post_each_need_their_permission() {
@@ -339,7 +349,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         "c0ffee00-1234-4abc-9def-0123456789ab",
     );
     let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout},
-                      "latest": {"scene": {"client": "claude", "thread": 1229},
+                      "latest": {"scene": {"client": "claude", "thread": 1229, "folder": "/tmp/scene"},
                                  "editor": {"client": "codex", "thread": 0},
                                  "gone": {"client": "claude", "thread": 7}}});
     std::fs::write(dir.path("wakes.json"), kept.to_string()).unwrap();
@@ -417,9 +427,9 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
-        {"handle": "editor", "client": "codex", "session_id": editor, "thread_id": null},
-        {"handle": "scene", "client": "claude", "session_id": scene, "thread_id": 1229},
-        {"handle": "scout", "client": null, "session_id": scout, "thread_id": null},
+        {"handle": "editor", "client": "codex", "session_id": editor, "thread_id": null, "folder": null},
+        {"handle": "scene", "client": "claude", "session_id": scene, "thread_id": 1229, "folder": "/tmp/scene"},
+        {"handle": "scout", "client": null, "session_id": scout, "thread_id": null, "folder": null},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
     assert_eq!(answers[1]["result"], json!({"message_id": 4401}), "{answers}");
@@ -442,6 +452,123 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
     assert_eq!(answers[8]["result"]["status"], 200, "{answers}");
     assert_eq!(answers[8]["result"]["body"]["id"], 4401, "{answers}");
+}
+
+/// EXT-23 (docs/dev/review.md, "The node's socket"): something on the machine runs an extension's command over the
+/// node's socket (`ext.call`), its params checked first, and waits on its events (`ext.wait`). A keyed event is kept per
+/// key, so one key's change never answers another's wait, and never reaches core; a `failed`'s `code` comes back.
+#[tokio::test]
+async fn the_socket_calls_an_extensions_commands_and_waits_on_its_events() {
+    let dir = Scratch::new("local");
+    setup(&dir);
+    let extra = r#"
+[[commands]]
+kind = "demo.change"
+title = "Send events"
+params = { type = "object" }
+
+[[commands]]
+kind = "demo.fail"
+title = "Fail with a code"
+params = { type = "object" }
+
+[[commands]]
+kind = "demo.typed"
+title = "Typed params"
+params = { type = "object", required = ["n"], additionalProperties = false, properties = { n = { type = "integer", minimum = 1 } } }
+
+[[events]]
+name = "demo.changed"
+key = "item"
+description = "An item changed: {item, rev}"
+
+[[events]]
+name = "demo.tick"
+description = "A tick: {rev}"
+"#;
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), format!("{MANIFEST}{extra}")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let _ = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let sock = node.socket.clone();
+    let call = |id: u64, kind: &str, params: Value| json!({"id": id, "op": "ext.call", "extension": "demo", "kind": kind, "params": params});
+    let wait = |id: u64, event: &str, key: Option<&str>, since: u64, timeout: u64| {
+        let mut w = json!({"id": id, "op": "ext.wait", "extension": "demo", "event": event, "since": since, "timeout": timeout});
+        if let Some(k) = key {
+            w["key"] = json!(k);
+        }
+        w
+    };
+
+    // a command, answered on the line's id with what `done` gave
+    let got = socket_op(&sock, call(1, "demo.echo", json!({"a": 1}))).await;
+    assert_eq!(got, json!({"ok": true, "result": {"text": "echo", "kind": "demo.echo", "params": {"a": 1}}, "id": 1}));
+    // params checked against the command's schema before the extension sees them
+    let got = socket_op(&sock, call(2, "demo.typed", json!({"n": 0}))).await;
+    assert_eq!(got, json!({"error": "params.n is 0, below 1", "code": "invalid", "id": 2}));
+    let got = socket_op(&sock, call(3, "demo.typed", json!({"n": 2, "m": 1}))).await;
+    assert_eq!(got, json!({"error": "params.m isn't one of its params", "code": "invalid", "id": 3}));
+    let got = socket_op(&sock, call(4, "demo.typed", json!({"n": 2}))).await;
+    assert_eq!(got["ok"], true, "{got}");
+    // `failed`'s code passed on, and none when it gave none or one that isn't a short word
+    let got = socket_op(&sock, call(5, "demo.fail", json!({"code": "stale"}))).await;
+    assert_eq!(got, json!({"error": "the diff changed at rev 9: get the review again", "code": "stale", "id": 5}));
+    let got = socket_op(&sock, call(6, "demo.fail", json!({}))).await;
+    assert_eq!(got, json!({"error": "the diff changed at rev 9: get the review again", "id": 6}));
+    let got = socket_op(&sock, call(7, "demo.fail", json!({"code": "Not A Code!"}))).await;
+    assert_eq!(got, json!({"error": "the diff changed at rev 9: get the review again", "id": 7}));
+    // what isn't there
+    let got = socket_op(&sock, call(8, "demo.nope", json!({}))).await;
+    assert_eq!(got, json!({"error": "demo.nope isn't a command of demo", "code": "not_found", "id": 8}));
+    let got = socket_op(&sock, json!({"id": 9, "op": "ext.call", "extension": "nope", "kind": "nope.x"})).await;
+    assert_eq!(got, json!({"error": "no extension nope runs here", "code": "not_found", "id": 9}));
+    let got = socket_op(&sock, json!({"id": 10, "op": "ext.call", "extension": "demo"})).await;
+    assert_eq!(got, json!({"error": "say which kind", "code": "invalid", "id": 10}));
+
+    // a wait with nothing sent yet: null at its timeout
+    let got = socket_op(&sock, wait(11, "demo.changed", Some("a"), 0, 1)).await;
+    assert_eq!(got, json!({"ok": true, "data": null, "timeout": true, "id": 11}));
+    // a wait on a, answered by a's change and not by b's sent just before it
+    let waiting = tokio::spawn({
+        let sock = sock.clone();
+        let w = wait(12, "demo.changed", Some("a"), 0, 15);
+        async move { socket_op(&sock, w).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let data = json!([{"item": "b", "rev": 5}, {"item": "a", "rev": 1}]);
+    let got = socket_op(&sock, call(13, "demo.change", json!({"event": "demo.changed", "data": data}))).await;
+    assert_eq!(got["result"], json!({"sent": 2}), "{got}");
+    let got = waiting.await.unwrap();
+    assert_eq!(got, json!({"ok": true, "data": {"item": "a", "rev": 1}, "id": 12}));
+    // b's kept beside it: a later rev at once, an old one waits out its timeout
+    let got = socket_op(&sock, wait(14, "demo.changed", Some("b"), 4, 15)).await;
+    assert_eq!(got, json!({"ok": true, "data": {"item": "b", "rev": 5}, "id": 14}));
+    let got = socket_op(&sock, wait(15, "demo.changed", Some("a"), 1, 1)).await;
+    assert_eq!(got, json!({"ok": true, "data": {"item": "a", "rev": 1}, "timeout": true, "id": 15}));
+    // a plain event, by name
+    socket_op(&sock, call(16, "demo.change", json!({"event": "demo.tick", "data": [{"rev": 3}]}))).await;
+    let got = socket_op(&sock, wait(17, "demo.tick", None, 2, 15)).await;
+    assert_eq!(got, json!({"ok": true, "data": {"rev": 3}, "id": 17}));
+    // a wait that doesn't say what it needs
+    let got = socket_op(&sock, wait(18, "demo.changed", None, 0, 1)).await;
+    assert_eq!(got, json!({"error": "demo.changed is kept by its item: say which key", "code": "invalid", "id": 18}));
+    let got = socket_op(&sock, wait(19, "demo.tick", Some("a"), 0, 1)).await;
+    assert_eq!(got, json!({"error": "demo.tick has no key", "code": "invalid", "id": 19}));
+    let got = socket_op(&sock, wait(20, "demo.nope", None, 0, 1)).await;
+    assert_eq!(got, json!({"error": "demo has no event demo.nope", "code": "not_found", "id": 20}));
+    let got = socket_op(&sock, json!({"id": 21, "op": "ext.wait", "extension": "demo", "event": "demo.tick"})).await;
+    assert_eq!(got, json!({"error": "say since which rev", "code": "invalid", "id": 21}));
+
+    // keyed events are the node's alone: what it reports of the extension has the plain one, never a keyed one
+    let got = socket_op(&sock, json!({"id": 22, "op": "node.extensions"})).await;
+    let events = &got["extensions"][0]["events"];
+    assert_eq!(events["demo.tick"], json!({"rev": 3}), "{got}");
+    assert!(events.get("demo.changed").is_none(), "{got}");
+    // and nothing of it went to core: no request for any of these calls (the socket's calls are local)
+    let history = core.history.lock().unwrap();
+    assert!(!history.iter().any(|f| f.to_string().contains("demo.changed")), "{history:?}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer

@@ -138,6 +138,14 @@ def test_agents_and_post_are_asked_for():
         parse(MINIMAL + '\n[permissions]\npost = "yes please"\n')
 
 
+def test_an_event_may_name_its_key():
+    """EXT-23: an event the node keeps per value of one of its fields, as review.changed is per review."""
+    m = parse(MINIMAL + '\n[[events]]\nname = "demo.changed"\nkey = "item"\ndescription = "An item changed"\n')
+    assert [(e.name, e.key) for e in m.events][-1] == ("demo.changed", "item")
+    with pytest.raises(ManifestError, match="key"):
+        parse(MINIMAL + '\n[[events]]\nname = "demo.changed"\nkey = "An Item"\ndescription = "x"\n')
+
+
 def test_settings_defaults_fit():
     bad = MINIMAL + '\n[settings]\ntype = "object"\n[settings.properties.h]\ntype = "integer"\nenum = [1, 2]\ndefault = 3\n'
     with pytest.raises(ManifestError, match="default doesn't fit"):
