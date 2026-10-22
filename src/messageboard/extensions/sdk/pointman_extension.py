@@ -23,7 +23,8 @@ The node's own requests to an `@ext.method` (an answer wanted) each get a thread
 notifications (no answer) come in streams: those for one `live` session, else one `pane`, else one
 method, run in the order they came, on that stream's thread (a call's 50 mic frames a second, or an
 agent's words as they stream, stay in order and cost one thread, not 50). An open pane's run on the
-pane's own thread, in order with its inputs, context and close (a mute never overtakes the mic).
+pane's own thread, in order with its inputs, context and close (a mute never overtakes the mic), and
+one for a pane it has closed is dropped.
 
 Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
 then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
@@ -63,6 +64,7 @@ from typing import Any
 
 PROTOCOL = 1
 STREAM_IDLE = 30.0          # seconds a notification stream's thread waits for more before it stops
+CLOSED_KEPT = 1024          # closed panes remembered, so a late notification for one is dropped
 
 
 def stream_key(method: str, params: Any) -> str:
@@ -367,6 +369,7 @@ class Extension:
         self._openers: dict[str, Callable[[Pane], dict]] = {}
         self._panes: dict[str, Pane] = {}
         self._panes_lock = threading.Lock()
+        self._closed: dict[str, None] = {}    # ids of panes it opened and has closed, newest last (CLOSED_KEPT)
 
     # ------------------------------------------------------------ declaring
 
@@ -597,10 +600,13 @@ class Extension:
         gets a thread, which stops once it has had nothing for STREAM_IDLE."""
         key = stream_key(method, params)
         if key.startswith("pane:"):
+            pid = key[len("pane:"):]
             with self._panes_lock:
-                pane = self._panes.get(key[len("pane:"):])
+                pane, closed = self._panes.get(pid), pid in self._closed
             if pane is not None:        # an open pane's: in order with its inputs, context and close
                 pane._q.put(("notify", (method, fn, params), None))
+                return
+            if closed:                  # one it opened and has closed: a late frame has nowhere to go
                 return
         with self._streams_lock:
             q = self._streams.get(key)
@@ -727,6 +733,9 @@ class Extension:
         with self._panes_lock:
             if self._panes.get(pane.id) is pane:
                 del self._panes[pane.id]
+            self._closed[pane.id] = None
+            while len(self._closed) > CLOSED_KEPT:
+                del self._closed[next(iter(self._closed))]
         pane._q.put(("close", reason, None))
         return True
 

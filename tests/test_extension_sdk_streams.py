@@ -248,3 +248,44 @@ def test_a_notification_as_an_idle_stream_stops_is_neither_lost_nor_reordered(tm
     while len(got) < 300 and time.monotonic() < end:
         time.sleep(0.01)
     assert got == list(range(300))
+
+
+CLOSING_MAIN = PANE_MAIN.replace('''@ext.pane("call")
+def call(pane):
+''', '''opened = []
+
+
+@ext.pane("call")
+def call(pane):
+    opened.append(pane)
+''').replace('''def mic(params):
+    time.sleep(0.05)
+''', '''def mic(params):
+    time.sleep(0.2)
+    if params["seq"] == 2:
+        opened[0].close("ended")            # the call ends from the extension's side
+''')
+
+
+def test_frames_after_the_extension_closes_its_own_pane_are_dropped(tmp_path):
+    # voicelab [18947]: frames still queued run before on_close; later ones are dropped, never run on another
+    # thread ahead of them
+    root = tmp_path / "callpane-ext"
+    (root / "callpane").mkdir(parents=True)
+    (root / "extension.toml").write_text(PANE_MANIFEST)
+    (root / "callpane" / "__init__.py").write_text("")
+    (root / "callpane" / "__main__.py").write_text(textwrap.dedent(CLOSING_MAIN))
+    with StandInNode(root) as node:
+        view = node.open_pane("call")
+        for seq in range(5):
+            node.notify("pane.mic", {"pane": view.id, "seq": seq})
+        end = time.monotonic() + 10
+        while "mic2" not in node.call("callpane.log") and time.monotonic() < end:
+            time.sleep(0.02)
+        node.notify("pane.mic", {"pane": view.id, "seq": 5})   # mic3 and mic4 are still queued
+        node.notify("pane.mic", {"pane": view.id, "seq": 6})
+        while "closed" not in (got := node.call("callpane.log")) and time.monotonic() < end:
+            time.sleep(0.05)
+        time.sleep(0.5)                                         # time enough for mic5 and mic6, were they run
+        got = node.call("callpane.log")
+    assert got == ["mic0", "mic1", "mic2", "mic3", "mic4", "closed"]

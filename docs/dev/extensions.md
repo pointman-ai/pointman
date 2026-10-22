@@ -619,18 +619,20 @@ value=3)` and `pane.update_item(item, state="Done")` set fields, and `pane.set_t
 `pane.close(reason)` do what they say. `@pane.on_input` takes each input; raising `Refused("why")`
 turns it down and the app snaps back. `@pane.on_context` and `@pane.on_close` get the rest. A pane's
 open, inputs, context and close run in order on its own thread, and `ext.panes(id)` lists the open
-ones for a periodic task to keep current.
-
-**Notifications** (EXT-67): `@ext.method(name)` also takes the node's notifications, which want no
-answer: a live session's `agents.text`, a call's `pane.mic` frames. A request gets a thread of its own,
-but notifications come in streams, each run in the order it came on one thread: those with the same
-`live`, else the same `pane`, else the same method (`stream_key`). An open pane's (a call's
-`pane.mic`) run on the pane's own thread, in order with its inputs, context and close, so a mute or a
-close never overtakes the frames before it. One stream's slow handler holds up only that stream, a handler's exception is logged and the stream goes on, and a stream's thread stops
-after 30 s with nothing to do. So 50 mic frames a second cost one thread, in order, not 50. That task builds all of a pane's content each time and
+ones for a periodic task to keep current. That task builds all of a pane's content each time and
 calls `pane.show(blocks)` (or `show(board=…)`): only what changed goes out, as patches by id (a list's
 new rows added at the end, changed fields set, a board's items by id), so the apps animate in place
 and keep their tab and scroll. `changes` and `board_changes` are those diffs.
+
+**Notifications** (EXT-67): `@ext.method(name)` also takes the node's notifications, which want no
+answer: a live session's `agents.text`, a call's `pane.mic` frames. A request gets a thread of its
+own, but notifications come in streams, each run in the order it came on one thread: those with the
+same `live`, else the same `pane`, else the same method (`stream_key`). An open pane's run on the
+pane's own thread, in order with its inputs, context and close, so a mute or a close never overtakes
+the frames before it, and one for a pane the SDK has closed is dropped. One stream's slow handler
+holds up only that stream, a handler's exception is logged and the stream goes on, and a stream's
+thread stops after 30 s with nothing to do. So 50 mic frames a second cost one thread, in order,
+not 50.
 
 ### An extension in its own repo
 
