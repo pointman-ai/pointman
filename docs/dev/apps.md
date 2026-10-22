@@ -185,6 +185,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
 | Archived projects (MB-537) | Projects: long-press a board → Archive Project…; its folded Archived section, each board with when it was archived and Restore | the sidebar's Projects: a row's menu, the panel's ⋯ or the board's header → Archive Project…, or ⇧⌘A (`project.archive`) on the focused board or the sidebar's row; Archived under Projects, folded each launch |
 | Closing and deleting a task (MB-576) | long-press a card (the board, the Schedule, My work), or a card's ⋯ → Close as › Done / Not needed / Duplicate of…, Delete… | a card's menu or its card's ⋯, or ⌥⌘↩ / ⌥⌘X / ⌥⌘O / ⌥⌘⌫ (`task.*`) on the focused board's selected card or a task's card on its own |
+| A task's references (MB-610) | tap one: a Need, Under, a person, the status chip, a mover; or the card's ⋯ → Open a Reference… | click one, or ⌥⌘L (`task.references`) on the focused board's selected card or a task's card on its own: a `KeyPicker` of them |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
 
@@ -199,6 +200,20 @@ closed task (core refuses "it's already Done") and on an archived board, which i
 `DELETE …/items/{item}`; the board drops it and an open card puts itself away. Both asks live on each app's root
 (`TaskCloseAsks`), and in a card's sheet on iOS. Core's refusals show in its words, the card left as it was. A closed
 task's card says how it closed (`OutcomeChip`): "Not needed", or "Duplicate of MB-123", which opens the original.
+
+### A task's references
+
+James, thread 2141 [18715], [18717] (MB-610): every reference opens its object. `Ref` (Support/RefLink.swift) gives each
+kind's pointman:// link, the ones `AppModel.route(for:)` reads (item, member, thread?post=, thread, asset), and `RefLink`
+opens one as a post's links open (openURL; a card's sheet on iOS goes first), with the link trait and the Mac's pointing
+hand; a text reference is in the theme's accent, as a post's links are. On a task's card the owner, doers and reviewers
+open their profiles, Under and each Need open their cards, and the mover in Activity opens theirs. A Need or parent that
+isn't loaded is fetched once (`ProjectsModel.lookUp`): a closed one shows its state, one core hasn't for you is
+`missing` and still opens, its row saying "Not found", as the card it opens does. The status chip opens what it names
+(`CardStatus.link`: Needs MB-12, someone working, Waiting on someone); so do a board card's faces, the Roadmap row's owner,
+Today's closed task's owner and the Posts' authors, each also a VoiceOver action. Open a Reference… lists
+`TaskReferences.of(item)` in its card's order: Needs, Under, Duplicate of, the refs in its words, its people, its links.
+Labels stay text: no board filters by one yet. Core's half, one Ref shape with its state, is MB-611.
 
 ### Archived projects
 
