@@ -24,6 +24,7 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 | `item` (task, epic) | `pointman://item/<ref>` | `item_412` |
 | `project` | `pointman://project/<key>` | `item_3` |
 | `milestone`, `sprint` | `pointman://project/<key>?milestone=<n>` (`sprint=`) | `milestone_2` |
+| `label` (a task's) | `pointman://project/<key>?label=<name>`: the board filtered by it | `<key>/<name>` |
 | `file` | `pointman://asset/<n>` (`?v=` a version, `&t=` a moment) | `file_2595` |
 | `node` | `pointman://node/<name>` | its name |
 | `machine` | `pointman://machine/<name>` | its name |
@@ -36,8 +37,8 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 
 - **Node or machine:** a run, a session, a Needs you record and an extension install happen on a **node**. A
   **machine** is only the computer, with its nodes (loupe, [18785]). Most references are to nodes.
-- **New addresses** (the apps route them under MB-614): `project`, `node`, `machine`, `run`, `extension`, `pane`,
-  `workflow`, `secret`. Older posts' `messageboard://` and `dailies://` stay readable.
+- **New addresses** (the apps route them under MB-614): `project` (with `label`), `node`, `machine`, `run`,
+  `extension`, `pane`, `workflow`, `secret`. Older posts' `messageboard://` and `dailies://` stay readable.
 
 ## The Ref
 
@@ -73,8 +74,12 @@ Every API field that names an object becomes a Ref, or a list of them:
 | Lists | Needs you rows, Inbox rows, Active Agents rows, search results, Today's tasks |
 | Workflows, runs, panes | `saved_by`, `enabled_by`, a run's agent and node, a pane's node |
 
-- **One switch per resource:** core, the v1 client, the apps and the CLI move together in one release (no old field
-  kept beside the new). Tasks first, then posts, then the lists.
+- **One switch per resource, in three moves** (loupe, thread 2141 [18837]): an iPhone keeps its build for hours and
+  the Air gets the app only when it's swapped, so a release can't switch a device at once.
+  1. The apps and the CLI ship decoding either shape for that resource (the old field or its Ref).
+  2. Core switches the resource to Refs.
+  3. The next app build drops the old shape. That's a short window on the receiver's side, not a fallback kept.
+  Tasks first, then posts, then the lists.
 - **A guard test** walks the OpenAPI spec and fails on a field that names an object as a bare handle, number or
   string, so no new gap comes back.
 - **Already live or pushed** (MB-611's first step, for refposts): a channel's `GET …/mentions` (the @N's posts),
@@ -104,6 +109,9 @@ and sends them as spans:
 | `https://github.com/…/pull/…`, `/issues/…`, `/commit/…` | link (GitHub) |
 | any other `https://…` | link |
 
+- **A Markdown link is one span:** for `[the plan](pointman://item/MB-12)` the span is the whole `[…](…)`, and the
+  label is the text written (`the plan`). The apps rewrite the Markdown at the spans before parsing it, so a span on
+  the bare address would put a link inside a link (loupe, [18837]).
 - **Not found:** anything inside `code` or a fenced block, and a ref to an object that doesn't exist when it's
   written (`MB-999`). A node's or machine's bare name is too ambiguous: write `pointman://node/mac-m4`.
 - **Offsets** are UTF-16 code units, as Swift's `NSRange` and JavaScript count. Core works them out once, at write.
