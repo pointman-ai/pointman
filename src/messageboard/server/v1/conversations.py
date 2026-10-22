@@ -218,7 +218,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                                             chans)} if found else {}
     for r in rows:
         for f in found.get(r["id"], []):
-            named.setdefault(spaces[r["channel_id"]], refs_.Refs(c, spaces[r["channel_id"]])).want(f["kind"], f["target"])
+            named.setdefault(spaces[r["channel_id"]], refs_.Refs(c, spaces[r["channel_id"]], me)).want(
+                f["kind"], f["target"])
     for n in named.values():
         n.resolve()
     out = []

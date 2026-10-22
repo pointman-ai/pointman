@@ -23,7 +23,8 @@ URL = re.compile(r"(?:pointman|messageboard|dailies)://[^\s)\]>\"'`]+|https://[^
 MENTION = board.MENTION
 CHANNEL = re.compile(r"(?<![\w&/#])#([a-z0-9][a-z0-9_-]{0,63})\b")
 ITEM = re.compile(r"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w-])")
-POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{0,11})\](?![(\[\]])")
+# three digits at least: [1]–[99] are a list's citations far more often than a post (patchbay, 2141 [18970])
+POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{2,11})\](?![(\[\]])")
 ADDRESS = re.compile(r"(?:pointman|messageboard|dailies)://([a-z]+)/([^?#\s]*)(?:\?([^#\s]*))?")
 NAMED = {"node", "machine", "extension", "workflow", "secret", "run", "project"}
 

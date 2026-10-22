@@ -4,7 +4,9 @@ what it names first (`want_*`), then `resolve()` looks them all up in a fixed nu
 are, and `get()` hands each back.
 
 - **States:** `open`; `done` for a closed item, an archived project or channel, a despawned agent; `missing` for one
-  that's gone; `no_access` for one in another workspace, whose label is only what was written, never its title.
+  that's gone; `no_access` for one in another workspace, or a thread, post or channel the reader can't see (a DM
+  they're not in; patchbay, thread 2141 [18970]), whose label is only what was written and which has no address.
+  Without a reader, every thread, post and channel is `no_access`.
 - **Addresses** are the apps' (`AppModel.route(for:)`): member/<handle>, item/<ref>, project/<key>, thread/<n>,
   channel/<n>, and project/<key>?milestone=|sprint=|label= for those."""
 
@@ -44,8 +46,9 @@ def link(url: str) -> dict:
 class Refs:
     """The objects one answer names, for one reader in one workspace."""
 
-    def __init__(self, conn, workspace_id: int, *, signer=None):
-        self.conn, self.ws, self.signer = conn, workspace_id, signer
+    def __init__(self, conn, workspace_id: int, reader: int | None = None, *, signer=None):
+        self.conn, self.ws, self.reader, self.signer = conn, workspace_id, reader, signer
+        self._visible: set[int] | None = None
         self.member_ids: set[int] = set()
         self.item_ids: set[int] = set()
         self.thread_ids: set[int] = set()
@@ -83,6 +86,16 @@ class Refs:
         {"person": self.want_member, "agent": self.want_member, "item": self.want_item, "thread": self.want_thread,
          "post": self.want_post, "channel": self.want_channel}.get(kind, lambda _: None)(n)
 
+    def visible(self, channel_id: int) -> bool:
+        """Whether the reader may read this channel (search.visible_channels: not deleted, and a channel or a DM
+        they're in)."""
+        if self.reader is None:
+            return False
+        if self._visible is None:
+            from . import search
+            self._visible = set(search.visible_channels(self.conn, self.reader, self.ws))
+        return channel_id in self._visible
+
     def resolve(self) -> Refs:
         c = self.conn
         if ids := sorted(self.member_ids):
@@ -98,37 +111,40 @@ class Refs:
                 key = r["ref"] or f"item_{r['id']}"
                 project = r["level"] == "project"
                 if r["workspace_id"] != self.ws:
-                    self.items[r["id"]] = ref("project" if project else "item", f"item_{r['id']}", key,
-                                              f"pointman://{'project' if project else 'item'}/{key}", "no_access")
+                    self.items[r["id"]] = ref("project" if project else "item", f"item_{r['id']}", key, "",
+                                              "no_access")
                     continue
                 closed = r["category"] in CLOSED or (project and r["archived_at"])
                 self.items[r["id"]] = ref("project" if project else "item", f"item_{r['id']}", f"{key} · {r['title']}",
                                           f"pointman://{'project' if project else 'item'}/{key}",
                                           "done" if closed else "open")
         if ids := sorted(self.thread_ids):
-            for r in c.execute(f"""SELECT m.id, m.title, m.deleted, ch.workspace_id FROM messages m
+            for r in c.execute(f"""SELECT m.id, m.title, m.deleted, m.channel_id, ch.workspace_id FROM messages m
                                    JOIN channels ch ON ch.id = m.channel_id WHERE m.id IN ({marks(ids)})""", ids):
-                if r["workspace_id"] != self.ws:
-                    state, label = "no_access", f"thread {r['id']}"
-                else:
-                    state, label = ("missing" if r["deleted"] else "open"), r["title"] or f"thread {r['id']}"
-                self.threads[r["id"]] = ref("thread", f"thr_{r['id']}", label, f"pointman://thread/{r['id']}", state)
+                if r["workspace_id"] != self.ws or not self.visible(r["channel_id"]):
+                    self.threads[r["id"]] = ref("thread", f"thr_{r['id']}", f"thread {r['id']}", "", "no_access")
+                    continue
+                self.threads[r["id"]] = ref("thread", f"thr_{r['id']}", r["title"] or f"thread {r['id']}",
+                                            f"pointman://thread/{r['id']}", "missing" if r["deleted"] else "open")
         if ids := sorted(self.post_ids):
-            for r in c.execute(f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS thread, m.deleted, ch.workspace_id,
-                                          t.title FROM messages m JOIN channels ch ON ch.id = m.channel_id
+            for r in c.execute(f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS thread, m.deleted, m.channel_id,
+                                          ch.workspace_id, t.title FROM messages m JOIN channels ch ON ch.id = m.channel_id
                                    LEFT JOIN messages t ON t.id = COALESCE(m.thread_id, m.id)
                                    WHERE m.id IN ({marks(ids)})""", ids):
-                if r["workspace_id"] != self.ws:
+                if r["workspace_id"] != self.ws or not self.visible(r["channel_id"]):
                     self.posts[r["id"]] = ref("post", f"post_{r['id']}", f"[{r['id']}]", "", "no_access")
                     continue
                 self.posts[r["id"]] = ref("post", f"post_{r['id']}", f"[{r['id']}] in {r['title'] or 'a thread'}",
                                           f"pointman://thread/{r['thread']}?post={r['id']}",
                                           "missing" if r["deleted"] else "open")
         if ids := sorted(self.channel_ids):
-            for r in c.execute(f"SELECT id, name, workspace_id, archived FROM channels WHERE id IN ({marks(ids)})", ids):
-                if r["workspace_id"] != self.ws:
-                    self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"channel {r['id']}",
-                                                 f"pointman://channel/{r['id']}", "no_access")
+            for r in c.execute(f"""SELECT id, name, workspace_id, archived, deleted_at FROM channels
+                                   WHERE id IN ({marks(ids)})""", ids):
+                if r["deleted_at"] is not None:
+                    self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"channel {r['id']}", "", "missing")
+                    continue
+                if r["workspace_id"] != self.ws or not self.visible(r["id"]):
+                    self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"channel {r['id']}", "", "no_access")
                     continue
                 self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"#{r['name']}" if r["name"] else "a DM",
                                              f"pointman://channel/{r['id']}", "done" if r["archived"] else "open")
@@ -156,7 +172,12 @@ class Refs:
         return self.posts.get(pid) or ref("post", f"post_{pid}", f"[{pid}]", "", "missing")
 
     def named(self, kind: str, target: str, written: str) -> dict:
-        """What a text names, as its Ref (text_refs.py): looked up when it's one of these, else by its address."""
+        """What a text names, as its Ref (text_refs.py): looked up when it's one of these, else by its address. One
+        the reader can't open is labelled with only what was written."""
+        got = self._named(kind, target, written)
+        return {**got, "label": written} if got and got["state"] == "no_access" else got
+
+    def _named(self, kind: str, target: str, written: str) -> dict:
         n = int(target) if target.isdigit() else 0
         if kind in ("person", "agent"):
             return self.member(n)
