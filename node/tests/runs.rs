@@ -116,11 +116,13 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     assert!(env.contains("MB_RUN_ID=5") && env.contains("CLAUDE_CODE_DISABLE_CRON=1"), "{env}");
     assert!(!env.contains("ANTHROPIC_API_KEY"), "runs are on the CLI's own login");
     assert!(dir.path("runs/run-5.json").exists(), "its stream is kept");
-    // what extensions' agents.sessions says of it (thread 6914): its client and the thread it was woken
-    // for, kept for the node started next
+    // what extensions' agents.sessions says of it (thread 6914): its client, the thread it was woken
+    // for and its folder, kept for the node started next
     let kept: Value = serde_json::from_slice(&std::fs::read(dir.path("wakes.json")).unwrap()).unwrap();
     assert_eq!(kept["session_ids"]["scene"], "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
-    assert_eq!(kept["latest"]["scene"], json!({"client": "claude", "thread": 9}), "{kept}");
+    // and the folder it ran in, where its review opens (EXT-23), as the node made it real
+    let real = folder.canonicalize().unwrap();
+    assert_eq!(kept["latest"]["scene"], json!({"client": "claude", "thread": 9, "folder": real}), "{kept}");
 }
 
 /// James, thread 6914 [9835]: an extension installed into a node applies to every agent on it. A run gets

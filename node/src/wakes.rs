@@ -883,13 +883,17 @@ struct Kept {
     latest: BTreeMap<String, Latest>,
 }
 
-/// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, and the thread of the
-/// wake (0 for none: one moved in with no post waiting). A resident session's later posts come as `agent.prompt`,
-/// which names no thread, so its thread is the one that opened it.
+/// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, the thread of the
+/// wake (0 for none: one moved in with no post waiting) and the folder it runs in ("" from before folders were kept).
+/// A resident session's later posts come as `agent.prompt`, which names no thread, so its thread is the one that
+/// opened it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Latest {
     client: String,
     thread: u64,
+    /// where an agent's review opens when it names no folder (docs/dev/review.md, "Opening one"; EXT-23)
+    #[serde(default)]
+    folder: String,
 }
 
 /// How a resident session was started (James, thread 1018 [5621]: a `/rota swap` left every resident
@@ -1335,8 +1339,9 @@ impl Waker {
 
     /// Extensions' `agents.sessions` (docs/dev/extensions.md; thread 6914 [15581]): each agent this machine wakes
     /// (wake.toml's and those with a token file here, as reports count them) that the node has woken, sorted. Its
-    /// client, the session id it resumes (in a Claude Code run, `$CLAUDE_CODE_SESSION_ID`) and its latest run's thread.
-    /// Client and thread are null for one not woken since the node began keeping them. Which of them an extension acts
+    /// client, the session id it resumes (in a Claude Code run, `$CLAUDE_CODE_SESSION_ID`), its latest run's thread and
+    /// the folder that run started in (EXT-23). Client, thread and folder are null for one not woken since the node
+    /// began keeping them. Which of them an extension acts
     /// for is its own setting, never the node's (patchbay, thread 6914 [15598]).
     pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<Value> {
         let here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
@@ -1351,18 +1356,22 @@ impl Waker {
                     "client": last.map(|l| l.client.as_str()),
                     "session_id": session_id,
                     "thread_id": last.map(|l| l.thread).filter(|t| *t != 0),
+                    "folder": last.map(|l| l.folder.as_str()).filter(|f| !f.is_empty()),
                 }))
             })
             .collect()
     }
 
-    /// An agent's session started here: the id it was woken with, its client, and the thread it was woken for (0:
-    /// none, which keeps the one before).
-    fn started(&self, handle: &str, session_id: &str, client: &str, thread: u64) {
+    /// An agent's session started here: the id it was woken with, its client, the thread it was woken for (0:
+    /// none, which keeps the one before) and its folder.
+    fn started(&self, handle: &str, session_id: &str, client: &str, thread: u64, folder: &Path) {
         self.known.lock().unwrap().insert(handle.into(), session_id.into());
         let mut latest = self.latest.lock().unwrap();
-        let last = latest.entry(handle.into()).or_insert_with(|| Latest { client: client.into(), thread });
+        let folder = folder.to_string_lossy().into_owned();
+        let last =
+            latest.entry(handle.into()).or_insert_with(|| Latest { client: client.into(), thread, folder: "".into() });
         last.client = client.into();
+        last.folder = folder;
         if thread != 0 {
             last.thread = thread;
         }
@@ -1630,7 +1639,7 @@ impl Waker {
                     prompt: &wake.prompt,
                 })
                 .await?;
-            self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread);
+            self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread, &folder);
             self.keep();
             let how = if wake.resume { "resumed" } else { "new" };
             info!(
@@ -1726,7 +1735,7 @@ impl Waker {
                 folder.display()
             ));
         }
-        self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread);
+        self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread, &folder);
         if spec.resident() {
             self.launched.lock().unwrap().insert(wake.handle.clone(), launched);
         }
@@ -2214,7 +2223,13 @@ impl Waker {
                 .await;
             return Err(why);
         }
-        self.started(&spec.handle, &spec.session_id, &launched.client, first.map_or(0, |w| w.thread));
+        self.started(
+            &spec.handle,
+            &spec.session_id,
+            &launched.client,
+            first.map_or(0, |w| w.thread),
+            Path::new(&launched.folder),
+        );
         self.launched.lock().unwrap().insert(spec.handle.clone(), launched);
         self.keep();
         info!("session @{} moved in: resumed in pane {pane} ({state})", spec.handle);

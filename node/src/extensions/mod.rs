@@ -27,16 +27,20 @@
 //! - **Added and removed from the apps** and by `pointman add` (`extension.install`, `extension.remove`;
 //!   [`install`]).
 //! - **MCP servers for sessions** (`[mcp]`): their sign-ins, tokens and sessions ([`mcp`]).
+//! - **From this machine** (EXT-23): the node's socket runs an extension's command (`ext.call`) and waits on its
+//!   events (`ext.wait`), with no core ([`local`]).
 //! - **The docs:** core's `docs.publish`, while agent.toml's `docs_repo` says this node publishes them
 //!   with the Spacesheep CLI ([`crate::docs_publish`]).
 
 pub mod host;
 pub mod install;
+pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
 pub mod pyenv; // MB-379
+pub mod schema; // EXT-23
 pub mod sdk; // MB-379
 pub mod settings; // MB-383
 pub mod splits; // MB-356

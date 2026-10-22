@@ -5,7 +5,8 @@
 //! - **Node to extension:** `initialize`, `command.start`, `command.cancel`, `settings.changed`,
 //!   `shutdown`, and an extension's own methods (`session.prepare`, `credentials.sign_in`, …).
 //! - **Extension to node:** notifications `progress`, `output`, `done`, `failed` (a command's),
-//!   `checkpoint` and `event`; requests the node answers (`secret.get`, `secret.list`, `files.publish`,
+//!   `checkpoint` and `event` (an event its `[[events]]` gives a `key` is kept per that key, for the node's socket
+//!   alone: [`Host::latest_event`]); requests the node answers (`secret.get`, `secret.list`, `files.publish`,
 //!   `core.call`) through [`NodeMethods`], which checks the extension's permissions first.
 //! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
 //!   `pane.close` notifications; the extension's `pane.set`, `pane.patch`, `pane.title` and
@@ -47,14 +48,17 @@ pub struct HostError {
     /// worth asking again: it wasn't running, or stopped mid-way
     pub retry: bool,
     pub cancelled: bool,
+    /// what a command's `failed` said it was, a short word a caller can branch on (`stale`, `not_found`;
+    /// docs/dev/review.md, "Errors"): the node's socket passes it on
+    pub code: Option<String>,
 }
 
 impl HostError {
     pub fn new(message: impl Into<String>) -> Self {
-        HostError { message: message.into(), retry: false, cancelled: false }
+        HostError { message: message.into(), retry: false, cancelled: false, code: None }
     }
     fn retry(message: impl Into<String>) -> Self {
-        HostError { message: message.into(), retry: true, cancelled: false }
+        HostError { message: message.into(), retry: true, cancelled: false, code: None }
     }
 }
 
@@ -62,6 +66,11 @@ impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
+}
+
+/// A `failed`'s `code` the node passes on: a short word, lowercase letters, digits and `_`, at most 32 characters.
+fn is_code(c: &str) -> bool {
+    (1..=32).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// What the node answers when an extension asks it something: given the manifest, so each answer
@@ -131,6 +140,9 @@ struct Inner {
     state: &'static str,
     error: Option<String>,
     events: Map<String, Value>,
+    /// the latest of each keyed event (`[[events]]` with a `key`), by name and key value, with when it came (to let
+    /// the oldest go past [`KEYED_KEPT`])
+    keyed: HashMap<(String, String), (u64, Value)>,
     tx: Option<mpsc::UnboundedSender<String>>,
     pending: HashMap<u64, Waiter>,
     runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
@@ -176,7 +188,14 @@ pub struct Host {
     stop: watch::Sender<bool>,
     /// the event changes the node reports at once (an account moved): sent here
     on_event: Option<mpsc::UnboundedSender<(String, String)>>,
+    /// how many events it has sent: `ext.wait` looks again at each ([`Host::events_seen`])
+    seen: watch::Sender<u64>,
 }
+
+/// At most this many keyed events kept per extension, the oldest let go first: a review's `review.changed` is a few
+/// bytes, and a review nobody has touched in that many changes is asked for again (`ext.wait` with nothing kept
+/// answers `data: null` at its timeout).
+const KEYED_KEPT: usize = 4096;
 
 impl Host {
     pub fn new(
@@ -202,6 +221,7 @@ impl Host {
                 state: "off",
                 error: None,
                 events: Map::new(),
+                keyed: HashMap::new(),
                 tx: None,
                 pending: HashMap::new(),
                 runs: HashMap::new(),
@@ -214,6 +234,7 @@ impl Host {
             ready: watch::channel(false).0,
             stop: watch::channel(false).0,
             on_event,
+            seen: watch::channel(0).0,
         })
     }
 
@@ -243,6 +264,21 @@ impl Host {
     pub fn says(&self, field: &str) -> bool {
         let i = self.inner.lock().unwrap();
         i.events.get(&format!("{}.status", self.id)).and_then(|s| s.get(field)).and_then(Value::as_bool) == Some(true)
+    }
+
+    /// The latest event of that name it sent: by `key`'s value for one its `[[events]]` gives a key, else the one
+    /// per name core also hears of. None before the first.
+    pub fn latest_event(&self, name: &str, key: Option<&str>) -> Option<Value> {
+        let i = self.inner.lock().unwrap();
+        match key {
+            Some(k) => i.keyed.get(&(name.to_string(), k.to_string())).map(|(_, v)| v.clone()),
+            None => i.events.get(name).cloned(),
+        }
+    }
+
+    /// Changes each time it sends an event, so `ext.wait` looks again ([`Host::latest_event`]).
+    pub fn events_seen(&self) -> watch::Receiver<u64> {
+        self.seen.subscribe()
     }
 
     /// What the node reports for it, in its heartbeat and under the machine in the apps.
@@ -661,10 +697,31 @@ impl Host {
                 return None;
             }
             let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
-            self.inner.lock().unwrap().events.insert(name.to_string(), data);
-            if let Some(tx) = &self.on_event {
-                let _ = tx.send((self.id.clone(), name.to_string()));
+            if let Some(field) = self.manifest.event(name).and_then(|e| e.key.as_deref()) {
+                // keyed: the node's alone, one per value of its key, never sent to core (which keeps one per name)
+                let key = match data.get(field) {
+                    Some(Value::String(k)) => k.clone(),
+                    Some(k @ Value::Number(_)) => k.to_string(),
+                    _ => {
+                        debug!("extension {}: event {name} has no {field} to keep it by", self.id);
+                        return None;
+                    }
+                };
+                let n = *self.seen.borrow() + 1;
+                let mut i = self.inner.lock().unwrap();
+                i.keyed.insert((name.to_string(), key), (n, data));
+                if i.keyed.len() > KEYED_KEPT {
+                    if let Some(oldest) = i.keyed.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                        i.keyed.remove(&oldest);
+                    }
+                }
+            } else {
+                self.inner.lock().unwrap().events.insert(name.to_string(), data);
+                if let Some(tx) = &self.on_event {
+                    let _ = tx.send((self.id.clone(), name.to_string()));
+                }
             }
+            self.seen.send_modify(|n| *n += 1);
             return None;
         }
         let cid = match p.get("id") {
@@ -694,6 +751,7 @@ impl Host {
                 message: p.get("error").and_then(Value::as_str).unwrap_or("failed").to_string(),
                 retry: p.get("retry").and_then(Value::as_bool).unwrap_or(false),
                 cancelled: p.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
+                code: p.get("code").and_then(Value::as_str).filter(|c| is_code(c)).map(str::to_string),
             }),
             _ => return None,
         };

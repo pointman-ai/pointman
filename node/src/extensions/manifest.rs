@@ -20,6 +20,9 @@ pub struct Manifest {
     pub permissions: Permissions,
     #[serde(default)]
     pub commands: Vec<Command>,
+    /// The events it sends (`[[events]]`): what `ext.wait` on the node's socket waits on (docs/dev/review.md, EXT-23).
+    #[serde(default)]
+    pub events: Vec<EventDecl>,
     #[serde(default)]
     pub sessions: Option<Sessions>,
     #[serde(default)]
@@ -99,6 +102,26 @@ pub struct Command {
     /// queue rather than failing (MB-356).
     #[serde(default)]
     pub resumable: bool,
+    /// Its params, as JSON Schema (a TOML table): `ext.call` checks them before the extension sees them (schema.rs).
+    #[serde(default)]
+    pub params: Option<toml::Value>,
+}
+
+impl Command {
+    /// [`Command::params`] as JSON, when it's a table.
+    pub fn params_schema(&self) -> Option<Value> {
+        self.params.as_ref().and_then(|p| serde_json::to_value(p).ok()).filter(Value::is_object)
+    }
+}
+
+/// One of its `[[events]]`. With a `key`, a field of the event's data, the node keeps its latest per name and that
+/// field's value, so two reviews' `review.changed` never overwrite each other; such events are the node's alone and
+/// never go to core (docs/dev/review.md, "The node's socket").
+#[derive(Deserialize, Debug, Clone)]
+pub struct EventDecl {
+    pub name: String,
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -224,6 +247,10 @@ impl Manifest {
         self.commands.iter().find(|c| c.kind == kind)
     }
 
+    pub fn event(&self, name: &str) -> Option<&EventDecl> {
+        self.events.iter().find(|e| e.name == name)
+    }
+
     pub fn pane(&self, id: &str) -> Option<&PaneDecl> {
         self.panes.iter().find(|p| p.id == id)
     }
@@ -324,7 +351,20 @@ mod tests {
         );
         assert!(m.binary() && m.runs_here());
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
+        assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
         assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+    }
+
+    #[test]
+    fn events_are_read_with_their_key() {
+        let m = manifest(
+            "[[events]]\nname = \"rota.status\"\ndescription = \"x\"\n\
+             [[events]]\nname = \"rota.changed\"\nkey = \"account\"\ndescription = \"y\"\n",
+        );
+        assert_eq!(m.event("rota.status").map(|e| e.key.clone()), Some(None));
+        assert_eq!(m.event("rota.changed").and_then(|e| e.key.as_deref()), Some("account"));
+        assert!(m.event("rota.nope").is_none());
+        assert!(manifest("").events.is_empty());
     }
 
     #[test]

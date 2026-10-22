@@ -2,8 +2,9 @@
 //! reach core through the node"). One JSON line in, `{"id", "headers", "body"}`, goes up the
 //! stream as a `call` to `POST /mcp`; one line back, `{"id", "status", "body"}`. A connection can
 //! have many lines in flight; each is answered when it finishes. Lines with an `op` are for the node
-//! itself: the resident sessions' ops, node health, and `session.report`, what a Claude Code session's
-//! hook says it's doing (hooks.rs, status.rs).
+//! itself: the resident sessions' ops, node health, `session.report`, what a Claude Code session's
+//! hook says it's doing (hooks.rs, status.rs), and `ext.call` and `ext.wait`, an extension's commands and
+//! events from this machine (extensions/local.rs).
 
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -198,6 +199,11 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                     tokio::task::spawn_blocking(move || r.gc(dry_run, said)).await.map_err(|e| e.to_string())
                 }
                 None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
+            },
+            // an extension's command, or a wait on its events, from this machine (EXT-23): only from this socket
+            op if crate::extensions::local::OPS.contains(&op) => match &ctx.extensions {
+                Some(x) => Ok(x.local(op, line).await),
+                None => Ok(serde_json::json!({"error": "this node runs no extensions", "code": "not_found"})),
             },
             // a Claude Code session's hook: what it's doing now (status.rs)
             "session.report" => {

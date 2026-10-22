@@ -93,6 +93,49 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 - **The prompt** that woke it is the first argument of `argv` (`claude "<prompt>"` starts an
   interactive session with that first message).
 
+### An extension's commands and events: `ext.call` and `ext.wait` (EXT-23)
+
+Two ops let something on this machine (the Neovim plugin, `pm review`, a script) reach an extension's commands and wait
+on its events, with nothing going to core. They name no extension: any one that's running answers (docs/dev/review.md,
+"The node's socket", has the review extension's use of them; node/src/extensions/local.rs).
+
+```json
+{"id": 4, "op": "ext.call", "extension": "review", "kind": "review.comment", "params": {"review": "rv_7", "rev": 9, …}}
+{"id": 4, "ok": true, "result": {"review": {…}, "comment": "c3"}}
+{"id": 5, "op": "ext.call", "extension": "review", "kind": "review.comment", "params": {"review": "rv_7", "rev": 4, …}}
+{"id": 5, "error": "the diff changed at rev 9: get the review again", "code": "stale"}
+{"id": 6, "op": "ext.wait", "extension": "review", "event": "review.changed", "key": "rv_7", "since": 12}
+{"id": 6, "ok": true, "data": {"review": "rv_7", "rev": 13}}
+{"id": 7, "op": "ext.wait", "extension": "review", "event": "review.changed", "key": "rv_7", "since": 13}
+{"id": 7, "ok": true, "data": {"review": "rv_7", "rev": 13}, "timeout": true}
+```
+
+| op | Params | Answer |
+|---|---|---|
+| `ext.call` | `extension`, `kind` (one of its `[[commands]]`), `params` (default `{}`) | `{ok, result}`: what its `done` gave. `{error, code}`: what its `failed` said, `code` only when it gave one |
+| `ext.wait` | `extension`, `event` (one of its `[[events]]`), `key` (for a keyed event), `since`, `timeout` (1–60 s, default 60) | `{ok, data}` once the latest event has `data.rev` above `since`, at once if it already has; at the timeout, the latest with `timeout: true`, or `data: null` when there's none yet |
+
+- **`ext.call`** runs the command as a `command.start` with an id of the node's own (`local-…`), as a job would, and
+  waits 60 s for its answer: then `{error, code: "timeout"}`, and the command goes on. Its params are checked
+  against the command's `params` schema first (node/src/extensions/schema.rs: `type`, `enum`, `const`, `required`,
+  `properties`, `additionalProperties`, `items` and the bounds; any other keyword is the extension's to check). Its
+  outputs aren't published, and no request is logged in core: the socket is this user's alone (0600), so the call
+  runs as the machine, as `pointman` here does. A command's `ready_when` is core's gate for jobs; a call goes
+  straight to the extension.
+- **Logged on the node** (shipwright, thread 17734 [17780]): core's request log never sees these, so the node's log
+  has an info line for each call that runs (`ext.call review review.comment: ok in 41 ms`: which command, ok or its
+  code, how long), never its params, which can hold anything. A wait that answers or times out gets a debug line.
+- **`ext.wait`** answers on the event's `rev`, a number that only goes up for its key. It survives a restart of the
+  node or the extension: the caller asks again, and gets the review again when `data` is null. An event with no `rev`
+  answers only at the timeout.
+- **Keyed events.** An `[[events]]` entry with `key = "review"` is kept per value of that field of its data
+  (docs/dev/extensions.md), so review A's change never answers a wait on review B. Keyed events are the node's
+  alone: they're never in what it reports to core, which keeps one per name. At most 4096 are kept per extension,
+  the oldest let go first.
+- **Codes:** `not_found` (no such extension running, command or event), `invalid` (params that don't check, or a
+  line missing what it needs), `timeout`, or the word the extension's `failed` gave as `code` (lowercase letters,
+  digits and `_`, up to 32; anything else isn't passed on).
+
 ## Sessions say what they're doing: Claude Code's hooks (boardsmith, #board-eng [7940])
 
 "Needs you" must hear that a session is waiting on a person, or stopped by a usage limit, from the
