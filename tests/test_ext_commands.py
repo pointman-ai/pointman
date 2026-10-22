@@ -2,11 +2,13 @@
 `/tally bump 3` in a thread runs its command on the machine it's on, the machine's post shows the answer's
 text and blocks, and a tap on one of its buttons runs that command as the person who tapped it."""
 
+import time
 from pathlib import Path
 
 import pytest
 
 from messageboard.extensions import manifest
+from messageboard.server import db, pane_agents
 from tests.conftest import put_in_catalogue
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
@@ -227,6 +229,72 @@ def test_a_first_answer_that_fails_says_why(tally):
     claim_and_finish(tally, "tally.usage", status="failed", message="no counters yet")
     got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
     assert got["text"] == "Tally couldn't do `/tally …`: no counters yet" and got["extension"]["status"] == "failed"
+
+
+PANES = """
+[[panes]]
+id = "counters"
+title = "Counters"
+format = "blocks"
+opens = ["command"]
+
+[[panes]]
+id = "picker"
+title = "Picker"
+format = "blocks"
+opens = ["menu"]
+"""
+
+
+def a_device(env, token_name: str = "iPhone") -> int:
+    """James's device whose app signed in as `token_name`: the one its commands' panes go to."""
+    conn = db.connect(env["data"] / "board.db")
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    token = conn.execute("SELECT id FROM tokens WHERE name = ? ORDER BY id DESC LIMIT 1", (token_name,)).fetchone()[0]
+    return conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind)
+                           VALUES (?, ?, 'James''s iPhone', 'k', ?, ?, 'phone') RETURNING id""",
+                        (james, token, f"fp-{token_name}", time.time())).fetchone()[0]
+
+
+def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
+    """EXT-16 (docs/dev/review.md, "Opening one"): `/review`'s answer opens the review pane."""
+    put_in_catalogue(tally["data"] / "board.db",
+                     {"extension.toml": (TALLY + PANES).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
+    c, james = tally["client"], tally["iphone"]
+    device = a_device(tally)
+    installed(tally)
+    thr = thread(tally)
+
+    def ask(pane):
+        p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james).json()
+        assert p["extension"]["asked_on"] == device
+        claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
+        return c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
+
+    got = ask({"open": "counters", "target": {"counter": "all"}})
+    assert got["text"] == "3 counters" and got["extension"]["pane"]["open"] == "counters"
+    conn = db.connect(tally["data"] / "board.db")
+    member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
+    _, layout = pane_agents.current(conn, member, 1, on)
+    opened = [x for w in layout["windows"] for t in w["tabs"] for _, x in pane_agents.tree_panes(t.get("root"))
+              if x.get("extension") == "tally"]
+    assert opened == [{"extension": "tally", "open": "counters", "target": {"counter": "all"}, "machine": "studio",
+                       "opened_by": "james"}]
+    # only a pane of its own that a command opens, with an object for a target
+    for pane, why in ([{"open": "picker"}, "a command opens"], [{"open": "nope"}, "a command opens"],
+                      ["counters", "an object"], [{"open": "counters", "target": "all"}, "target"]):
+        got = ask(pane)
+        assert got["extension"]["status"] == "done" and "pane" not in got["extension"]
+        assert any(p.startswith("pane: ") and why in p for p in got["extension"]["problems"]), got["extension"]
+    # from an app with no device key (or an agent, or the CLI) the answer's posted, and no pane opens
+    other = app_token(tally["data"], "james", "iPad")
+    p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=other).json()
+    assert "asked_on" not in p["extension"]
+    claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
+    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
+    assert got["text"] == "3 counters" and "pane" not in got["extension"]
+    assert "pane: it opens for a person who ran the command from an app" in got["extension"]["problems"]
 
 
 def test_nowhere_to_run_it(tally):

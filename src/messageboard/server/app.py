@@ -2158,9 +2158,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 waking.job_ended(conn, rid, p.member_id, lambda: job_kinds(conn, r))
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         if r["post_id"] and body.status in ("done", "failed", "cancelled") and r["status"] != body.status:
-            # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py)
+            # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py), and the
+            # pane it opens, if it opens one (a layout saves in its own transaction)
             with db.transaction(conn):
-                ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
+                opening = ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
+            if opening is not None:
+                try:
+                    ext_commands.open_answer_pane(conn, opening)
+                except Exception:  # noqa: BLE001 - the answer is posted; only its pane didn't open
+                    log.exception("request %s: opening its answer's pane failed", rid)
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":

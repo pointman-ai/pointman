@@ -110,6 +110,8 @@ NOT_IN_POSTS = {
     "checklist": "a post's blocks can't have a checklist: nothing answers a tick on a post. Use a list",
     "form": "a post's blocks can't have a form: nothing answers it on a post. Ask in the text, or with options=",
     "credential": "a post's blocks can't ask for a credential: request_secret does",
+    "review": "a post's blocks can't have a review: it's a pane's (docs/dev/review.md). Show the change as a diff, "
+              "and open the review with /review",
 }
 INPUTS = {"tap": "nothing answers a tap on a post (a list item's link opens)", "more": "nothing answers it on a post: "
           "give every item, with limit for how many show first", "swipe": "nothing answers a swipe on a post"}
