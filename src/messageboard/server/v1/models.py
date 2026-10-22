@@ -570,7 +570,9 @@ class NeedSeen(BaseModel):
 
 
 class NeedDone(BaseModel):
-    reason: Any = Field("complete", examples=["dismissed"], json_schema_extra={"enum": list(decisions.DONE_REASONS)},
+    # any value is taken here, so the route can say 400 to one that isn't a reason; the spec says what's right
+    reason: Any = Field("complete", examples=["dismissed"],
+                        json_schema_extra={"type": "string", "enum": list(decisions.DONE_REASONS)},
                         description="complete (you dealt with it) or dismissed (taken off without acting), kept with "
                                     "the mark")
 
