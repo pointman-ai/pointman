@@ -300,7 +300,9 @@ class PostOut(BaseModel):
     machine: str | None = Field(None, description="the computer an agent posted from")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
-                                                     "tapped_by?, tapped?}")
+                                                     "tapped_by?, tapped?, asked_on? (the asking app's device), "
+                                                     "pane? {open, at}: the pane its answer opened, at that address "
+                                                     "on that device (EXT-16)}")
     blocks: list[dict] | None = Field(None, description="version 1, an extension's answer, drawn in place of `text` "
                                                         "(MB-276): text {markdown}, chart {spec: chart/v1}, actions "
                                                         "{buttons: [{title, command, params, confirm?}]}; a button is "

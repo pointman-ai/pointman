@@ -20,6 +20,10 @@ community extensions plug into the apps, all of it in the extension; the shape a
   agent, an older app), it runs as any other, and the extension says how to add one.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
+- **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
+  the extension's own [[panes]] that a /command opens (`opens` has "command"). Core opens it beside the post's
+  thread, for whoever ran the command, on the device whose app asked, its node the machine that answered
+  (`open_answer_pane`, after the answer's transaction). The post says where, or why not.
 """
 
 from __future__ import annotations
@@ -176,6 +180,16 @@ def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, 
                          post_id)).fetchone()[0]
 
 
+def _device_of(conn, p) -> int | None:
+    """The device whose app runs a command (its key's id), where a pane its answer opens goes; None for an agent, the
+    CLI, or an app no device key has."""
+    if getattr(p, "kind", None) != "human" or not getattr(p, "token_id", None):
+        return None
+    r = conn.execute("""SELECT id FROM devices WHERE token_id = ? AND member_id = ? AND replaced_by IS NULL
+                        AND kind <> 'machine' ORDER BY id DESC LIMIT 1""", (p.token_id, p.member_id)).fetchone()
+    return r["id"] if r else None
+
+
 def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int, workspace_id: int) -> int | None:
     """A post that's an extension's slash command runs it: returns the answer's post, or None when the
     text isn't one (an ordinary post). Inside the caller's transaction."""
@@ -200,8 +214,10 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     if machine is None:
         raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
     params = _params(ext_id, cmd, rest)
+    device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
-                          "asked_by": p.handle, "status": "running", "text": text.strip()[:300]},
+                          "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
+                          **({"asked_on": device} if device else {})},
             "blocks_version": BLOCKS_VERSION}
     author = machine_member(conn, machine) or p.member_id
     title = None if thread_id else f"{m.extension.name}: {cmd.title}"
@@ -254,21 +270,31 @@ def check_blocks(blocks, m) -> tuple[list[dict], list[str]]:
     return out, problems
 
 
-def on_done(conn, registry, request, status: str, result, message: str | None) -> None:
+def on_done(conn, registry, request, status: str, result, message: str | None) -> dict | None:
     """A job that answers a post (an extension's slash command, or a tap on one of its buttons) has
-    finished: the post shows its answer, or why there's none."""
+    finished: the post shows its answer, or why there's none. Returns the pane the answer opens, for
+    `open_answer_pane` once this transaction is done (a layout saves in its own)."""
     row = conn.execute("SELECT * FROM messages WHERE id = ?", (request["post_id"],)).fetchone()
     if row is None or row["deleted"]:
-        return
+        return None
     meta = db.loads(row["meta"], {}) or {}
     ext = meta.get("extension") or {}
     if ext.get("job") != request["id"]:
-        return                       # a later tap owns the post now
+        return None                  # a later tap owns the post now
     m = manifests(registry, conn, request["workspace_id"]).get(ext.get("id"))
-    body = row["body"]
+    body, opening = row["body"], None
     if status == "done" and m is not None:
         answer = result if isinstance(result, dict) else {"text": str(result or "")}
         blocks, problems = check_blocks(answer.get("blocks") or [], m)
+        if answer.get("pane") is not None:
+            try:
+                spec = answer_pane(answer["pane"], m, request["machine"])
+            except ValueError as e:
+                problems.append(f"pane: {e}")
+            else:
+                opening = {"spec": spec, "post": row["id"], "thread": f"thr_{row['thread_id'] or row['id']}",
+                           "person": request["member_id"], "device": ext.get("asked_on"),
+                           "workspace_id": request["workspace_id"]}
         text = str(answer.get("text") or "").strip()[:MAX_TEXT]
         body = text or "\n\n".join(b["markdown"] for b in blocks if b["type"] == "text") or \
             f"{ext.get('name')} answered `{ext.get('command')}`."
@@ -293,6 +319,59 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
         meta.pop("chart", None)
     conn.execute("UPDATE messages SET meta = ?, body = ?, kind = ?, updated_at = ? WHERE id = ?",
                  (db.dumps(meta), body, "chart" if chart is not None else "message", db.now(), row["id"]))
+    return opening
+
+
+def answer_pane(value, m, machine: str) -> dict:
+    """An answer's `pane: {open, target}` as the pane to open on `machine`, or ValueError saying what's wrong: one of
+    the extension's own [[panes]] that a /command opens, with a target of an object no bigger than any pane's."""
+    from . import panes
+
+    if not isinstance(value, dict) or not isinstance(value.get("open"), str):
+        raise ValueError('an object: {"open": one of its panes, "target": {…}}')
+    decl = next((x for x in m.panes if x.id == value["open"]), None)
+    if decl is None or "command" not in decl.opens:
+        raise ValueError(f"{value['open']} isn't one of {m.extension.name}'s panes a command opens")
+    try:
+        target = panes.checked_target(value.get("target") or {})
+    except panes.Refused as e:
+        raise ValueError(e.message) from None
+    return {"extension": m.extension.id, "open": decl.id, "target": target, "machine": machine}
+
+
+def open_answer_pane(conn, o: dict) -> str | None:
+    """The pane a command's answer opens (on_done's `opening`): beside the post's thread, for whoever ran the command,
+    on the device whose app asked, its node the machine that answered. The post's `extension.pane` says where it
+    went, or its problems why it didn't. Not inside a transaction. Returns its address."""
+    from types import SimpleNamespace
+
+    from . import pane_agents, panes
+
+    person = conn.execute("SELECT id, handle FROM members WHERE id = ?", (o["person"],)).fetchone()
+    device = next((d for d in pane_agents.devices_of(conn, o["person"]) if d["id"] == o["device"]), None) \
+        if person is not None and o["device"] else None
+    address, why = None, "it opens for a person who ran the command from an app"
+    if device is not None:
+        opener = SimpleNamespace(handle=person["handle"], member_id=person["id"], token_id=device["token_id"],
+                                 token_kind="app")
+        try:
+            _, address = pane_agents.open_pane(conn, opener, person["id"], o["workspace_id"], pane=o["spec"],
+                                               thread=o["thread"], device=device)
+        except (pane_agents.Refused, panes.Refused) as e:
+            why = e.message
+    with db.transaction(conn):
+        row = conn.execute("SELECT meta FROM messages WHERE id = ?", (o["post"],)).fetchone()
+        meta = (db.loads(row["meta"], {}) or {}) if row is not None else None
+        if meta is None:
+            return address
+        ext = meta.get("extension") or {}
+        if address:
+            ext["pane"] = {"open": o["spec"]["open"], "at": address}
+        else:
+            ext["problems"] = [*(ext.get("problems") or []), f"pane: {why}"][:10]
+        meta["extension"] = ext
+        conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), o["post"]))
+    return address
 
 
 def tap(conn, registry, p, post_id: int, n: int, workspace_id: int) -> int:
@@ -313,6 +392,11 @@ def tap(conn, registry, p, post_id: int, n: int, workspace_id: int) -> int:
         raise board.BoardError(f"{ext.get('name')} no longer has {button['command']}")
     ext["job"] = _request(conn, cmd.kind, button.get("params") or {}, p, ext["machine"], workspace_id, post_id)
     ext.update(status="running", tapped_by=p.handle, tapped=button["title"])
+    ext.pop("pane", None)
+    if (device := _device_of(conn, p)) is not None:      # a pane its answer opens goes to the tapper's device
+        ext["asked_on"] = device
+    else:
+        ext.pop("asked_on", None)
     meta["extension"] = ext
     conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), post_id))
     return ext["job"]
