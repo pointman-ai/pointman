@@ -48,7 +48,8 @@ it, rides on it.
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
   can run beside the Python one and take over one job at a time. While it's connected, the Python node
   on the same machine stops being given those kinds (`/v1/node/requests/claim` leaves them out), so the two
-  never race for a job; when it disconnects, they go back to the Python node.
+  never race for a job; when it disconnects, they go back to the Python node. Core keeps up to 512 kinds of up
+  to 64 characters each (it once kept the first 64, so a node with many extensions was never given the rest).
 - `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
   each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
   pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).

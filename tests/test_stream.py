@@ -150,6 +150,17 @@ def test_a_node_takes_only_its_kinds_and_its_machine(core):
     assert [r["kind"] for r in queued] == ["node_ping"]
 
 
+def test_a_node_is_given_every_kind_it_takes_not_only_its_first_64(core):
+    # mac-m4 took 67 kinds and core kept 64, so trace.live and trace.thread sat queued (thread 17979 [18586])
+    c, james = core["c"], core["james"]
+    kinds = [f"ext{i}.verb" for i in range(99)] + ["node_ping"]
+    with connect(c, core["mac"], {**HELLO, "kinds": kinds}) as (ws, _):
+        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        got = ws.receive_json()
+        assert got["t"] == "command" and got["kind"] == "node_ping" and got["id"] == rid, got
+        assert c.get("/api/nodes", headers=james).json()[0]["kinds"][-1] == "node_ping"
+
+
 def test_nodes_lists_both_kinds(core):
     c, james = core["c"], core["james"]
     c.post("/api/agent/heartbeat", headers=core["mac"], json={"info": {"hostname": "studio", "version": "0.1.0"}})
