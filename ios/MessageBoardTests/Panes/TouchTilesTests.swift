@@ -286,6 +286,128 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(told, 2, "focus isn't part of core's layout")
     }
 
+    // MARK: side threads inside their thread's tile (James, thread 649 [18017]; MB-592)
+
+    private let side901 = SideRef(thread: 649, root: 901)
+
+    /// iPad tiles `wide` across, one showing thread 649 with its side thread on 901 open inside it.
+    private func split(wide: CGFloat = 1100) -> (TouchTiles, UUID) {
+        let t = tiles()
+        t.room = CGSize(width: wide, height: 800)
+        t.show(thread: 649)
+        let tile = t.focused
+        t.openSide(side901)
+        return (t, tile)
+    }
+
+    /// Opening a side thread splits its thread's tile, with no new tile; another takes its place there, and the keys go
+    /// to it. ⌘W while it has them closes it, not the tile.
+    func testASideThreadOpensInsideItsThreadsTile() {
+        let (t, tile) = split()
+        XCTAssertEqual(t.count, 1, "no new tile")
+        XCTAssertEqual(t.sides.side(in: tile), side901)
+        XCTAssertEqual(t.focusedSide, side901, "the side thread has the keys, its reply box ready")
+        XCTAssertEqual(t.sideAxis(tile), .h, "beside the thread in a wide tile")
+        t.openSide(SideRef(thread: 649, root: 905))
+        XCTAssertEqual(t.count, 1)
+        XCTAssertEqual(t.sides.side(in: tile), SideRef(thread: 649, root: 905), "another side thread takes its place")
+        t.close()
+        XCTAssertEqual(t.count, 1, "⌘W with the side thread's keys closes the side thread")
+        XCTAssertNil(t.sides.side(in: tile))
+        XCTAssertEqual(t.focusedPanel?.content, .thread(649), "the thread has its tile again")
+        XCTAssertNil(t.focusedSide)
+    }
+
+    /// The panel keys go between the two halves first (left and right side by side, up and down stacked), then on to the
+    /// tiles beside; a tile beside takes the keys at its near half.
+    func testThePanelKeysGoBetweenTheHalves() {
+        let (t, tile) = split()
+        XCTAssertFalse(t.moveFocus(.right), "nothing right of the side thread")
+        XCTAssertTrue(t.moveFocus(.left))
+        XCTAssertEqual(t.focused, tile)
+        XCTAssertNil(t.focusedSide, "the thread's half has the keys")
+        XCTAssertTrue(t.moveFocus(.right))
+        XCTAssertEqual(t.focusedSide, side901, "back to the side thread")
+        t.focus(tile, side: false)
+        t.split(tile, .h, before: true, content: PanelContent(kind: .inbox))
+        let inbox = t.focused
+        t.room = CGSize(width: 2000, height: 800)                 // room for the thread's tile to stay wide
+        XCTAssertTrue(t.moveFocus(.right))
+        XCTAssertEqual(t.focused, tile)
+        XCTAssertNil(t.focusedSide, "from the left, the thread's half")
+        XCTAssertTrue(t.moveFocus(.right))
+        XCTAssertEqual(t.focusedSide, side901)
+        XCTAssertTrue(t.moveFocus(.left))
+        XCTAssertTrue(t.moveFocus(.left))
+        XCTAssertEqual(t.focused, inbox)
+        XCTAssertTrue(t.moveFocus(.right))
+        XCTAssertNil(t.focusedSide, "into the split tile from the left: its thread")
+    }
+
+    /// A narrow tile has the side thread under its thread (James: "a narrow panel stacks them"): up and down go between.
+    func testANarrowTileStacksTheSideThreadUnderItsThread() {
+        let (t, tile) = split(wide: 500)
+        XCTAssertEqual(t.sideAxis(tile), .v)
+        XCTAssertFalse(t.moveFocus(.left), "left isn't across a stacked split")
+        XCTAssertTrue(t.moveFocus(.up))
+        XCTAssertNil(t.focusedSide)
+        XCTAssertTrue(t.moveFocus(.down))
+        XCTAssertEqual(t.focusedSide, side901)
+        let halves = SideSplit.halves(CGRect(x: 0, y: 0, width: 500, height: 800), share: 0.45)
+        XCTAssertEqual(halves.main, CGRect(x: 0, y: 0, width: 500, height: 360))
+        XCTAssertEqual(halves.side, CGRect(x: 0, y: 361, width: 500, height: 439), "under the thread, past a 1 pt line")
+    }
+
+    /// The tile switching to another thread closes the side thread in it; one moved to a tile of its own stays, and opening
+    /// it again goes to that tile.
+    func testASideThreadInsideClosesWhenItsTileMovesOnButOneMovedOutStays() {
+        let (t, tile) = split()
+        t.show(thread: 650)
+        XCTAssertEqual(t.focusedPanel?.content, .thread(650))
+        XCTAssertNil(t.sides.side(in: tile), "switching the tile's thread closes the side thread in it")
+
+        t.show(thread: 649)
+        t.openSide(side901)
+        XCTAssertTrue(t.moveSideOut())
+        XCTAssertEqual(t.count, 2, "moved out: a tile of its own, as side threads opened before")
+        XCTAssertNil(t.sides.side(in: tile))
+        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901), "and it has the focus")
+        XCTAssertFalse(t.moveSideOut(), "nothing left inside to move")
+        t.focus(tile)
+        t.show(thread: 650)
+        XCTAssertTrue(t.tree.leaves.contains { $0.content == .side(649, root: 901) }, "its own tile stays")
+        t.show(thread: 649)
+        t.openSide(side901)
+        XCTAssertEqual(t.count, 2)
+        XCTAssertTrue(t.sides.isEmpty, "opened again: its own tile, not a split")
+        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901))
+    }
+
+    /// A tile's side thread is the app's, not core's layout's: an echo of the layout keeps it, a layout putting another
+    /// thread in its tile closes it; it's kept between launches.
+    func testASideThreadInsideIsKeptButNotInCoresLayout() {
+        let (t, tile) = split()
+        let node = PanelLayoutBridge.node(t.tree)
+        XCTAssertEqual(node, .pane(.thread("thr_649")), "core's layout has the thread alone")
+        XCTAssertEqual(TouchTiles(defaults: defaults, key: "tiles").sides.side(in: tile), side901, "kept between launches")
+        adopt(t, node)
+        XCTAssertEqual(t.sides.side(in: tile), side901, "core's echo of it keeps it")
+        adopt(t, .pane(.thread("thr_650")))
+        XCTAssertTrue(t.sides.isEmpty, "core's layout putting another thread there closes it")
+    }
+
+    /// The iPhone, and an iPad window narrow enough to stack: a side thread opens as a pane of its own, as before.
+    func testAStackStillOpensASideThreadAsItsOwnPane() {
+        let t = tiles()
+        t.stacked = true
+        t.show(thread: 649)
+        t.openSide(side901)
+        XCTAssertEqual(t.count, 2)
+        XCTAssertTrue(t.sides.isEmpty)
+        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901))
+        XCTAssertTrue(t.stackShown, "the stack comes up on it")
+    }
+
     // MARK: gestures (James, 12433 [12440])
 
     /// One finger: a move before the hold is a scroll; held, then dragged far enough, the ring; held still, the menu

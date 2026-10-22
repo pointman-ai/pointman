@@ -160,6 +160,26 @@ final class ReplyRenderTests: XCTestCase {
                 tiles.split(.h, content: .side(649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
+            // its side thread inside the thread's own tile, beside it (James, thread 649 [18017]; MB-592): a tile with room
+            // for two side by side, then a narrow one in a split, which stacks them
+            try await shoot("side-inside", in: dir, wait: 3) {
+                let model = try self.model()
+                model.columns = true
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                tiles.openSide(SideRef(thread: 649, root: 901))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+            try await shoot("side-inside-stacked", in: dir, wait: 3) {
+                let model = try self.model()
+                model.columns = true
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                tiles.split(.h, content: PanelContent(kind: .inbox))
+                tiles.focus(tiles.tree.leaves[0].id)
+                tiles.openSide(SideRef(thread: 649, root: 901))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
         } else {
             try await shoot("thread", in: dir) {
                 let model = try self.model()

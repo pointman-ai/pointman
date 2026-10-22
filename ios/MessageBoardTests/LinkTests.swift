@@ -141,7 +141,7 @@ final class LinkTests: XCTestCase {
 
     /// The iPad: a jump to a post in the thread its tile shows lands every time. A link to a post in it; the same link
     /// again after scrolling away (it did nothing, its post unchanged); a post further back than the loaded page (loaded
-    /// back to); a post in a side thread (its side thread opens in a tile beside); a gone one, which says so.
+    /// back to); a post in a side thread (its side thread opens beside the thread inside its tile); a gone one, which says so.
     func testAJumpInTheTilesLandsEveryTime() async throws {
         let model = try JumpBoard.model()
         model.columns = true
@@ -197,10 +197,10 @@ final class LinkTests: XCTestCase {
         XCTAssertLessThan(further, scroll.contentSize.height * 0.25, "and gone to, near the thread's start")
 
         model.openLink(.thread(5000, focus: 5400))
-        for _ in 0..<20 where !tiles.tree.leaves.contains(where: { $0.content == .side(5000, root: 5290) }) {
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        XCTAssertTrue(tiles.tree.leaves.contains { $0.content == .side(5000, root: 5290) }, "a post in a side thread opens its side thread")
+        let side = SideRef(thread: 5000, root: 5290)
+        for _ in 0..<20 where tiles.sides.side(in: tiles.focused) != side { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertEqual(tiles.sides.side(in: tiles.focused), side, "a post in a side thread opens its side thread in the thread's tile")
+        XCTAssertEqual(tiles.count, 1, "beside the thread, inside its tile (James, thread 649 [18017])")
 
         model.notice = nil
         model.openLink(.thread(5000, focus: 5401))
