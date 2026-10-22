@@ -1391,19 +1391,25 @@ impl Runs {
         self.write_line(run_id, line, open, input).await
     }
 
-    /// A live session leaves: its input closes, which ends it, and the run's done. `why` is the log's.
+    /// A live session leaves: its turn stops, if it's in one, and its input closes, which ends it; the run's done,
+    /// and nothing more it says goes to the extension but `agents.left`. `why` is the log's.
     pub async fn leave(&self, run_id: i64, why: &str) -> Result<(), String> {
-        let (open, input, out, _) = self.live_input(run_id)?;
+        let (open, input, out, spec) = self.live_input(run_id)?;
         if out.leaving.lock().unwrap().replace(why.to_string()).is_some() {
             return Ok(()); // leaving already
         }
         info!("run {run_id}: its live session leaves: {why}");
         let fifo = file(&self.logs, run_id, "in");
         let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
+        let stop = spec.interrupt_line();
         tokio::task::spawn_blocking(move || {
             let _one = input.writing.lock().unwrap();
             open.store(false, std::sync::atomic::Ordering::SeqCst);
             let still = || input.part.load(std::sync::atomic::Ordering::SeqCst) == part;
+            // mid-turn, a session would finish its turn before it read its input's end
+            if let Some(line) = stop {
+                say_whole(&fifo, &line, SAY_WAIT, still);
+            }
             say_whole(&fifo, END_INPUT, END_WAIT, still)
         })
         .await
@@ -1416,6 +1422,9 @@ impl Runs {
 
     /// What a live session said in one line, on to the extension as events: false once nothing takes them.
     fn live_said(&self, run_id: i64, out: &Out, said: Vec<LiveEvent>, tools: &mut HashMap<String, String>) -> bool {
+        if out.leaving.lock().unwrap().is_some() {
+            return true; // it's leaving: what it says on its way out isn't the call's
+        }
         for e in said {
             let (method, params) = match e {
                 LiveEvent::Text(text) => ("agents.text", json!({"text": text})),
