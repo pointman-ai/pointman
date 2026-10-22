@@ -159,6 +159,11 @@ def test_a_node_is_given_every_kind_it_takes_not_only_its_first_64(core):
         got = ws.receive_json()
         assert got["t"] == "command" and got["kind"] == "node_ping" and got["id"] == rid, got
         assert c.get("/api/nodes", headers=james).json()[0]["kinds"][-1] == "node_ping"
+    # and every extension it runs, past 64 too
+    many = [{"id": f"ext{i}", "version": "1.0.0", "state": "running"} for i in range(100)]
+    with connect(c, core["mac"], {**HELLO, "extensions": many}) as (ws, _):
+        [node] = [n for n in c.get("/api/nodes", headers=james).json() if n.get("via") == "stream"]
+        assert len(node["extensions"]) == 100, len(node["extensions"])
 
 
 def test_nodes_lists_both_kinds(core):

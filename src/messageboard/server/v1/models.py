@@ -2025,6 +2025,9 @@ class WorkflowFileOut(BaseModel):
     on: bool
     live_revision: int | None = Field(None, description="the revision that runs; when it isn't `revision`, this text "
                                                         "is a draft an agent saved")
+    saved_by: str | None = Field(None, description="who saved this revision (a handle)")
+    has_secret: bool = Field(False, description="it has a webhook secret: a new one replaces it, and the old address "
+                                                "stops working")
 
 
 class WorkflowFileIn(BaseModel):
