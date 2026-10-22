@@ -202,6 +202,7 @@ private struct TilePanel: View {
         .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .animation(.easeOut(duration: 0.12), value: focused)
         .environment(\.paneSky, opacity < 1 ? opacity : nil)       // what's in it leaves out its own sky
+        .environment(\.paneControlInHeader, bar != .hidden)         // a screen pane's Control is on its strip
         .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
         .background { if chrome { PaneSky(opacity: opacity) } }
         .clipShape(shape)
@@ -235,6 +236,8 @@ private struct TilePanel: View {
             if let session = TerminalTile.session(panel, in: model), TerminalKeysButton.offered(session) {
                 TerminalKeysButton(session: session, compact: narrow).controlSize(.small)
             }
+            // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
+            if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane, compact: narrow) }
             Group {
                 if !narrow {
                     Button { split(.h) } label: { Image(systemName: "rectangle.split.2x1").frame(width: 40, height: 44) }
@@ -291,10 +294,11 @@ private struct TilePanel: View {
 
     /// What its fingers may do now: one tile can't close or move, and a full-screen one has nowhere to go.
     private func allows(_ g: TileGesture) -> Bool {
+        if model.shownPane(panel)?.control?.on == true { return false }     // its fingers are the Mac's (EXT-60)
         switch g {
-        case .pinch: tiles.count > 1
-        case .move: tiles.count > 1 && tiles.zoomed == nil
-        case .ring: true
+        case .pinch: return tiles.count > 1
+        case .move: return tiles.count > 1 && tiles.zoomed == nil
+        case .ring: return true
         }
     }
 

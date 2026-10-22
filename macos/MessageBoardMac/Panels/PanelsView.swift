@@ -303,6 +303,7 @@ private struct PanelFrame: View {
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)
+        .environment(\.paneControlInHeader, bar != .hidden)          // a screen pane's Control is on its strip
         .environment(\.paneSky, opacity < 1 ? opacity : nil)
         .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
         // with the strip turned off, the band where it would be picks the panel up as the strip does (James,
@@ -344,6 +345,8 @@ private struct PanelFrame: View {
                 Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
+            // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
+            if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane) }
             Group {
                 // an agent's session: Take over and Give back (James, 5179 [10123])
                 if panel.content?.kind == .terminal,

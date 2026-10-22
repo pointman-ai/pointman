@@ -108,6 +108,10 @@ COMMANDS: list[dict] = [
     {"name": "projects", "private": True, "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
      "verbs": ["list", "archive", "restore"],
      "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it"},
+    # FLOW-5 (docs/dev/workflows.md, "The API and CLI"): `edit` edits a file, so it's `pointman`'s alone (LOCAL)
+    {"name": "workflows", "private": True, "verbs": ["list", "show", "test", "runs"],
+     "usage": "/workflows list · /workflows show <name> · /workflows test <name> · /workflows runs <name> [<run>]",
+     "summary": "Workflows: each one's trigger and last run, its file, a dry run step by step, its runs and logs"},
 ]
 
 # what only a machine does for itself, so `pointman` has it and "/" doesn't (docs/dev/cli.md): a command, or
@@ -115,7 +119,7 @@ COMMANDS: list[dict] = [
 LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "push", "post", "import-mcp", "mcp",
          "agents", "machine fingerprint", "machine key", "devices add", "devices remove", "secrets run",
          "permissions add", "permissions remove", "config edit", "themes check", "projects export", "projects apply",
-         "projects check"]
+         "projects check", "workflows edit"]
 
 BY_NAME = {c["name"]: c for c in COMMANDS}
 JSON_PATH = Path(__file__).resolve().parents[3] / "docs" / "dev" / "commands.json"
@@ -169,6 +173,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
     for key, gone in conn.execute("SELECT ref, archived_at IS NOT NULL FROM items WHERE workspace_id = ? "
                                   "AND level = 'project' ORDER BY ref", (ws,)):
         (archived if gone else live).append(key)
+    flows = [r[0] for r in conn.execute("SELECT name FROM workflows WHERE workspace_id = ? ORDER BY name", (ws,))]
     handles = [f"@{r[0]}" for r in conn.execute(
         "SELECT m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
         "ORDER BY m.handle", (ws,))]
@@ -226,6 +231,9 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
                           {"name": "key", "optional": True, "choices": live + archived,
                            "choices_by": {"arg": "verb", "values": {"archive": live, "restore": archived}},
                            "hint": "archive, restore: a project's key (MB)"}]),
+        menu("workflows", [_verb("workflows"),
+                           {"name": "name", "optional": True, "choices": flows, "hint": "show, test, runs: its name"},
+                           {"name": "run", "optional": True, "hint": "runs: one run's number, for its log"}]),
     ]
 
 

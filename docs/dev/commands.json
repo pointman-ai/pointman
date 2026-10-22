@@ -240,6 +240,18 @@
         "restore"
       ],
       "thread": false
+    },
+    {
+      "name": "workflows",
+      "usage": "/workflows list · /workflows show <name> · /workflows test <name> · /workflows runs <name> [<run>]",
+      "summary": "Workflows: each one's trigger and last run, its file, a dry run step by step, its runs and logs",
+      "verbs": [
+        "list",
+        "show",
+        "test",
+        "runs"
+      ],
+      "thread": false
     }
   ],
   "local": [
@@ -267,6 +279,7 @@
     "themes check",
     "projects export",
     "projects apply",
-    "projects check"
+    "projects check",
+    "workflows edit"
   ]
 }

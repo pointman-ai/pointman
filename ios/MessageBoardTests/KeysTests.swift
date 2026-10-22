@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 179)
+        XCTAssertEqual(keys.actions.count, 180)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -39,8 +39,9 @@ final class KeysTests: XCTestCase {
             XCTAssertTrue(a.defaults.allSatisfy(a.takes), a.id)
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
-                       ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "In Workflows", "A Pane's Instructions", "Panels", "App"])
+                       ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
+                        "In the Thread List", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
+                        "In Workflows", "A Pane's Instructions", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -146,17 +147,19 @@ final class KeysTests: XCTestCase {
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
             // workflows (FLOW-4, MB-596's mock): ⇧⌘E goes there; the list's keys as the extensions manager's, Space on or off,
-            // N makes one, T and R open its Test and Log; the editor's ⌘↩ saves, ⌃⌘R tests (⌘T is a fixture's below), ⌃⇥
+            // N makes one, T and R open its Test and Log; the editor's ⌘↩ saves, ⌃⌘↩ tests (⌘T is a fixture's below, ⌃⌘R the screen's), ⌃⇥
             // the next page, and ⌥⌘A, ⌥⌘K, ⌥⌘E and ⌃⌘O for what a click does there (a step, the trigger, the file, on)
             "go.workflows": ["shift+cmd+e"],
             "workflows.next": ["j", "down"], "workflows.previous": ["k", "up"], "workflows.first": ["g>g", "home"],
             "workflows.last": ["shift+g", "end"], "workflows.open": ["l", "enter"], "workflows.toggle": ["space"],
             "workflows.new": ["n"], "workflows.test": ["t"], "workflows.log": ["r"], "workflows.delete": ["d>d"],
-            "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+r"],
+            "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+enter"],
             "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
+            // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
+            "screen.control": ["ctrl+cmd+r"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

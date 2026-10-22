@@ -1161,6 +1161,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/panes/{pane}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/delete(closePane)`.
     func closePane(_ input: Operations.ClosePane.Input) async throws -> Operations.ClosePane.Output
+    /// Control Pane
+    ///
+    /// Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
+    /// one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
+    /// Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
+    /// Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
+    /// pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/panes/{pane}/control`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/control/post(controlPane)`.
+    func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output
     /// Request Permission
     ///
     /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
@@ -4115,6 +4126,27 @@ extension APIProtocol {
         try await closePane(Operations.ClosePane.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Control Pane
+    ///
+    /// Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
+    /// one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
+    /// Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
+    /// Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
+    /// pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/panes/{pane}/control`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/control/post(controlPane)`.
+    internal func controlPane(
+        path: Operations.ControlPane.Input.Path,
+        headers: Operations.ControlPane.Input.Headers = .init(),
+        body: Operations.ControlPane.Input.Body
+    ) async throws -> Operations.ControlPane.Output {
+        try await controlPane(Operations.ControlPane.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Request Permission

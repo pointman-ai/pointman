@@ -324,6 +324,7 @@ struct KeyAction: Identifiable, Equatable {
         case "trace": "In a Trace"
         case "workflows": "In Workflows"
         case "instructions": "A Pane's Instructions"
+        case "screen": "A Screen Pane"                      // a screen pane's Mac controlled from the app (EXT-60)
         default: group.prefix(1).uppercased() + group.dropFirst()
         }
     }

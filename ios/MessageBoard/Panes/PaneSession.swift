@@ -118,6 +118,10 @@ final class PaneSession: Identifiable {
     private(set) var pagePath: String?
     /// a video pane's frames, on a path of their own (Panes/PaneVideo.swift)
     let video: VideoFeed?
+    /// a screen pane's control of its Mac (Panes/PaneControl.swift, EXT-60)
+    let control: PaneControl?
+    /// its pointer moves and scrolls, at most 30 a second
+    @ObservationIgnored private(set) var remotePacer: RemotePacer?
 
     private var seqIn: UInt64?
     private var seqOut: UInt64 = 0
@@ -155,6 +159,8 @@ final class PaneSession: Identifiable {
         }
         self.link = link
         video = opened.id == nil ? nil : opened.video.map { VideoFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
+        control = Self.controllable(ext: opened.extension, video: video != nil) ? PaneControl() : nil
+        if control != nil { remotePacer = RemotePacer { [weak self] in self?.put($0) } }
     }
 
     /// core had no node to open it on: only its snapshot shows, until it's opened again
@@ -219,6 +225,9 @@ final class PaneSession: Identifiable {
             video?.reachable(frame)                                  // where the node can be reached now
         case "title":
             if let t = frame["title"] as? String { title = t }
+        case "controlled":
+            control?.controlled(frame)                               // the grant the node holds now, or none and why
+            if control?.on != true { remotePacer?.drop() }
         case "closed":
             let reason = frame["reason"] as? String
             closedCode = reason
@@ -231,6 +240,7 @@ final class PaneSession: Identifiable {
             }
             dropFiles()
             video?.stop()
+            control?.stop()
         default:
             break
         }
@@ -285,6 +295,19 @@ final class PaneSession: Identifiable {
         seqOut += 1
     }
 
+    /// An input to the controlled Mac (EXT-60): only while the grant holds; moves and scrolls paced.
+    func sendRemote(_ event: RemoteEvent) {
+        guard control?.on == true, phase.takesInput else { return }
+        remotePacer?.take(event)
+    }
+
+    /// what the pacer lets go, as `pane.input`'s event
+    private func put(_ event: RemoteEvent) {
+        guard control?.on == true, phase.takesInput, let link else { return }
+        link.send(["t": "pane", "id": id, "seq": seqOut, "op": "input", "event": event.json])
+        seqOut += 1
+    }
+
     /// Closed by core for a reason that passes (its node or this app away, idle, core restarted): the hub
     /// opens it again in its place. One the node or extension closed itself, or this app did, stays shut.
     var reopens: Bool {
@@ -329,6 +352,7 @@ final class PaneSession: Identifiable {
         phase = .closed(TermFrame.reason("closed"))
         dropFiles()
         video?.stop()
+        control?.stop()
     }
 
     private func dropFiles() {

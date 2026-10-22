@@ -1126,6 +1126,10 @@ final class AppModel {
             }
         case "device.updated":                              // one of yours registered, let in or removed (N3)
             Task { await refreshDevices() }
+        case "pane.controlled":                             // this Mac controlled from another device: its banner (EXT-60)
+            guard let c = e.paneControl else { return true }
+            ControlledHere.shared.take(machine: c.machine, pane: c.pane, ext: c._extension, person: c.by?.person,
+                                       device: c.by?.device, until: c.until.map { Double($0) })
         case "approval.created", "approval.updated":        // a command asking to act as you, and each change to it
             if let a = e.approval { keepApproval(V1Models.approval(a)) }
         case "needs_you.changed":

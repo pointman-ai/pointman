@@ -336,6 +336,35 @@ def test_tasks_and_projects(core):  # noqa: F811
     assert "--limit: a number" in refused(run(core, "/tasks search mirror --limit lots"))
 
 
+# ---------------------------------------------------------------- /workflows (FLOW-5)
+
+
+def test_workflows_list_show_test_and_runs(core):  # noqa: F811
+    """`edit` is `pointman`'s alone (a file there); the rest are what their routes give whoever runs them."""
+    from tests.test_workflows import CANARY
+
+    c, james = core["c"], core["james"]
+    assert said(run(core, "/workflows list")) == "No workflows yet."
+    url = "/v1/workspaces/ws_1/workflows/canary/toml"
+    assert c.put(url, json={"text": CANARY}, headers=james).status_code == 200
+    # an agent's edit of one that's on is a draft beside it: revision 1 keeps running
+    assert c.put(url, json={"text": CANARY.replace("Canary fired", "Canary!")}, headers=core["scene"]).json()["draft"]
+    assert said(run(core, "/workflows list")) == \
+        "- **canary** · on, running revision 1; revision 2 is a draft · canary · no runs yet"
+    shown = said(run(core, "/workflows show canary", who="scene"))
+    assert shown.startswith("**canary** · revision 2 · saved by @scene · on, running revision 1; revision 2 is a "
+                            "draft\n```toml\n")
+    assert 'name = "Canary!"' in shown
+    dry = said(run(core, "/workflows test canary"))
+    assert dry.startswith("Dry run of **canary**, doing none of it, with this event:\n```json\n{")
+    assert "1. `say` (post): post in #security › Canary: Decoy " in dry
+    assert "4. `step4` (needs_you): runs if steps.ask.choice hold(s), once known" in dry
+    assert said(run(core, "/workflows runs canary")) == "No runs yet."
+    assert "canary has no run 7" in refused(run(core, "/workflows runs canary 7"))
+    assert "`pointman workflows edit <name>`" in refused(run(core, "/workflows edit canary"))
+    assert refused(run(core, "/workflows show nothing"), 404)
+
+
 # ---------------------------------------------------------------- under a card: pointman acting as you
 
 

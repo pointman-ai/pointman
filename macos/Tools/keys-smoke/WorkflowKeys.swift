@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Workflows by keys (FLOW-4; James, 5179 [5994]: everything by keyboard): ⇧⌘E puts the list in the middle column with
-// the keys; j/k move and Return opens a workflow's editor, a sheet; what's typed edits its file; ⌃⌘R is a dry run on Test,
+// the keys; j/k move and Return opens a workflow's editor, a sheet; what's typed edits its file; ⌃⌘↩ is a dry run on Test,
 // nothing saved; ⌃⌘O and ⌘↩ show every step first and Return switches it on, saved as you from the revision read;
 // Space on a row that's off asks the same, and Esc leaves it off; an agent's draft opens beside the revision that runs,
 // and ⌘↩ accepts its own text; d d deletes after asking. A stand-in core answers, counting what's asked.
@@ -199,12 +199,12 @@ enum WorkflowFixtures {
     for c in " now" { await press(c == " " ? "space" : String(c), window: sheet, gap: 0.05) }
     await settle(0.4)
 
-    // ⌃⌘R: a dry run on Test, nothing saved
+    // ⌃⌘↩: a dry run on Test, nothing saved
     let testsBefore = raw("/pr-review/test")
-    await press("ctrl+cmd+r", window: sheet, gap: 0.8)
+    await press("ctrl+cmd+enter", window: sheet, gap: 0.8)
     for _ in 0..<20 where raw("/pr-review/test") == testsBefore { await settle(0.25) }
     await settle(0.8)
-    check("⌃⌘R in the editor is a dry run of the file as typed (core's test, on the Test page), and nothing's saved",
+    check("⌃⌘↩ in the editor is a dry run of the file as typed (core's test, on the Test page), and nothing's saved",
           raw("/pr-review/test") > testsBefore && saves().isEmpty, said())
     await shots("workflows-test", sheet)
 

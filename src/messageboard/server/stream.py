@@ -163,10 +163,13 @@ def _kinds(value) -> list[str]:
     return [k for k in value or [] if isinstance(k, str) and 0 < len(k) <= MAX_KIND][:MAX_KINDS]
 
 
+MAX_EXTENSIONS = 256   # the extensions a node says it runs (it once kept 64, as kinds did: patchbay, 17979 [18594])
+
+
 def _extensions(value) -> list[dict]:
     return [{"id": str(e.get("id"))[:64], "version": str(e.get("version") or "")[:32],
              "state": str(e.get("state") or "")[:16], **({"today": t} if (t := _today(e.get("today"))) else {})}
-            for e in (value or []) if isinstance(e, dict) and e.get("id")][:64]
+            for e in (value or []) if isinstance(e, dict) and e.get("id")][:MAX_EXTENSIONS]
 
 
 def _clients(value) -> list[dict] | None:

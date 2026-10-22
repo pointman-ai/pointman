@@ -12744,6 +12744,106 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Control Pane
+    ///
+    /// Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
+    /// one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
+    /// Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
+    /// Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
+    /// pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/panes/{pane}/control`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/control/post(controlPane)`.
+    internal func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ControlPane.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/panes/{}/control",
+                    parameters: [
+                        input.path.ws,
+                        input.path.pane
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ControlPane.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            OpenAPIRuntime.OpenAPIValueContainer.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ControlPane.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Request Permission
     ///
     /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,

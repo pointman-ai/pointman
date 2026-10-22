@@ -25,6 +25,11 @@ enum PanelKeys {
         guard !installed else { return }
         installed = true
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // a screen pane controlling its Mac takes every key, past the menus too (EXT-60): it gives them back itself
+            if let surface = event.window?.firstResponder as? RemoteCaptureView, surface.capturing {
+                surface.key(event, down: true)
+                return nil
+            }
             guard let model = model(), let nav = nav(), isMain(event.window) else { return event }
             return key(event, MacActions(model: model, nav: nav)) ? nil : event
         }

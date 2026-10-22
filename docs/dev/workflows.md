@@ -102,7 +102,8 @@ show the last 50 per workflow, and a run's log step by step.
 
 ## The API and CLI
 
-- `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
+- `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files; `GET ?revision=<n>` gives
+  any kept revision, such as the live one beside an agent's draft, and each says who saved it, `saved_by`, and whether it has a webhook secret yet, `has_secret`), `GET …/workflows`,
   `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
   (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once; an agent may make only the first, to set a sender up
   before a person switches it on, never a replacement),
@@ -115,7 +116,9 @@ show the last 50 per workflow, and a run's log step by step.
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
 - MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft; `ask` sends the card to a person),
   `test_workflow`.
-- `pointman workflows list | show | edit | test | runs` (pm-cli).
+- `pointman workflows list | show | edit | test | runs` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows)), and
+  `/workflows list | show | test | runs`. Neither saves as a person by itself: `edit` and `test` take `--token`
+  or `$POINTMAN_TOKEN`, so an agent's edit is a draft.
 
 ## In the apps
 
@@ -134,7 +137,7 @@ The Mac, iPad and iPhone apps' Workflows (FLOW-4, from MB-596's mock) are one se
   draft shows as a diff beside the revision that runs (`…/toml?revision=`), with Accept.
 - **Names** show on one line, every `@` followed by a word joiner, whatever core did.
 - **The Mac's keys** are keys.toml's `workflows.*` (j/k, Return, Space on or off, N, T, R, d d, /; in the editor ⌘↩
-  save, ⌃⌘R test, ⌃⇥ the next page, ⌥⌘A add a step, ⌥⌘K the trigger, ⌥⌘E the file as text, ⌃⌘O on or off) and
+  save, ⌃⌘↩ test, ⌃⇥ the next page, ⌥⌘A add a step, ⌥⌘K the trigger, ⌥⌘E the file as text, ⌃⌘O on or off) and
   ⇧⌘E goes there.
 
 ## Versions

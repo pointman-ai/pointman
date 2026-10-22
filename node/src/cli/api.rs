@@ -67,6 +67,12 @@ pub const PATHS: &[(&str, &str)] = &[
     // MB-537: `projects archive|restore`, the twins of /projects archive|restore
     ("POST", "/v1/workspaces/{ws}/projects/{key}/archive"),
     ("POST", "/v1/workspaces/{ws}/projects/{key}/restore"),
+    // FLOW-5: `pointman workflows`
+    ("GET", "/v1/workspaces/{ws}/workflows"),
+    ("GET", "/v1/workspaces/{ws}/workflows/{name}/toml"),
+    ("PUT", "/v1/workspaces/{ws}/workflows/{name}/toml"),
+    ("POST", "/v1/workspaces/{ws}/workflows/{name}/test"),
+    ("GET", "/v1/workspaces/{ws}/workflows/{name}/runs"),
     // MB-379: `core ext remove`, as you
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),

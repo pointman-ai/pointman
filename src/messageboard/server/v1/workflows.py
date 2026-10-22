@@ -68,13 +68,23 @@ def workflow_schema(w: Workspace = Depends(workspace), p=Depends(actor)) -> dict
 
 
 @router.get("/workspaces/{ws}/workflows/{name}/toml", response_model=WorkflowFileOut, tags=["workflows"])
-def get_workflow_file(name: str, response: Response, w: Workspace = Depends(workspace), p=Depends(actor),
-                      c: sqlite3.Connection = Depends(conn)):
-    """A workflow's file as it is now. Send `revision` back as If-Match with your edit."""
+def get_workflow_file(name: str, response: Response,
+                      revision: Annotated[int | None, Query(ge=1, description="a kept revision: the newest when left "
+                                                                             "out")] = None,
+                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the
+    editor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match
+    with your edit."""
     row = named(c, w, name)
-    response.headers["ETag"] = str(row["revision"])
-    return WorkflowFileOut(name=row["name"], revision=row["revision"], text=row["text"], on=row["enabled"],
-                           live_revision=row["live_revision"] if row["enabled"] else None)
+    n = revision or row["revision"]
+    kept = c.execute("""SELECT r.text, m.handle FROM workflow_revisions r LEFT JOIN members m ON m.id = r.saved_by
+                        WHERE r.workflow_id = ? AND r.revision = ?""", (row["id"], n)).fetchone()
+    if kept is None and revision is not None:
+        raise not_found("revision")
+    response.headers["ETag"] = str(n)
+    return WorkflowFileOut(name=row["name"], revision=n, text=kept["text"] if kept else row["text"], on=row["enabled"],
+                           live_revision=row["live_revision"] if row["enabled"] else None,
+                           saved_by=kept["handle"] if kept else None, has_secret=bool(row["secret_salt"]))
 
 
 @router.put("/workspaces/{ws}/workflows/{name}/toml", response_model=WorkflowSaved, tags=["workflows"])

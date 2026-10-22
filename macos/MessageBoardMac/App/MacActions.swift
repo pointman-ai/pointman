@@ -22,6 +22,12 @@ struct MacActions {
         return model.terminal
     }
 
+    /// the screen pane the Control key is for (EXT-60): the focused panel's, while it can control its Mac
+    var focusedScreen: PaneSession? {
+        guard let pane = model.shownPane(nav.panels.focusedPanel), pane.control != nil else { return nil }
+        return pane
+    }
+
     /// the board the archive key is for (MB-537): the project row the sidebar's keys are on, else the focused panel's
     /// project (not the Roadmap)
     var archiveTarget: String? {
@@ -49,6 +55,7 @@ struct MacActions {
         case "view.full_screen": return PanelKeys.window != nil
         case "terminal.take_back": return focusedTerminal?.driver != nil
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
+        case "screen.control": return focusedScreen.map { $0.phase.takesInput || $0.control?.on == true } ?? false
         case "panels.reopen": return panels.canReopen
         case "thread.side_root": return panels.focusedSide != nil
         case "panels.side_out": return panels.sides.side(in: panels.focused) != nil
@@ -123,6 +130,10 @@ struct MacActions {
         case "view.terminal": if let s = model.terminal { nav.show(terminal: s) }
         case "terminal.take_back": focusedTerminal?.takeBack()
         case "terminal.let_agent": if let s = focusedTerminal { post(.letAgent, s.id.uuidString) }
+        case "screen.control":                                // a screen pane's Mac: on, or the keys given back (EXT-60)
+            guard let pane = focusedScreen, let control = pane.control else { return false }
+            let on = !(control.on || control.asking)
+            Task { await model.setControl(pane, on: on) }
         case "view.shortcuts": post(.keyMap)
         case "go.jump": post(.jump)
         case "go.inbox": nav.openList(.inbox)              // a panel (James, thread 5179 [12954])

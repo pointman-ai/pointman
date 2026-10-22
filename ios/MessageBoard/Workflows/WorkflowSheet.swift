@@ -9,7 +9,7 @@ import SwiftUI
 // switched on every step shows, each cut at 200 characters (core's card's words). The iPhone steps through the three
 // parts of Make one at a time (flowtouch's pages), with `workflowPaged` set so they leave out their own headings.
 //
-// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘R tests, ⌃⇥ the next page, Esc cancels; in an event, j/k and Space
+// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘↩ tests, ⌃⇥ the next page, Esc cancels; in an event, j/k and Space
 // add or take out a field. Shared with the Mac.
 
 extension EnvironmentValues {
