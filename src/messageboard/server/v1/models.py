@@ -2206,6 +2206,10 @@ class PaneOut(BaseModel):
     closed_at: str | None = None
     close_reason: str | None = None
     snapshot: PaneSnapshot | None = None
+    group: list[PaneOut] | None = Field(None, description='a pane that opens on every node (machines = "all", '
+                                                         "EXT-65), opened with no machine named: every machine's pane, "
+                                                         "this one first (those opening by name, then the away ones, "
+                                                         "each with its snapshot). Null for one pane")
 
 
 

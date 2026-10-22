@@ -139,10 +139,11 @@ def compact(value) -> str:
     return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
 
 
-def key_of(extension: str, pane: str, target: dict) -> str:
+def key_of(extension: str, pane: str, target: dict, machine: str | None = None) -> str:
     """What a pane shows, as its snapshot's key: the same extension, pane and target is the same view,
-    whichever device opened it and whenever."""
-    return hashlib.sha256(compact([extension, pane, target]).encode()).hexdigest()[:32]
+    whichever device opened it and whenever. A pane that opens on every node (`machines = "all"`, EXT-65) is a view
+    of each machine's, so its key has the machine too: a group's members never overwrite each other's."""
+    return hashlib.sha256(compact([extension, pane, target, *([machine] if machine else [])]).encode()).hexdigest()[:32]
 
 
 def clean_context(context) -> dict:
@@ -189,11 +190,16 @@ def runs_extension(node, extension: str) -> bool:
                                            for e in node.extensions)
 
 
+def running(streams, workspace_id: int, extension: str) -> list[str]:
+    """The machines whose node on the stream runs the extension now, by name."""
+    return sorted({n.machine for n in list(streams.nodes.values())
+                   if n.machine and n.bound and n.workspace_id == workspace_id and runs_extension(n, extension)})
+
+
 def pick_machine(streams, workspace_id: int, extension: str, machine: str | None) -> str | None:
     """The machine to open it on: the one asked for, if its node runs the extension now; else the first
     (by name) whose node does. None when none does."""
-    found = sorted({n.machine for n in list(streams.nodes.values())
-                    if n.machine and n.bound and n.workspace_id == workspace_id and runs_extension(n, extension)})
+    found = running(streams, workspace_id, extension)
     if machine:
         return machine if machine in found else None
     return found[0] if found else None
@@ -225,33 +231,47 @@ def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
-              opened_by: int | None = None, sealed: dict | None = None) -> tuple[int, int, float]:
+              opened_by: int | None = None, sealed: dict | None = None, each: bool = False) -> tuple[int, int, float]:
     """The record and the node's command: (pane id, request id, opened at). At most OPEN_PER_PERSON open
     at once, counted under the transaction's writer lock. `sealed`: a direct-only pane's `sealed_key`,
     `open_id`, `signed`, `device` (its fingerprint, for the audit) and `format` (its catalogue's; None for a
     pane it doesn't know, recorded as video until its node says), checked by the route: the node gets the
-    first three, and the job keeps its sealed key only until the pane closes (record_close)."""
+    first three, and the job keeps its sealed key only until the pane closes (record_close). `each`: a pane
+    that opens on every node (EXT-65), whose snapshot is the machine's own (key_of)."""
+    return open_panes(conn, p=p, workspace_id=workspace_id, machines=[machine], extension=extension, pane=pane,
+                      target=target, context=context, opened_by=opened_by, sealed=sealed, each=each)[0]
+
+
+def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: str, pane: str, target: dict,
+               context: dict, opened_by: int | None = None, sealed: dict | None = None,
+               each: bool = False) -> list[tuple[int, int, float]]:
+    """open_pane on each of `machines` at once (a group, EXT-65), all of them or none: within OPEN_PER_PERSON
+    together, in one transaction. Each is an ordinary pane, with its own record, job and audit."""
     fmt = (sealed["format"] or VIDEO) if sealed else None
     t = db.now()
-    key = key_of(extension, pane, target)
+    out = []
     with db.transaction(conn):
         if conn.execute("SELECT COUNT(*) FROM panes WHERE member_id = ? AND closed_at IS NULL",
-                        (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
-            raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once: close one")
-        pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane, target,
-                                                  key, opened_at, token_id, format)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
-                             t, p.token_id, fmt)).fetchone()
-        params = {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
-                  "context": context, "viewer": {"person": p.handle}}
-        if sealed:
-            params |= {k: sealed[k] for k in ("sealed_key", "open_id", "signed")}
-        rid = queue(conn, params, machine, p, workspace_id)
-        conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
-        audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane}
-                 | ({"format": fmt, "device": sealed["device"]} if sealed else {}), workspace_id)
-    return pid, rid, t
+                        (p.member_id,)).fetchone()[0] + len(machines) > OPEN_PER_PERSON:
+            more = f": this one opens on {len(machines)} machines" if len(machines) > 1 else ""
+            raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once{more}: close one")
+        for machine in machines:
+            key = key_of(extension, pane, target, machine if each else None)
+            pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+                                                      target, key, opened_at, token_id, format)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
+                                 t, p.token_id, fmt)).fetchone()
+            params = {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
+                      "context": context, "viewer": {"person": p.handle}}
+            if sealed:
+                params |= {k: sealed[k] for k in ("sealed_key", "open_id", "signed")}
+            rid = queue(conn, params, machine, p, workspace_id)
+            conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
+            audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane}
+                     | ({"format": fmt, "device": sealed["device"]} if sealed else {}), workspace_id)
+            out.append((pid, rid, t))
+    return out
 
 
 def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: str | None = None,
@@ -1009,10 +1029,11 @@ class Relay:
             return None
         if claim.get("extension") != p.extension or claim.get("open") != p.pane or claim.get("person") != p.person:
             return None
-        try:
-            return p if key_of(p.extension, p.pane, target) == p.key else None
+        try:                                  # a group's member (EXT-65) has its machine in its key
+            keys = (key_of(p.extension, p.pane, target), key_of(p.extension, p.pane, target, p.machine))
         except (TypeError, ValueError, RecursionError):
             return None
+        return p if p.key in keys else None
 
     async def resume(self, node, claims) -> None:
         """A node back on the stream names the panes it still has open (`pane_ctl resume`, straight after its

@@ -10,7 +10,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import audit, devices, extension_releases, pairing, pane_agents, panes, terminals
+from .. import audit, devices, ext_commands, extension_releases, pairing, pane_agents, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
 from .models import LayoutIn, LayoutOut, NewPane, PaneControlIn, PaneDevice, PaneOut, PaneSnapshot
@@ -51,21 +51,20 @@ def mine(c: sqlite3.Connection, w: Workspace, p, pane: str):
     return row
 
 
-def format_of(request: Request, c: sqlite3.Connection, w: Workspace, extension: str, pane: str) -> str | None:
-    """A pane's format as its manifest in the workspace's catalogue says; None when core doesn't know that pane
-    (an extension a node runs from a folder of its own)."""
+def declared(request: Request, c: sqlite3.Connection, w: Workspace, extension: str, pane: str):
+    """A pane as its manifest in the workspace's catalogue declares it (its format, its machines); None when core
+    doesn't know that pane (an extension a node runs from a folder of its own)."""
     got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id)
     m = got.get(extension)
-    decl = next((x for x in m[0].panes if x.id == pane), None) if m else None
-    return decl.format if decl else None
+    return next((x for x in m[0].panes if x.id == pane), None) if m else None
 
 
-def direct_open(request: Request, c: sqlite3.Connection, w: Workspace, p, body: NewPane, target: dict) -> dict | None:
+def direct_open(c: sqlite3.Connection, w: Workspace, p, body: NewPane, target: dict, decl) -> dict | None:
     """A video or call pane's key, open id and signature (docs/dev/video.md, call.md), checked as a terminal open's
     are: what pane.open passes on, with the device that signed for the audit and the format its catalogue says.
     None for any other pane, which takes none of them. A pane the catalogue doesn't know is a direct-only one
     when its open brings a key (format None: its node's `opened` says which)."""
-    fmt = format_of(request, c, w, body.extension, body.open)
+    fmt = decl.format if decl else None
     if fmt not in panes.DIRECT_ONLY and (fmt is not None or body.sealed_key is None):
         if body.sealed_key is not None or body.open_id is not None or body.signed is not None:
             why = f"{body.extension}'s {body.open} is a {fmt} pane" if fmt else "which opens with its sealed_key"
@@ -101,14 +100,21 @@ def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace)
     sends the live content. With no node running the extension now: `away`, with that snapshot and no id
     (409 when there's none either). A video or call pane (docs/dev/video.md, call.md) has no snapshot: it opens
     from a device's app on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403
-    without a signature that checks); any other pane with a `sealed_key` is 422."""
+    without a signature that checks); any other pane with a `sealed_key` is 422. A pane its manifest says opens on
+    every node (`machines = "all"`, EXT-65) opens on each when no machine is named, as a group (open_group); naming
+    one opens just that one."""
     streams = request.app.state.ctx.streams
     try:
         target, context = panes.checked_target(body.target), panes.clean_context(body.context)
     except panes.Refused as e:
         raise refused(e) from None
-    sealed = direct_open(request, c, w, p, body, target)
-    snap = None if sealed else panes.snapshot(c, p.member_id, panes.key_of(body.extension, body.open, target))
+    decl = declared(request, c, w, body.extension, body.open)
+    sealed = direct_open(c, w, p, body, target, decl)
+    each = decl is not None and decl.machines == "all"      # a view of each machine's, its snapshot that machine's
+    if each and not body.machine:
+        return open_group(request, c, w, p, body, target, context)
+    key = panes.key_of(body.extension, body.open, target, body.machine if each else None)
+    snap = None if sealed else panes.snapshot(c, p.member_id, key)
     machine = panes.pick_machine(streams, w.id, body.extension, body.machine)
     if machine is None:
         if snap is None:
@@ -118,15 +124,48 @@ def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace)
                        format=snap["format"], title=snap["title"], snapshot=snapshot_out(snap))
     try:
         pid, rid, at = panes.open_pane(c, p=p, workspace_id=w.id, machine=machine, extension=body.extension,
-                                       pane=body.open, target=target, context=context, sealed=sealed)
+                                       pane=body.open, target=target, context=context, sealed=sealed, each=each)
     except panes.Refused as e:
         raise refused(e) from None
-    streams.panes.add(pid, p.member_id, machine, rid, panes.key_of(body.extension, body.open, target),
-                      token_id=p.token_id, extension=body.extension, pane=body.open, person=p.handle,
-                      direct_only=sealed is not None, expects=sealed["format"] if sealed else None)
+    streams.panes.add(pid, p.member_id, machine, rid, key, token_id=p.token_id, extension=body.extension,
+                      pane=body.open, person=p.handle, direct_only=sealed is not None,
+                      expects=sealed["format"] if sealed else None)
     return PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine, state="opening",
                    format=(sealed["format"] or panes.VIDEO) if sealed else snap["format"] if snap else None,
                    title=snap["title"] if snap else None, opened_at=iso(at), snapshot=snapshot_out(snap))
+
+
+def open_group(request: Request, c: sqlite3.Connection, w: Workspace, p, body: NewPane, target: dict,
+               context: dict) -> PaneOut:
+    """A pane that opens on every node (EXT-65), opened with no machine named: on each machine whose node runs the
+    extension now, by name, then as `away` on each other one last reported with it (node health) that has a
+    snapshot of it. Each is an ordinary pane, with its own frames, inputs and close. The first answers as one pane
+    would, and `group` has them all, the first too; 409 when there's none to show."""
+    streams = request.app.state.ctx.streams
+    live = panes.running(streams, w.id, body.extension)
+    keys = {m: panes.key_of(body.extension, body.open, target, m)
+            for m in [*live, *ext_commands.machines_with(c, w.id, body.extension)]}
+    snaps = {m: panes.snapshot(c, p.member_id, key) for m, key in keys.items()}
+    group = []
+    if live:
+        try:
+            opened = panes.open_panes(c, p=p, workspace_id=w.id, machines=live, extension=body.extension,
+                                      pane=body.open, target=target, context=context, each=True)
+        except panes.Refused as e:
+            raise refused(e) from None
+        for machine, (pid, rid, at) in zip(live, opened):
+            streams.panes.add(pid, p.member_id, machine, rid, keys[machine], token_id=p.token_id,
+                              extension=body.extension, pane=body.open, person=p.handle)
+            snap = snaps[machine]
+            group.append(PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine,
+                                 state="opening", format=snap["format"] if snap else None,
+                                 title=snap["title"] if snap else None, opened_at=iso(at), snapshot=snapshot_out(snap)))
+    group += [PaneOut(extension=body.extension, open=body.open, machine=m, state="away", format=snap["format"],
+                      title=snap["title"], snapshot=snapshot_out(snap))
+              for m, snap in sorted(snaps.items()) if m not in live and snap is not None]
+    if not group:
+        raise ApiError(409, "conflict", f"no node on the stream runs {body.extension} with panes now")
+    return group[0].model_copy(update={"group": group})
 
 
 @router.get("/workspaces/{ws}/panes", response_model=list[PaneOut], tags=["panes"])
