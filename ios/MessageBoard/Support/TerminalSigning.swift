@@ -44,6 +44,9 @@ enum TerminalSigning {
             "open_id": openID,
             "sealed_key_sha256": sealedKeySHA256(sealedKey),
         ]
+        // a shell that starts a program (EXT-16): its line, beside the folder, so core can't add, change or
+        // drop one; left out otherwise, so a plain shell signs as before
+        if target.kind == .shell, let command = target.command { fields["command"] = command }
         // an agent asked to type in it (Panel Control, thread 7347 [7363]): who, and until when, signed, so
         // core can't grant it; left out otherwise, so today's signatures are unchanged
         if let driver = target.driver, let until = driverUntil {

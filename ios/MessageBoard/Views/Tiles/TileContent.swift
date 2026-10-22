@@ -100,7 +100,8 @@ enum TileTitles {
         case .terminal:
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
             if let h = t["handle"]?.string { return "@\(h)'s session" }
-            return t["machine"]?.string.map { "Shell on \($0)" } ?? content.kind.title
+            let program = t["command"]?.string ?? "Shell"           // what it starts (EXT-16), as the open signs it
+            return t["machine"]?.string.map { "\(program) on \($0)" } ?? content.kind.title
         case .project:
             if content.roadmap == true { return content.label }
             return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
