@@ -2240,10 +2240,11 @@ mod tests {
             text(out),
             format!(
                 "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has, pointman init \
-                 --trust-device <fingerprint> pins it here (it's under Settings › This device)\nuv 0.13.1 → {}\n\
+                 --trust-device <fingerprint> pins it here (it's under Settings › This device)\nuv {} → {}\n\
                  `pointman` is the Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n\
                  Then make this machine's key, to be let in like a device: sudo pointman machine key\n",
                 p.agent_toml.display(),
+                crate::uv::VERSION,
                 home.join(".local/share/message-board/bin/uv").display(),
                 bin.display(),
                 NODE_KINDS.join(","),
