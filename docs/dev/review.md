@@ -349,7 +349,7 @@ the node's socket and `res` the line that comes back, in order. It follows the g
 3. Send.
 4. Wait while shipwright answers, then get it with the answer under the line.
 5. Wait for round 2, then accept it.
-6. A second round, rejected.
+6. Wait for round 3, get it, then reject it.
 
 The plugin's tests replay the `res` lines; the extension's tests send the `req` lines to a stand-in node and compare,
 leaving out `at` times and the gc patch text.
