@@ -289,8 +289,9 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
     assert err and "for agents" in text
 
 
-def test_a_record_says_the_agent_machine_and_post_it_is_about(env):  # noqa: F811
-    """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id."""
+def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
+    """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id. A record
+    names a node, not a machine (loupe, [18785])."""
     from messageboard.server.v1.needs import about
 
     bind(env)
@@ -299,11 +300,11 @@ def test_a_record_says_the_agent_machine_and_post_it_is_about(env):  # noqa: F81
                "action": {"label": "Open", "open": "pointman://thread/40?post=1170"}}
     assert report(env, blocked).json()["refused"] == []
     got = mine(env)[0]
-    assert (got["agent"], got["machine"], got["thread"], got["post"]) == ("scene", "studio", "thr_40", "post_1170")
-    none = {"agent": None, "machine": None, "thread": None, "post": None}
-    assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "machine": "studio"}
+    assert (got["agent"], got["node"], got["thread"], got["post"]) == ("scene", "studio", "thr_40", "post_1170")
+    none = {"agent": None, "node": None, "thread": None, "post": None}
+    assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})
     assert mine_ == {**none, "agent": "refposts", "thread": "thr_7"}
-    # a family of records core doesn't know yet names no machine (loupe, thread 2141 [18771])
+    # a family of records core doesn't know yet names no node (loupe, thread 2141 [18771])
     assert about({"id": "ext/trace/stuck", "source": "core"}, None) == none
     assert about({"id": "core/relays/bytes", "source": "core"}, {"open": "https://example.com/thread/4"}) == none

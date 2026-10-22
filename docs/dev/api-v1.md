@@ -122,12 +122,12 @@ the client enough to open it (James, thread 2141 [18715], MB-610/MB-611):
 | A post | `pointman://thread/<thread>?post=<post>` (numbers, as in `thr_40`, `post_1170`) |
 | A thread | `pointman://thread/<thread>` |
 | A file | `pointman://asset/<asset>` |
-| A machine | `pointman://machine/<name>` |
+| A node | `pointman://node/<name>` (a run, a session, a record or an install happened on a node; loupe, 2141 [18785]) |
 
 - **A channel's @N:** `GET …/channels/{ch}/mentions[?thread=]` lists the posts its `mentions` counts, oldest first,
   each `{post, thread, side_of}` (board.py's `UNREAD_MENTION` is the one rule for both).
 - **Posts named elsewhere** carry their own id and thread: `LastPostOut.id` and `.thread`, `ProfilePostOut.channel_id`.
-- **Needs you records** say the `agent` and `machine` their id names, and the `thread` and `post` their button opens.
+- **Needs you records** say the `agent` or `node` they come from, and the `thread` and `post` their button opens.
 - **Still to come (MB-611):** one `Ref {kind, id, label, url, state}` for every field that names an object, once the
   shape is picked (thread 2141 [18724]).
 

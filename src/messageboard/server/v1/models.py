@@ -559,7 +559,7 @@ class NeedRecordOut(BaseModel):
     alert: bool = Field(False, description="whether it notifies you (alerts.py): blocked on you or failed, not done")
     updated_at: str
     agent: str | None = Field(None, examples=["refposts"], description="the agent it's about (a handle), from its id")
-    machine: str | None = Field(None, examples=["mac-m4"], description="the machine it's from or about, from its id")
+    node: str | None = Field(None, examples=["mac-m4"], description="the node it's from (its name), from its source")
     thread: str | None = Field(None, description="the thread its button opens")
     post: str | None = Field(None, description="the post its button opens")
 

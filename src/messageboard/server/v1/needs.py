@@ -28,14 +28,14 @@ def refused(e: needs.Refused) -> ApiError:
 
 
 def about(r: dict, action: dict | None) -> dict:
-    """What a record is about, so the apps can open it (MB-611, refposts in thread 2141 [18755]): the machine or the
-    agent its source is (`node:<machine>`, `agent:<handle>`), the agent a node's session record names
+    """What a record is about, so the apps can open it (MB-611, refposts in thread 2141 [18755]): the node or the
+    agent its source is (`node:<name>`, `agent:<handle>`), the agent a node's session record names
     (`<machine>/sessions/<handle>/…`), and the thread and post its button opens. Nothing is read off an id's first
-    segment, so a new family of records never shows a machine that isn't one (loupe, [18771])."""
+    segment, so a new family of records never shows a node that isn't one (loupe, [18771])."""
     source, parts = r.get("source") or "", r["id"].split("/")
-    agent = machine = thread = post = None
+    agent = node = thread = post = None
     if source.startswith("node:"):
-        machine = source[5:] or None
+        node = source[5:] or None
         agent = parts[2] if len(parts) > 2 and parts[1] == "sessions" else None
     elif source.startswith("agent:"):
         agent = source[6:] or None
@@ -44,7 +44,7 @@ def about(r: dict, action: dict | None) -> dict:
         thread = encode("thread", int(url.path.strip("/")))
         at = parse_qs(url.query).get("post", [""])[0]
         post = encode("post", int(at)) if at.isdigit() and len(at) <= 18 else None
-    return {"agent": agent, "machine": machine, "thread": thread, "post": post}
+    return {"agent": agent, "node": node, "thread": thread, "post": post}
 
 
 def record_out(r: dict) -> NeedRecordOut:
