@@ -3619,6 +3619,10 @@ Task { @MainActor in
         await archiveChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "needsmenu" {     // just these: KEYS_SMOKE_ONLY=needsmenu
+        await needsMenuChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "taskclose" {     // just these: KEYS_SMOKE_ONLY=taskclose
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5187,11 +5191,13 @@ Task { @MainActor in
         let pastPost = nav.thread
         check("j through posts and records: a post opens its thread, a record leaves it", onPost == 101 && pastPost == 101,
               "post → \(onPost ?? -1), record → \(pastPost ?? -1), keys in \(String(describing: nav.keysIn))")
+        model.needsUndoFor = .milliseconds(300)                              // its Undo (MB-616), short here
         await press("e", window: window)
-        for _ in 0..<20 where model.notice == nil { await settle(0.25) }
-        check("e on a done record dismisses it, and a seen core didn't take puts it back",
-              model.notice?.hasPrefix("Couldn't dismiss it") == true && model.needsRecords.map(\.id).contains("mac-m4/health/build")
+        for _ in 0..<40 where model.notice == nil { await settle(0.25) }
+        check("e on a done record marks it complete, and a seen core didn't take puts it back",
+              model.notice?.hasPrefix("Couldn't mark it complete") == true && model.needsRecords.map(\.id).contains("mac-m4/health/build")
               && model.needsYou == 3, "notice \(model.notice ?? "-"), records \(model.needsRecords.map(\.id)), badge \(model.needsYou)")
+        model.needsUndoFor = .seconds(5)
         model.notice = nil
         for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
         await settle(0.4)
@@ -5431,6 +5437,7 @@ Task { @MainActor in
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
+        await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

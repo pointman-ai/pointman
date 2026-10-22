@@ -38,7 +38,8 @@ final class NeedsRecordsUITests: XCTestCase {
         shot(app, "needs-records-posts")
         app.swipeDown()
 
-        // a done record's swipe: Dismiss, and it's gone, here and in core's list (core took the seen)
+        // a done record's swipe: Dismiss, and it's gone at once, here, and from core's list once its Undo's run out (5 s,
+        // MB-616; core took the seen)
         XCTAssertTrue(records(server, token).contains("mac-m4/health/build"), "core lists the done build")
         let done = app.cells.containing(NSPredicate(format: "label CONTAINS 'cargo build --release'")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5))
@@ -48,10 +49,10 @@ final class NeedsRecordsUITests: XCTestCase {
         shot(app, "needs-records-swipe")
         dismiss.tap()
         XCTAssertTrue(has("cargo build --release").waitForNonExistence(timeout: 5), "dismissed")
-        let end = Date().addingTimeInterval(5)
+        let end = Date().addingTimeInterval(12)
         while records(server, token).contains("mac-m4/health/build"), Date() < end { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertFalse(records(server, token).contains("mac-m4/health/build"), "core took the seen")
-        XCTAssertTrue(has("terraform apply").exists, "a blocked one has no Dismiss and stays")
+        XCTAssertTrue(has("terraform apply").exists, "a blocked one not dismissed stays")
 
         // the build again, newer: it comes with the events, no reload asked for
         if let changed = env["NEEDS_CHANGED"] {
