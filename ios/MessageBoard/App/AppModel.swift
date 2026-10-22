@@ -1326,8 +1326,8 @@ final class AppModel {
 
     /// Undo, while it's waiting: back where it was, and nothing goes to core.
     func undoNeeds(_ pending: NeedsPending) {
-        guard needsPending.contains(pending) else { return }       // gone to core already
-        needsPending.removeAll { $0 == pending }
+        guard needsPending.contains(where: { $0.id == pending.id && !$0.going }) else { return }   // on its way already
+        needsPending.removeAll { $0.id == pending.id }
         countNeedsYou()
     }
 
@@ -1364,7 +1364,9 @@ final class AppModel {
     /// stays off (a post until core's list has it no more; a record until a newer version). Gone already (a 404 of
     /// core's own): the same. Anything else: back, saying why in core's words.
     private func send(_ pending: NeedsPending) async {
-        guard let api, pending.board == boardGeneration, needsPending.contains(pending) else { return }
+        guard let api, pending.board == boardGeneration, let i = needsPending.firstIndex(where: { $0.id == pending.id })
+        else { return }
+        needsPending[i].going = true
         do {
             switch pending.target {
             case .post(let id): try await api.needsYouDone(id, reason: pending.act)
@@ -1376,8 +1378,8 @@ final class AppModel {
             took(pending)
             if case .record = pending.target { await loadNeedsRecords() }
         } catch {
-            guard pending.board == boardGeneration, needsPending.contains(pending) else { return }
-            needsPending.removeAll { $0 == pending }
+            guard pending.board == boardGeneration, needsPending.contains(where: { $0.id == pending.id }) else { return }
+            needsPending.removeAll { $0.id == pending.id }
             if pending.target.needsDismiss, let e = error as? BoardV1.Failure, Self.noRoute(e) {
                 recordDismissMissing = true
                 notice = "This board can't dismiss blocked or failed ones yet: it needs updating."
@@ -1401,7 +1403,7 @@ final class AppModel {
         case .record(let id, let version, true): recordsSeen[id] = max(recordsSeen[id] ?? 0, version)
         case .record(let id, let version, false): recordsDismissed[id] = max(recordsDismissed[id] ?? 0, version)
         }
-        needsPending.removeAll { $0 == pending }
+        needsPending.removeAll { $0.id == pending.id }
         showRecords()
     }
 

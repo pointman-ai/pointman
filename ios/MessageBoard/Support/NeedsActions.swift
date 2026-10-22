@@ -74,6 +74,8 @@ struct NeedsPending: Identifiable, Equatable {
     let board: Int
     /// it offers Undo (not from a banner's button, where there's nothing to show it on)
     let undoable: Bool
+    /// on its way to core: too late to undo
+    var going = false
 }
 
 /// Both acts, for a context menu (right-click, a long press). A blocked or failed record says it can't be dismissed
@@ -129,7 +131,7 @@ struct NeedsUndoToast: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let waiting = model.needsPending.filter(\.undoable)
+        let waiting = model.needsPending.filter { $0.undoable && !$0.going }
         if let last = waiting.last {
             MoveToast(text: waiting.count > 1 ? "\(last.act.said) · \(waiting.count) waiting" : last.act.said,
                       tone: Tone.new, action: ("Undo", { withAnimation(.snappy) { model.undoNeeds(last) } })) {}
