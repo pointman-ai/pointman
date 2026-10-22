@@ -981,7 +981,7 @@ struct ReferencePicker: View {
     }
 
     private var picker: some View {
-        KeyPicker(title: Self.title(ask), prompt: "Find a reference", rows: refs.map(Self.row), numbered: true,
+        KeyPicker(title: Self.title(ask), prompt: "Find a reference", rows: refs.map(Self.row),
                   pick: { row, _ in
                       guard let ref = refs.first(where: { $0.id == row.id }) else { return }
                       dismiss()
@@ -1006,9 +1006,9 @@ struct ReferencePicker: View {
     /// "MB-12 refers to…"
     static func title(_ ask: TaskAsk) -> String { "\(ask.name) refers to…" }
 
-    /// A reference's row: its name and what it is, its role beside it ("Needs · Not found…").
+    /// A reference's row: its name and what it is, its role beside it ("Needs · not found").
     static func row(_ ref: TaskReference) -> KeyPick {
-        let title = [ref.name, ref.kind == .link ? nil : ref.note].compactMap { $0 }.joined(separator: " · ")
+        let title = [ref.name, ref.kind == .link || ref.standing == .missing ? nil : ref.note].compactMap { $0 }.joined(separator: " · ")
         let detail = ref.standing == .missing ? "\(ref.role) · not found" : ref.role
         return KeyPick(id: ref.id, title: title, detail: detail, mark: .symbol(ref.symbol), also: ref.role)
     }

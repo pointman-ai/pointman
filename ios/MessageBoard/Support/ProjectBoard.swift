@@ -1152,7 +1152,7 @@ struct StatusChip: View {
             .lineLimit(1)
             .imageScale(.small)
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .foregroundStyle(color)
+            .foregroundStyle(status.link != nil && status.tone == .quiet ? Tone.new : color)   // a quiet one that opens reads as a link
             .background(color.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
     }
 

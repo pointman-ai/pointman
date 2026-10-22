@@ -57,13 +57,13 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: ref.url), .item("MB-999"))
         XCTAssertEqual(ref.note, "Not found: deleted, or not yours to see")
         let row = ReferencePicker.row(ref)
-        XCTAssertEqual(row.title, "MB-999 · Not found: deleted, or not yours to see")
+        XCTAssertEqual(row.title, "MB-999")
         XCTAssertEqual(row.detail, "Needs · not found")
         XCTAssertNil(row.unavailable, "it can still be picked, and opens")
     }
 
     func testADoneRefSaysItsDone() throws {
-        let done = try Self.decode(Self.item("item_12", ref: "AGC-12", title: "Clients say what they are", state: "Done", category: "done"))
+        let done = try Self.decode(Self.item("item_12", ref: "AGC-12", title: "Clients say what they are", category: "done", state: "Done"))
         let card = try Self.decode(Self.item("item_6", ref: "VOICE-6", title: "Live agent sessions", needs: ["AGC-12"]))
         let ref = try XCTUnwrap(TaskReferences.of(card, find: { $0 == "AGC-12" ? done : nil }).first)
         XCTAssertEqual(ref.standing, .done)
@@ -98,7 +98,7 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(CardStatus.of(working, me: "james")?.link, Ref.member("shipwright"))
         let waiting = try Self.decode(Self.item("item_8", ref: "VOICE-8", title: "t", reviewers: ["loupe"], attention: ["waiting"]))
         XCTAssertEqual(CardStatus.of(waiting, me: "james").map { StatusChip.named($0) }, "loupe's profile")
-        let mine = try Self.decode(Self.item("item_9", ref: "VOICE-9", title: "t", category: "review", reviewers: ["james"]))
+        let mine = try Self.decode(Self.item("item_9", ref: "VOICE-9", title: "t", reviewers: ["james"], category: "review"))
         XCTAssertNil(CardStatus.of(mine, me: "james")?.link, "Waiting on you names nothing else to open")
     }
 
@@ -124,7 +124,7 @@ final class RefCardsTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = try await Self.voiceBoard()
-        try await shoot("card", in: dir) {
+        try await shoot("card", in: dir, height: 1960) {         // the whole card, down to its Activity
             AnyView(NavigationStack { ProjectItemView(id: "VOICE-6") }.environment(model).environment(Self.tiles()).lookScheme())
         }
         try await shoot("card-references", in: dir, wait: 1.5) {
@@ -147,13 +147,15 @@ final class RefCardsTests: XCTestCase {
         }
     }
 
-    private func shoot(_ name: String, in dir: URL, wait: Double = 3, _ screen: @escaping () async throws -> AnyView) async throws {
+    private func shoot(_ name: String, in dir: URL, wait: Double = 3, height: CGFloat? = nil,
+                       _ screen: @escaping () async throws -> AnyView) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         for style in [UIUserInterfaceStyle.light, .dark] {
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
             window.overrideUserInterfaceStyle = style
+            if let height { window.frame = CGRect(x: 0, y: 0, width: window.frame.width, height: height) }
             window.rootViewController = UIHostingController(rootView: try await screen())
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(wait))

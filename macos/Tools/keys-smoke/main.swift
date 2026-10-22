@@ -3619,6 +3619,10 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refcards" {      // just these: KEYS_SMOKE_ONLY=refcards
+        await refCardsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "trace" {         // just these: KEYS_SMOKE_ONLY=trace
         await traceChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5421,6 +5425,7 @@ Task { @MainActor in
         await finderChecks(model: model, nav: nav, window: window)          // Show in Finder (Finder.swift)
         await archiveChecks(model: model, nav: nav, window: window)         // archiving a board by keys (Archive.swift)
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
+        await refCardsChecks(model: model, nav: nav, window: window)        // a task's references by keys (RefCards.swift, MB-610)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
