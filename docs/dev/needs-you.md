@@ -36,9 +36,9 @@ blocked, done or failed, and Needs you shows it with a button that does somethin
 | `action` | One button, or none | `{"label", "open": <url>}` or `{"label", "command", "machine", "params"}` |
 | `version` | Core's, never a source's | Goes up each time the record changes, from one sequence, so a record cleared and made again never has an old version |
 
-- **Which states show in Needs you:** `blocked` and `error` always, and `done` until the person has seen
-  that version of it. `idle` and `working` are kept, since a report can move a record between states, but the apps show
-  them only where they're asked for (a machine's page, a terminal's header).
+- **Which states show in Needs you:** `blocked` and `error` until the person dismisses that version of it, and
+  `done` until they've seen or dismissed it. `idle` and `working` are kept, since a report can move a record between
+  states, but the apps show them only where they're asked for (a machine's page, a terminal's header).
 - **A report replaces its record whole,** as in OSC 7501: a field it leaves out is gone. **A clear**
   removes the record and every record under its id (`clear` of `mac-m4/terminals/term_42/id/build` takes
   `…/id/build/step` too).
@@ -132,6 +132,7 @@ as well.
 | `PUT /v1/node/needs {incarnation, rev, records: [...]}` | a node | Its whole set, ids under its machine only. A set that isn't newer than the last one core took, by (`incarnation`, `rev`), is ignored and answered `stale`: a request that came late, or one from a process a newer one replaced, can't bring back what a newer set cleared. A record that isn't right (another prefix, an unknown person, a field out of bounds) is left out and listed in the answer's `refused` with why; the rest are kept, so one source's mistake doesn't hide the others'. A machine can't be called `core` or `agents`. |
 | `GET /v1/workspaces/{ws}/needs-you/records` | a person | The records waiting on you, newest first. `GET …/needs-you` is unchanged (posts only), so apps from before records keep working. |
 | `POST /v1/workspaces/{ws}/needs-you/records/{id}/seen {version}` | a person | You've seen that version: a `done` record leaves your Needs you until it changes. A late seen of an older version never hides a newer one |
+| `POST /v1/workspaces/{ws}/needs-you/records/{id}/dismiss {version}` | a person | You've taken it off without acting (MB-616): a record in any state (`blocked`, `error` or `done`) leaves your Needs you until it changes past that version, yours alone. 404 for a record that isn't yours; 409 for a version it hasn't had. A late dismiss of an older version never hides a newer one |
 | `raise_need`, `clear_need` | an agent | Its own records, under `agents/<handle>/`. `for` is the workspace's owners unless it names people; the button only opens a link. |
 
 **While a node is offline,** its records are hidden, not deleted: what's still so comes back with it, and
@@ -145,12 +146,19 @@ never leads to a closed terminal.
 **Text is UTF-8.** A title, msg, `for`, label, link or params that isn't (a lone surrogate, which a JSON
 escape can make) is one refused record, never a failed set, and what core says back is always UTF-8.
 
-A change to anyone's records is a `needs_you.changed` event for them, as a decision is now. The event
+A change to anyone's records is a `needs_you.changed` event for them, as a decision is now; so is their own
+seen or dismiss, for their other apps. The event
 carries `needs_records`, the list as `GET …/needs-you/records` has it, beside `needs_you`.
 
-`needs.py` keeps them (Postgres tables `needs_records`, `needs_seen`, `needs_sources` and the sequence
-`needs_versions`), and `decisions.refresh` counts them in each person's Needs you fingerprint. The badge
+`needs.py` keeps them (Postgres tables `needs_records`, `needs_seen`, `needs_dismissed`, `needs_sources` and the
+sequence `needs_versions`; a person's seen and dismissed marks go with their record), and `decisions.refresh` counts them in each person's Needs you fingerprint. The badge
 count (`counts.needs_you`) is posts only: the apps add the records they have.
+
+**A post taken off Needs you** (a decision, an agent's question, a `needs=` post) keeps why (MB-616):
+`POST /v1/workspaces/{ws}/needs-you/{post}/done` takes an optional `{"reason": "complete" | "dismissed"}`. `complete`
+(the default, with no body) is "I dealt with it"; `dismissed` is "take it off without acting". Any other value is a
+400. It's kept with the mark (`needs_you_done.reason`); the first mark stays, and an answer elsewhere taking a post
+off is `complete`. Nothing reads the reason back yet: the done mark is only read to leave the post out.
 
 ## In the apps
 
