@@ -8,7 +8,8 @@
 //!   left out, and nothing looks at the same key again until it has, so nothing piles up behind it. The
 //!   extensions' own start keeps the same rule (extensions/mod.rs, `looked_up`).
 //! - **[`Watch`]** makes the folders still out a Needs you record for the machine's person, `health/folders`: which
-//!   folders, and the fix (Full Disk Access once, on a Mac). It clears when the last one answers; part `folders` is
+//!   folders, and the fix (on a Mac, pointman-node's switch for that folder in Files & Folders, the narrow grant;
+//!   Full Disk Access only as a last resort: patchbay, thread 1018 [18801]). It clears when the last one answers; part `folders` is
 //!   failing meanwhile.
 
 use std::collections::BTreeMap;
@@ -178,9 +179,11 @@ impl Watch {
                 format!("{m}'s node is waiting for macOS to let it open {folders}"),
                 format!(
                     "macOS is asking on {m}'s screen whether pointman-node may open {folders}, and nobody has answered. \
-                     The node leaves out what's there and carries on. To answer once for good, give pointman-node \
-                     Full Disk Access in System Settings › Privacy & Security › Full Disk Access: click +, press ⌘⇧G \
-                     and type {}. Upgrades keep the answer. This clears itself once the folder answers.",
+                     The node leaves out what's there and carries on. Click Allow there, or turn on pointman-node's \
+                     switch for that folder in System Settings › Privacy & Security › Files & Folders, or move what's \
+                     there out of the folder. A signed node build keeps the answer across upgrades. Full Disk Access \
+                     ({}) works too, but it also opens Mail, Messages and Safari to every agent here: only as a last \
+                     resort. This clears itself once the folder answers.",
                     tilde(&self.exe, &self.home)
                 ),
             )
@@ -210,7 +213,7 @@ impl Watch {
             Part::new(PART, "service").name("folders the node reads").state("failing").why(Some(format!(
                 "{} not answering{}",
                 self.said(&seen),
-                if self.mac { ": Full Disk Access for pointman-node fixes it" } else { "" }
+                if self.mac { ": pointman-node's switch in Files & Folders fixes it" } else { "" }
             )))
         })
     }
@@ -330,7 +333,13 @@ mod tests {
             assert_eq!((need.key.as_str(), need.state), (KEY, "blocked"));
             assert_eq!(need.title, "mac-m4's node is waiting for macOS to let it open ~/Documents/deploy/ext/od");
             let msg = need.msg.as_deref().unwrap();
-            assert!(msg.contains("Full Disk Access") && msg.contains("~/.local/bin/pointman-node"), "{msg}");
+            // the narrow grant first; Full Disk Access opens Mail, Messages and Safari too (patchbay, 1018 [18801])
+            let (narrow, broad) = (msg.find("Files & Folders").unwrap(), msg.find("Full Disk Access").unwrap());
+            assert!(
+                narrow < broad && msg.contains("last resort") && msg.contains("~/.local/bin/pointman-node"),
+                "{msg}"
+            );
+            assert!(msg.contains("A signed node build keeps the answer"), "{msg}");
         }
         assert_eq!(w.part().unwrap().value()["state"], "failing");
         w.take(vec![docs, PathBuf::from("/Users/j/Desktop/x")]);
