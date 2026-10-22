@@ -319,12 +319,13 @@ impl Manifest {
         })
     }
 
-    /// The prefixes it may list the vault's names under (`secret.list`): its own (`<id>.`), and each `prefix.*` of its
-    /// permissions (`github.` for `github.*`, as tuis reads the github extension's accounts, EXT-36).
+    /// The prefixes it may list the vault's names under (`secret.list`): its own (`<id>.`), and each `<ext>.*` of its
+    /// permissions (`github.` for `github.*`, as tuis reads the github extension's accounts, EXT-36). Only whole
+    /// `<ext>.` prefixes, as core's `/v1/node/vault` takes: a `github.work.*` gives none.
     pub fn secret_prefixes(&self) -> Vec<String> {
         let mut out = vec![format!("{}.", self.id())];
         for s in &self.permissions.secrets {
-            if let Some(prefix) = s.strip_suffix('*').filter(|p| p.ends_with('.')) {
+            if let Some(prefix) = s.strip_suffix('*').filter(|p| p.ends_with('.') && p.matches('.').count() == 1) {
                 if !out.iter().any(|o| o == prefix) {
                     out.push(prefix.to_string());
                 }
@@ -464,7 +465,7 @@ mod tests {
 
     #[test]
     fn secrets_are_listed_under_its_own_prefix_or_one_its_permissions_cover() {
-        let m = manifest("[permissions]\nsecrets = [\"github.*\", \"other_token\", \"github.*\"]\n");
+        let m = manifest("[permissions]\nsecrets = [\"github.*\", \"other_token\", \"github.*\", \"github.work.*\"]\n");
         assert_eq!(m.secret_prefixes(), [format!("{}.", m.id()), "github.".to_string()]);
         let own = format!("{}.", m.id());
         for (prefix, may) in [
@@ -475,6 +476,7 @@ mod tests {
             ("githubx.", false),
             ("other_token", false),
             ("linear.", false),
+            ("github.work.", false),
             ("", false),
         ] {
             assert_eq!(m.lists_secrets(prefix), may, "{prefix:?}");
