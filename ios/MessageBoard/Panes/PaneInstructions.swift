@@ -97,6 +97,8 @@ struct PaneInstructionsCard: View {
     let cap: CGFloat
     let done: () -> Void
     let hide: () -> Void
+    /// the text's own height, laid out at the card's width
+    @State private var textHeight: CGFloat = 0
 
     /// Under half the pane, so the pane always shows below the card; a few lines at least.
     static func cap(_ height: CGFloat) -> CGFloat { max(66, min(height * 0.4, 360)) }
@@ -111,12 +113,14 @@ struct PaneInstructionsCard: View {
                     Text("· from @\(by)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            // as written: verbatim, so nothing in it is run as Markdown or made a link
-            ViewThatFits(in: .vertical) {
-                text.fixedSize(horizontal: false, vertical: true)
-                ScrollView { text.padding(.trailing, Space.s) }.scrollIndicators(.visible)
+            // as written: verbatim, so nothing in it is run as Markdown or made a link. As tall as the text, up to the cap,
+            // then it scrolls
+            ScrollView {
+                text.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
             }
-            .frame(maxHeight: cap, alignment: .top)
+            .scrollIndicators(textHeight > cap ? .visible : .hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(textHeight, cap))
             .accessibilityIdentifier("pane-instructions-text")
             HStack(spacing: Space.s) {
                 Button(action: done) { label("Done", key: "instructions.done") }
