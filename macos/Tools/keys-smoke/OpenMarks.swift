@@ -175,12 +175,13 @@ import SwiftUI
     nav.show(thread: 7100)
     await settle(1.2)
     SideThreads.open(SideRef(thread: 7100, root: 7110))
-    await until(6) { nav.panels.focusedPanel?.content == .side(7100, root: 7110) && shown("Reply 7301 in") }
+    await until(6) { nav.panels.focusedSide == SideRef(thread: 7100, root: 7110) && shown("Reply 7301 in") }
     await settle(1.5)
     let reply = apart("Reply 7301 in", "Reply 7300 in")
     check("open: a side thread opened by Reply lands on its newest reply, marked", (reply ?? 0) > 0.3, "newest reply \(says(reply))")
     await shots("open-side", window)
     window.makeFirstResponder(nil)
     if let side = nav.panels.tree.leaves.first(where: { $0.content?.root != nil }) { nav.panels.close(side.id) }
+    for p in nav.panels.tree.leaves { nav.panels.closeSide(p.id) }               // one inside its thread's panel too
     await settle(0.5)
 }

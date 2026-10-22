@@ -10,6 +10,8 @@ struct TileContent: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     var focused = true
+    /// the iPad's tiles: a thread's side thread opens inside its tile (SideSplitView); a stack's panes stay as they were
+    var splits = false
 
     var body: some View {
         content
@@ -30,8 +32,17 @@ struct TileContent: View {
         case .thread?:
             if let thread = panel.content?.thread, let root = panel.content?.root {
                 SideThreadView(thread: thread, root: root).id(root)       // a side thread (Support/SideThread.swift)
-            } else if let thread = panel.content?.thread {
+            } else if let thread = panel.content?.thread, !splits {
                 ThreadView(threadId: thread, focus: focusPost(thread)).id(thread)
+            } else if let thread = panel.content?.thread {
+                // a side thread opened from it, beside it in the tile (James, thread 649 [18017]); a touch in a half gives
+                // it the keys
+                SideSplitView(side: tiles.sides.side(in: panel.id),
+                              moveOut: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.moveSideOut(id) } },
+                              close: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.closeSide(id) } },
+                              keys: { [tiles, id = panel.id] side in tiles.focus(id, side: side) }) {
+                    ThreadView(threadId: thread, focus: focusPost(thread)).id(thread)
+                }
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
                                        description: Text("A thread picked in the list opens here."))

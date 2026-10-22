@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 146)
+        XCTAssertEqual(keys.actions.count, 147)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -121,6 +121,9 @@ final class KeysTests: XCTestCase {
             "post.quote": ["q"], "post.follow": ["f"], "list.followed": ["f"],
             // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
+            // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as
+            // Neovim moves a window to a tab
+            "panels.side_out": ["shift+cmd+o", "ctrl+w>shift+t"],
             // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
@@ -149,8 +152,8 @@ final class KeysTests: XCTestCase {
                        Set(["panels.close", "panels.zoom", "panels.even", "panels.focus_previous", "panels.focus_next",
                             "panels.save_layout"] + arrows).subtracting(["panels.focus_left", "panels.focus_right"]))
         XCTAssertEqual(Set(Keys.shared.actions(on: "ipad").map(\.id)),
-                       Set(["panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even"]
-                           + arrows))
+                       Set(["panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
+                            "panels.side_out"] + arrows))
     }
 
     /// No key does two things, nor starts another's, but for the two kinds of sharing the header allows.
@@ -448,7 +451,7 @@ final class KeysTests: XCTestCase {
         let groups = Keys.shared.groups()
         XCTAssertEqual(groups.map(\.name), ["Panels"])
         XCTAssertEqual(groups[0].actions.map(\.id), [
-            "panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
+            "panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.side_out", "panels.even",
             "panels.focus_left", "panels.focus_right", "panels.focus_up", "panels.focus_down",
             "panels.resize_left", "panels.resize_right", "panels.resize_up", "panels.resize_down",
             "panels.swap_left", "panels.swap_right", "panels.swap_up", "panels.swap_down",

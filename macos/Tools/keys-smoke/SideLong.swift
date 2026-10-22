@@ -177,8 +177,13 @@ struct SideReading {
         all(window.contentView!).compactMap { $0 as? NSScrollView }
             .filter { $0.superview?.enclosingScrollView == nil && $0.frame.height > 200 && $0.window != nil }
     }
+    // in a panel of its own, as side threads opened when this was written (now ⇧⌘O's way; MB-592)
     SideThreads.open(SideRef(thread: 108, root: 1890))
+    for _ in 0..<24 where nav.panels.focusedSide != SideRef(thread: 108, root: 1890) { await settle(0.25) }
+    nav.panels.moveSideOut()
     for _ in 0..<24 where nav.panels.focusedPanel?.content != .side(108, root: 1890) { await settle(0.25) }
+    SideThreads.typingIn = 1890                                     // its reply box typing in its own panel, as it opened
+    nav.replyFocus = true
     @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
     for _ in 0..<16 where replyBox() == nil { await settle(0.25) }
     await settle(1.0)

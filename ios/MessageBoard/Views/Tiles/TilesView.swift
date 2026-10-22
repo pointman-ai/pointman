@@ -159,7 +159,7 @@ private struct TilePanel: View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         VStack(spacing: 0) {
             if bar == .always { strip }
-            TileContent(panel: panel, focused: focused)
+            TileContent(panel: panel, focused: focused, splits: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // held still on blank space: its own menu (a post's, a terminal's and a page's holds are theirs)
                 .tileMenu(TileMenuItems.offered(panel)) {
@@ -523,8 +523,10 @@ struct PanelCommands: Commands {
             item("New Panel", "panels.new")
             item("Split Right", "panels.split_right")
             item("Split Down", "panels.split_down")
-            item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle)
+            item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle && !tiles.sides.onSide(tiles.focused))
             item("Reopen Closed Panel", "panels.reopen")
+            item("Move Side Thread to a Panel", "panels.side_out")
+                .disabled(!model.columns || tiles.sides.side(in: tiles.focused) == nil)
             item("Even Out", "panels.even")
             Divider()
             arrows("Focus", "panels.focus_")
@@ -582,6 +584,7 @@ struct TileKeys: View {
             case "panels.split_down": tiles.split(.v)
             case "panels.close": tiles.close()
             case "panels.reopen": tiles.reopen()
+            case "panels.side_out": tiles.moveSideOut()
             case "panels.even": tiles.even()
             default:
                 guard let d = PanelDirection(action: id) else { return }

@@ -3169,13 +3169,16 @@ struct TaskSmokeStub: ClientTransport {
     nav.show(thread: 107)
     window.makeFirstResponder(nil)
     await settle(1.2)
-    @MainActor func sideOpen() -> Bool { nav.panels.focusedPanel?.content == .side(107, root: 1070) }
+    /// open inside the thread's panel, beside it, with the keys (James, thread 649 [18017])
+    @MainActor func sideOpen() -> Bool {
+        nav.panels.focusedSide == SideRef(thread: 107, root: 1070) && nav.panels.sides.side(in: nav.panels.focused) != nil
+    }
     @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
     @MainActor func typeText(_ text: String) async {
         for c in text { await press(c == " " ? "space" : String(c), window: window, gap: 0.05) }
     }
 
-    // Return on the root: its side thread opens beside the thread, asks core for it, and takes the typing
+    // Return on the root: its side thread opens beside the thread inside its panel, asks core for it, and takes the typing
     nav.postsFocus = true
     await settle(0.5)
     await press("k", window: window)                                         // from the newest post up to the root
@@ -3184,7 +3187,7 @@ struct TaskSmokeStub: ClientTransport {
     for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
     let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("side_of=post_1070") }
     check("Return on a post opens its side thread beside the thread, its reply box typing",
-          sideOpen() && nav.panels.count >= 2 && asked && replyBox() != nil,
+          sideOpen() && asked && replyBox() != nil,
           "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
 
     // a reply typed there goes in that side thread, answering its root
@@ -3196,13 +3199,16 @@ struct TaskSmokeStub: ClientTransport {
           sideBody.contains(#""side_of":"post_1070""#) && sideBody.contains(#""reply_to":"post_1070""#) && sideBody.contains("on it"),
           "body \(sideBody)")
 
-    // Q on a post in the thread: the thread's reply box answers it there, with its quote
-    if let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(107) }) { nav.panels.focus(main.id) }
+    // Q on a post in the thread: the thread's reply box answers it there, with its quote (the keys to the thread's half)
+    if let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(107) }) { nav.panels.focus(main.id, side: false) }
     window.makeFirstResponder(nil)
     await settle(0.6)
     nav.postsFocus = true
     await settle(0.5)
-    await press("q", window: window)                                         // the newest post: James's
+    // the newest post, James's: G, as the thread keeps its selection (the root Return was on) now the side thread opens in
+    // its panel; a second panel used to draw the panels again, which dropped it
+    await press("shift+g", window: window)
+    await press("q", window: window)
     for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
     await typeText("quoted")
     await press("enter", window: window)
@@ -3353,31 +3359,36 @@ struct TaskSmokeStub: ClientTransport {
     let further = await lands("Post 5010 of", within: 10)
     check("jump: a post further back than what's loaded loads back to it and lands", further, state())
 
-    // a post in a side thread: its side thread opens beside the thread, at the post
+    // a post in a side thread: its side thread opens beside the thread inside its panel (James, thread 649 [18017]), at the post
+    let sideRef = SideRef(thread: 5000, root: 5255)
     link(5000, 5400)
-    for _ in 0..<24 where nav.panels.focusedPanel?.content != .side(5000, root: 5255) { await settle(0.25) }
-    let sideOpen = nav.panels.focusedPanel?.content == .side(5000, root: 5255)
+    for _ in 0..<24 where nav.panels.focusedSide != sideRef { await settle(0.25) }
+    let sideOpen = nav.panels.focusedSide == sideRef && nav.panels.sides.side(in: nav.panels.focused) == sideRef
     let inSide = await lands("Reply 5400 in")
     check("jump: a post in a side thread opens its side thread at it", sideOpen && inSide, state())
+
+    // ⌥⌘U in the side thread: to its post in the thread itself, the thread's half with the keys (the thread at its newest first)
+    await away()
+    nav.panels.focus(nav.panels.focused, side: true)
+    await settle(0.4)
+    let fromSide = nav.panels.focusedSide == sideRef, rootAway = !inThread("Post 5255 of")
+    window.makeFirstResponder(nil)
+    await press("opt+cmd+u", window: window)
+    for _ in 0..<12 where nav.panels.focusedSide != nil { await settle(0.25) }
+    for _ in 0..<24 where !inThread("Post 5255 of") { await settle(0.25) }
+    let toRoot = nav.panels.focusedPanel?.content == .thread(5000) && nav.panels.focusedSide == nil, rootShown = inThread("Post 5255 of")
+    check("⌥⌘U in a side thread goes to its post in the thread", fromSide && rootAway && toRoot && rootShown,
+          "from the side thread \(fromSide), its post out of sight \(rootAway), \(state())")
+    await shots("side-beside", window)                                      // by day and by night: it draws its views again
+
+    // moved to a panel of its own (⇧⌘O): named for its post, with its own symbol
+    if let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(5000) }) { nav.panels.moveSideOut(main.id) }
+    await settle(0.6)
     let sidePanel = nav.panels.tree.leaves.first { $0.content == .side(5000, root: 5255) }
     check("a side thread's panel is named for its post, with its own symbol",
           PanelTitles.title(sidePanel?.content, model: model) == "Side thread · @configurate's post"
             && sidePanel?.content?.symbol != PanelContent.thread(5000).symbol,
           "title \(PanelTitles.title(sidePanel?.content, model: model)), symbol \(sidePanel?.content?.symbol ?? "-")")
-
-    // ⌥⌘U in the side thread: to its post in the thread itself, the thread's panel focused (the thread at its newest first)
-    await away()
-    if let side = sidePanel { nav.panels.focus(side.id) }
-    await settle(0.4)
-    let fromSide = nav.panels.focusedPanel?.content == .side(5000, root: 5255), rootAway = !inThread("Post 5255 of")
-    window.makeFirstResponder(nil)
-    await press("opt+cmd+u", window: window)
-    for _ in 0..<12 where nav.panels.focusedPanel?.content != .thread(5000) { await settle(0.25) }
-    for _ in 0..<24 where !inThread("Post 5255 of") { await settle(0.25) }
-    let toRoot = nav.panels.focusedPanel?.content == .thread(5000), rootShown = inThread("Post 5255 of")
-    check("⌥⌘U in a side thread goes to its post in the thread", fromSide && rootAway && toRoot && rootShown,
-          "from the side thread \(fromSide), its post out of sight \(rootAway), \(state())")
-    await shots("side-beside", window)                                      // by day and by night: it draws its views again
 
     // a post in another panel's thread: that panel focused, at the post
     if let side = nav.panels.tree.leaves.first(where: { $0.content?.root != nil }) { nav.panels.close(side.id) }
@@ -3537,6 +3548,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidelong" {      // just these: KEYS_SMOKE_ONLY=sidelong
         await sideLongChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sideinpanel" {   // just these: KEYS_SMOKE_ONLY=sideinpanel
+        await sideInPanelChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sideheader" {    // just these: KEYS_SMOKE_ONLY=sideheader
@@ -5400,6 +5415,7 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
+        await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

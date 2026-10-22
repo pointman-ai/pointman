@@ -60,8 +60,12 @@ import SwiftUI
     nav.show(thread: 109)
     window.makeFirstResponder(nil)
     await settle(1.2)
+    // in a panel of its own, as side threads opened when this was written (now ⇧⌘O's way; MB-592): Follow on its header's right
     SideThreads.open(SideRef(thread: 109, root: 1900))
+    for _ in 0..<24 where nav.panels.focusedSide != SideRef(thread: 109, root: 1900) { await settle(0.25) }
+    nav.panels.moveSideOut()
     for _ in 0..<24 where nav.panels.focusedPanel?.content != .side(109, root: 1900) { await settle(0.25) }
+    nav.replyFocus = true                                           // its reply box typing in its own panel, as it opened
     await settle(1.5)
 
     func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }

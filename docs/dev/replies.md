@@ -143,8 +143,13 @@ side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
   starts one. "Quote in thread" (`q`) answers in the main stream with the quote. React stays on `r`.
 - **The quote:** a one-line quote above a reply; a tap goes to the post, as a link to it does (below).
 - **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
-- **Opening a side thread:** a panel beside the thread on the Mac and the iPad's tiles, pushed in on the
-  iPhone. It's the thread panel with the root: `{"kind": "thread", "thread": "thr_868", "root": "post_901"}`
+- **Opening a side thread:** inside the thread's own panel on the Mac and tile on the iPad, beside the thread
+  (under it in a panel narrower than 660 pt), pushed in on the iPhone (James, thread 649 [18017]; MB-592). Its
+  header's ↗ button, or `panels.side_out` (⇧⌘O, ⌃W T), moves it to a panel of its own, as side threads opened
+  before; ✕ or ⌘W (while it has the keys) closes it. One inside a panel is the app's own (`InPanelSides`, not in
+  core's layout) and closes when the panel shows another thread; one in its own panel stays. The panel keys
+  (⌥⌘←→↑↓, ⌃W h/l, ⌘[ ⌘]) go to the other half first, and a click or a touch in a half gives it the keys. A side
+  thread's own panel is the thread panel with the root: `{"kind": "thread", "thread": "thr_868", "root": "post_901"}`
   in a layout. An agent's open_pane of a thread never lands in one (pane_agents' thread place skips a
   `root`). Its name, on its panel's strip, its tile, over it and as the iPhone's title, is whose post it's on:
   "Side thread · @loupe's post", with two bubbles for its symbol where a thread has one. At its top that post is
