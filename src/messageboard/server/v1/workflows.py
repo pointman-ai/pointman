@@ -15,8 +15,8 @@ from .. import db as core_db
 from .. import workflows as wf
 from .common import ApiError, Workspace, conn, iso, limited, not_found, workspace
 from .conversations import actor
-from .models import WorkflowEventOut, WorkflowFileIn, WorkflowFileOut, WorkflowOut, WorkflowRunOut, WorkflowSaved, \
-    WorkflowSecret, WorkflowSenderKeyIn, WorkflowTestIn
+from .models import WorkflowAskOnIn, WorkflowEventOut, WorkflowFileIn, WorkflowFileOut, WorkflowOut, WorkflowRunOut, \
+    WorkflowSaved, WorkflowSecret, WorkflowSenderKeyIn, WorkflowTestIn
 
 router = APIRouter()
 WRONG_ADDRESSES = (0.2, 10.0)      # per address: a workflow's secret can't be guessed by trying many (as GitHub's)
@@ -136,6 +136,30 @@ def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(work
         secret = wf.new_secret(c, row, request.app.state.ctx.derive)
     base = str(request.base_url).rstrip("/")
     return WorkflowSecret(secret=secret, url=f"{base}/v1/hooks/w/{row['id']}/{secret}")
+
+
+@router.post("/workspaces/{ws}/workflows/{name}/ask-on", tags=["workflows"])
+def ask_on(name: str, body: WorkflowAskOnIn, w: Workspace = Depends(workspace), p=Depends(actor),
+           c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step
+    would do. Their "Switch it on" switches that revision on, as them; an agent can't answer it. The file must say
+    `on = true`."""
+    from .. import board, workflow_runs
+
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read workflows; members and agents ask")
+    row = named(c, w, name)
+    person = board.member_by_handle(c, body.person.removeprefix("@").lower())
+    role = c.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                     (w.id, person["id"])).fetchone() if person else None
+    if person is None or person["kind"] != "human" or role is None or role["role"] == "guest":
+        raise ApiError(422, "invalid_request", f"person: @{body.person.removeprefix('@')} isn't a member here")
+    try:
+        with core_db.transaction(c):
+            mid = workflow_runs.ask_on(c, row, dict(person), dict(board.member(c, p.member_id)))
+    except wf.Problems as e:
+        raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
+    return {"post": mid}
 
 
 @router.put("/workspaces/{ws}/workflows/{name}/sender-key", status_code=204, tags=["workflows"])

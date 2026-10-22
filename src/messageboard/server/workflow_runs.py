@@ -10,6 +10,9 @@ transaction a step, as the workflow's file said it at the revision the run start
   reply or a time, which the clock looks at (`tick`).
 - **A step that fails** is tried 3 times, a minute apart; then the run fails, its person is told in Needs you, and
   after FAIL_LIMIT failed runs in a row the workflow switches itself off.
+- **Asking to switch one on** (`ask_on`): an agent drafts a workflow and asks a person, through @board's decision
+  card with a dry run of it. Their tap ("Switch it on") is their own act, and switches that revision on as them
+  (`on_decided`); @board asked, so no agent can settle it.
 """
 
 from __future__ import annotations
@@ -342,8 +345,65 @@ def do(conn, row, flow: wf.Workflow, run, step: wf.Step, ctx: dict) -> dict:
 # ------------------------------------------------------------------------------------------- waking waits
 
 
+ASK_OPTIONS = ["Switch it on", "Leave it off"]
+
+
+def ask_on(conn, row, person: dict, by: dict) -> int:
+    """Inside the caller's transaction: ask `person` to switch workflow `row`'s newest revision on, in @board's DM
+    with them, with what each step would do with a sample event. The decision card's id."""
+    from .thread_status import board_member
+
+    flow = wf.parse(row["text"])
+    if not flow.on:
+        raise wf.Problems([{"at": "on", "message": "say on = true in the file to ask for it to be switched on"}])
+    me = board_member(conn)
+    kind = flow.trigger.get("kind")
+    steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))
+    # each line names who a step would reach ("wake @shipwright"), which must not mention them now
+    lines = "\n".join(f"{n}. {s['would']}" for n, s in enumerate(steps, 1))[:3000].replace("@", "@\u2060")
+    text = (f"@{person['handle']} {by['handle']} drafted workflow **{row['name']}** ({flow.name}, revision "
+            f"{row['revision']}, a {kind} trigger) and asks you to switch it on. It runs as you.\n\n"
+            f"What each step would do, with a sample event:\n{lines}")
+    cid = board.dm(conn, [me, person["id"]])
+    mid = board.post(conn, cid, me, text, title=f"Switch on {row['name']}?",
+                     meta={"workflow_enable": {"workflow": row["id"], "revision": row["revision"]}})
+    decisions.attach(conn, mid, list(ASK_OPTIONS), None)
+    return mid
+
+
+def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) -> None:
+    """A person's answer to ask_on's card: "Switch it on" switches that revision on as them, unless it's changed
+    since or they aren't a member who may (a guest, or not the one asked)."""
+    from .thread_status import board_member
+
+    m = board.message(conn, message_id)
+    meta = db.loads(m["meta"], {}) or {}
+    ask, d = meta.get("workflow_enable"), meta.get("decision") or {}
+    if not ask or choice != 1 or member_id not in d.get("for", []):
+        return
+    who = board.member(conn, member_id)
+    row = conn.execute("SELECT * FROM workflows WHERE id = ?", (ask["workflow"],)).fetchone()
+    role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                        (row["workspace_id"], member_id)).fetchone() if row else None
+    if who["kind"] != "human" or role is None or role["role"] == "guest":
+        return
+    me, thread = board_member(conn), m["thread_id"] or m["id"]
+    if row["revision"] != ask["revision"]:
+        board.post(conn, m["channel_id"], me, f"Not switched on: {row['name']} has changed since (revision "
+                                              f"{row['revision']} now). Ask again for the new one.",
+                   thread_id=thread, reply_to=message_id)
+        return
+    conn.execute("""UPDATE workflows SET enabled = 1, enabled_by = ?, live_revision = ?, failures = 0, updated_at = ?
+                    WHERE id = ?""", (member_id, row["revision"], db.now(), row["id"]))
+    needs.clear(conn, row["workspace_id"], f"workflows/{row['name']}/draft", "workflows")
+    board.post(conn, m["channel_id"], me, f"Switched on: {row['name']} revision {row['revision']} runs as "
+                                          f"@{who['handle']}.", thread_id=thread, reply_to=message_id)
+
+
 def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> None:
-    """A decision was answered or settled (decisions.py): the run waiting on it goes on, with what was decided."""
+    """A decision was answered or settled (decisions.py): the run waiting on it goes on, with what was decided; or
+    ask_on's card switches its workflow on."""
+    _enable_answered(conn, message_id, member_id, choice)
     for run in conn.execute("""SELECT * FROM workflow_runs WHERE state = 'waiting'
                                AND CAST(waiting AS jsonb)->>'ask' = ?""", (str(message_id),)).fetchall():
         waiting = db.loads(run["waiting"], {}) or {}

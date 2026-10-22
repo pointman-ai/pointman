@@ -87,7 +87,8 @@ def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
 def subject(meta: dict) -> tuple[str, str] | None:
     """What an ask is for, when it's for one thing: a secret, an MCP server or a permission rule (its post's meta,
     written before attach); None for a plain decision."""
-    for key, field in (("secret_access", "name"), ("access", "server"), ("permission", "rule"), ("workflow_ask", "run")):
+    for key, field in (("secret_access", "name"), ("access", "server"), ("permission", "rule"), ("workflow_ask", "run"),
+                       ("workflow_enable", "workflow")):
         if value := (meta.get(key) or {}).get(field):
             return key, value
     return None

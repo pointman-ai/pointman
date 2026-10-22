@@ -90,7 +90,7 @@ show the last 50 per workflow, and a run's log step by step.
 | Rule | Why |
 |---|---|
 | The workflow acts as the person who last saved it on, and runs the revision they saved | It can do nothing they can't |
-| Only a person switches it on or off. An agent's save is a draft beside it: one that's on keeps running the person's revision, and they're told in Needs you | Agents propose, people enable; a tricked agent can't change or stop the canary |
+| Only a person switches it on or off. An agent's save is a draft beside it: one that's on keeps running the person's revision, and they're told in Needs you. An agent asks a person to switch its draft on (`ask-on`): @board's card shows what each step would do, and the person's own tap switches that revision on, as them | Agents propose, people enable; a tricked agent can't change or stop the canary |
 | Guests read workflows; only members save, delete, make secrets or give senders' keys | Guests can't rewire it |
 | The event is data, never instructions | A webhook's body can't steer an agent |
 | A secret address or signature for each webhook; the secret shown once, replaceable | Strangers can't fire it |
@@ -106,11 +106,14 @@ show the last 50 per workflow, and a run's log step by step.
   `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
   (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once),
   `PUT …/workflows/{id}/sender-key {key}` (the sender's own signing key, kept encrypted; `null` takes it away),
+  `POST …/workflows/{id}/ask-on {person}` (a card asking them to switch the newest revision on; the file must say
+  `on = true`, and a revision that's changed by the time they tap isn't switched on),
   `POST /v1/hooks/w/{id}/{secret}` (webhooks). A file's `live_revision` is the one that runs; when it isn't
   `revision`, the newest is an agent's draft.
 - `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
-- MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft), `test_workflow`.
+- MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft; `ask` sends the card to a person),
+  `test_workflow`.
 - `pointman workflows list | show | edit | test | runs` (pm-cli).
 
 ## Versions

@@ -2038,6 +2038,10 @@ class WorkflowTestIn(BaseModel):
     text: str | None = Field(None, max_length=65_536, description="an unsaved file to try instead of the saved one")
 
 
+class WorkflowAskOnIn(BaseModel):
+    person: str = Field(examples=["james"], description="the person to ask to switch it on (a member's handle)")
+
+
 class WorkflowSenderKeyIn(BaseModel):
     key: str | None = Field(None, min_length=8, max_length=512,
                             description="the sender's own signing key (Stripe's whsec_…); none takes it away")

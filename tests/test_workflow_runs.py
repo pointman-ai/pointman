@@ -321,3 +321,34 @@ def test_an_agents_answer_where_a_run_posted_never_fires_it_again(env):
                    "deploy checked, all fine", thread_id=woke["thread_id"] or woke["id"])
     assert workflow_runs.board_events(conn, app) == 0
     assert conn.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 1
+
+
+def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(env):
+    c, conn = env["c"], env["conn"]
+    scene = make_token(env["data"], "scene", "member", "agent")
+    assert c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY}).json()["on"] is False
+    r = c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "james"})
+    assert r.status_code == 200, r.text
+    card = post(env, r.json()["post"])
+    assert "scene drafted workflow **canary**" in card["body"] and "post in #security › Canary" in card["body"]
+    assert board.mentioned_handles(card["body"]) == {"james"}
+    # the agent can't answer or settle it: @board asked, and it's for james
+    assert c.post(f"/api/messages/{card['id']}/answer", json={"choice": 1}, headers=scene).status_code >= 400
+    assert conn.execute("SELECT enabled FROM workflows WHERE name = 'canary'").fetchone()[0] == 0
+    # james's tap switches that revision on, as him
+    assert c.post(f"/api/messages/{card['id']}/answer", json={"choice": 1}, headers=env["james"]).status_code == 200
+    row = conn.execute("SELECT enabled, live_revision, enabled_by FROM workflows WHERE name = 'canary'").fetchone()
+    assert (row[0], row[1], row[2]) == (1, 1, board.member_by_handle(conn, "james")["id"])
+    said = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert said == "Switched on: canary revision 1 runs as @james."
+    # an ask for a revision that's changed since switches nothing
+    c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY.replace("Canary fired", "Canary 2")})
+    again = c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "james"}).json()["post"]
+    c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY.replace("Canary fired", "Canary 3")})
+    c.post(f"/api/messages/{again}/answer", json={"choice": 1}, headers=env["james"])
+    assert conn.execute("SELECT live_revision FROM workflows WHERE name = 'canary'").fetchone()[0] == 1
+    assert "has changed since" in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+    # only a member is asked, and only a file that says on = true
+    assert c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "nobody"}).status_code == 422
+    c.put(f"{URL}/off/toml", headers=scene, json={"text": CANARY.replace("on = true", "on = false")})
+    assert c.post(f"{URL}/off/ask-on", headers=scene, json={"person": "james"}).status_code == 422

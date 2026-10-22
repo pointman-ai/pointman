@@ -236,3 +236,6 @@ def test_agents_use_workflows_through_mcp(env):
     assert text == "- canary (Canary!): off, canary trigger, revision 2"
     text, _ = call(c, scene, "test_workflow", name="canary")
     assert "1. say (post): post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7" in text
+    # an agent drafts one and asks a person to switch it on, in one call
+    text, err = call(c, scene, "save_workflow", name="canary2", text=CANARY, ask="james")
+    assert not err and "a draft, off until a person saves it on. Asked @james to switch it on (post" in text, text
