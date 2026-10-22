@@ -61,6 +61,25 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     assert again.status_code == 400 and "already answered" in again.json()["detail"]
 
 
+def test_a_card_is_answered_where_it_sits(env):
+    """A tap answers in the card's side thread when it's in one, and in the main stream when it isn't, replying to
+    the card either way (James, thread 1018 [18209]; MB-601)."""
+    c, conn, james = env["c"], env["conn"], env["james"]
+    main, _ = ask(env)
+    r = c.post(f"/api/messages/{main}/answer", json={"choice": 1}, headers=james).json()["reply"]
+    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
+    assert (row["reply_to"], row["side_of"]) == (main, None)
+
+    text, err = call(c, env["editor"], "post_message", thread_id=env["tid"], text="Two cuts are ready.")
+    assert not err, text
+    root = int(text.split("[")[1].split("]")[0])
+    side, said = ask(env, reply_to_post=root)
+    assert conn.execute("SELECT side_of FROM messages WHERE id = ?", (side,)).fetchone()[0] == root, said
+    r = c.post(f"/api/messages/{side}/answer", json={"choice": 2}, headers=james).json()["reply"]
+    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
+    assert (row["reply_to"], row["side_of"]) == (side, root)
+
+
 def test_answer_in_your_own_words_and_only_if_its_for_you(env):
     c = env["c"]
     mid, _ = ask(env)
