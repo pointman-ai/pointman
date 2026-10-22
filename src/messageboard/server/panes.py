@@ -76,6 +76,7 @@ ITEM_KEY = re.compile(r"[A-Z][A-Z0-9]{1,9}-[0-9]{1,6}")
 MAX_LAYOUT = 64 * 1024
 MAX_LAYOUT_PANES = 64
 MAX_LAYOUT_DEPTH = 8
+MAX_INSTRUCTIONS = 4000                 # text drawn on top of a pane (a workflow's panel step)
 MAX_WINDOWS = 8
 MAX_TABS = 20
 APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (resend: all of it again, as a set;
@@ -1121,6 +1122,10 @@ def check_tree(root, count: list[int]) -> None:
                                                       "or none while it's picking one")
             if "state" in pane:
                 check_state(pane.get("kind"), pane["state"])
+            if pane.get("instructions") is not None and not (isinstance(pane["instructions"], str)
+                                                            and len(pane["instructions"]) <= MAX_INSTRUCTIONS):
+                raise Refused(400, "invalid_request", "layout: a pane's instructions are text, at most "
+                                                      f"{MAX_INSTRUCTIONS} characters")
             term = pane.get("terminal") if pane.get("kind") == "terminal" else None
             if isinstance(term, dict) and term.get("command") is not None \
                     and (term.get("kind") != "shell" or terminals.command_problem(term["command"])):

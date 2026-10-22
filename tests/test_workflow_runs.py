@@ -226,3 +226,30 @@ post = { channel = "#security", text = "Saw a deploy post (deploy)" }
     # its own post says "deploy" too, and starts nothing
     assert workflow_runs.board_events(conn, app) == 0
     assert conn.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 1
+
+
+def test_a_panel_step_opens_a_pane_with_instructions_on_top(env):
+    conn = env["conn"]
+    save(env, "show", '''name = "Show"
+on = true
+[trigger]
+kind = "webhook"
+[[step]]
+id = "p"
+panel = { person = "james", page = "https://example.com/{{ event.path }}", instructions = "Check {{ event.path }}" }
+''')
+    rid = fire(env, "show", {"path": "report"})
+    workflow_runs.run_ready(conn)
+    run = run_of(env, rid)
+    assert run["state"] == "done", (run["error"], run["log"])
+    layout = env["c"].get("/v1/workspaces/ws_1/layout", headers=env["james"]).json()
+    panes = json.dumps(layout)
+    assert '"url": "https://example.com/report"' in panes and '"instructions": "Check report"' in panes
+    assert '"opened_by": "board"' in panes
+    # a pane's instructions are text, and not too long
+    from messageboard.server import panes
+    tab = lambda pane: {"windows": [{"tabs": [{"root": {"pane": pane}}]}]}
+    panes.check_layout(tab({"kind": "page", "url": "https://x.dev", "instructions": "Look"}))
+    for bad in (["Look"], "x" * (panes.MAX_INSTRUCTIONS + 1)):
+        with pytest.raises(panes.Refused, match="instructions"):
+            panes.check_layout(tab({"kind": "page", "url": "https://x.dev", "instructions": bad}))

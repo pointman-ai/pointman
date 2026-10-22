@@ -2004,6 +2004,11 @@ class WorkflowSaved(BaseModel):
     saved: bool = Field(description="false for a dry run")
 
 
+class WorkflowTestIn(BaseModel):
+    event: dict | None = Field(None, description="the event to try (default: the last its trigger saw, else a sample)")
+    text: str | None = Field(None, max_length=65_536, description="an unsaved file to try instead of the saved one")
+
+
 class WorkflowSecret(BaseModel):
     secret: str = Field(description="shown this once: give it to the sender (its webhook's secret), or keep only url")
     url: str = Field(description="where deliveries go: the secret is in it")

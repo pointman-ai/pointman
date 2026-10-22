@@ -96,16 +96,31 @@ def advance(conn, rid: int) -> int:
                 _retry(conn, row, flow, run, step, f"{type(e).__name__}: {e}")
                 return taken + 1
             taken += 1
-            if out.get("wait"):
-                conn.execute("""UPDATE workflow_runs SET state = 'waiting', waiting = ?, resume_at = ?, updated_at = ?
-                                WHERE id = ?""", (db.dumps(out["wait"]), out["wait"].get("until"), db.now(), rid))
-                _log(conn, run, step, did=out.get("did"))
-                return taken
-            if out.get("stop"):
-                _log(conn, run, step, did=out.get("did"))
-                _end(conn, run, out["stop"], out.get("why"))
-                return taken
-            _next(conn, run, step, gave, out.get("gave"), out.get("did"))
+            outside = out.get("outside")
+            if outside is None:         # the step's effects and its record commit together
+                if out.get("wait"):
+                    conn.execute("""UPDATE workflow_runs SET state = 'waiting', waiting = ?, resume_at = ?,
+                                    updated_at = ? WHERE id = ?""",
+                                 (db.dumps(out["wait"]), out["wait"].get("until"), db.now(), rid))
+                    _log(conn, run, step, did=out.get("did"))
+                    return taken
+                if out.get("stop"):
+                    _log(conn, run, step, did=out.get("did"))
+                    _end(conn, run, out["stop"], out.get("why"))
+                    return taken
+                _next(conn, run, step, gave, out.get("gave"), out.get("did"))
+                continue
+        # a panel: a person's layout saves in a transaction of its own (panes.save_layout), so after this one
+        try:
+            got = outside()
+        except StepError as e:
+            with db.transaction(conn):
+                _log(conn, run, step, error=str(e))
+                _end(conn, run, "failed", f"{step.id}: {e}")
+                _failed(conn, row, flow, str(e))
+            return taken
+        with db.transaction(conn):
+            _next(conn, run, step, gave, got["gave"], got["did"])
 
 
 def _next(conn, run, step: wf.Step, gave: dict, got: dict | None, did: str | None) -> None:
@@ -308,11 +323,14 @@ def do(conn, row, flow: wf.Workflow, run, step: wf.Step, ctx: dict) -> dict:
         if a.get("instructions"):
             spec["instructions"] = fill("instructions")[:wf.MAX_TEXT]
         opener = SimpleNamespace(handle="board", member_id=me)
-        try:
-            _, address = pane_agents.open_pane(conn, opener, who["id"], ws, pane=spec)
-        except Exception as e:  # noqa: BLE001 - its layout refused it
-            raise StepError(getattr(e, "message", str(e))) from None
-        return {"gave": {"pane": address}, "did": f"opened a pane at {address} for @{who['handle']}"}
+
+        def open_it() -> dict:      # after the step's transaction: the layout's save is a transaction of its own
+            try:
+                _, address = pane_agents.open_pane(conn, opener, who["id"], ws, pane=spec)
+            except Exception as e:  # noqa: BLE001 - its layout refused it
+                raise StepError(getattr(e, "message", str(e))) from None
+            return {"gave": {"pane": address}, "did": f"opened a pane at {address} for @{who['handle']}"}
+        return {"outside": open_it}
 
     if step.kind == "stop":
         return {"stop": a.get("as", "done"), "why": fill("why") or None, "did": "stopped"}
@@ -465,3 +483,48 @@ def tick(db_path, ctx, *, minute: bool) -> int:
         return run_ready(conn)
     finally:
         conn.close()
+
+
+# ------------------------------------------------------------------------------------------- dry runs
+
+SAMPLES = {"canary": {"memo": "aws keys on mac-m4", "src_ip": "203.0.113.7", "time": "2026-10-22 06:00:00 (UTC)",
+                      "channel": "AWS API Key Canarytoken", "token_type": "aws_keys",
+                      "manage_url": "https://canarytokens.org/manage?…", "additional_data": {}},
+           "webhook": {}, "event": {}}
+
+
+def dry_run(flow: wf.Workflow, event: dict) -> list[dict]:
+    """What each step would do with `event`, doing none of it: its text filled in, a skipped `if`, and from an ask or
+    a wait on, what depends on what happens then."""
+    out, gave, waits = [], {}, []
+    ctx = {"event": event, "steps": gave}
+    for step in flow.steps:
+        unknown = [c["field"] for c in step.when if any(c["field"].startswith(f"steps.{w}.") for w in waits)]
+        if unknown:
+            out.append({"id": step.id, "kind": step.kind, "would": f"runs if {', '.join(unknown)} hold(s), once known"})
+        elif step.when and not wf.holds(step.when, ctx):
+            out.append({"id": step.id, "kind": step.kind, "would": "skipped: its if doesn't hold"})
+            continue
+        a = step.args
+        fill = lambda k: wf.fill(str(a.get(k) or ""), ctx)    # noqa: E731
+        would = {
+            "post": lambda: f"post in {a.get('channel') or a.get('reply_to')}"
+                            + (f" › {a['thread']}" if a.get("thread") else "") + f": {fill('text')}",
+            "wake": lambda: f"wake @{a['agent']}: {fill('instructions')}",
+            "ask": lambda: f"ask @{a['person']}: {fill('text')} ({' / '.join(a['options'])}), then wait for the answer",
+            "wait": lambda: f"wait for a reply in {a.get('in')}" if a["for"] == "reply" else f"wait {a['minutes']} min",
+            "needs_you": lambda: f"put in @{a['person']}'s Needs you: {fill('title')}",
+            "panel": lambda: f"open a pane for @{a['person']}"
+                             + (f" with: {fill('instructions')}" if a.get("instructions") else ""),
+            "stop": lambda: f"stop, {a.get('as', 'done')}",
+        }[step.kind]()
+        if not unknown:
+            out.append({"id": step.id, "kind": step.kind, "would": would})
+        else:
+            out[-1]["would"] += f": {would}"
+        if step.kind in ("ask", "wait"):
+            waits.append(step.id)
+        gave[step.id] = {"post": f"<{step.id}'s post>", "pane": f"<{step.id}'s pane>"}
+        if step.kind == "stop":
+            break
+    return out

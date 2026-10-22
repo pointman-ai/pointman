@@ -134,3 +134,41 @@ def test_only_a_person_deletes_one(env):
     assert env["c"].delete(f"{URL}/canary", headers=env["scene"]).status_code == 403
     assert env["c"].delete(f"{URL}/canary", headers=env["james"]).status_code == 204
     assert rows(env, "SELECT * FROM workflows") == [] and rows(env, "SELECT * FROM workflow_revisions") == []
+
+
+def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
+    c = env["c"]
+    put(env, "james", "canary", CANARY)
+    got = c.post(f"{URL}/canary/test", headers=env["scene"], json={}).json()
+    assert got["event"]["memo"] == "aws keys on mac-m4"                     # a sample: nothing's fired yet
+    assert [s["would"] for s in got["steps"]] == [
+        "post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7",
+        "wake @shipwright: A decoy fired. Check the machine its memo names, and report.",
+        "ask @james: Canary aws keys on mac-m4: real or a test? (Real / A test), then wait for the answer",
+        "runs if steps.ask.choice hold(s), once known: put in @james's Needs you: Rotate the keys aws keys on mac-m4 "
+        "names"]
+    # an unsaved file, with its own event; an if that doesn't hold is skipped
+    text = HOOK.replace("VERIFY", "secret-url") + '[[step]]\nif = [{ field = "event.branch", is = "main" }]\nstop = {}\n'
+    got = c.post(f"{URL}/canary/test", headers=env["james"], json={"text": text, "event": {"branch": "dev"}}).json()
+    assert [s["would"] for s in got["steps"]] == ["post in #general: CI failed on dev", "skipped: its if doesn't hold"]
+    assert rows(env, "SELECT * FROM workflow_runs") == [] and rows(env, "SELECT * FROM messages WHERE body LIKE '%Decoy%'") == []
+
+
+def test_agents_use_workflows_through_mcp(env):
+    from tests.test_board import call
+
+    c, scene = env["c"], env["scene"]
+    text, err = call(c, scene, "save_workflow", name="canary", text=CANARY)
+    assert not err and text == "Saved canary, revision 1: a draft, off until a person saves it on.", text
+    text, err = call(c, scene, "read_workflow", name="canary")
+    assert text.startswith("# canary · revision 1 · off\n\nname = \"Canary fired\"")
+    # read back whole, its first line and all: the line isn't kept
+    again, err = call(c, scene, "save_workflow", name="canary", text=text.replace("Canary fired", "Canary!"), revision=1)
+    assert not err and "revision 2" in again
+    assert not call(c, scene, "read_workflow", name="canary")[0].split("\n", 1)[1].lstrip().startswith("#")
+    text, err = call(c, scene, "save_workflow", name="bad", text='name = "x"\n[trigger]\nkind = "email"\n')
+    assert err and "- trigger.kind: one of webhook, canary, schedule, event" in text
+    text, _ = call(c, scene, "list_workflows")
+    assert text == "- canary (Canary!): off, canary trigger, revision 2"
+    text, _ = call(c, scene, "test_workflow", name="canary")
+    assert "1. say (post): post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7" in text

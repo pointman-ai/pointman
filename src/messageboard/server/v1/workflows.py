@@ -16,7 +16,7 @@ from .. import workflows as wf
 from .common import ApiError, Workspace, conn, iso, not_found, workspace
 from .conversations import actor
 from .models import WorkflowEventOut, WorkflowFileIn, WorkflowFileOut, WorkflowOut, WorkflowRunOut, WorkflowSaved, \
-    WorkflowSecret
+    WorkflowSecret, WorkflowTestIn
 
 router = APIRouter()
 
@@ -131,6 +131,28 @@ def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(work
         secret = wf.new_secret(c, row, request.app.state.ctx.derive)
     base = str(request.base_url).rstrip("/")
     return WorkflowSecret(secret=secret, url=f"{base}/v1/hooks/w/{row['id']}/{secret}")
+
+
+@router.post("/workspaces/{ws}/workflows/{name}/test", tags=["workflows"])
+def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(workspace), p=Depends(actor),
+                  c: sqlite3.Connection = Depends(conn)) -> dict:
+    """A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
+    none of it. `text` tests an unsaved file instead of the saved one."""
+    from .. import workflow_runs
+
+    row = named(c, w, name) if body.text is None else None
+    try:
+        flow = wf.parse(body.text if body.text is not None else row["text"])
+    except wf.Problems as e:
+        raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
+    event = body.event
+    if event is None and row is not None:
+        last = c.execute("SELECT event FROM workflow_events WHERE workflow_id = ? ORDER BY id DESC LIMIT 1",
+                         (row["id"],)).fetchone()
+        event = core_db.loads(last[0], None) if last else None
+    if event is None:
+        event = workflow_runs.SAMPLES.get(flow.trigger.get("kind"), {"at": iso(core_db.now())})
+    return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
 
 
 @router.get("/workspaces/{ws}/workflows/{name}/events", response_model=list[WorkflowEventOut], tags=["workflows"])
