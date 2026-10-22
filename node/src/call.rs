@@ -48,9 +48,9 @@ use crate::direct::{self, Conn, Heard, Ordered, Proto, Wire};
 use crate::terminals::nonce;
 use crate::video::{self, Event, Reachable};
 
-/// The nonce's directions: the voices (node to app), the mic (app to node), events (node to app) and controls
-/// (app to node).
-pub const TO_APP_SOUND: u32 = 2;
+/// The nonce's directions: the voices (node to app, sealed as a video pane's sound), the mic (app to node),
+/// events (node to app) and controls (app to node).
+pub const TO_APP_SOUND: u32 = video::TO_APP_SOUND;
 pub const TO_NODE_SOUND: u32 = 3;
 pub const TO_APP_EVENT: u32 = 4;
 pub const TO_NODE_CONTROL: u32 = 5;
@@ -318,8 +318,10 @@ impl Call {
         }
         let direction = u32::from_be_bytes(wire[..4].try_into().expect("4 bytes"));
         let seq = u64::from_be_bytes(wire[4..12].try_into().expect("8 bytes"));
-        if !matches!(direction, TO_NODE_SOUND | TO_NODE_CONTROL) {
-            return Err(format!("direction {direction} isn't the app's to send"));
+        match direction {
+            TO_NODE_SOUND | TO_NODE_CONTROL => {}
+            TO_APP_SOUND | TO_APP_EVENT => return Err(format!("direction {direction} is the node's own")),
+            _ => return Err(format!("direction {direction} isn't a call's")),
         }
         let plain = self
             .cipher
