@@ -79,6 +79,15 @@ spec; keep the two in step.
 `terminal` panes open as terminals do (`POST …/terminals`, sealed key, signed by a device). They only
 show in a layout as panes, and nothing about them changes.
 
+**A command's answer opens one** (EXT-16; `/review` opens the review pane, [review.md](review.md#opening-one)). An
+extension's `/command` can answer `{text, blocks, pane: {open, target}}`. `open` names one of its own `[[panes]]`
+whose `opens` has `command`; `target` is an object of at most 4 KiB. Core puts the post up as usual. Then it adds
+that pane to the layout of whoever ran the command, beside the post's thread, on the device whose app ran it, its
+node the machine that answered. The app opens it as any pane in its layout. The post's `extension.pane` says
+`{open, at}` (its address on that device). A pane it can't open goes in the post's `extension.problems`: one that
+isn't its extension's, one no command opens, or a command run where no device's app asked (an agent's, the CLI's).
+A button's tap works the same, on the tapper's device.
+
 ## Frames
 
 On the stream ([stream.md](stream.md)). `blocks` and `board` panes use them; terminals keep their
@@ -203,6 +212,7 @@ table` (get_message shows them as JSON).
 | `form` | `fields: [{id, kind (text, secret-ref, select, toggle, number), label, value, choices}]`, `submit` | A form. Submit sends `submit` with the values. A secret is never a field: `secret-ref` names a vault item for the app's own sheet |
 | `credential` | `form` (one of the extension's `[[credentials]]`), `title`, `label` | The extension's credentials form, opened in place in the pane: Sign in where the form can (MB-216), or paste a value, sealed on the device as `/rota add` is. Once it's in the vault the pane gets `tap` with the block's id and `"added"`. No secret ever passes through the pane |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
+| `review` | `review`, `rev`, `files_rev`, `machine`, `folder`, `thread`, `title`, `source`, `uncommitted`, `files` (as `diff`'s), `threads: [{id, path, side, line, end, state, outdated, events}]`, `rounds: [{id, n, title, answers, files, state, reason}]`, `waiting`, `outbox` | A review of a diff: comments as conversations on its lines, and agents' rounds to accept or reject ([review.md](review.md#the-review-block), EXT-15). A pane's only, never a post's. Its inputs and keys are review.md's. An app posts an `outbox` only under a key it made itself |
 
 - **`tone`** (stat, meter, ring, list items and their swipes, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
   (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
@@ -250,8 +260,16 @@ drag. A Linear team's board and the MB board look and behave alike.
 The person's focus (the thread open, the item selected, the agent in view) goes to every open pane as
 `pane_ctl context`, and to `pane.open` (James, thread 4815: share context instead of embedding apps).
 An extension decides what to do with it. When MB-286 is selected, GitHub's pane shows its PR and the
-terminal pane moves to its agent's session. Context is ids only: `thread`, `item`, `agent`, `post`,
-`file`.
+terminal pane moves to its agent's session. Context is ids (`thread`, `item`, `agent`, `post`, `file`), and a
+place in a file (EXT-16): `path` (at most 1024 characters, no control characters), with `line` and `end` (1 to
+10,000,000, `end` at least `line`). A line needs its path. Core refuses anything else with a 400, and passes the
+rest on as it came.
+
+**File links** carry the same place: `pointman://file?machine=mac-m4&path=%2FUsers%2Fjames%2Fx%2Fnode%2Fsrc%2Fgc.rs&line=503&end=505`.
+The path is absolute and URL-encoded; `line` and `end` are optional. A review's send writes each item's place as
+one ([review.md](review.md), `node/src/gc.rs:503`), and agents can too. The apps draw it as a file pill. A tap
+sends that place as `context` to the panes open on that machine: Neovim's jumps there. If no pane takes it, the app
+runs `/nvim open <path>:<line>` there (EXT-21), whose answer opens Neovim beside the thread.
 
 ## Layouts
 

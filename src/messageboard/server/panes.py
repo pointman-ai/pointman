@@ -88,7 +88,9 @@ CODEC = re.compile(r"[a-z0-9]{1,16}")   # a direct-only pane's frames or sound, 
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
-IDS = ("thread", "item", "agent", "post", "file")         # what context names, ids only
+IDS = ("thread", "item", "agent", "post", "file")         # what context names by id; and a place in a file:
+MAX_PATH, MAX_LINE = 1024, 10_000_000                       # its `path`, `line` and `end` (EXT-16)
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # a board's gestures pass through as they are: move, rank, open, edit, and create and comment (loupe, 5179 [6070])
 INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit", "create",
           "comment")
@@ -137,11 +139,12 @@ def key_of(extension: str, pane: str, target: dict) -> str:
 
 
 def clean_context(context) -> dict:
-    """What the person is looking at, ids only (thr_…, item_…, @handles): nothing else is passed on."""
+    """What the person is looking at: ids (thr_…, item_…, @handles), and a place in a file (`path`, `line`, `end`:
+    a file link's, or a review's line; EXT-16). Nothing else is passed on."""
     if context is None:
         return {}
     if not isinstance(context, dict):
-        raise Refused(400, "invalid_request", "context: {thread, item, agent, post, file}")
+        raise Refused(400, "invalid_request", "context: {thread, item, agent, post, file, path, line, end}")
     out = {}
     for k, v in context.items():
         if k not in IDS:
@@ -149,6 +152,19 @@ def clean_context(context) -> dict:
         if not isinstance(v, str) or not 0 < len(v) <= 64 or not re.fullmatch(r"@?[A-Za-z0-9_.:-]+", v):
             raise Refused(400, "invalid_request", f"context.{k}: an id, like thr_4815 or MB-321")
         out[k] = v
+    if (path := context.get("path")) is not None:
+        if not isinstance(path, str) or not 0 < len(path) <= MAX_PATH or CONTROL.search(path):
+            raise Refused(400, "invalid_request", f"context.path: a file's path, at most {MAX_PATH} characters")
+        out["path"] = path
+    for k in ("line", "end"):
+        if (v := context.get(k)) is not None:
+            if type(v) is not int or not 1 <= v <= MAX_LINE:
+                raise Refused(400, "invalid_request", f"context.{k}: a line's number, 1 to {MAX_LINE}")
+            out[k] = v
+    if ("line" in out or "end" in out) and "path" not in out:
+        raise Refused(400, "invalid_request", "context.line: a line of a file: give its path too")
+    if "end" in out and out["end"] < out.get("line", 0):
+        raise Refused(400, "invalid_request", "context.end: from line to end, so at least line")
     return out
 
 

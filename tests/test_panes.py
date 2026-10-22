@@ -57,6 +57,20 @@ def opened(core, node, app, body=BODY):
     return pid
 
 
+def test_context_carries_a_place_in_a_file():
+    """EXT-16: a file link's place, or a review's line, as the panes on that machine get it."""
+    path = "/Users/james/x/node/src/gc.rs"
+    assert panes.clean_context({"thread": "thr_4815", "path": path, "line": 503, "end": 505, "token": "no"}) == \
+        {"thread": "thr_4815", "path": path, "line": 503, "end": 505}
+    assert panes.clean_context({"path": path}) == {"path": path}
+    for bad, why in (({"line": 3}, "give its path"), ({"path": path, "line": 9, "end": 3}, "at least line"),
+                     ({"path": path, "line": 0}, "1 to"), ({"path": path, "line": 10**8}, "1 to"),
+                     ({"path": path, "line": "3"}, "a line's number"), ({"path": path, "line": True}, "a line's"),
+                     ({"path": "a\nb"}, "a file's path"), ({"path": "x" * 1025}, "a file's path"), ({"path": 7}, "path")):
+        with pytest.raises(panes.Refused, match=why):
+            panes.clean_context(bad)
+
+
 def test_a_pane_is_opened_filled_and_used_through_core(core):
     c, james = core["c"], core["james"]
     assert c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).status_code == 409   # no node runs it
