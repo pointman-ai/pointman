@@ -338,7 +338,9 @@ tail -f ~/Library/Logs/message-board/agent.log
   too, but it also opens Mail, Messages and Safari to every agent there, so only as a last resort (patchbay,
   thread 1018 [18801]). A grant holds across upgrades only while the build is signed with the same identity
   (Apple Development, team 73UM3JNDJ3): an ad-hoc build's identity is its own hash, so each one asks again.
-  Keep extensions out of these folders: install them, rather than linking a checkout.
+  Keep extensions out of these folders: install them, rather than linking a checkout. An agent's folder is looked
+  at the same way: a spawn or wake into one that doesn't answer fails in 3 s, saying how to fix it, and new agents
+  start in `~/agents`, outside them. `pointman setup` says so once when this Mac's `root` is in one.
 - **The stub server:** `ai.aurelio.messageboard.server` runs `mb serve --moved-to
   https://james.pointman.network` at the old local address. Every request gets `410` with
   `X-MB-Moved-To`.

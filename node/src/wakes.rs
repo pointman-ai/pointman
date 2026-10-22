@@ -198,13 +198,21 @@ impl Allow {
 }
 
 /// The folder an agent runs in (James, thread 649 [12181]: there's no list of folders): any absolute one, `~`
-/// expanded, made when it isn't there yet, and resolved (symlinks).
+/// expanded, made when it isn't there yet, and resolved (symlinks). Looked at with a limit (guarded.rs, MB-612): one
+/// macOS holds while it asks the screen (~/Documents) fails the spawn or wake in 3 s, saying how to fix it, rather than
+/// waiting for someone to answer; its folders record says so on Needs you meanwhile.
 pub fn agent_folder(folder: &str) -> Result<PathBuf, String> {
     let given = expand(folder);
     if !given.is_absolute() {
         return Err(format!("the folder {folder} isn't an absolute path"));
     }
-    std::fs::create_dir_all(&given).map_err(|e| format!("making {folder}: {e}"))?;
+    let (f, g) = (folder.to_string(), given.clone());
+    crate::guarded::look(&format!("folder {}", given.display()), &given, crate::guarded::WAIT, move || made(&f, &g))
+        .unwrap_or_else(|| Err(crate::guarded::not_answering(folder)))
+}
+
+fn made(folder: &str, given: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(given).map_err(|e| format!("making {folder}: {e}"))?;
     let real = given.canonicalize().map_err(|e| format!("the folder {folder}: {e}"))?;
     if !real.is_dir() {
         return Err(format!("{folder} isn't a folder"));
