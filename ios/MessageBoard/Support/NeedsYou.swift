@@ -168,13 +168,15 @@ struct NeedsRecordRow: View {
     /// the state's mark in a circle the size of a post's face, or the agent's face
     @ViewBuilder private var mark: some View {
         if let handle = record.agent, let member = Directory.shared.member(handle) {
-            Avatar(member: member, size: avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: symbol).font(.system(size: avatarSize * 0.32, weight: .bold)).foregroundStyle(tint)
-                        .background(Circle().fill(.background).padding(-2))
-                        .offset(x: 3, y: 3)
-                }
-                .accessibilityHidden(true)
+            RefLink(Ref.member(handle)) {           // the agent it's about: its profile (MB-610)
+                Avatar(member: member, size: avatarSize)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: symbol).font(.system(size: avatarSize * 0.32, weight: .bold)).foregroundStyle(tint)
+                            .background(Circle().fill(.background).padding(-2))
+                            .offset(x: 3, y: 3)
+                    }
+            }
+            .accessibilityLabel("@\(handle)'s profile")
         } else {
             Circle().fill(tint.opacity(Fill.chip))
                 .frame(width: avatarSize, height: avatarSize)

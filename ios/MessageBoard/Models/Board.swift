@@ -178,6 +178,8 @@ struct ForumThread: Codable, Hashable, Identifiable {
     var pins: [ThreadPin]? = nil
     /// its first post's task (MB-526): its replies about that task leave their chip off
     var task: PostTask? = nil
+    /// the last post you've read it to (core's `read_through`): its mentions of you past it are what you haven't seen
+    var readThrough: Int? = nil
 }
 
 /// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).

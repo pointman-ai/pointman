@@ -96,8 +96,7 @@ struct MessageText: View {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
-                                                 with: "**@$1**", options: .regularExpression)
+        let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
@@ -171,11 +170,11 @@ struct MessageRow: View {
         }
     }
 
-    /// The poster's avatar or name, opening their profile beside the thread.
+    /// The poster's avatar or name, opening their profile beside the thread, as every link to them does (MB-610): in a
+    /// window of its own too, where there's no navigator.
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
-        if let handle = message.author?.handle, let nav {
-            Button { nav.detailPath.append(.profile(handle)) } label: { label() }
-                .buttonStyle(.plain).clickable()
+        if let handle = message.author?.handle {
+            RefLink(Ref.member(handle)) { label() }
                 .help(message.machine.map { "@\(handle)'s profile · posted from \($0)" } ?? "@\(handle)'s profile")
         } else {
             label()

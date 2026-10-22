@@ -90,8 +90,7 @@ struct MessageText: View {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
-                                                 with: "**@$1**", options: .regularExpression)
+        let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)

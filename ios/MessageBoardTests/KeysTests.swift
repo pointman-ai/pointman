@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 159)
+        XCTAssertEqual(keys.actions.count, 162)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -147,6 +147,9 @@ final class KeysTests: XCTestCase {
             "task.delete": ["opt+cmd+delete"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
+            // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
+            // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
+            "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

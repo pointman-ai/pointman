@@ -292,7 +292,7 @@ struct ThreadRow: View {
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)
-                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                    ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -1084,7 +1084,7 @@ struct SearchResultsView: View {
             nav.open(task.route)
         case .thread(let hit):
             model.engagements.note(.thread(hit.thread), .search, query: shownFor)
-            nav.show(thread: hit.thread, focus: hit.focus)
+            if let jump = hit.jump { nav.go(jump) } else { nav.show(thread: hit.thread) }
         case .file(let id):
             nav.detailPath.append(.asset(id))
         }

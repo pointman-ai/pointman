@@ -51,6 +51,10 @@ struct SearchHit: Identifiable, Hashable {
         guard let post, post.threadId != nil else { return nil }
         return post.id
     }
+
+    /// The jump to its post, in its side thread when it's in one (MB-610): beside its thread, at the post, rather than
+    /// the main stream reached back through for a post that isn't there.
+    var jump: PostJump? { focus.map { PostJump(thread: thread, post: $0, root: post?.sideOf) } }
 }
 
 enum BoardSearch {
