@@ -568,6 +568,12 @@ class NeedSeen(BaseModel):
     version: int = Field(description="the version you were shown: a newer one shows again")
 
 
+class NeedDone(BaseModel):
+    reason: Any = Field("complete", examples=["dismissed"], json_schema_extra={"enum": list(decisions.DONE_REASONS)},
+                        description="complete (you dealt with it) or dismissed (taken off without acting), kept with "
+                                    "the mark")
+
+
 class NeedsReport(BaseModel):
     incarnation: int = Field(ge=0, description="this node process's, when it started (unix ms): a newer one wins")
     rev: int = Field(ge=0, description="goes up with each set this process sends: an older one that comes late is "

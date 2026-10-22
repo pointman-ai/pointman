@@ -941,6 +941,8 @@ CREATE TABLE IF NOT EXISTS needs_you_done (
     at double precision NOT NULL,
     PRIMARY KEY (member_id, message_id)
 );
+-- why it's done (MB-616): complete (they dealt with it) or dismissed (taken off without acting)
+ALTER TABLE needs_you_done ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT 'complete';
 CREATE TABLE IF NOT EXISTS push_devices (
     token text PRIMARY KEY,
     device_name text,
@@ -2803,6 +2805,15 @@ CREATE TABLE IF NOT EXISTS needs_records (
 );
 -- a done record a person has seen (at a version) leaves their Needs you until it changes
 CREATE TABLE IF NOT EXISTS needs_seen (
+    member_id bigint NOT NULL,
+    workspace_id bigint NOT NULL,
+    id text NOT NULL,
+    version bigint NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (member_id, workspace_id, id)
+);
+-- a record a person has dismissed (at a version), whatever its state, leaves their Needs you until it changes (MB-616)
+CREATE TABLE IF NOT EXISTS needs_dismissed (
     member_id bigint NOT NULL,
     workspace_id bigint NOT NULL,
     id text NOT NULL,

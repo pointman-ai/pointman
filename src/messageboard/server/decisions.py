@@ -32,6 +32,7 @@ MAX_OPTIONS = 4
 MAX_OPTION = 80
 MAX_TEXT = 2000
 QUESTION_DAYS = 14
+DONE_REASONS = ("complete", "dismissed")      # why a person took a post off Needs you (MB-616)
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _URL = re.compile(r"https?://\S+|" + board.ANY_SCHEME + r"://\S+")
 
@@ -376,11 +377,11 @@ def refresh(conn, member_ids: list[int] | None = None) -> int:
     return changed
 
 
-def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False) -> None:
+def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False, reason: str = "complete") -> None:
     """`by_person`: they swiped it Done themselves (not an answer elsewhere taking it off), which navboost reads
-    (engage.on_done)."""
-    if conn.execute("INSERT INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                    (member_id, message_id, db.now())).rowcount and by_person:
+    (engage.on_done). `reason` (DONE_REASONS) is kept with the mark; the first mark stays."""
+    if conn.execute("""INSERT INTO needs_you_done (member_id, message_id, at, reason) VALUES (?, ?, ?, ?)
+                       ON CONFLICT DO NOTHING""", (member_id, message_id, db.now(), reason)).rowcount and by_person:
         from . import engage
         engage.on_done(conn, member_id, message_id)
 
