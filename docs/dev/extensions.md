@@ -455,6 +455,13 @@ marketplace:
   it goes (every node: their scope is every node too). An install already queued or running on a machine, at the
   same version, is that machine's job rather than a second one. A community publisher's is added only with
   `allow_unverified` from an owner or admin, never a node's token. The optional ones are listed.
+- **Follows to new machines** (MB-585, James, thread 649 [17696]): a packaged extension any of the workspace's
+  nodes runs is on every node, ones that join later too, unless someone narrowed it (`pm remove --nodes`, the
+  apps). One a node runs with no scope yet gets "all" as the node connects, and core's start does the same for
+  what nodes' last heartbeats said (ext_scope.py's `adopt`, `backfill`). Removed from every node, its scope is no
+  machines, so a node that was off then doesn't bring it back. One with a `detect` (Resolve, Blender) is sent only
+  to a node whose heartbeat's `detected` lists it; a heartbeat that newly does is asked then, once. MCP servers
+  keep their own `nodes`, and clients aren't touched.
 
 ## Running an extension: the node and the process
 

@@ -530,7 +530,7 @@ def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: W
     running = {n.machine for n in nodes_running(request, c, w).get(ext, []) if n.machine}
     with core_db.transaction(c):
         if every:
-            ext_scope.drop(c, w.id, ext)
+            ext_scope.drop(c, w.id, ext, p.member_id)
             scope, targets = [], {*was, *running}
         else:
             scope = sorted(set(was) - set(named))
@@ -783,7 +783,7 @@ def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspac
     with core_db.transaction(c):
         n = extension_releases.remove(c, w.id, ext)
         if n:
-            ext_scope.drop(c, w.id, ext)
+            ext_scope.forget(c, w.id, ext)
             audit.by(c, p, "extension.unlisted", ext, {"versions": n}, w.id)
     if not n:
         raise not_found("extension")
