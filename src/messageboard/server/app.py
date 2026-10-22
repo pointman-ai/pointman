@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -930,7 +930,23 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("relays: watching failed")
                 await asyncio.sleep(relays.WATCH_EVERY)
 
+        async def workflows_clock():
+            """Workflows' runs (workflow_runs.py, FLOW-3): every 2 s, waits that ended and every run that can go, so a
+            webhook's run or an answered ask goes on at once; schedules and board events once a minute."""
+            last_minute = 0.0
+            while not changes.closing:
+                minute = time.time() - last_minute >= 60
+                if minute:
+                    last_minute = time.time()
+                try:
+                    if n := await asyncio.to_thread(workflow_runs.tick, db_path, ctx, minute=minute):
+                        log.info("workflows: %d step(s) run", n)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("workflows: a pass failed")
+                await asyncio.sleep(2)
+
         task = asyncio.create_task(janitor())
+        workflows_task = asyncio.create_task(workflows_clock())
         needs_you = asyncio.create_task(needs_you_watch())
         mirror = asyncio.create_task(mirroring())
         clock_task = asyncio.create_task(clock())
@@ -957,6 +973,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await streams.drain(5)
         finally:
             task.cancel()
+            workflows_task.cancel()
             needs_you.cancel()
             router.cancel()
             indexer.cancel()

@@ -1254,6 +1254,7 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "why": why, "author": author["handle"], "author_kind": author["kind"], "files": files,
             "job": (db.loads(row["meta"], {}) or {}).get("job"),
             "ready": bool((db.loads(row["meta"], {}) or {}).get("ready")),    # auto mode's alert (project_auto.py)
+            "workflow": bool((db.loads(row["meta"], {}) or {}).get("workflow")),   # a workflow's wake (workflow_runs.py)
             "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
             "body": row["body"][:4000], "length": len(row["body"] or ""),
             "root": root, "thanks": is_thanks(row["body"]),

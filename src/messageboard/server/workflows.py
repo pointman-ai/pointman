@@ -492,7 +492,7 @@ def fill(text: str, ctx: dict, *, markdown: bool = False) -> str:
     def one(m: re.Match) -> str:
         v = value_at(ctx, m.group(1))
         s = "" if v is None else (json.dumps(v) if isinstance(v, (dict, list)) else str(v))
-        return re.sub(r"([\\`*_{}\[\]<>()#+!|~])", r"\\\1", s) if markdown else s
+        return re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", s) if markdown else s     # what formats mid-line
     return TEMPLATE.sub(one, text)
 
 
