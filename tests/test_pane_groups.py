@@ -5,12 +5,13 @@ pane, and each machine keeps its own snapshot; a machine whose node is away join
 
 import json
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.extensions.manifest import ManifestError, parse
-from messageboard.server import panes
+from messageboard.server import db, panes
 from messageboard.server.app import create_app
 from tests.conftest import put_in_catalogue
 from tests.test_extensions import MINIMAL
@@ -144,16 +145,16 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
         assert [(r["machine"], r["key"]) for r in rows(core, "SELECT machine, key FROM panes ORDER BY id")] == \
             [(m, panes.key_of("trace", "live", {}, m)) for m in ("air", "studio")]   # as a restart restores them
 
-        # each is an ordinary pane: an input goes to its own node, and closing one leaves the other
+        # each is an ordinary pane: an input goes to its own node, and closing a member leaves the first
         tap = {"t": "pane", "id": s, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "h"}}
         app.send_json(tap)
         assert next_of(studio, "pane") == tap
         listed = c.get(URL, headers=james).json()
         assert [(p["id"], p["machine"], p["state"], p["group"]) for p in listed] == \
             [(a, "air", "open", None), (s, "studio", "open", None)]
-        assert c.delete(f"{URL}/{a}", headers=james).status_code == 204
-        assert next_of(air, "pane_ctl") == {"t": "pane_ctl", "id": a, "op": "close", "reason": "closed"}
-        assert [p["id"] for p in c.get(URL, headers=james).json()] == [s]
+        assert c.delete(f"{URL}/{s}", headers=james).status_code == 204
+        assert next_of(studio, "pane_ctl") == {"t": "pane_ctl", "id": s, "op": "close", "reason": "closed"}
+        assert [p["id"] for p in c.get(URL, headers=james).json()] == [a]
     eventually(lambda: len(rows(core, "SELECT 1 FROM audit WHERE action = 'pane.opened'")) == 2)
     opened = [json.loads(r["detail"]) for r in rows(core, "SELECT detail FROM audit WHERE action = 'pane.opened' "
                                                           "ORDER BY id")]
@@ -252,3 +253,122 @@ def test_a_group_counts_every_member_against_the_limit(core, monkeypatch):
         r = c.post(URL, headers=james, json=LIVE)
         assert r.status_code == 429 and "opens on 2 machines" in r.json()["error"]["message"]
         assert len(c.get(URL, headers=james).json()) == 3                  # none of that group opened
+
+
+NIXOS = {**STUDIO, "node": "nixos-rs", "machine": "nixos"}
+
+
+@contextmanager
+def three(core):
+    """The Air, nixos and the studio running Trace, James's app, and a group open on all three: (nodes, app, ids)."""
+    c, james = core["c"], core["james"]
+    core.setdefault("nixos", make_token(core["data"], "nixos", "agent"))
+    with stream(c, core["air"], AIR) as air, stream(c, core["nixos"], NIXOS) as nixos, \
+            stream(c, core["studio"], STUDIO) as studio, stream(c, james, APP) as app:
+        nodes = (air, nixos, studio)
+        ids = opened_group(core, nodes, app)
+        yield nodes, app, ids
+
+
+def opened_group(core, nodes, app) -> list[str]:
+    """A group opened on each of `nodes` (by name) and filled: its ids, the first first."""
+    group = core["c"].post(URL, headers=core["james"], json=LIVE).json()["group"]
+    ids = [g["id"] for g in group]
+    for node, g in zip(nodes, group):
+        filled(node, app, g["id"], g["machine"])
+    return ids
+
+
+def listed(core) -> set[str]:
+    return {p["id"] for p in core["c"].get(URL, headers=core["james"]).json()}
+
+
+def closes(node, pid: str, reason: str) -> None:
+    assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": reason}
+
+
+def test_closing_a_groups_first_closes_its_members(core):
+    """loupe, thread 17979 [18911]: today's apps know only a group's first pane, so its person closing that one
+    (DELETE, or the app's pane_ctl close) closes the rest, each told to its node and the apps as one close is."""
+    with three(core) as ((air, nixos, studio), app, (a, n, s)):
+        got = {r["id"]: r["group_of"] for r in rows(core, "SELECT id, group_of FROM panes")}
+        assert got == {int(a[5:]): None, int(n[5:]): int(a[5:]), int(s[5:]): int(a[5:])}
+        relay = panes.Relay(SimpleNamespace(apps={}), core["data"] / "board.db")    # as a restarted core has them
+        cx = db.connect(core["data"] / "board.db")
+        try:
+            relay.restore(panes.left_open(cx))
+        finally:
+            cx.close()
+        assert [relay.live[int(x[5:])].group_of for x in (a, n, s)] == [None, int(a[5:]), int(a[5:])]
+
+        assert core["c"].delete(f"{URL}/{a}", headers=core["james"]).status_code == 204
+        closes(air, a, "closed")
+        closes(nixos, n, "closed")
+        closes(studio, s, "closed")
+        told = [next_of(app, "pane_ctl") for _ in range(3)]
+        assert [(t["id"], t["op"], t["reason"]) for t in told] == [(x, "closed", "closed") for x in (a, n, s)]
+        assert listed(core) == set()
+        assert core["c"].delete(f"{URL}/{n}", headers=core["james"]).status_code == 204   # an EXT-65 app's own, after
+
+        a, n, s = opened_group(core, (air, nixos, studio), app)              # again, closed in the app
+        app.send_json({"t": "pane_ctl", "id": a, "op": "close", "reason": "tab closed"})
+        closes(air, a, "tab closed")
+        closes(nixos, n, "tab closed")
+        closes(studio, s, "tab closed")
+        told = [next_of(app, "pane_ctl") for _ in range(3)]
+        assert [(t["id"], t["op"], t["reason"]) for t in told] == [(x, "closed", "tab closed") for x in (a, n, s)]
+        assert listed(core) == set()
+    eventually(lambda: {r["close_reason"] for r in rows(core, "SELECT close_reason FROM panes")} == {"closed",
+                                                                                                   "tab closed"})
+
+
+def test_closing_a_member_closes_only_it(core):
+    with three(core) as ((air, nixos, studio), app, (a, n, s)):
+        assert core["c"].delete(f"{URL}/{n}", headers=core["james"]).status_code == 204
+        closes(nixos, n, "closed")
+        assert listed(core) == {a, s}
+        app.send_json({"t": "pane_ctl", "id": s, "op": "close", "reason": "done"})
+        closes(studio, s, "done")
+        assert listed(core) == {a}
+
+
+def test_a_groups_first_left_out_of_panes_held_closes_its_members(core, monkeypatch):
+    """waterfall, [18915]: an app leaving the first out of its panes_held closed it, so its members close too. One
+    that lists only the first (an app from before groups) keeps it, and its members close as any it lost do."""
+    monkeypatch.setattr(panes, "HELD_GRACE", 0)
+    with three(core) as ((air, nixos, studio), app, (a, n, s)):
+        app.send_json({"t": "panes_held", "ids": [n, s]})
+        closes(air, a, "app let go")
+        closes(nixos, n, "app let go")
+        closes(studio, s, "app let go")
+        told = [next_of(app, "pane_ctl") for _ in range(2)]                  # the members, as any close is told
+        assert [(t["id"], t["op"]) for t in told] == [(n, "closed"), (s, "closed")]
+        eventually(lambda: listed(core) == set())
+        a, n, s = opened_group(core, (air, nixos, studio), app)
+        app.send_json({"t": "panes_held", "ids": [a]})
+        closes(nixos, n, "app let go")
+        closes(studio, s, "app let go")
+        eventually(lambda: listed(core) == {a})
+
+
+def test_a_groups_first_losing_its_node_closes_nothing_else(soon, core):
+    """waterfall, [18915]: the apps go on showing the other machines while the first's node is away, so its going
+    closes only the first. Its person closing it after (already gone) still closes the rest."""
+    c, james = core["c"], core["james"]
+    with stream(c, james, APP) as app, stream(c, core["studio"], STUDIO) as studio:
+        for close in ("pane_ctl", "DELETE"):
+            with stream(c, core["air"], AIR) as air:
+                a, s = opened_group(core, (air, studio), app)
+            closed = next_of(app, "pane_ctl")                           # unclaimed: closed, as its node's gone
+            assert (closed["id"], closed["reason"]) == (a, "node_gone")
+            assert listed(core) == {s}
+            app.send_json({"t": "pane", "id": s, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "h"}})
+            assert next_of(studio, "pane")["event"]["block"] == "h"     # the studio's carries on
+            if close == "pane_ctl":
+                app.send_json({"t": "pane_ctl", "id": a, "op": "close", "reason": "tab closed"})
+            else:
+                assert c.delete(f"{URL}/{a}", headers=james).status_code == 204
+            why = "tab closed" if close == "pane_ctl" else "closed"
+            closes(studio, s, why)
+            assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": s, "op": "closed", "reason": why}
+            assert listed(core) == set()
