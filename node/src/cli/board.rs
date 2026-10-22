@@ -1135,11 +1135,21 @@ pub fn tasks(a: TasksArgs) -> Result<()> {
         return Ok(());
     }
     for it in &items {
-        let owner = it["owner"].as_str().filter(|o| !o.is_empty()).map(|o| format!("@{o}")).unwrap_or("-".into());
+        let owner = person(&it["owner"]).unwrap_or("-".into());
         let r = it["ref"].as_str().filter(|r| !r.is_empty()).map(str::to_string).unwrap_or_else(|| plain(&it["id"]));
         println!("{r:<9} {:<12} {owner:<12} {}", plain(&it["state"]), plain(&it["title"]));
     }
     Ok(())
+}
+
+/// A task's owner as a handle (`loupe`), or as the Ref core moves its task fields to (MB-611,
+/// docs/dev/references.md): its `label`, `@loupe`. Both read the same until every client has moved.
+fn person(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(format!("@{}", s.trim_start_matches('@'))),
+        Value::Object(_) => v["label"].as_str().filter(|l| !l.is_empty()).map(str::to_string),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- channel
@@ -1236,6 +1246,17 @@ mod tests {
         );
         let none = json!({"revision": 4, "operations": [], "created": {}});
         assert_eq!(apply_summary("workspace", &none), "workspace: nothing to change (revision 4)");
+    }
+
+    #[test]
+    fn a_tasks_owner_as_a_handle_or_a_ref() {
+        let r = json!({"kind": "agent", "id": "mem_7", "label": "@loupe", "url": "pointman://member/loupe",
+                       "state": "open"});
+        assert_eq!(person(&r).as_deref(), Some("@loupe"));
+        assert_eq!(person(&json!("loupe")).as_deref(), Some("@loupe"));
+        for none in [json!(null), json!(""), json!({"kind": "agent", "label": ""})] {
+            assert_eq!(person(&none), None, "{none}");
+        }
     }
 
     #[test]
