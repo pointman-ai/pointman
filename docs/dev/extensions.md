@@ -873,7 +873,7 @@ shipwright's part; what it needs from the manifest:
   again even after a restart, and node health and `pointman node list` say so. Installing that
   version again tries it again. So for a moment both versions run, sharing the extension's state
   folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
-- **Adding one from the apps** (owners and admins, and the workspace's nodes: `pointman add`, `remove` and
+- **Adding one from the apps** (owners and admins, the workspace's nodes, and its agents, who install and uninstall what the catalogue has, never bring a repo in or set up an MCP server: the `add_extension` and `remove_extension` tools, MB-586; `pointman add`, `remove` and
   `upgrade` with the machine's own token, no card): `POST /v1/workspaces/{ws}/extensions/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
   installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio"). The

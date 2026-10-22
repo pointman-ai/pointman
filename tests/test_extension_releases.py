@@ -208,13 +208,13 @@ def test_a_release_coming_in_tells_the_apps(gh):
     after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
     release(c, "pointman-ai/mb-rota", "v0.6.0")
     until(lambda: catalogue(c, james).get("rota"))
-    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed"}]
+    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed", "by": None}]
     after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
     release(c, "pointman-ai/mb-rota", "v0.6.0")                  # delivered twice: kept once, said once
     gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
     release(c, "pointman-ai/mb-rota", "v0.7.0")
     until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
-    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed"}]
+    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed", "by": None}]
 
 
 def test_only_released_releases_from_a_connected_installation_come_in(gh):

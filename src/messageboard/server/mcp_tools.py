@@ -783,6 +783,47 @@ def build(ctx) -> MCPServer:
             return (f"Asked [{mid}]: when they allow it, their answer @mentions you and you're woken here with "
                     f"{server}. End your turn now, or carry on with what doesn't need it.")
 
+    def extension_words(name: str, nodes: list[str] | None) -> list[str]:
+        name = name.strip()
+        if not name or name.startswith("-") or any(ch.isspace() for ch in name):
+            raise ToolError("name: an extension's id, like rota (with ==version to keep to one)")
+        return [name, *(["--nodes", ",".join(n.strip() for n in nodes)] if nodes else [])]
+
+    def extension_call(run, conn, p, words: list[str]) -> str:
+        """/add or /remove as the slash command answers it, for an agent of the workspace (MB-586)."""
+        from types import SimpleNamespace
+        from .v1 import commands as v1commands
+
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ctx=ctx)))
+        try:
+            return run(v1commands.Call(request, conn, workspace_of(conn, p), p, None), words)
+        except v1commands.Usage as e:
+            raise ToolError(str(e)) from None
+        except v1common.ApiError as e:
+            raise ToolError(e.message) from None
+
+    @mcp.tool()
+    async def add_extension(name: str, context: Context, nodes: list[str] | None = None) -> str:
+        """Add an extension from the workspace's catalogue to its nodes, as `/add` does: every node (and any that
+        joins later) unless nodes names some machines. name: its id, like rota (rota==0.3.0 keeps it to a
+        version). One that isn't in the catalogue yet, an MCP server, and a repo are a person's to bring in
+        (an owner or admin runs `pointman add`); for an MCP server use request_access. Answers with the jobs sent,
+        one per node; follow them with request_status."""
+        from .v1 import commands as v1commands
+
+        async with session(context) as (conn, p, url):
+            return extension_call(v1commands.add, conn, p, extension_words(name, nodes))
+
+    @mcp.tool()
+    async def remove_extension(name: str, context: Context, nodes: list[str] | None = None) -> str:
+        """Take an extension off the workspace's nodes, as `/remove` does: every node unless nodes names some
+        machines. It stays in the catalogue, so adding it back is quick. name: its id, like rota. Answers with the
+        jobs sent, one per node; follow them with request_status."""
+        from .v1 import commands as v1commands
+
+        async with session(context) as (conn, p, url):
+            return extension_call(v1commands.remove, conn, p, extension_words(name, nodes))
+
     @mcp.tool()
     async def request_permission(rule: str, reason: str, thread_id: int, context: Context,
                                  list: str | None = None) -> str:

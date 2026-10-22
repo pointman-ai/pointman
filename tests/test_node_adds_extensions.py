@@ -1,7 +1,7 @@
 """`pm add`, `pm remove` and `pm upgrade` with the machine's own node token, no card on anyone's device (James, thread
 649 [12177]): a node of the workspace adds an extension to the catalogue, installs it everywhere or on the nodes it
 names, follows the jobs it asked for, uninstalls it, takes it out, and updates another node; it sets up MCP servers
-too ([12198]). Guests, agents and other workspaces' nodes can't."""
+too ([12198]). Guests and other workspaces' nodes can't; agents only install and uninstall (MB-586)."""
 
 import pytest
 
@@ -164,14 +164,16 @@ def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
                 c.delete(f"{ws}/rota", headers=h).status_code,
                 c.post("/v1/workspaces/ws_1/health/fix", json=fix, headers=h).status_code]
 
-    # an agent's token, and a member who isn't an owner or admin
-    assert refused(board["scene"]) == [403] * 5
+    # an agent may install and uninstall what the catalogue has, but not bring a repo in or take one out (MB-586:
+    # tests/test_agents_add_extensions.py); a member who is not an owner or admin may do none of it
+    assert refused(board["scene"]) == [403, 202, 202, 403, 403]
     guest = app_token(data, "editor", "iPad")
     conn = db.connect(data / "board.db")
     try:
         conn.execute("UPDATE workspace_members SET role = 'member' WHERE member_id = "
                      "(SELECT id FROM members WHERE handle = 'editor')")
-        assert refused(guest)[:4] == [403] * 4
+        # (the test board's "editor" is an agent, which may install and uninstall)
+        assert refused(guest)[:4] == [403, 202, 202, 403]
         # a guest
         conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = "
                      "(SELECT id FROM members WHERE handle = 'editor')")

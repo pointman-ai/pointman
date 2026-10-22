@@ -100,7 +100,7 @@ def test_grants_by_route(catalogue):
     assert agents_of(c, james, "terse") == [] and settings(c, james, "scene") == ([], [])
     got = [e["extension"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": cursor},
                                          headers=james).json()["items"] if e["type"] == "extension.updated"]
-    assert got == [{"id": "terse", "change": "granted"}, {"id": "terse", "change": "revoked"}]
+    assert got == [{"id": "terse", "change": "granted", "by": None}, {"id": "terse", "change": "revoked", "by": None}]
     # an `[mcp]` extension serves every agent on its node; an agent can't grant itself anything
     r = c.put("/v1/workspaces/ws_1/extensions/sheep/agents/scene", headers=james)
     assert r.status_code == 400 and "pm add sheep" in r.text

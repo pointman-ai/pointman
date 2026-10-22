@@ -2881,6 +2881,7 @@ CREATE TABLE IF NOT EXISTS extension_changes (
     change text NOT NULL,
     at double precision NOT NULL
 );
+ALTER TABLE extension_changes ADD COLUMN IF NOT EXISTS by_member bigint;    -- who made it (MB-586), when someone did
 CREATE OR REPLACE FUNCTION events_extension() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'extension.updated',

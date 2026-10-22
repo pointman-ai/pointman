@@ -75,8 +75,8 @@ def test_owners_add_replace_grant_and_remove_a_server(world):
     assert grant(c, james, "linear", "scene").status_code == 204          # again: nothing changes
     assert servers(c, james)[0]["agents"] == ["scene"]
     assert jobs(conn) == [("studio", {"agents": ["scene"]})]
-    assert [e["extension"] for e in events(c, james, cursor)] == [{"id": "linear", "change": "added"},
-                                                                  {"id": "linear", "change": "granted"}]
+    assert [e["extension"] for e in events(c, james, cursor)] == [{"id": "linear", "change": "added", "by": None},
+                                                                  {"id": "linear", "change": "granted", "by": None}]
     # its node gets it, the secret sealed to its machine and to no other
     got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()["servers"]
     assert got == [{"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "command": None,
