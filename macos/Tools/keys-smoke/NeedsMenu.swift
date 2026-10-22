@@ -125,7 +125,7 @@ private struct NeedsMenuTransport: ClientTransport {
     return ctx.makeImage()
 }
 
-@MainActor func save(_ image: CGImage?, _ name: String) {
+@MainActor func saveShot(_ image: CGImage?, _ name: String) {
     guard let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image,
           let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: shots).appendingPathComponent("\(name).png") as CFURL,
                                                      "public.png" as CFString, 1, nil) else { return }
@@ -213,7 +213,7 @@ private struct NeedsMenuTransport: ClientTransport {
         let r = table.rect(ofRow: 1)
         let opened = await rightClick(table, row: 1, window: window)
         postMenu = postMenu ?? opened
-        if let base { save(withMenu(base, opened, at: table.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil), in: window), "needsmenu-row-menu-\(look)") }
+        if let base { saveShot(withMenu(base, opened, at: table.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil), in: window), "needsmenu-row-menu-\(look)") }
     }
     UserDefaults.standard.set(theme, forKey: Look.key)
     ActiveLook.shared.reload()

@@ -29,7 +29,7 @@ final class NeedsActionsTests: XCTestCase {
     }
 
     /// A model on a stand-in core with two posts and two records in its Needs you, its Undo `wait` long.
-    private func model(_ core: Core, wait: Duration = .milliseconds(150)) async throws -> AppModel {
+    private func makeModel(_ core: Core, wait: Duration = .milliseconds(150)) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
         BoardV1.answer(api, with: core)
         let model = AppModel(api: api)
@@ -56,7 +56,7 @@ final class NeedsActionsTests: XCTestCase {
     /// Mark Complete on a post: off the lists and the badge at once, then done with `complete`; it stays off.
     func testMarkCompleteOnAPostSendsDoneWithItsReason() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         model.needs(.complete, .post(1))
         XCTAssertEqual(model.shownNeeds(model.needsYouCache ?? []).map(\.id), [2], "off at once")
         XCTAssertEqual(model.needsYou, 3, "and off the badge")
@@ -77,7 +77,7 @@ final class NeedsActionsTests: XCTestCase {
     /// Dismiss on a post: the same call, saying `dismissed`.
     func testDismissOnAPostSaysDismissed() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         model.needs(.dismissed, .post(2))
         try await until("the done") { !core.acts.isEmpty && model.needsPending.isEmpty }
         XCTAssertEqual(core.acts.map(\.path), ["/v1/workspaces/ws_1/needs-you/post_2/done"])
@@ -90,7 +90,7 @@ final class NeedsActionsTests: XCTestCase {
     /// version.
     func testRecordsAgainstPosts() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         let blocked = try XCTUnwrap(model.needsRecords.first { $0.state == "blocked" })
         let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
         model.needs(.complete, .record(done))
@@ -121,7 +121,7 @@ final class NeedsActionsTests: XCTestCase {
     /// Nothing goes while Undo is offered; Undo puts it back, and nothing goes at all.
     func testUndoInTheWindowPutsItBackAndSendsNothing() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core, wait: .milliseconds(400))
+        let model = try await makeModel(core, wait: .milliseconds(400))
         model.needs(.dismissed, .post(1))
         let pending = try XCTUnwrap(model.needsPending.first)
         XCTAssertTrue(pending.undoable)
@@ -139,7 +139,7 @@ final class NeedsActionsTests: XCTestCase {
     /// once the call's on its way, Undo is too late.
     func testTheCallGoesWhenTheWindowsOver() async throws {
         let core = Core(records: Self.records, actWait: 0.4)
-        let model = try await model(core, wait: .milliseconds(500))
+        let model = try await makeModel(core, wait: .milliseconds(500))
         model.needs(.complete, .post(1))
         model.needs(.dismissed, .post(1))
         XCTAssertEqual(model.needsPending.count, 1, "one act at a time")
@@ -158,7 +158,7 @@ final class NeedsActionsTests: XCTestCase {
     /// From a banner: no Undo, the call at once.
     func testFromABannerItGoesAtOnce() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core, wait: .seconds(30))
+        let model = try await makeModel(core, wait: .seconds(30))
         model.needs(.dismissed, .post(2), undo: false)
         XCTAssertFalse(try XCTUnwrap(model.needsPending.first).undoable)
         try await until("the done") { !core.acts.isEmpty && model.needsPending.isEmpty }
@@ -170,7 +170,7 @@ final class NeedsActionsTests: XCTestCase {
     /// Core doesn't take it: it's back where it was, the badge too, and the app says why in core's words.
     func testAFailurePutsItBackWithCoresWords() async throws {
         let core = Core(records: Self.records, actStatus: 409)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         let blocked = try XCTUnwrap(model.needsRecords.first { $0.state == "blocked" })
         model.needs(.dismissed, .record(blocked))
         XCTAssertEqual(model.needsYou, 3)
@@ -190,7 +190,7 @@ final class NeedsActionsTests: XCTestCase {
     /// Gone from core already (its own 404): it stays off, and nothing's said.
     func testGoneAlreadyStaysGone() async throws {
         let core = Core(records: Self.records, actStatus: 404)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         model.needs(.complete, .post(1))
         try await until("the answer") { model.needsPending.isEmpty }
         XCTAssertEqual(model.shownNeeds(model.needsYouCache ?? []).map(\.id), [2])
@@ -201,7 +201,7 @@ final class NeedsActionsTests: XCTestCase {
     /// a blocked or failed record's menu says it can't be dismissed yet. A post and a done record still can.
     func testACoreWithoutDismissSaysSo() async throws {
         let core = Core(records: Self.records, dismissRoute: false)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         let blocked = try XCTUnwrap(model.needsRecords.first { $0.state == "blocked" })
         let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
         XCTAssertTrue(model.canAct(on: .record(blocked)), "not known yet")
@@ -224,7 +224,7 @@ final class NeedsActionsTests: XCTestCase {
     /// A post's own menu in a thread offers the acts only while it's in your Needs you.
     func testAPostsMenuOffersThemWhileItsInNeedsYou() async throws {
         let core = Core(records: Self.records)
-        let model = try await model(core)
+        let model = try await makeModel(core)
         XCTAssertEqual(model.needsItem(post: 1), .post(1))
         XCTAssertNil(model.needsItem(post: 99))
         model.needs(.dismissed, .post(1))
