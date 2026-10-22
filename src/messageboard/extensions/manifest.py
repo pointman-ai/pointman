@@ -194,6 +194,10 @@ class Command(_Strict):
     # slash command opens this [[credentials]] form there, and the value is sealed, never posted
     form: str | None = Field(default=None, description="the id of the [[credentials]] form its slash command opens "
                                                        "in the apps")
+    # where it runs when nobody names a machine and the extension is on several (EXT-65): "one" asks which, "any"
+    # runs on the first by name (a command whose answer is the same from any of them, or opens an "all" pane)
+    machines: Literal["one", "any"] = Field(default="one", description='with no machine named, on several: "one" '
+                                                                       'asks which, "any" runs on the first')
 
     @field_validator("params")
     @classmethod
@@ -218,7 +222,8 @@ class Pane(_Strict):
     """A pane it fills (docs/dev/panes.md; MB-338): the apps draw its format natively and register
     nothing, so it works on every app (`video`: live frames on a direct path only, docs/dev/video.md).
     `opens`: what can open it (a link its [[links]] match, a project item, a /command, or a person picking
-    it from the apps' menu, with no target)."""
+    it from the apps' menu, with no target). `machines = "all"` (EXT-65): opened with no machine named, it opens
+    on every node that runs the extension, as a group the apps draw as one view (Trace's live and trace)."""
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     title: str = Field(min_length=1, max_length=60)
     format: Literal["blocks", "board", "page", "video", "call"]
@@ -227,6 +232,14 @@ class Pane(_Strict):
                                 "by hand, with no target (rota's accounts, a team's board; loupe, 5179 [5301])")
     targets: str | None = Field(None, description="one of its commands that lists what it can open, as "
                                                   "{targets: [{target, name, key}]}: the Project pane's Add (a board's)")
+    machines: Literal["one", "all"] = Field("one", description='with no machine named: "one" opens on one node, '
+                                                               '"all" on every node that runs it, as a group')
+
+    @model_validator(mode="after")
+    def _sealed_to_one(self) -> Pane:
+        if self.machines == "all" and self.format in ("video", "call"):
+            raise ValueError(f'machines: a {self.format} pane opens on the one machine its key is sealed to, so "one"')
+        return self
 
 
 class TodaySection(_Strict):
