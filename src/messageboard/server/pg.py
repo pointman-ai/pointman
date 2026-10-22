@@ -751,6 +751,10 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
 -- a session's run (sessions.is_run on every report, and MB_NODE_SESSIONS_ONLY's check on every call)
 CREATE INDEX IF NOT EXISTS agent_runs_session ON agent_runs(session_id);
+-- a live session's run, in a voice call (VOICE-6, docs/dev/call.md "Live sessions"): the call pane it's in (pane_40)
+-- and that pane's person. While it runs, the agent's new posts wait for it to end (waking.tick)
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS call_pane text;
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS asked_by bigint;
 CREATE TABLE IF NOT EXISTS usage (
     machine text NOT NULL,
     session_id text NOT NULL,

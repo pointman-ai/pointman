@@ -1,0 +1,222 @@
+"""An agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"): the voice extension starts it
+through its node with POST /v1/node/agents/{handle}/live, for a call pane a person opened. Core makes it a run, in the
+call's thread, and answers what an agent.wake carries but its prompt, with the agent's voice. While it runs, the
+agent's new posts wait, and wake it as usual once it ends (James, thread 17032 [17048]). The node is a fake one
+(tests/fake_waker.py); the voice extension's half is in its own repo."""
+
+import time
+
+from messageboard.server import board, db, spawning
+from tests.conftest import put_in_catalogue
+from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
+from tests.test_clients import FULL
+from tests.test_server import make_token
+
+ANSWER = {"run_id", "handle", "thread", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers",
+          "mcp_records", "permissions", "profile", "notes", "missing", "voice", "voice_speed"}
+
+
+def live(http, headers, handle: str, pane: str, thread: int, machine: str = "studio"):
+    return http.post(f"/v1/node/agents/{handle}/live", params={"machine": machine},
+                     json={"pane": pane, "thread": thread}, headers=headers)
+
+
+def call_pane(data, person: str = "james", machine: str = "studio", fmt: str = "call", closed: bool = False) -> str:
+    """A pane `person` opened on `machine`, as core records one (panes.py): a call pane unless `fmt` says."""
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            mid = conn.execute("SELECT id FROM members WHERE handle = ?", (person,)).fetchone()[0]
+            pid = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+                                                     target, key, format, title, opened_at, closed_at)
+                                  VALUES (1, ?, ?, ?, 'voice', 'call', '', 'voice:call', ?, 'Call', ?, ?)
+                                  RETURNING id""",
+                               (mid, mid, machine, fmt, time.time(), time.time() if closed else None)).fetchone()[0]
+    finally:
+        conn.close()
+    return f"pane_{pid}"
+
+
+def active(http, headers) -> list[tuple]:
+    return [(r["id"], r["handle"], r["activity"]) for r in
+            http.get("/api/runs", params={"active": "true"}, headers=headers).json()]
+
+
+def refused(r, status: int, code: str, words: str) -> None:
+    assert r.status_code == status and r.json()["error"]["code"] == code and words in r.json()["error"]["message"], \
+        r.text
+
+
+def test_a_node_starts_an_agents_live_session_in_a_call(world):
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    on_node(data, "scene", "studio", "~/scene-project", behaviors=["karpathy"], notes="Keep it short.",
+            voice="af_heart", voice_speed=1.2)
+    ch = general(http, james)
+    root = post(http, james, ch, "Call about the loft")
+    reply = post(http, james, ch, "the brief", thread_id=root["id"])
+    pane = call_pane(data)
+    r = live(http, mac, "@Scene", pane, reply["id"])               # any post in the thread: its root
+    assert r.status_code == 201, r.text
+    got = r.json()
+    # agent.wake's params but its prompt and `resident`, with its voice
+    assert set(got) == ANSWER, set(got) ^ ANSWER
+    assert (got["handle"], got["thread"], got["folder"], got["client"], got["model"], got["mcp"]) == \
+        ("scene", root["id"], "~/scene-project", "claude", None, "board")
+    assert (got["behaviors"], got["notes"], got["profile"], got["permissions"]) == (["karpathy"], "Keep it short.",
+                                                                                     None, [])
+    assert (got["voice"], got["voice_speed"]) == ("af_heart", 1.2)
+    # a new session, kept as the agent's one session
+    assert got["session"]["how"] == "new" and got["session"]["id"]
+    assert kept(data, "SELECT session_id FROM agent_sessions WHERE handle = 'scene'") == got["session"]["id"]
+    # the run: going, in the thread's channel and root, no post its trigger, in the call for the pane's person
+    james_id = kept(data, "SELECT id FROM members WHERE handle = 'james'")
+    conn = db.connect(data / "board.db")
+    try:
+        run = dict(conn.execute("SELECT * FROM agent_runs WHERE id = ?", (got["run_id"],)).fetchone())
+    finally:
+        conn.close()
+    assert (run["status"], run["channel_id"], run["thread_id"], run["trigger_message_id"], run["session_id"]) == \
+        ("running", ch, root["id"], None, got["session"]["id"])
+    assert (run["activity"], run["call_pane"], run["asked_by"]) == ("In a call in #general", pane, james_id)
+    # the apps see it as any run; nothing goes to its node (the voice extension starts the session)
+    assert active(http, james) == [(got["run_id"], "scene", "In a call in #general")]
+    node.quiet()
+    # once it ends, the next call resumes the same session
+    node.finish(got["run_id"])
+    again = live(http, mac, "scene", pane, root["id"]).json()
+    assert again["session"] == {"id": got["session"]["id"], "how": "resume"} and again["run_id"] != got["run_id"]
+
+
+def test_another_machines_node_cant_start_one(world, monkeypatch):
+    http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
+    monkeypatch.setenv("MB_NODE_BINDING", "enforce")
+    root = post(http, james, general(http, james), "Call about the loft")
+    pane = call_pane(data)
+    linux = make_token(data, "linux", "agent")
+    assert http.get("/v1/node/agents", params={"machine": "nixos"}, headers=linux).status_code == 200  # bound: nixos
+    refused(live(http, linux, "scene", pane, root["id"]), 403, "forbidden", "speaks for nixos")
+    # a person's token isn't a node's
+    refused(live(http, james, "scene", pane, root["id"]), 403, "forbidden", "node's token")
+    assert active(http, james) == []
+
+
+def test_only_an_agent_registered_on_the_nodes_machine(world):
+    http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
+    root = post(http, james, general(http, james), "Call about the loft")
+    pane = call_pane(data)
+    for handle in ("rover", "ghost", "loner"):
+        make_token(data, handle, "member", "agent")
+    on_node(data, "rover", "nixos")                         # runs on another machine
+    on_node(data, "ghost", "studio")                        # despawned
+    conn = db.connect(data / "board.db")
+    try:
+        conn.execute("UPDATE members SET despawned_at = ? WHERE handle = 'ghost'", (time.time(),))
+    finally:
+        conn.close()
+    for handle in ("rover", "ghost", "loner", "nobody"):    # (loner: not in the registry)
+        refused(live(http, mac, handle, pane, root["id"]), 404, "not_found", "no such agent")
+    assert active(http, james) == []
+
+
+def test_only_an_open_call_pane_on_the_nodes_machine(world):
+    http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
+    root = post(http, james, general(http, james), "Call about the loft")
+    for pane in (call_pane(data, closed=True), call_pane(data, fmt="video"), call_pane(data, machine="nixos"),
+                 "pane_999999", "pane_x", "40"):
+        refused(live(http, mac, "scene", pane, root["id"]), 404, "not_found", "pane")
+    assert active(http, james) == []
+
+
+def test_only_in_a_thread_the_calls_person_can_see(world):
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    make_token(data, "olive", "member", "human")
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            ids = [conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james",
+                                                                                                         "scene")]
+            dm = board.post(conn, board.dm(conn, ids), ids[0], "a private word")
+    finally:
+        conn.close()
+    node.finish(node.take("agent.wake")["params"]["run_id"])     # (a DM wakes it)
+    olives = call_pane(data, "olive")
+    for thread in (dm, 999999999):                          # james's DM with scene; no such thread
+        refused(live(http, mac, "scene", olives, thread), 403, "forbidden", f"can't see thread {thread}")
+    assert active(http, james) == []
+    # james is in that DM: his call there is one
+    r = live(http, mac, "scene", call_pane(data), dm)
+    assert r.status_code == 201 and r.json()["thread"] == dm, r.text
+    assert active(http, james)[0][2] == "In a call in a DM"
+
+
+def test_only_an_agent_whose_client_can_go_live(world):
+    http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
+    on_node(data, "scene", "studio", "~/scene-project", client="codex")
+    root = post(http, james, general(http, james), "Call about the loft")
+    refused(live(http, mac, "scene", call_pane(data), root["id"]), 409, "conflict",
+            "@scene runs on Codex CLI, which can't take words mid-turn, so it can't join a call")
+    assert active(http, james) == []
+    # the node's built-in clients as its code says; any other as its manifest in the catalogue does, with a command
+    # line to run it by
+    put_in_catalogue(data / "board.db", {"extension.toml": FULL.replace(
+        'protocol = "text"', 'protocol = "claude-stream"\nlive = true').replace(', "{prompt}"]', "]")})
+    conn = db.connect(data / "board.db")
+    try:
+        assert [spawning.live_client(conn, None, 1, c) for c in ("claude", None, "codex", "gemini", "aider", "nope")] \
+            == [True, True, False, False, True, False]
+    finally:
+        conn.close()
+
+
+def test_not_while_the_agent_has_a_run_going(world):
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    ch = general(http, james)
+    msg = post(http, james, ch, "@scene relight the loft")
+    rid = node.take("agent.wake")["params"]["run_id"]
+    pane = call_pane(data)
+    r = live(http, mac, "scene", pane, msg["id"])
+    refused(r, 409, "conflict", f"@scene has a run going (run {rid}, in thread {msg['id']})")
+    assert (r.json()["error"]["run"], r.json()["error"]["thread"]) == (rid, msg["id"])
+    assert [a[0] for a in active(http, james)] == [rid]
+    node.finish(rid)
+    assert live(http, mac, "scene", pane, msg["id"]).status_code == 201
+
+
+def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
+    """James's pick 6 (thread 17032 [17048]): nothing goes into a call. The agent's new posts wait while its call's
+    run goes, then wake it as usual, in the same session, with the params its live session started with."""
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    on_node(data, "scene", "studio", "~/scene-project", behaviors=["karpathy"], voice="af_heart")
+    ch = general(http, james)
+    root = post(http, james, ch, "Call about the loft")
+    call = live(http, mac, "scene", call_pane(data), root["id"]).json()
+    asked = post(http, james, ch, "@scene while you're in the call: the barn?")
+    also = post(http, james, ch, "@scene and the loft's light", thread_id=root["id"])
+    node.quiet()                                            # no agent.prompt into the call, and no other run
+    assert [a[0] for a in active(http, james)] == [call["run_id"]]
+    node.finish(call["run_id"])
+    wake = node.take("agent.wake")["params"]
+    assert f"[{asked['id']}]" in wake["prompt"] and f"[{also['id']}]" in wake["prompt"]
+    assert wake["session"] == {"id": call["session"]["id"], "how": "resume"}
+    # one shape, made in one place: the call's answer is the wake's but its prompt and `resident`, with the voice
+    assert set(wake) - {"prompt", "resident"} == set(call) - {"voice", "voice_speed"}
+    same = set(call) - {"voice", "voice_speed", "run_id", "thread", "session"}
+    assert {k: wake[k] for k in same} == {k: call[k] for k in same}
+    node.finish(wake["run_id"])
+    node.quiet()                                            # each post woke it once
+
+
+def test_a_person_stops_a_call_as_any_run(world):
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    root = post(http, james, general(http, james), "Call about the loft")
+    pane = call_pane(data)
+    rid = live(http, mac, "scene", pane, root["id"]).json()["run_id"]
+    stopped = http.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james)
+    assert stopped.status_code == 200 and stopped.json()["status"] == "cancelling", stopped.text
+    cmd = node.take("agent.stop")
+    assert (cmd["params"], cmd["machine"]) == ({"handle": "scene"}, "studio")
+    # while it stops, another call waits; once its node says it has, one starts
+    refused(live(http, mac, "scene", pane, root["id"]), 409, "conflict", f"run {rid}")
+    node.finish(rid, "cancelled")
+    assert kept(data, "SELECT status FROM agent_runs WHERE id = ?", rid) == "cancelled"
+    assert live(http, mac, "scene", pane, root["id"]).status_code == 201

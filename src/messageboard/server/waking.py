@@ -48,32 +48,39 @@ RESTARTING = 120
 # seconds a new post waits for an agent's attached channel to offer it before the waker delivers it itself
 CHANNEL_GRACE = 10
 
+SETTINGS = """SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
+                     s.permissions, s.profile, s.notes, s.resident
+              FROM agent_settings s JOIN members m ON m.id = s.member_id"""
+
+
+def _settings(r) -> dict:
+    limits = db.loads(r["limits"], {}) or {}
+    return {"handle": r["handle"], "machine": r["machine"], "folder": r["folder"], "resident": bool(r["resident"]),
+            "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
+            "idle_minutes": limits.get("idle_minutes", 30),
+            "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
+            "behaviors": db.loads(r["behaviors"], []) or [],
+            "mcp_servers": db.loads(r["mcp_servers"], []) or [],
+            "permissions": db.loads(r["permissions"], []) or [], "profile": r["profile"], "notes": r["notes"]}
+
+
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
     idle_minutes, max_runs_per_hour, behaviors, profile, notes, resident}; with `every`, the others too (for a node
     taking RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
     and the tools allowed without asking aren't core's at all: the node sets them."""
     try:
-        rows = conn.execute(f"""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
-                                       s.mcp_servers, s.permissions, s.profile, s.notes, s.resident
-                                FROM agent_settings s JOIN members m ON m.id = s.member_id
-                                WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
-                                  AND m.despawned_at IS NULL""").fetchall()
+        rows = conn.execute(f"""{SETTINGS} WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
+                                AND m.despawned_at IS NULL""").fetchall()
     except db.OperationalError:          # a core from before the registry
         return []
-    out = []
-    for r in rows:
-        limits = db.loads(r["limits"], {}) or {}
-        out.append({"handle": r["handle"], "machine": r["machine"], "folder": r["folder"],
-                    "resident": bool(r["resident"]),
-                    "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
-                    "idle_minutes": limits.get("idle_minutes", 30),
-                    "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
-                    "behaviors": db.loads(r["behaviors"], []) or [],
-                    "mcp_servers": db.loads(r["mcp_servers"], []) or [],
-                    "permissions": db.loads(r["permissions"], []) or [], "profile": r["profile"],
-                    "notes": r["notes"]})
-    return out
+    return [_settings(r) for r in rows]
+
+
+def settings_of(conn, member_id: int) -> dict | None:
+    """One agent's, as resident_agents gives them (the live route's, VOICE-6)."""
+    row = conn.execute(f"{SETTINGS} WHERE s.member_id = ?", (member_id,)).fetchone()
+    return _settings(row) if row else None
 
 
 def connectors(granted) -> list[str]:
@@ -168,6 +175,54 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
+
+
+def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_id: str, activity: str, pane: str,
+                    person: int) -> int:
+    """A live session's run, in a voice call (VOICE-6): no post woke it, so none is taken from its inbox. While it
+    runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH …/runs/{id})."""
+    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, session_id, started_at,
+                                                   activity, activity_at, call_pane, asked_by)
+                           VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
+                         person)).fetchone()[0]
+
+
+def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str, str]:
+    """The session a run starts its agent in, kept as its one session, and how: the one it has (resume), else a
+    new one."""
+    session_id = known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
+    keep_session(conn, handle, session_id)
+    return session_id, "resume" if known else "new"
+
+
+def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: int, session: tuple[str, str]) -> dict:
+    """agent.wake's params but the waker's own (its prompt, and `resident`): what a live session starts with too
+    (POST /v1/node/agents/{handle}/live, VOICE-6), from this one place, so the two can't drift. `a`: the agent's
+    settings (resident_agents); `session`: (id, how), start_session's."""
+    workspace = audit.workspace_of(conn, member_id)
+    return {
+        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"),
+        "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
+        # no permission mode or tools allowed without asking: those are the node's alone
+        # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
+        "session": {"id": session[0], "how": session[1]},
+        # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
+        "behaviors": a.get("behaviors") or [],
+        # its claude.ai connectors, and the workspace's MCP servers it has there (mcp_servers.py), the
+        # only ones besides the board's and its node's extensions: never its machine's Claude Code config
+        "mcp_servers": connectors(a.get("mcp_servers")),
+        "mcp_records": mcp_servers.for_agent(conn, workspace, handle, a.get("machine")),
+        "permissions": a.get("permissions") or [],
+        # the agent profile it's from: the node adds its persona after this prompt, before the
+        # behaviours (docs/dev/extensions.md, "Agent profiles")
+        "profile": a.get("profile"),
+        # the workspace's notes for it (agent_registry.py): the node adds them after the persona, under
+        # "Notes from your workspace" (AP6, MB-404)
+        "notes": a.get("notes"),
+        # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
+        # adds a line saying how to ask for them (dependencies.py)
+        "missing": dependencies.missing(conn, workspace, a.get("profile"), a.get("machine"), handle)}
 
 
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
@@ -413,14 +468,15 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             kept = named + (rest[max(0, len(rest) - spare):] if spare > 0 else [])
             items = sorted(kept, key=lambda i: i["id"]) + items
         # (not one its node said has ended, whose end hasn't reached core yet: wake_again)
-        running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
+        running = conn.execute("""SELECT id, status, call_pane FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') AND id <> ? ORDER BY id DESC LIMIT 1""",
                                (m["id"], row["ended_run"] or 0)).fetchone()
         through = max(i["id"] for i in items[:PROMPT_ITEMS])      # the rest stay in its inbox (check_inbox)
         if running:
             # one run at a time: posts from every thread go into the one going. One being stopped gets
-            # nothing more: what's new waits for its next run
-            if running["status"] != "running":
+            # nothing more: what's new waits for its next run. Nor does a live session's, in a voice call
+            # (VOICE-6; James, 17032 [17048]): the call is its person's, and what's new wakes it once the call ends
+            if running["status"] != "running" or running["call_pane"]:
                 continue
             with db.transaction(conn):
                 if not _claim(conn, m["id"], items):
@@ -471,34 +527,11 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 run = create_run(conn, m["id"], trigger, session_id, through)
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items)}
             else:
-                session_id = known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
-                keep_session(conn, handle, session_id)
-                run = create_run(conn, m["id"], trigger, session_id, through)
+                session = start_session(conn, handle, known, now)
+                run = create_run(conn, m["id"], trigger, session[0], through)
                 kind, params = "agent.wake", {
-                    "run_id": run, "handle": handle, "thread": root, "folder": a.get("folder"),
-                    "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
-                    # no permission mode or tools allowed without asking: those are the node's alone
-                    # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
-                    "session": {"id": session_id, "how": "resume" if known else "new"},
+                    **wake_params(conn, m["id"], handle, a, run, root, session),
                     "prompt": prompt_v4(handle, items),
-                    # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
-                    "behaviors": a.get("behaviors") or [],
-                    # its claude.ai connectors, and the workspace's MCP servers it has there (mcp_servers.py), the
-                    # only ones besides the board's and its node's extensions: never its machine's Claude Code config
-                    "mcp_servers": connectors(a.get("mcp_servers")),
-                    "mcp_records": mcp_servers.for_agent(conn, audit.workspace_of(conn, m["id"]), handle,
-                                                         a.get("machine")),
-                    "permissions": a.get("permissions") or [],
-                    # the agent profile it's from: the node adds its persona after this prompt, before the
-                    # behaviours (docs/dev/extensions.md, "Agent profiles")
-                    "profile": a.get("profile"),
-                    # the workspace's notes for it (agent_registry.py): the node adds them after the persona, under
-                    # "Notes from your workspace" (AP6, MB-404)
-                    "notes": a.get("notes"),
-                    # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
-                    # adds a line saying how to ask for them (dependencies.py)
-                    "missing": dependencies.missing(conn, audit.workspace_of(conn, m["id"]), a.get("profile"),
-                                                    a.get("machine"), handle),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}

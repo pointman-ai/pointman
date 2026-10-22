@@ -17,14 +17,14 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import (agent_moves, agent_registry, audit, board, extension_releases, mcp_servers, node_binding, sessions,
-               vault, waking)
+               spawning, vault, waking)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
 from .jobs import job_out
 from .models import (AgentChanges, AgentLimits, AgentMove, AgentOut, AgentRegistration, AgentSessionOut, AtWorkOut,
-                     AuthorOut, AvailableOut, JobOut, LastSeenOut, NodeAgentRegistration, Page, RecentOut,
-                     RunActivityOut, RunItemEpicOut, RunItemOut, RunOut, UnregisteredAgentOut)
+                     AuthorOut, AvailableOut, JobOut, LastSeenOut, NodeAgentRegistration, NodeLiveSession, Page,
+                     RecentOut, RunActivityOut, RunItemEpicOut, RunItemOut, RunOut, UnregisteredAgentOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
@@ -668,6 +668,67 @@ def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p
         raise not_found("agent")
     return {"handle": row["handle"], "profile": row["profile"], "notes": row["notes"], "voice": row["voice"],
             "voice_speed": row["voice_speed"]}
+
+
+@router.post("/node/agents/{handle}/live", status_code=201, include_in_schema=False)
+def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
+                    machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
+                    c: sqlite3.Connection = Depends(conn)) -> dict:
+    """An agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"), as the voice extension
+    starts it through its node: a run, in the call's thread, for the person whose call pane it joins. The answer is
+    what an `agent.wake` carries but its prompt and `resident` (waking.wake_params), with the agent's voice. While
+    the run goes, the agent's new posts wait (waking.tick); its node ends it as any run, and a person's Stop stops it.
+    Only one of the node's own machine's agents, registered and not despawned (else 404), in an open call pane on
+    that machine (else 404) whose person can see the thread (else 403), on a client that can go live and with no run
+    going (else 409)."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    machine = sessions.clean_machine(machine)
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    ws = node_binding.workspace_of_machine(c, machine)
+    agent = c.execute("""SELECT m.id, m.handle, s.voice, s.voice_speed FROM members m
+                         JOIN agent_settings s ON s.member_id = m.id
+                         WHERE m.handle = ? AND m.kind = 'agent' AND s.folder IS NOT NULL AND m.despawned_at IS NULL
+                         AND s.machine = ? AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+                      (handle.lstrip("@").lower(), machine, ws)).fetchone()
+    if agent is None:
+        raise not_found("agent")
+    h = agent["handle"]
+    pane = c.execute("""SELECT id, member_id FROM panes WHERE id = ? AND machine = ? AND workspace_id = ?
+                        AND format = 'call' AND closed_at IS NULL""",
+                     (decode("pane", body.pane), machine, ws)).fetchone()
+    if pane is None:
+        raise not_found("call pane")
+    post = c.execute("SELECT id, thread_id, channel_id FROM messages WHERE id = ? AND deleted = 0",
+                     (body.thread,)).fetchone()
+    ch = c.execute("""SELECT id, kind, name FROM channels WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
+                      AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
+                   (post["channel_id"], ws, pane["member_id"])).fetchone() if post else None
+    if ch is None:
+        raise ApiError(403, "forbidden", f"the call's person can't see thread {body.thread}")
+    a = waking.settings_of(c, agent["id"])
+    if not spawning.live_client(c, getattr(request.app.state.ctx, "registry", None), ws, a["client"]):
+        raise ApiError(409, "conflict", f"@{h} runs on {spawning.TYPES.get(a['client'], a['client'])}, which can't take "
+                                        "words mid-turn, so it can't join a call")
+    root = post["thread_id"] or post["id"]
+    with core_db.transaction(c):
+        c.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (agent["id"],))     # one run at a time, as the waker
+        going = c.execute("""SELECT id, thread_id FROM agent_runs WHERE member_id = ?
+                             AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
+                          (agent["id"],)).fetchone()
+        if going is not None:
+            raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in thread {going['thread_id']}): "
+                                            "it joins a call once that ends",
+                           more={"run": going["id"], "thread": going["thread_id"]})
+        session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
+        run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
+                                     "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
+                                     encode("pane", pane["id"]), pane["member_id"])
+        params = waking.wake_params(c, agent["id"], h, a, run, root, session)
+    return {**params, "voice": agent["voice"], "voice_speed": agent["voice_speed"]}
 
 
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
