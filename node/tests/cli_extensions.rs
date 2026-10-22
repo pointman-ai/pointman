@@ -182,7 +182,7 @@ impl Machine {
         }
         // uv's archive, as Astral's has it, for the node's own uv (upgrade fetches it, never Astral's here)
         let mut tgz = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
-        let body = b"#!/bin/sh\necho uv 0.13.1\n";
+        let body = b"#!/bin/sh\necho uv 0.13.5\n";
         let mut h = tar::Header::new_gnu();
         h.set_size(body.len() as u64);
         h.set_mode(0o755);
@@ -1025,15 +1025,15 @@ fn upgrade_does_extensions_then_the_node() {
         |fake: &str| std::fs::read_to_string(m.dir.join("home").join(format!("{fake}-args"))).unwrap_or_default();
     let none = "No extensions here yet: pointman add <name>\n";
     let uv = m.dir.join("home/.local/share/message-board/bin/uv");
-    let level = "uv 0.13.1: up to date\n";
+    let level = "uv 0.13.5: up to date\n";
 
     // core's build goes in, and `pointman` is it from then on, with the node's own uv beside it; no node service here:
     // nothing to restart
     assert_eq!(
         m.ok(&["upgrade"]),
-        format!("{none}uv 0.13.1 → {}\nnode → ddddddd\n  `pointman` is the Rust build now\n", uv.display())
+        format!("{none}uv 0.13.5 → {}\nnode → ddddddd\n  `pointman` is the Rust build now\n", uv.display())
     );
-    assert_eq!(std::fs::read(&uv).unwrap(), b"#!/bin/sh\necho uv 0.13.1\n");
+    assert_eq!(std::fs::read(&uv).unwrap(), b"#!/bin/sh\necho uv 0.13.5\n");
     assert_eq!(std::fs::metadata(&uv).unwrap().permissions().mode() & 0o777, 0o755);
     let bin = m.dir.join("home/.local/bin");
     let binary = bin.join("pointman-node");
@@ -1090,7 +1090,7 @@ fn upgrade_does_extensions_then_the_node() {
     std::fs::write(m.dir.join("uv.tar.gz"), b"not uv's").unwrap();
     let (code, out, _) = m.pointman(&["upgrade"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.starts_with(&format!("{none}uv 0.13.1: couldn't fetch it: reading the .tar.gz: ")), "{out}");
+    assert!(out.starts_with(&format!("{none}uv 0.13.5: couldn't fetch it: reading the .tar.gz: ")), "{out}");
     assert!(out.ends_with("node: core has no build of pointman-node for this machine\n") && !uv.exists(), "{out}");
 
     // core says no: the extensions' lines, then why, and it fails

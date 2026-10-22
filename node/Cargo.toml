@@ -59,7 +59,7 @@ vt100 = "0.16"
 # `tar` on the machine
 tar = { version = "0.4", default-features = false }
 # MB-356: a board file shared as a .zip (a .blend and its textures), unpacked as the Python node did
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # cli/view.rs: the view plain `pm` opens on a terminal (PT-4), drawn with crossterm
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 

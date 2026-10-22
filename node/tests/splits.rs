@@ -259,6 +259,17 @@ fn zip_of_a_blend() -> Vec<u8> {
     z.finish().unwrap().into_inner()
 }
 
+/// A .zip of a .blend beside a link out of its folder, which unpacking would write through (MB-607).
+fn zip_with_a_link() -> Vec<u8> {
+    use std::io::Write as _;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    z.add_symlink("shot/out", "../../../../..", stored).unwrap();
+    z.start_file("shot/shot.blend", stored).unwrap();
+    z.write_all(b"BLENDER-v400 the scene").unwrap();
+    z.finish().unwrap().into_inner()
+}
+
 #[tokio::test]
 async fn a_board_file_is_fetched_checked_and_given_as_a_path() {
     let dir = Scratch::new("boardfile");
@@ -269,6 +280,7 @@ async fn a_board_file_is_fetched_checked_and_given_as_a_path() {
     let sum = board_file(&opts, 31, "scene.blend", &blend, None);
     board_file(&opts, 32, "shot-v2.zip", &zip_of_a_blend(), None);
     board_file(&opts, 33, "bad.blend", b"not what core said", Some(&"e".repeat(64)));
+    let linked = board_file(&opts, 34, "linked.zip", &zip_with_a_link(), None);
     let mut core = Mock::start(opts).await;
     let node = start(&dir, &core);
     let (ctl, _) = running(&mut core, &node).await;
@@ -305,6 +317,11 @@ async fn a_board_file_is_fetched_checked_and_given_as_a_path() {
     let end = job(&mut core, &ctl, &node, 905, "blender.preview", json!({"file": "pointman://asset/99"})).await;
     assert_eq!(end["body"]["status"], "failed", "{end}");
     assert!(end["body"]["message"].as_str().unwrap().contains("couldn't get board file 99 (404)"), "{end}");
+    // a .zip holding a link isn't unpacked at all
+    let end = job(&mut core, &ctl, &node, 906, "blender.preview", json!({"file": "pointman://asset/34"})).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    assert!(end["body"]["message"].as_str().unwrap().contains("linked.zip holds a link, shot/out"), "{end}");
+    assert!(!files.join(&linked).join("unpacked").exists());
 }
 
 #[tokio::test]
