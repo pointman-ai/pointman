@@ -5,6 +5,7 @@ run queued when it's on and matches."""
 import hashlib
 import hmac
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -50,24 +51,55 @@ def test_a_persons_save_switches_it_on_and_an_agents_is_a_draft(env):
     c = env["c"]
     r = put(env, "scene", "canary", CANARY)
     assert r.status_code == 200 and r.json() == {"name": "canary", "revision": 1, "on": False, "draft": True,
-                                                 "saved": True}
+                                                 "live_revision": None, "saved": True}
     r = put(env, "james", "canary", CANARY, **{"If-Match": "1"})
-    assert r.json() == {"name": "canary", "revision": 2, "on": True, "draft": False, "saved": True}
+    assert r.json() == {"name": "canary", "revision": 2, "on": True, "draft": False, "live_revision": 2, "saved": True}
     assert r.headers["ETag"] == "2"
-    # an agent's edit of one that's on turns it off until a person saves it on again
-    assert put(env, "scene", "canary", CANARY.replace("Canary fired", "Canary!")).json()["on"] is False
+    # an agent's edit of one that's on is a draft beside it: revision 2 still runs, and its person hears
+    out = put(env, "scene", "canary", CANARY.replace("Canary fired", "Canary!")).json()
+    assert (out["on"], out["draft"], out["live_revision"]) == (True, True, 2)
     got = c.get(f"{URL}/canary/toml", headers=env["james"]).json()
-    assert (got["revision"], got["on"], "Canary!" in got["text"]) == (3, False, True)
+    assert (got["revision"], got["on"], got["live_revision"], "Canary!" in got["text"]) == (3, True, 2, True)
+    [need] = rows(env, "SELECT * FROM needs_records WHERE id = 'workflows/canary/draft'")
+    assert "revision 2 still runs" in need["msg"]
+    # nor can an agent switch it off
+    assert put(env, "scene", "canary", CANARY.replace("on = true", "on = false")).json()["on"] is True
     # stale: refused, with the revision now
     r = put(env, "james", "canary", CANARY, **{"If-Match": "2"})
-    assert r.status_code == 409 and r.json()["error"]["revision"] == 3
+    assert r.status_code == 409 and r.json()["error"]["revision"] == 4
     # a dry run checks it and saves nothing
     r = c.put(f"{URL}/canary/toml?dry_run=true", headers=env["james"], json={"text": CANARY})
-    assert r.json()["saved"] is False and c.get(f"{URL}/canary/toml", headers=env["james"]).json()["revision"] == 3
+    assert r.json()["saved"] is False and c.get(f"{URL}/canary/toml", headers=env["james"]).json()["revision"] == 4
+    # a person's save runs the draft, and the notice goes
+    assert put(env, "james", "canary", CANARY.replace("Canary fired", "Canary!")).json()["live_revision"] == 5
+    assert rows(env, "SELECT * FROM needs_records WHERE id = 'workflows/canary/draft'") == []
     listed = c.get(URL, headers=env["scene"]).json()
-    assert [(w["name"], w["title"], w["on"], w["trigger"], w["revision"]) for w in listed] == [
-        ("canary", "Canary!", False, "canary", 3)]
-    assert len(rows(env, "SELECT * FROM workflow_revisions")) == 3
+    assert [(w["name"], w["title"], w["on"], w["trigger"], w["revision"], w["live_revision"]) for w in listed] == [
+        ("canary", "Canary!", True, "canary", 5, 5)]
+    assert len(rows(env, "SELECT * FROM workflow_revisions")) == 5
+
+
+def test_another_members_edit_runs_as_them(env):
+    # patchbay's review (#security 18010 [18471]): it read events as the first person, after someone else's edit
+    put(env, "james", "ci", HOOK.replace("VERIFY", "secret-url"))
+    env["ana"] = make_token(env["data"], "ana", "member")
+    assert put(env, "ana", "ci", HOOK.replace("VERIFY", "secret-url").replace("CI failed", "edited")).status_code == 200
+    row = rows(env, "SELECT w.enabled, p.handle FROM workflows w JOIN members p ON p.id = w.enabled_by")[0]
+    assert (row["enabled"], row["handle"]) == (1, "ana")
+
+
+def test_a_guest_cannot_save_delete_or_rotate(env):
+    put(env, "james", "canary", CANARY)
+    env["guest"] = make_token(env["data"], "visitor", "member")
+    env["c"].get(URL, headers=env["guest"])
+    cx = db.connect(env["data"] / "board.db")
+    cx.execute("""UPDATE workspace_members SET role = 'guest'
+                  WHERE member_id = (SELECT id FROM members WHERE handle = 'visitor')""")
+    cx.close()
+    assert put(env, "guest", "canary", CANARY).status_code == 403
+    assert env["c"].delete(f"{URL}/canary", headers=env["guest"]).status_code == 403
+    assert env["c"].post(f"{URL}/canary/secret", headers=env["guest"]).status_code == 403
+    assert env["c"].put(f"{URL}/canary/sender-key", headers=env["guest"], json={"key": "whsec_abcdefgh"}).status_code == 403
 
 
 def test_a_file_with_mistakes_is_a_422_listing_them(env):
@@ -121,12 +153,44 @@ def test_signed_deliveries_are_checked_with_the_workflows_secret(env):
     assert c.post(url, content=body, headers={"X-Hub-Signature-256": "sha256=00"}).status_code == 401
     assert c.post(url, content=body, headers={"X-Hub-Signature-256": sig}).status_code == 202
 
+    # Stripe makes its endpoint's key: a person gives it, and it's kept encrypted
     put(env, "james", "stripe", HOOK.replace("VERIFY", "stripe"))
     made = c.post(f"{URL}/stripe/secret", headers=env["james"]).json()
     url = made["url"].split("testserver", 1)[1]
-    v1 = hmac.new(made["secret"].encode(), b"1792700000." + body, hashlib.sha256).hexdigest()
-    assert c.post(url, content=body, headers={"Stripe-Signature": f"t=1792700000,v1={v1}"}).status_code == 202
-    assert c.post(url, content=body, headers={"Stripe-Signature": "t=1,v1=00"}).status_code == 401
+    assert c.put(f"{URL}/stripe/sender-key", headers=env["scene"], json={"key": "whsec_x1y2z3w4"}).status_code == 403
+    assert c.put(f"{URL}/stripe/sender-key", headers=env["james"], json={"key": "whsec_x1y2z3w4"}).status_code == 204
+    assert "whsec_x1y2z3w4" not in json.dumps(rows(env, "SELECT * FROM workflows WHERE name = 'stripe'"))
+    now = int(time.time())
+
+    def stripe(key: str, t: int) -> str:
+        return hmac.new(key.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+    ok = f"t={now},v1={stripe('whsec_x1y2z3w4', now)}"
+    assert c.post(url, content=body, headers={"Stripe-Signature": ok}).status_code == 202
+    # any of its v1s (Stripe sends two while a key rolls); our own secret no longer checks
+    both = f"t={now},v1={stripe('whsec_old', now)},v1={stripe('whsec_x1y2z3w4', now)}"
+    assert c.post(url, content=body, headers={"Stripe-Signature": both}).status_code == 202
+    assert c.post(url, content=body, headers={"Stripe-Signature": f"t={now},v1={stripe(made['secret'], now)}"}
+                  ).status_code == 401
+    # a replay from more than five minutes ago doesn't check
+    old = now - 400
+    assert c.post(url, content=body, headers={"Stripe-Signature": f"t={old},v1={stripe('whsec_x1y2z3w4', old)}"}
+                  ).status_code == 401
+    # taken away: the workflow's own secret again
+    assert c.put(f"{URL}/stripe/sender-key", headers=env["james"], json={"key": None}).status_code == 204
+    assert c.post(url, content=body, headers={"Stripe-Signature": f"t={now},v1={stripe(made['secret'], now)}"}
+                  ).status_code == 202
+
+
+def test_hook_intake_is_capped_and_wrong_addresses_are_limited(env):
+    c = env["c"]
+    put(env, "james", "ci", HOOK.replace("VERIFY", "secret-url"))
+    made = c.post(f"{URL}/ci/secret", headers=env["james"]).json()
+    url = made["url"].split("testserver", 1)[1]
+    big = b'{"x": "' + b"a" * (64 * 1024) + b'"}'
+    assert c.post(url, content=big).status_code == 413
+    wid = rows(env, "SELECT id FROM workflows")[0]["id"]
+    codes = [c.post(f"/v1/hooks/w/{wid}/wrong-{n}", json={}).status_code for n in range(12)]
+    assert codes[0] == 404 and 429 in codes, codes
 
 
 def test_only_a_person_deletes_one(env):

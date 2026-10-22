@@ -1979,7 +1979,8 @@ class WorkflowOut(BaseModel):
     title: str = Field(description="its file's `name`")
     on: bool = Field(description="switched on by a person, and running as them; off: a draft or switched off")
     trigger: str | None = Field(None, description="webhook | canary | schedule | event")
-    revision: int
+    revision: int = Field(description="its newest revision, which may be an agent's draft")
+    live_revision: int | None = Field(None, description="the revision that runs (a person saved it on); none when off")
     updated_at: str
     last_run: str | None = Field(None, description="its last run's state: queued | running | waiting | done | failed")
     last_run_at: str | None = None
@@ -1988,8 +1989,10 @@ class WorkflowOut(BaseModel):
 class WorkflowFileOut(BaseModel):
     name: str
     revision: int = Field(description="send it back as If-Match with your edit")
-    text: str = Field(description="the workflow's file, TOML (docs/dev/workflows.md)")
+    text: str = Field(description="the workflow's file as last saved, TOML (docs/dev/workflows.md)")
     on: bool
+    live_revision: int | None = Field(None, description="the revision that runs; when it isn't `revision`, this text "
+                                                        "is a draft an agent saved")
 
 
 class WorkflowFileIn(BaseModel):
@@ -2000,13 +2003,19 @@ class WorkflowSaved(BaseModel):
     name: str
     revision: int = Field(description="its revision now (with dry_run: what it would be)")
     on: bool = Field(description="whether it's on now")
-    draft: bool = Field(description="it said `on = true`, but an agent saved it: off until a person saves it on")
+    draft: bool = Field(description="an agent saved it: it switches nothing, and runs only once a person saves it")
+    live_revision: int | None = Field(None, description="the revision that runs now")
     saved: bool = Field(description="false for a dry run")
 
 
 class WorkflowTestIn(BaseModel):
     event: dict | None = Field(None, description="the event to try (default: the last its trigger saw, else a sample)")
     text: str | None = Field(None, max_length=65_536, description="an unsaved file to try instead of the saved one")
+
+
+class WorkflowSenderKeyIn(BaseModel):
+    key: str | None = Field(None, min_length=8, max_length=512,
+                            description="the sender's own signing key (Stripe's whsec_…); none takes it away")
 
 
 class WorkflowSecret(BaseModel):

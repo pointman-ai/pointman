@@ -13,12 +13,13 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from .. import db as core_db
 from .. import workflows as wf
-from .common import ApiError, Workspace, conn, iso, not_found, workspace
+from .common import ApiError, Workspace, conn, iso, limited, not_found, workspace
 from .conversations import actor
 from .models import WorkflowEventOut, WorkflowFileIn, WorkflowFileOut, WorkflowOut, WorkflowRunOut, WorkflowSaved, \
-    WorkflowSecret, WorkflowTestIn
+    WorkflowSecret, WorkflowSenderKeyIn, WorkflowTestIn
 
 router = APIRouter()
+WRONG_ADDRESSES = (0.2, 10.0)      # per address: a workflow's secret can't be guessed by trying many (as GitHub's)
 
 
 class _DryRun(Exception):
@@ -34,8 +35,9 @@ def named(c: sqlite3.Connection, w: Workspace, name: str):
     return row
 
 
-def person_only(p, why: str) -> None:
-    if p.kind == "agent":
+def person_only(p, w: Workspace, why: str) -> None:
+    """A member's own: never an agent's, nor a guest's (patchbay's review, #security 18010 [18471])."""
+    if p.kind == "agent" or w.role == "guest":
         raise ApiError(403, "forbidden", why)
 
 
@@ -48,7 +50,7 @@ def workflow_out(c: sqlite3.Connection, row) -> WorkflowOut:
     last = c.execute("SELECT id, state, started_at FROM workflow_runs WHERE workflow_id = ? ORDER BY id DESC LIMIT 1",
                      (row["id"],)).fetchone()
     return WorkflowOut(name=row["name"], title=title, on=row["enabled"], trigger=kind, revision=row["revision"],
-                       updated_at=iso(row["updated_at"]), last_run=last["state"] if last else None,
+                       live_revision=row["live_revision"] if row["enabled"] else None, updated_at=iso(row["updated_at"]), last_run=last["state"] if last else None,
                        last_run_at=iso(last["started_at"]) if last else None)
 
 
@@ -71,7 +73,8 @@ def get_workflow_file(name: str, response: Response, w: Workspace = Depends(work
     """A workflow's file as it is now. Send `revision` back as If-Match with your edit."""
     row = named(c, w, name)
     response.headers["ETag"] = str(row["revision"])
-    return WorkflowFileOut(name=row["name"], revision=row["revision"], text=row["text"], on=row["enabled"])
+    return WorkflowFileOut(name=row["name"], revision=row["revision"], text=row["text"], on=row["enabled"],
+                           live_revision=row["live_revision"] if row["enabled"] else None)
 
 
 @router.put("/workspaces/{ws}/workflows/{name}/toml", response_model=WorkflowSaved, tags=["workflows"])
@@ -79,9 +82,9 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
                       dry_run: Annotated[bool, Query(description="check it: the same answer, nothing saved")] = False,
                       w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
-    is. With If-Match (the revision you read), refused (409) when it's changed since. `on = true` switches it on only
-    from a person, and it then runs as them; an agent's save is a draft (`draft: true`), off until a person saves it
-    on."""
+    is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
+    it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
+    switches nothing: one that's on keeps running the revision a person saved, and that person is told."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read workflows; members and agents write them")
     if not wf.NAME.fullmatch(name):
@@ -97,20 +100,22 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
             if dry_run:
                 raise _DryRun(out)
     except _DryRun as d:
-        return WorkflowSaved(name=name, revision=d.out["revision"], on=d.out["on"], draft=d.out["draft"], saved=False)
+        return WorkflowSaved(name=name, revision=d.out["revision"], on=d.out["on"], draft=d.out["draft"],
+                             live_revision=d.out["live"], saved=False)
     except wf.Problems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except wf.Stale as e:
         raise ApiError(409, "conflict", str(e), {"ETag": str(e.revision)}, more={"revision": e.revision}) from None
     response.headers["ETag"] = str(out["revision"])
-    return WorkflowSaved(name=name, revision=out["revision"], on=out["on"], draft=out["draft"], saved=True)
+    return WorkflowSaved(name=name, revision=out["revision"], on=out["on"], draft=out["draft"],
+                         live_revision=out["live"], saved=True)
 
 
 @router.delete("/workspaces/{ws}/workflows/{name}", status_code=204, tags=["workflows"])
 def delete_workflow(name: str, w: Workspace = Depends(workspace), p=Depends(actor),
                     c: sqlite3.Connection = Depends(conn)):
     """Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do."""
-    person_only(p, "a person deletes a workflow; an agent can save it off")
+    person_only(p, w, "a member deletes a workflow")
     named(c, w, name)
     with core_db.transaction(c):
         wf.remove(c, w.id, name)
@@ -122,15 +127,28 @@ def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(work
                         c: sqlite3.Connection = Depends(conn)):
     """A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
     stops working. A person's to do."""
-    person_only(p, "a person makes a workflow's secret: it's shown once")
+    person_only(p, w, "a member makes a workflow's secret: it's shown once")
     row = named(c, w, name)
-    kind = (wf.parse(row["text"]).trigger.get("kind"))
+    kind = wf.parse(wf.live_text(c, row)).trigger.get("kind")
     if kind not in ("webhook", "canary"):
         raise ApiError(409, "conflict", f"a {kind} trigger has no webhook to sign")
     with core_db.transaction(c):
         secret = wf.new_secret(c, row, request.app.state.ctx.derive)
     base = str(request.base_url).rstrip("/")
     return WorkflowSecret(secret=secret, url=f"{base}/v1/hooks/w/{row['id']}/{secret}")
+
+
+@router.put("/workspaces/{ws}/workflows/{name}/sender-key", status_code=204, tags=["workflows"])
+def put_sender_key(name: str, body: WorkflowSenderKeyIn, request: Request, w: Workspace = Depends(workspace),
+                   p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_…`, most HMAC
+    senders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown
+    again; `key: null` takes it away. A member's to do."""
+    person_only(p, w, "a member gives a sender's key")
+    row = named(c, w, name)
+    with core_db.transaction(c):
+        wf.set_sender_key(c, row, body.key, request.app.state.ctx.derive)
+    return Response(status_code=204)
 
 
 @router.post("/workspaces/{ws}/workflows/{name}/test", tags=["workflows"])
@@ -187,20 +205,32 @@ def run_out(r) -> WorkflowRunOut:
 async def workflow_hook(wid: int, secret: str, request: Request, c: sqlite3.Connection = Depends(conn)):
     """A webhook for a workflow, at its secret address: checked (the address, and a signature when its trigger says),
     kept as what its trigger saw, and a run queued when it's on and its `where` holds. The same 404 for a workflow
-    that isn't there and a secret that's wrong."""
+    that isn't there and a secret that's wrong, and wrong ones from an address are rate limited. The body is read
+    up to MAX_EVENT and no further, whatever Content-Length says (as /hooks/github)."""
     import asyncio
 
-    body = await request.body()
-    if len(body) > wf.MAX_EVENT:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > wf.MAX_EVENT:
         raise ApiError(413, "too_large", f"a webhook's body is at most {wf.MAX_EVENT // 1024} KB")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > wf.MAX_EVENT:
+            raise ApiError(413, "too_large", f"a webhook's body is at most {wf.MAX_EVENT // 1024} KB")
+        chunks.append(chunk)
+    body = b"".join(chunks)
     ctx = request.app.state.ctx
+    here = ("workflow-hook", request.client.host if request.client else "?")
     row = await asyncio.to_thread(lambda: c.execute("SELECT * FROM workflows WHERE id = ?", (wid,)).fetchone())
     if row is None or not wf.secret_ok(row, secret, ctx.derive):
+        limited(here, *WRONG_ADDRESSES, "deliveries to a wrong address")
         raise not_found("workflow")
-    trigger = wf.parse(row["text"]).trigger
+    trigger = wf.parse(await asyncio.to_thread(wf.live_text, c, row)).trigger
     if trigger.get("kind") not in ("webhook", "canary"):
         raise not_found("workflow")
-    if not wf.signed_ok(trigger, secret, body, request.headers):
+    key = wf.sender_key(row, ctx.derive) or secret
+    if not wf.signed_ok(trigger, key, body, request.headers):
+        limited(here, *WRONG_ADDRESSES, "unsigned deliveries")
         raise ApiError(401, "unauthenticated", "the delivery's signature doesn't check")
     try:
         event = json.loads(body) if body else {}

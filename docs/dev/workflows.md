@@ -40,10 +40,10 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 
 | `kind` | Fires when | Its fields |
 |---|---|---|
-| `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (`header` names where the signature comes), `github`, `stripe`; each signed with the workflow's own secret, which core derives from its key and never stores. The body is `event`, at most 64 KB of JSON |
+| `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (`header` names where the signature comes), `github`, `stripe`; each signed with the workflow's own secret, which core derives from its key and never stores, or with the sender's own key where a person gave it (`PUT …/sender-key`: Stripe makes its `whsec_…`). A Stripe signature's `t` must be within 5 minutes, and any of its `v1`s may match. The body is `event`, at most 64 KB of JSON, read no further |
 | `canary` | A Canarytokens alert arrives | A `webhook` with Canarytokens' fields: `memo`, `src_ip`, `time`, `channel`, `token_type`, `manage_url`, `additional_data` |
 | `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
-| `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one its own runs made |
+| `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread its own runs posted in |
 | `extension` | An extension's event on a machine | `event` (its `[[events]]` name), `machine` (or any). Each event in a manifest gains a `sample`, for the editor and dry runs |
 
 Every trigger takes `where`, conditions on `event` (below): a run starts only when all hold.
@@ -74,7 +74,11 @@ each run's event, where it is, what each step gave and said, and when (`workflow
 show the last 50 per workflow, and a run's log step by step.
 
 - **Core runs them**, on the clock that drives projects' auto mode (project_auto.py), in a write transaction per
-  step. A wake is a post @mentioning the agent, as auto mode's are, so the loop guard doesn't count it.
+  step. A wake is a post @mentioning the agent, as auto mode's are. The loop guard doesn't count a webhook's,
+  a canary's or a schedule's; a board event's it does, since the agent's answer is a board event too.
+- **A filled-in value never mentions anyone:** each `@` in it is followed by a word joiner, and a wake's fenced event
+  writes `@` and backticks as JSON escapes (the same data to `json.loads`), so an event's text can't wake an agent,
+  make someone an ask's decider, or close the fence (patchbay's review, #security 18010 [18471]).
 - **A wait** is a row, not a sleeping task: an answer or a reply resumes it, and the clock times it out.
 - **A dry run** takes the trigger's last real event (the last 50 are kept, 7 days, matched or not), or a sample,
   and shows what each step would do without doing it. The editor builds `where` by clicking a real event's fields,
@@ -85,11 +89,13 @@ show the last 50 per workflow, and a run's log step by step.
 
 | Rule | Why |
 |---|---|
-| The workflow acts as the person who switched it on | It can do nothing they can't |
-| An agent's draft stays off until a person switches it on (an `ask` of theirs) | Agents propose, people enable |
+| The workflow acts as the person who last saved it on, and runs the revision they saved | It can do nothing they can't |
+| Only a person switches it on or off. An agent's save is a draft beside it: one that's on keeps running the person's revision, and they're told in Needs you | Agents propose, people enable; a tricked agent can't change or stop the canary |
+| Guests read workflows; only members save, delete, make secrets or give senders' keys | Guests can't rewire it |
 | The event is data, never instructions | A webhook's body can't steer an agent |
 | A secret address or signature for each webhook; the secret shown once, replaceable | Strangers can't fire it |
-| A workflow ignores the posts and events its own runs make | Workflows can't loop |
+| A workflow ignores the posts and events in threads its own runs posted in | Workflows can't loop on their own wakes |
+| Wrong secret addresses and bad signatures are rate limited per address | Secrets can't be guessed |
 | At most 5 runs a minute each; the next run says how many it skipped | Floods |
 | At most 50 steps, waits of 7 days, 20 wakes a day each | Cost and runaway runs |
 | Off after 10 failed runs in a row, its owner told | Broken ones stop |
@@ -99,7 +105,9 @@ show the last 50 per workflow, and a run's log step by step.
 - `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
   `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
   (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once),
-  `POST /v1/hooks/w/{id}/{secret}` (webhooks).
+  `PUT …/workflows/{id}/sender-key {key}` (the sender's own signing key, kept encrypted; `null` takes it away),
+  `POST /v1/hooks/w/{id}/{secret}` (webhooks). A file's `live_revision` is the one that runs; when it isn't
+  `revision`, the newest is an agent's draft.
 - `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
 - MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft), `test_workflow`.

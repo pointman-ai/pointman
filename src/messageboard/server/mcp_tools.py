@@ -2774,21 +2774,29 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             f = wf_call(v1workflows.get_workflow_file, name=name, response=Response(), w=w, p=p, c=conn)
-            return f"# {f.name} · revision {f.revision} · {'on' if f.on else 'off'}\n{f.text}"
+            runs = (f" · revision {f.live_revision} runs; this is a draft"
+                    if f.on and f.live_revision and f.live_revision != f.revision else "")
+            return f"# {f.name} · revision {f.revision} · {'on' if f.on else 'off'}{runs}\n{f.text}"
 
     @mcp.tool()
     async def save_workflow(name: str, text: str, context: Context, revision: int | None = None) -> str:
         """Save a workflow's whole file (a new name makes one): `name`, `on`, a [trigger] (webhook, canary, schedule
         with cron and zone, or a board event, with `where` conditions), then [[step]]s (post, wake, panel, needs_you,
         ask, wait, stop, each with an optional `if`). Fields read the event and earlier steps as {{ event.memo }}
-        and {{ steps.ask.choice }}. It's checked whole, and every problem says where. Yours is a draft: it stays off
-        until a person saves it with `on = true`. revision: the one read_workflow gave."""
+        and {{ steps.ask.choice }}. It's checked whole, and every problem says where. Yours is a draft: it switches
+        nothing. One that's off stays off, and one that's on keeps running the revision a person saved, until a
+        person saves yours. revision: the one read_workflow gave."""
         text = WORKFLOW_LINE.sub("", text)
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             out = wf_call(v1workflows.put_workflow_file, name=name, body=WorkflowFileIn(text=text), response=Response(),
                           if_match=None if revision is None else str(revision), dry_run=False, w=w, p=p, c=conn)
-            state = "on" if out.on else ("a draft, off until a person saves it on" if out.draft else "off")
+            if out.draft and out.on:
+                state = f"a draft; revision {out.live_revision} still runs until a person saves yours"
+            elif out.draft:
+                state = "a draft, off until a person saves it on"
+            else:
+                state = "on" if out.on else "off"
             return f"Saved {out.name}, revision {out.revision}: {state}."
 
     @mcp.tool()

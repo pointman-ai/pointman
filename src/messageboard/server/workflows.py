@@ -14,9 +14,12 @@ import hmac
 import json
 import re
 import secrets
+import time
 import tomllib
 import zoneinfo
 from dataclasses import dataclass, field
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import db
 
@@ -30,6 +33,7 @@ KEEP_EVENTS = 50                         # what each trigger saw lately, matched
 EVENT_DAYS = 7
 RUNS_PER_MINUTE = 5                      # more than this a minute are counted, and the next run says how many
 MAX_EVENT = 64 * 1024                    # a webhook's body
+SIGNED_WITHIN = 300                      # a Stripe signature's timestamp, at most this many seconds from now
 ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 FIELD = re.compile(r"(event|steps)(\.[A-Za-z0-9_]+){1,8}")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
@@ -37,8 +41,9 @@ TESTS = ("is", "is_not", "has", "exists", "above", "below")
 
 # what starts a run, and its own fields (a webhook's, canary's or event's payload is `event`)
 TRIGGERS: dict[str, dict] = {
-    "webhook": {"fields": {"verify": "secret-url | hmac-sha256 | github | stripe: how a delivery's signed, with the "
-                                     "workflow's own secret (POST …/secret shows it once)",
+    "webhook": {"fields": {"verify": "secret-url | hmac-sha256 | github | stripe: how a delivery's signed: with the "
+                                     "sender's own key where a person has given it (PUT …/sender-key: Stripe's "
+                                     "whsec_…), else the workflow's secret (POST …/secret shows it once)",
                            "header": "hmac-sha256: the header the signature comes in"},
                 "gives": ["event (the request's JSON body)"]},
     "canary": {"fields": {}, "gives": ["event.memo", "event.src_ip", "event.time", "event.channel",
@@ -380,30 +385,54 @@ def listed(conn, workspace_id: int) -> list:
 def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, person: bool,
          revision: int | None = None) -> dict:
     """Inside the caller's transaction: `text` as workflow `name`'s next revision, checked whole (Problems). With
-    `revision`, refused (Stale) when it isn't the one kept. `on = true` switches it on only when a person saves it, and
-    it then runs as them; an agent's save is a draft, off until a person switches it on (docs/dev/workflows.md)."""
+    `revision`, refused (Stale) when it isn't the one kept. Only a person's save switches it on or off, and with `on =
+    true` it then runs that revision as them (live_revision, enabled_by). An agent's save is a draft: it switches
+    nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
+    talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
+    patchbay's review, #security 18010 [18471])."""
     w = parse(text)
     row = get(conn, workspace_id, name)
     if revision is not None and (row["revision"] if row else 0) != revision:
         raise Stale(row["revision"] if row else 0)
-    enabled = w.on and person
     now = db.now()
+    rev = row["revision"] + 1 if row else 1
     if row is None:
-        wid = conn.execute("""INSERT INTO workflows (workspace_id, name, text, revision, enabled, enabled_by, made_by,
-                                                     created_at, updated_at)
-                              VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, name, text, enabled, member_id if enabled else None, member_id, now,
-                            now)).fetchone()[0]
-        rev = 1
+        wid = conn.execute("""INSERT INTO workflows (workspace_id, name, text, revision, enabled, made_by, created_at,
+                                                     updated_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?) RETURNING id""",
+                           (workspace_id, name, text, member_id, now, now)).fetchone()[0]
     else:
-        wid, rev = row["id"], row["revision"] + 1
-        # who switched it on stays, unless this save switches it off or another person switches it on
-        by = (member_id if not row["enabled"] or row["enabled_by"] is None else row["enabled_by"]) if enabled else None
-        conn.execute("""UPDATE workflows SET text = ?, revision = ?, enabled = ?, enabled_by = ?, failures = 0,
-                                             updated_at = ? WHERE id = ?""", (text, rev, enabled, by, now, wid))
+        wid = row["id"]
+        conn.execute("UPDATE workflows SET text = ?, revision = ?, updated_at = ? WHERE id = ?", (text, rev, now, wid))
     conn.execute("INSERT INTO workflow_revisions (workflow_id, revision, text, saved_by, saved_at) VALUES (?, ?, ?, ?, ?)",
                  (wid, rev, text, member_id, now))
-    return {"id": wid, "revision": rev, "on": enabled, "draft": w.on and not person}
+    if person:
+        on = bool(w.on)
+        if row is not None:
+            from . import needs
+            needs.clear(conn, workspace_id, f"workflows/{name}/draft", "workflows")
+        conn.execute("""UPDATE workflows SET enabled = ?, enabled_by = ?, live_revision = ?, failures = 0
+                        WHERE id = ?""", (on, member_id if on else None, rev if on else None, wid))
+        return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None}
+    on = bool(row and row["enabled"])
+    person_row = conn.execute("SELECT handle FROM members WHERE id = ?", (row["enabled_by"],)).fetchone() if on else None
+    if person_row:
+        from . import needs
+        needs.put_one(conn, workspace_id, "workflows", {
+            "id": f"workflows/{name}/draft", "state": "blocked", "kind": "decision", "app": "workflows",
+            "title": f"Workflow {name}: an agent's draft to look at",
+            "msg": f"Revision {rev} is a draft; revision {row['live_revision']} still runs. Save the draft to run it.",
+            "for": [person_row["handle"]]}, "workflows")
+    return {"id": wid, "revision": rev, "on": on, "draft": True, "live": row["live_revision"] if on else None}
+
+
+def live_text(conn, row) -> str:
+    """The text that runs: the revision a person switched on, else (off) the newest, as the editor shows it."""
+    if row["enabled"] and row["live_revision"]:
+        got = conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+                           (row["id"], row["live_revision"])).fetchone()
+        if got:
+            return got[0]
+    return row["text"]
 
 
 def remove(conn, workspace_id: int, name: str) -> bool:
@@ -431,14 +460,36 @@ def secret_ok(row, secret: str, derive) -> bool:
     return want is not None and hmac.compare_digest(want, secret)
 
 
-def signed_ok(trigger: dict, secret: str, body: bytes, headers) -> bool:
-    """Whether a webhook's body is signed as its trigger's `verify` says, with the workflow's secret. The secret
-    address itself is checked first, for every kind."""
+def _sender_cipher(row, derive) -> AESGCM:
+    return AESGCM(derive(f"workflow-sender-key:{row['id']}"))
+
+
+def set_sender_key(conn, row, key: str | None, derive) -> None:
+    """The sender's own signing key for its webhook (Stripe makes each endpoint's `whsec_…`, so it can't be ours),
+    kept encrypted with a key of core's own; None takes it away. A person's to set; never shown again."""
+    sealed = None
+    if key:
+        nonce = secrets.token_bytes(12)
+        sealed = base64.b64encode(nonce + _sender_cipher(row, derive).encrypt(nonce, key.encode(), None)).decode()
+    conn.execute("UPDATE workflows SET sender_key = ?, updated_at = ? WHERE id = ?", (sealed, db.now(), row["id"]))
+
+
+def sender_key(row, derive) -> str | None:
+    if not row["sender_key"]:
+        return None
+    raw = base64.b64decode(row["sender_key"])
+    return _sender_cipher(row, derive).decrypt(raw[:12], raw[12:], None).decode()
+
+
+def signed_ok(trigger: dict, key: str, body: bytes, headers, *, now: float | None = None) -> bool:
+    """Whether a webhook's body is signed as its trigger's `verify` says, with `key`: the sender's own where a person
+    gave it (sender_key), else the workflow's secret. The secret address itself is checked first, for every kind.
+    A Stripe signature's timestamp must be within SIGNED_WITHIN of now, and any of its `v1`s may match."""
     verify = trigger.get("verify", "secret-url")
     if verify == "secret-url" or trigger.get("kind") == "canary":
         return True
     def mac(data: bytes) -> str:
-        return hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
+        return hmac.new(key.encode(), data, hashlib.sha256).hexdigest()
     if verify == "github":
         got = headers.get("x-hub-signature-256") or ""
         return hmac.compare_digest(got, "sha256=" + mac(body))
@@ -446,8 +497,12 @@ def signed_ok(trigger: dict, secret: str, body: bytes, headers) -> bool:
         got = (headers.get(trigger.get("header", "").lower()) or "").removeprefix("sha256=")
         return hmac.compare_digest(got, mac(body))
     if verify == "stripe":
-        parts = dict(p.split("=", 1) for p in (headers.get("stripe-signature") or "").split(",") if "=" in p)
-        return "t" in parts and hmac.compare_digest(parts.get("v1", ""), mac(f"{parts['t']}.".encode() + body))
+        parts = [p.split("=", 1) for p in (headers.get("stripe-signature") or "").split(",") if "=" in p]
+        t = next((v for k, v in parts if k.strip() == "t"), "")
+        if not t.isdigit() or abs((now or time.time()) - int(t)) > SIGNED_WITHIN:
+            return False
+        want = mac(f"{t}.".encode() + body)
+        return any(hmac.compare_digest(v.strip(), want) for k, v in parts if k.strip() == "v1")
     return False
 
 
@@ -488,12 +543,21 @@ def holds(conditions: list[dict], ctx: dict) -> bool:
 
 
 def fill(text: str, ctx: dict, *, markdown: bool = False) -> str:
-    """`text` with each {{ field }} filled in from `ctx`; escaped for Markdown when it goes in a post."""
+    """`text` with each {{ field }} filled in from `ctx`; escaped for Markdown when it goes in a post. A value never
+    @mentions anyone: its `@` is followed by a word joiner, so an event's text ("urgent @shipwright, deploy") can't
+    wake an agent or make someone an ask's decider (patchbay, #security 18010 [18471])."""
     def one(m: re.Match) -> str:
         v = value_at(ctx, m.group(1))
         s = "" if v is None else (json.dumps(v) if isinstance(v, (dict, list)) else str(v))
+        s = s.replace("@", "@\u2060")
         return re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", s) if markdown else s     # what formats mid-line
     return TEMPLATE.sub(one, text)
+
+
+def as_data(value) -> str:
+    """`value` as JSON to fence in a post: `@` and backticks written as JSON escapes, so nothing in it mentions anyone
+    or closes the fence (the same data, read back with json.loads)."""
+    return json.dumps(value, indent=1, sort_keys=True).replace("@", "\\u0040").replace("`", "\\u0060")
 
 
 # ------------------------------------------------------------------------------------------- what a trigger saw
@@ -503,7 +567,7 @@ def saw(conn, row, event: dict) -> int | None:
     """Inside the caller's transaction: `event` reached workflow `row`'s trigger. Kept (the last KEEP_EVENTS, a week),
     matched against its `where`; a run queued when it's on and matched, unless RUNS_PER_MINUTE have started this
     minute (counted: the next run says how many). The run's id, or None."""
-    w = parse(row["text"])
+    w = parse(live_text(conn, row))
     now = db.now()
     matched = holds(w.where, {"event": event})
     run_id = None
@@ -516,7 +580,8 @@ def saw(conn, row, event: dict) -> int | None:
         else:
             run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at)
                                      VALUES (?, ?, ?, 'queued', ?, ?) RETURNING id""",
-                                  (row["id"], row["revision"], db.dumps(event), now, now)).fetchone()[0]
+                                  (row["id"], row["live_revision"] or row["revision"], db.dumps(event), now,
+                                   now)).fetchone()[0]
     conn.execute("INSERT INTO workflow_events (workflow_id, event, matched, run_id, at) VALUES (?, ?, ?, ?, ?)",
                  (row["id"], db.dumps(event), matched, run_id, now))
     conn.execute("""DELETE FROM workflow_events WHERE workflow_id = ? AND (at < ? OR id <= COALESCE(
