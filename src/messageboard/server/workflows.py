@@ -448,11 +448,13 @@ def secret_of(row, derive) -> str | None:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")[:32]
 
 
-def new_secret(conn, row, derive) -> str:
-    """A new secret for its webhook: the old one stops working. Shown once."""
+def new_secret(conn, row, derive, *, first: bool = False) -> str | None:
+    """A new secret for its webhook: the old one stops working. Shown once. `first`: only if it has none yet (an
+    agent's), first come; None if another got there first."""
     salt = secrets.token_hex(8)
-    conn.execute("UPDATE workflows SET secret_salt = ?, updated_at = ? WHERE id = ?", (salt, db.now(), row["id"]))
-    return secret_of({"id": row["id"], "secret_salt": salt}, derive)
+    done = conn.execute(f"""UPDATE workflows SET secret_salt = ?, updated_at = ? WHERE id = ?
+                            {'AND secret_salt IS NULL' if first else ''}""", (salt, db.now(), row["id"])).rowcount
+    return secret_of({"id": row["id"], "secret_salt": salt}, derive) if done else None
 
 
 def secret_ok(row, secret: str, derive) -> bool:

@@ -129,13 +129,16 @@ def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(work
     stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
     up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off."""
     row = named(c, w, name)
-    if not (p.kind == "agent" and w.role != "guest" and not row["secret_salt"]):
+    first = p.kind == "agent"
+    if not (first and w.role != "guest" and not row["secret_salt"]):
         person_only(p, w, "a member makes a workflow's new secret: the old address stops working")
     kind = wf.parse(wf.live_text(c, row)).trigger.get("kind")
     if kind not in ("webhook", "canary"):
         raise ApiError(409, "conflict", f"a {kind} trigger has no webhook to sign")
     with core_db.transaction(c):
-        secret = wf.new_secret(c, row, request.app.state.ctx.derive)
+        secret = wf.new_secret(c, row, request.app.state.ctx.derive, first=first)
+    if secret is None:
+        raise ApiError(409, "conflict", "it has a secret now: a new one is a member's to make")
     base = str(request.base_url).rstrip("/")
     return WorkflowSecret(secret=secret, url=f"{base}/v1/hooks/w/{row['id']}/{secret}")
 

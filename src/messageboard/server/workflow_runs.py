@@ -369,7 +369,7 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))
     cut = lambda t: t if len(t) <= STEP_SHOWN else t[:STEP_SHOWN - 1] + "… (cut short)"   # noqa: E731
     lines = "\n".join(f"{n}. {cut(s['would'])}" for n, s in enumerate(steps, 1))
-    title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", flow.name)
+    title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", " ".join(flow.name.split()))      # one line, no Markdown
     rest = (f"{by['handle']} drafted workflow **{row['name']}** ({title}, revision {row['revision']}, a {kind} "
             f"trigger) and asks you to switch it on. It runs as you.\n\nWhat each step would do, with a sample "
             f"event:\n{lines}").replace("@", "@\u2060")
