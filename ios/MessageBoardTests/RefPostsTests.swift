@@ -75,8 +75,8 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(walk.next(fresh: [a, b], now: t0 + MentionWalk.lasts + 1), a)
     }
 
-    /// the badge and the Mac's @ key ask core for the channel's threads and your inbox, and open the first mention you
-    /// haven't seen, then the next; with none left, they say so
+    /// from a core without the list (before MB-611), the badge and the Mac's @ key ask core for the channel's threads and
+    /// your inbox, and open the first mention you haven't seen, then the next; with none left, they say so
     func testTheBadgeOpensTheFirstMentionThenTheNext() async throws {
         let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
@@ -126,16 +126,50 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(model.notice, "No mentions of you left in #pm-cli")
     }
 
+    /// with core's list of them (MB-611), the badge opens those, in core's order, and asks for nothing else
+    func testTheBadgeOpensCoresMentions() async throws {
+        let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let asked = Locked<[String]>([])
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            asked.withLock { $0.append("\(method) \(path)") }
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
+                let items = [#"{"post": "post_1601", "thread": "thr_160", "side_of": null}"#,
+                             #"{"post": "post_1700", "thread": "thr_170", "side_of": "post_1650"}"#]
+                    .filter { !path.contains("thread=thr_170") || $0.contains("thr_170") }
+                return (200, Data(#"{"items": [\#(items.joined(separator: ", "))], "next": null}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
+        let first = await model.nextMention(in: 3), second = await model.nextMention(in: 3)
+        XCTAssertEqual(first?.absoluteString, "pointman://thread/160?post=1601")
+        XCTAssertEqual(second?.absoluteString, "pointman://thread/170?post=1700", "a side thread's post, which its link finds there")
+        let calls = asked.withLock { $0 }.filter { !$0.hasSuffix("/me") }
+        XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_3/mentions") }, "\(calls)")
+        let inThread = await model.nextMention(in: 3, thread: 170)
+        XCTAssertEqual(inThread?.absoluteString, "pointman://thread/170?post=1700")
+        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("thread=thr_170") })
+        XCTAssertNil(model.notice)
+    }
+
     // MARK: each new link's URL
 
     /// "@shipwright" in a post: bold, and their profile; not an email's "@", a link's, or one in a word
     func testAnAtNameInAPostOpensTheirProfile() {
-        XCTAssertEqual(MentionLinks.linkify("@shipwright can you look? cc @Loupe"),
+        XCTAssertEqual(MentionLinks.linkify("@shipwright can you look? cc @Loupe", known: { _ in true }),
                        "[**@shipwright**](pointman://member/shipwright) can you look? cc [**@Loupe**](pointman://member/loupe)")
-        XCTAssertEqual(MentionLinks.linkify("mail james@example.com or see https://x.com/@james"), "mail james@example.com or see https://x.com/@james")
-        XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://thread/40) and `@james` as typed"),
+        XCTAssertEqual(MentionLinks.linkify("mail james@example.com or see https://x.com/@james", known: { _ in true }),
+                       "mail james@example.com or see https://x.com/@james")
+        // someone the app doesn't know (the @N badge, @here): bold words, as before
+        XCTAssertEqual(MentionLinks.linkify("the sidebar's @N, cc @loupe", known: { $0 == "loupe" }),
+                       "the sidebar's **@N**, cc [**@loupe**](pointman://member/loupe)")
+        XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://thread/40) and `@james` as typed", known: { _ in true }),
                        "in [see **@james**'s question](pointman://thread/40) and `@james` as typed")
-        let text = MessageText.attributed("@loupe the relay is up", me: "james")
+        let text = MessageText.attributed("@loupe the relay is up", me: "james", person: { $0 == "loupe" })
         let linked = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
         XCTAssertEqual(linked.first?.0, "@loupe")
         XCTAssertEqual(linked.first?.1, "pointman://member/loupe")
@@ -165,6 +199,15 @@ final class RefPostsTests: XCTestCase {
         let links = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
         XCTAssertEqual(links.map { $0.0 }, ["Ruby"])
         XCTAssertEqual(links.map { $0.1 }, ["pointman://member/ruby"])
+    }
+
+    /// a node's link (MB-611's pointman://node/<name>) opens its machine's page, and reads as its name in a post
+    func testANodesLinkOpensItsMachine() {
+        let url = URL(string: "pointman://node/mac-m4")!
+        XCTAssertEqual(AppModel.route(for: url), .node("mac-m4"))
+        XCTAssertEqual(BoardLinks.label(url.absoluteString), "mac-m4")
+        let model = AppModel()
+        XCTAssertEqual(model.machine(ofNode: "mac-m4"), "mac-m4")
     }
 
     /// an agent at work opens the thread it's in at the post that started it; one in no thread, its profile

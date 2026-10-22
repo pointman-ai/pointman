@@ -41,6 +41,8 @@ final class Navigator {
     /// The open thread's page fills the window; its bar brings the thread back.
     var pageFull = false
     var search = ""
+    /// a node a link asked for (pointman://node/<name>): the Machines panel scrolls to its machine, then lets it go
+    var machineShown: String?
     /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
     let panels = Panels()
     /// the tiles kept as your layout in core (Panels/LayoutSync.swift), made once the model's there
@@ -118,6 +120,9 @@ final class Navigator {
             detailPath.append(route)                    // over the thread (a task ref in a post)
         case .myWork:
             break
+        case .node(let name):                           // the Machines panel, at its machine (MB-610)
+            machineShown = name
+            withAnimation(.snappy(duration: 0.2)) { panels.openList(.machines) }
         case .folder, .requests:
             break
         }

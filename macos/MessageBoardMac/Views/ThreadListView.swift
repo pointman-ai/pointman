@@ -492,6 +492,14 @@ struct MachinesListView: View {
     @Environment(Navigator.self) private var nav
 
     var body: some View {
+        ScrollViewReader { proxy in list.onChange(of: nav.machineShown, initial: true) { _, node in
+            guard let node else { return }                  // a link to a node: its machine (MB-610)
+            withAnimation { proxy.scrollTo("machine-\(model.machine(ofNode: node))", anchor: .top) }
+            nav.machineShown = nil
+        } }
+    }
+
+    private var list: some View {
         List {
             Section(model.machineProblems.isEmpty ? "Status" : "Needs attention") {
                 if model.machineProblems.isEmpty {
@@ -537,6 +545,7 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .id("machine-\(m.machine)")
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }

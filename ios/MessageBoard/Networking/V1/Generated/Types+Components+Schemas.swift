@@ -5913,29 +5913,45 @@ extension Components {
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/LastPostOut/author`.
             internal var author: Components.Schemas.AuthorOut
+            /// the post (MB-611)
+            ///
+            /// - Remark: Generated from `#/components/schemas/LastPostOut/id`.
+            internal var id: Swift.String?
             /// the start of its words
             ///
             /// - Remark: Generated from `#/components/schemas/LastPostOut/text`.
             internal var text: Swift.String
+            /// its thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/LastPostOut/thread`.
+            internal var thread: Swift.String?
             /// Creates a new `LastPostOut`.
             ///
             /// - Parameters:
             ///   - at:
             ///   - author:
+            ///   - id: the post (MB-611)
             ///   - text: the start of its words
+            ///   - thread: its thread
             internal init(
                 at: Swift.String,
                 author: Components.Schemas.AuthorOut,
-                text: Swift.String
+                id: Swift.String? = nil,
+                text: Swift.String,
+                thread: Swift.String? = nil
             ) {
                 self.at = at
                 self.author = author
+                self.id = id
                 self.text = text
+                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case at
                 case author
+                case id
                 case text
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/LastSeenOut`.
@@ -6977,6 +6993,39 @@ extension Components {
                 case session
             }
         }
+        /// An unread post that @mentions you, and where it is: what a channel's `mentions` counts (MB-611).
+        ///
+        /// - Remark: Generated from `#/components/schemas/MentionOut`.
+        internal struct MentionOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MentionOut/post`.
+            internal var post: Swift.String
+            /// the post whose side thread it's in; none: the thread's own stream
+            ///
+            /// - Remark: Generated from `#/components/schemas/MentionOut/side_of`.
+            internal var sideOf: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MentionOut/thread`.
+            internal var thread: Swift.String
+            /// Creates a new `MentionOut`.
+            ///
+            /// - Parameters:
+            ///   - post:
+            ///   - sideOf: the post whose side thread it's in; none: the thread's own stream
+            ///   - thread:
+            internal init(
+                post: Swift.String,
+                sideOf: Swift.String? = nil,
+                thread: Swift.String
+            ) {
+                self.post = post
+                self.sideOf = sideOf
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case sideOf = "side_of"
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/MilestoneOut`.
         internal struct MilestoneOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/MilestoneOut/body`.
@@ -7172,6 +7221,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/action`.
             internal var action: Components.Schemas.NeedRecordOut.ActionPayload?
+            /// the agent it's about (a handle), from its id
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/agent`.
+            internal var agent: Swift.String?
             /// whether it notifies you (alerts.py): blocked on you or failed, not done
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/alert`.
@@ -7188,8 +7241,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/kind`.
             internal var kind: Swift.String?
+            /// the machine it's from or about, from its id
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/machine`.
+            internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/msg`.
             internal var msg: Swift.String?
+            /// the post its button opens
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/post`.
+            internal var post: Swift.String?
             /// 0 to 100, when it's known
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/progress`.
@@ -7198,6 +7259,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/state`.
             internal var state: Swift.String
+            /// the thread its button opens
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/thread`.
+            internal var thread: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/updated_at`.
@@ -7210,50 +7275,66 @@ extension Components {
             ///
             /// - Parameters:
             ///   - action: one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you
+            ///   - agent: the agent it's about (a handle), from its id
             ///   - alert: whether it notifies you (alerts.py): blocked on you or failed, not done
             ///   - app: who reported it
             ///   - id: stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
             ///   - kind: with blocked: permission | question | auth | setup | decision
+            ///   - machine: the machine it's from or about, from its id
             ///   - msg:
+            ///   - post: the post its button opens
             ///   - progress: 0 to 100, when it's known
             ///   - state: blocked | error | done (a done one until you've seen it)
+            ///   - thread: the thread its button opens
             ///   - title:
             ///   - updatedAt:
             ///   - version: goes up each time it changes: say it when you mark it seen
             internal init(
                 action: Components.Schemas.NeedRecordOut.ActionPayload? = nil,
+                agent: Swift.String? = nil,
                 alert: Swift.Bool? = nil,
                 app: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String? = nil,
+                machine: Swift.String? = nil,
                 msg: Swift.String? = nil,
+                post: Swift.String? = nil,
                 progress: Swift.Int? = nil,
                 state: Swift.String,
+                thread: Swift.String? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Swift.String,
                 version: Swift.Int
             ) {
                 self.action = action
+                self.agent = agent
                 self.alert = alert
                 self.app = app
                 self.id = id
                 self.kind = kind
+                self.machine = machine
                 self.msg = msg
+                self.post = post
                 self.progress = progress
                 self.state = state
+                self.thread = thread
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
+                case agent
                 case alert
                 case app
                 case id
                 case kind
+                case machine
                 case msg
+                case post
                 case progress
                 case state
+                case thread
                 case title
                 case updatedAt = "updated_at"
                 case version
@@ -9222,6 +9303,29 @@ extension Components {
                 case next
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Page_MentionOut_`.
+        internal struct PageMentionOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_MentionOut_/items`.
+            internal var items: [Components.Schemas.MentionOut]
+            /// - Remark: Generated from `#/components/schemas/Page_MentionOut_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PageMentionOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.MentionOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Page_PostInThread_`.
         internal struct PagePostInThread: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Page_PostInThread_/items`.
@@ -10392,6 +10496,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ProfilePostOut/channel`.
             internal var channel: Swift.String?
+            /// the channel or DM it's in (MB-611)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProfilePostOut/channel_id`.
+            internal var channelId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ProfilePostOut/post`.
             internal var post: Components.Schemas.PostOut
             /// - Remark: Generated from `#/components/schemas/ProfilePostOut/thread_title`.
@@ -10400,19 +10508,23 @@ extension Components {
             ///
             /// - Parameters:
             ///   - channel: the channel's name (none for a DM)
+            ///   - channelId: the channel or DM it's in (MB-611)
             ///   - post:
             ///   - threadTitle:
             internal init(
                 channel: Swift.String? = nil,
+                channelId: Swift.String? = nil,
                 post: Components.Schemas.PostOut,
                 threadTitle: Swift.String? = nil
             ) {
                 self.channel = channel
+                self.channelId = channelId
                 self.post = post
                 self.threadTitle = threadTitle
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
+                case channelId = "channel_id"
                 case post
                 case threadTitle = "thread_title"
             }
@@ -10437,11 +10549,11 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// where they post most: name, posts
+            /// where they post most: id, name, posts
             ///
             /// - Remark: Generated from `#/components/schemas/ProfileStatsOut/channels`.
             internal typealias ChannelsPayload = [Components.Schemas.ProfileStatsOut.ChannelsPayloadPayload]
-            /// where they post most: name, posts
+            /// where they post most: id, name, posts
             ///
             /// - Remark: Generated from `#/components/schemas/ProfileStatsOut/channels`.
             internal var channels: Components.Schemas.ProfileStatsOut.ChannelsPayload?
@@ -10456,7 +10568,7 @@ extension Components {
             /// Creates a new `ProfileStatsOut`.
             ///
             /// - Parameters:
-            ///   - channels: where they post most: name, posts
+            ///   - channels: where they post most: id, name, posts
             ///   - firstPostAt:
             ///   - lastPostAt:
             ///   - posts:

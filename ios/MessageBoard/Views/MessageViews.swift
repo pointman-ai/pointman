@@ -86,11 +86,12 @@ struct MessageText: View {
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys,
-                           channel: (Int) -> String? = BoardLinks.channelName) -> AttributedString {
+                           channel: (Int) -> String? = BoardLinks.channelName,
+                           person: (String) -> Bool = MentionLinks.known) -> AttributedString {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
+        let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)
@@ -136,6 +137,8 @@ enum TextMemo {
         let context: Context
         let threads: [Int: BoardLinks.Place?]
         let channels: [Int: String?]
+        /// the @names it asked whether the app knows (a link to their profile, or bold words)
+        let people: [String: Bool]
         let text: AttributedString
         /// it links to GitHub or an extension's service (PillText draws it)
         let pills: Bool
@@ -148,18 +151,21 @@ enum TextMemo {
     static func attributed(_ text: String, _ context: Context,
                            thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
         if let m = made[text], m.context == context, m.threads.allSatisfy({ thread($0.key) == $0.value }),
-           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }) {
+           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
+           m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
         }
         var threads: [Int: BoardLinks.Place?] = [:]
         var channels: [Int: String?] = [:]
+        var people: [String: Bool] = [:]
         let out = MessageText.attributed(text, titles: context.titles, me: context.me,
                                          thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
                                          here: context.here, links: context.links, tasks: context.tasks,
-                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name })
+                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name },
+                                         person: { h in let known = MentionLinks.known(h); people[h] = known; return known })
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, threads: threads, channels: channels, text: out, pills: pills)
+        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills)
         return (out, pills)
     }
 

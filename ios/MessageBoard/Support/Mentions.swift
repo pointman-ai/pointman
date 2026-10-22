@@ -5,10 +5,10 @@ import SwiftUI
 // A channel's @N opens the posts it counts (MB-610; James, thread 2141 [18716]: "we have notification alerts, these
 // refer to a specific message but I can't click to go straight to the notified messages"). A click opens the first
 // mention of you there you haven't seen, at the post; each click after opens the next. Core counts a channel's
-// mentions as its posts that @mention you past where you've read their thread to (board.MENTIONED_IN), and gives
-// neither the posts nor where you've read to with the count; so they're worked out from what core does give: the
-// channel's threads, each with where you've read it to (`read_through`) and how many mention you past that, and your
-// inbox's posts that mention you. Shared with the Mac.
+// mentions as its posts that @mention you past where you've read their thread to, and lists those posts (GET
+// …/channels/{ch}/mentions, MB-611). A core from before that works them out from what it does give: the channel's
+// threads, each with where you've read it to (`read_through`) and how many mention you past that, and your inbox's
+// posts that mention you. Shared with the Mac.
 
 /// A mention of you that you haven't seen: its post, in its thread. Where the inbox hasn't the post (an old one, past
 /// its page), its thread, which opens at the first post you haven't read.
@@ -95,15 +95,20 @@ struct MentionWalk: Equatable {
 
 extension AppModel {
     /// The link to the next mention of you in a channel, for its @N and the Mac's key on its row (or in one of its threads,
-    /// for the thread's @N): the channel's threads and your inbox as core has them now, with the walk so far. Nil, saying
-    /// so, when there's none.
+    /// for the thread's @N): core's list of them now (or, from a core without it, the channel's threads and your inbox),
+    /// with the walk so far. Nil, saying so, when there's none.
     func nextMention(in channel: Int, thread: Int? = nil) async -> URL? {
         guard let api, let me = me?.handle else { return nil }
         do {
-            async let threads = api.threads(in: channel, limit: 100)
-            async let inbox = api.inbox(limit: 200)
-            let fresh = MentionWalk.unseen(in: channel, threads: try await threads.threads, inbox: try await inbox.items, me: me)
-                .filter { thread == nil || $0.thread == thread }
+            let fresh: [MentionStop]
+            if let listed = try await api.mentions(in: channel, thread: thread) {
+                fresh = listed
+            } else {
+                async let threads = api.threads(in: channel, limit: 100)
+                async let inbox = api.inbox(limit: 200)
+                fresh = MentionWalk.unseen(in: channel, threads: try await threads.threads, inbox: try await inbox.items, me: me)
+                    .filter { thread == nil || $0.thread == thread }
+            }
             if let stop = MentionWalks.shared.next(in: thread.map { "t\($0)" } ?? "c\(channel)", fresh: fresh) { return stop.url }
             notice = "No mentions of you left in \(thread == nil ? channelName(channel) : "this thread")"
         } catch {
@@ -167,15 +172,19 @@ struct MentionBadge: View {
 
 // MARK: - an @name in a post opens their profile
 
-/// "@shipwright" in a post's text: bold, and a link to their profile (MB-610), as their name over the post is. Not an
-/// email's "@", a link's or a name already bold. Inside another link's words only bold (a link can't hold a link), and
-/// in `code` left as typed. Before the Markdown is read, on its source.
+/// "@shipwright" in a post's text: bold, and a link to their profile (MB-610), as their name over the post is, when
+/// they're someone the app knows (`known`: "@N" or "@here" stays bold words). Not an email's "@", a link's or a name
+/// already bold. Inside another link's words only bold (a link can't hold a link), and in `code` left as typed. Before
+/// the Markdown is read, on its source.
 enum MentionLinks {
+    /// someone on the board, as the app has them
+    static func known(_ handle: String) -> Bool { Directory.shared.member(handle.lowercased()) != nil }
+
     private static let mention = try! NSRegularExpression(pattern: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
     private static let link = try! NSRegularExpression(pattern: #"\[[^\]]*\]\([^)]*\)"#)
     private static let code = try! NSRegularExpression(pattern: #"`[^`]*`"#)
 
-    static func linkify(_ text: String) -> String {
+    static func linkify(_ text: String, known: (String) -> Bool = known) -> String {
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         let links = link.matches(in: text, range: all).map(\.range), codes = code.matches(in: text, range: all).map(\.range)
@@ -184,7 +193,7 @@ enum MentionLinks {
         for m in mention.matches(in: text, range: all).reversed() where !within(m.range, codes) {
             let handle = ns.substring(with: m.range(at: 1))
             guard let range = Range(m.range, in: out) else { continue }
-            out.replaceSubrange(range, with: within(m.range, links) ? "**@\(handle)**"
+            out.replaceSubrange(range, with: within(m.range, links) || !known(handle) ? "**@\(handle)**"
                                 : "[**@\(handle)**](\(Ref.member(handle).absoluteString))")
         }
         return out

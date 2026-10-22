@@ -4146,9 +4146,25 @@
      "author": {
       "$ref": "#/components/schemas/AuthorOut"
      },
+     "id": {
+      "description": "the post (MB-611)",
+      "examples": [
+       "post_18755"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
      "text": {
       "description": "the start of its words",
       "title": "Text",
+      "type": "string"
+     },
+     "thread": {
+      "description": "its thread",
+      "examples": [
+       "thr_2141"
+      ],
+      "title": "Thread",
       "type": "string"
      }
     },
@@ -4831,6 +4847,39 @@
     "title": "MemberOut",
     "type": "object"
    },
+   "MentionOut": {
+    "description": "An unread post that @mentions you, and where it is: what a channel's `mentions` counts (MB-611).",
+    "properties": {
+     "post": {
+      "examples": [
+       "post_18755"
+      ],
+      "title": "Post",
+      "type": "string"
+     },
+     "side_of": {
+      "description": "the post whose side thread it's in; none: the thread's own stream",
+      "examples": [
+       "post_18722"
+      ],
+      "title": "Side Of",
+      "type": "string"
+     },
+     "thread": {
+      "examples": [
+       "thr_2141"
+      ],
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "post",
+     "thread"
+    ],
+    "title": "MentionOut",
+    "type": "object"
+   },
    "MilestoneOut": {
     "properties": {
      "body": {
@@ -4983,6 +5032,14 @@
       "title": "Action",
       "type": "object"
      },
+     "agent": {
+      "description": "the agent it's about (a handle), from its id",
+      "examples": [
+       "refposts"
+      ],
+      "title": "Agent",
+      "type": "string"
+     },
      "alert": {
       "default": false,
       "description": "whether it notifies you (alerts.py): blocked on you or failed, not done",
@@ -5010,8 +5067,21 @@
       "title": "Kind",
       "type": "string"
      },
+     "machine": {
+      "description": "the machine it's from or about, from its id",
+      "examples": [
+       "mac-m4"
+      ],
+      "title": "Machine",
+      "type": "string"
+     },
      "msg": {
       "title": "Msg",
+      "type": "string"
+     },
+     "post": {
+      "description": "the post its button opens",
+      "title": "Post",
       "type": "string"
      },
      "progress": {
@@ -5022,6 +5092,11 @@
      "state": {
       "description": "blocked | error | done (a done one until you've seen it)",
       "title": "State",
+      "type": "string"
+     },
+     "thread": {
+      "description": "the thread its button opens",
+      "title": "Thread",
       "type": "string"
      },
      "title": {
@@ -6563,6 +6638,26 @@
     "title": "Page[JobOut]",
     "type": "object"
    },
+   "Page_MentionOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/MentionOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[MentionOut]",
+    "type": "object"
+   },
    "Page_PostInThread_": {
     "properties": {
      "items": {
@@ -7378,6 +7473,14 @@
       "title": "Channel",
       "type": "string"
      },
+     "channel_id": {
+      "description": "the channel or DM it's in (MB-611)",
+      "examples": [
+       "ch_5"
+      ],
+      "title": "Channel Id",
+      "type": "string"
+     },
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
@@ -7396,7 +7499,7 @@
     "properties": {
      "channels": {
       "default": [],
-      "description": "where they post most: name, posts",
+      "description": "where they post most: id, name, posts",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -13469,6 +13572,93 @@
     "summary": "Edit Channel",
     "tags": [
      "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/channels/{ch}/mentions": {
+   "get": {
+    "description": "Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge\ncan open the first and then the next (MB-611). `thread` keeps one thread's.",
+    "operationId": "channelMentions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "title": "Thread",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_MentionOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Channel Mentions",
+    "tags": [
+     "attention"
     ]
    }
   },

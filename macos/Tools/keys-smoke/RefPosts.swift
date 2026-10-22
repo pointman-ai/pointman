@@ -6,8 +6,8 @@ import SwiftUI
 // What a post and the sidebar name opens it, by keys too (MB-610; James, thread 2141 [18715]: "every reference item (in
 // general everywhere) should be clickable to open that referenced object", and [18716]: "we have notification alerts,
 // these refer to a specific message but I can't click to go straight to the notified messages"). Against a core of its
-// own: c3 with @2, its thread Relay read to its first post, two posts after it that mention James, a reply quoting one
-// and one about a task. @ on c3's row opens the first mention at its post, @ again the next; on a selected post P opens
+// own: c3 with @2, the two posts in its thread Relay that mention James listed by core (MB-611), a reply quoting one and
+// one about a task. @ on c3's row opens the first mention at its post, @ again the next; on a selected post P opens
 // its author's profile, U goes to the post it answers, T its task. `KEYS_SMOKE_ONLY=refposts` runs just these; with
 // KEYS_SMOKE_SHOTS set, the window with the first mention open is kept as refposts-badge-day.png and -night.png.
 
@@ -29,15 +29,13 @@ import SwiftUI
                       extra: #", "mentions": ["james"], "item": \#(task)"#),
                  post(1604, "Thanks, switching it over.", by: james)]
     let head = #"{"id": "thr_160", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 4, "posts": [\#(posts.joined(separator: ", "))]}"#
-    // the channel's threads as core lists them: Relay read to its first post, 2 past it that mention you
-    let listed = #"{"items": [{"id": "thr_160", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 4, "unread": 3, "mentions": 2, "read_through": "post_1600"}]}"#
-    let inbox = #"{"items": [\#([3, 1].map { #"{"why": "mention", "unread": true, "post": \#(posts[$0])}"# }.joined(separator: ", "))], "unread": 2}"#
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.contains("/channels/ch_3/threads") { return (200, Data(listed.utf8)) }
-        if method == "GET", path.contains("/inbox") { return (200, Data(inbox.utf8)) }
+        if method == "GET", path.contains("/channels/ch_3/mentions") {           // core's list of them (MB-611)
+            return (200, Data(#"{"items": [{"post": "post_1601", "thread": "thr_160", "side_of": null}, {"post": "post_1603", "thread": "thr_160", "side_of": null}], "next": null}"#.utf8))
+        }
         if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, Data(head.utf8)) }
         if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
         if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
@@ -67,7 +65,7 @@ import SwiftUI
     await press("shift+2", window: window)
     for _ in 0..<24 where nav.focus != 1601 { await settle(0.25) }
     let first = (nav.thread, nav.focus)
-    let fetched = sent.withLock { $0 }.filter { $0.contains("/channels/ch_3/threads") || $0.contains("/inbox") }
+    let fetched = sent.withLock { $0 }.filter { $0.contains("/channels/ch_3/") }
     await settle(1.2)
     await shootRefPosts("refposts-badge", window)
     nav.sidebarFocus = true
@@ -77,8 +75,7 @@ import SwiftUI
     let second = (nav.thread, nav.focus)
     check("@ on a channel's row opens its first mention of you that you haven't seen, at the post; @ again the next, as its @N does",
           first.0 == 160 && first.1 == 1601 && second.0 == 160 && second.1 == 1603
-            && fetched.contains { $0.hasPrefix("GET") && $0.contains("/channels/ch_3/threads") }
-            && fetched.contains { $0.hasPrefix("GET") && $0.contains("/inbox") },
+            && fetched.contains { $0.hasPrefix("GET") && $0.contains("/channels/ch_3/mentions") },
           "first \(String(describing: first)), then \(String(describing: second)), asked \(fetched), notice \(model.notice ?? "none")")
 
     /// the thread's posts with the keys, from its first down `down` posts
