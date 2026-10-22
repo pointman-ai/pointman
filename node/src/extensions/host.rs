@@ -14,6 +14,8 @@
 //!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]). A video
 //!   pane's `pane.frame`s go to its slot ([`Host::watch_video`]), the newest in place of one not yet taken,
 //!   and its `pane.audio` in order, so neither holds up what the extension says after them (docs/dev/video.md).
+//!   A call pane's `pane.audio`, `pane.flush` and `pane.event` are sealed onto its paths here, as they're read
+//!   ([`Host::watch_call`]), so a barge-in's flush drops only the sound sent before it (docs/dev/call.md).
 //! - **It never holds a token:** its environment is a short list (ENV_KEEP) plus what its manifest
 //!   is given, and files reach core through the node.
 
@@ -32,6 +34,7 @@ use tracing::{debug, info, warn};
 
 use super::manifest::Manifest;
 use super::pyenv;
+use crate::call::Call;
 use crate::video::Video;
 
 /// The protocol both nodes speak to extensions.
@@ -150,6 +153,8 @@ struct Inner {
     panes: HashMap<String, mpsc::Sender<PaneNote>>,
     /// video panes, for their frames and sound
     videos: HashMap<String, Arc<Video>>,
+    /// call panes, for their sound and events
+    calls: HashMap<String, Arc<Call>>,
     pid: Option<u32>,
     /// why it's kept from starting (its config.toml is wrong, MB-383)
     held: Option<String>,
@@ -228,6 +233,7 @@ impl Host {
                 runs: HashMap::new(),
                 panes: HashMap::new(),
                 videos: HashMap::new(),
+                calls: HashMap::new(),
                 pid: None,
                 held: None,
             }),
@@ -609,10 +615,16 @@ impl Host {
         self.inner.lock().unwrap().videos.insert(pane.to_string(), video);
     }
 
+    /// From now on the pane's `pane.audio`, `pane.flush` and `pane.event` go to `call`, as they're read.
+    pub fn watch_call(&self, pane: &str, call: Arc<Call>) {
+        self.inner.lock().unwrap().calls.insert(pane.to_string(), call);
+    }
+
     pub fn unwatch_pane(&self, pane: &str) {
         let mut i = self.inner.lock().unwrap();
         i.panes.remove(pane);
         i.videos.remove(pane);
+        i.calls.remove(pane);
     }
 
     /// One line from the extension. A pane's notification or answer comes back, for the reading task to
@@ -668,6 +680,29 @@ impl Host {
 
     fn notification(&self, method: &str, p: Value) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
         if let Some(op) = method.strip_prefix("pane.") {
+            if matches!(op, "audio" | "flush" | "event") {
+                let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
+                let call = self.inner.lock().unwrap().calls.get(pane).cloned();
+                if let Some(c) = call {
+                    // a few hundred bytes sealed: done here, in the order the extension sent them
+                    let sent = match op {
+                        "audio" => c.send_sound(&p).map(|_| ()),
+                        "flush" => {
+                            c.flush();
+                            Ok(())
+                        }
+                        _ => c.send_event(&p).map(|_| ()),
+                    };
+                    if let Err(why) = sent {
+                        c.refuse(&self.id, method, &why);
+                    }
+                    return None;
+                }
+                if op != "audio" {
+                    debug!("extension {}: {method} for pane {pane:?}, which isn't a call pane open here", self.id);
+                    return None;
+                }
+            }
             if op == "frame" || op == "audio" {
                 let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
                 let video = self.inner.lock().unwrap().videos.get(pane).cloned();
