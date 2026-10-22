@@ -98,6 +98,12 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
   text after `call_attached`, or a frame over 128 KiB. A control of a kind other than `mute` or `hand` is taken
   (its seq counts) and dropped.
 - **Sizes:** one Opus packet is at most 4000 bytes (libopus's largest), down or up; a control at most 4 KiB.
+- **One key, one open, ever** (shipwright, [18948]). Each direction counts from 0 under the pane's key, so a
+  second open under it would seal sound under nonces already used. The node writes each key's SHA-256 down
+  (owner-only, the latest 10,000) before it seals anything under it, and refuses an open whose key it has seen:
+  while its pane is open, and after the node restarts too ("this pane's key has been used before"). A call pane
+  doesn't outlive its node's process: core closes it when the node comes back without it, and the app opens a
+  new one with a fresh key.
 - **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
 - **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh, which the node answers with
   one), and a path with nothing heard for 15 s is dropped. No path for 60 s: the node closes the pane
