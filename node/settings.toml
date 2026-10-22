@@ -432,6 +432,13 @@ doc = "The token `pointman channel` and `pointman mcp` act with."
 source = "node/src/cli/board/channel.rs"
 
 [[group.setting]]
+key = "POINTMAN_APP_PROCESS"
+type = "string"
+default_doc = "Pointman"
+doc = "The process that counts as the Pointman app being open on this machine (tests): a pane is controlled from another device only while it is, so whoever's at the machine sees it."
+source = "node/src/extensions/panes.rs"
+
+[[group.setting]]
 key = "POINTMAN_CLIENTS_IN"
 type = "path"
 default_doc = "PATH, Homebrew's and the usual folders, then the node's own copies"
