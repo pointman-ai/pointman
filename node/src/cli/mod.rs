@@ -27,6 +27,7 @@ pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal
+pub mod workflows; // FLOW-5: `pointman workflows`
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;

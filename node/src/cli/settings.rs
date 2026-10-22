@@ -585,7 +585,7 @@ fn edit(me: &Me, on: Option<&str>) -> Result<()> {
 }
 
 /// `file` in $VISUAL or $EDITOR (else vi), until it's closed.
-fn open_in_editor(file: &std::path::Path) -> Result<()> {
+pub(crate) fn open_in_editor(file: &std::path::Path) -> Result<()> {
     let editor = ["VISUAL", "EDITOR"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))

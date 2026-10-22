@@ -30,12 +30,12 @@ from .. import (admin_commands, agent_extensions, approvals, board, commands as 
                 github_watch, permissions as core_permissions, secret_access, spawning, terminals, themes as core_themes)
 from . import config as v1_config, extensions, health as v1_health, items as v1_items, people, permissions
 from . import project_files as v1_project_files
-from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes
-from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
+from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes, workflows as v1_workflows
+from .common import ApiError, Workspace, conn, encode, iso, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
 from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ConfigIn, ExtensionInstallIn,
                      ExtensionNodesIn, ExtensionSignInStart, HealthCheck, HealthFix, HealthFixItem, McpExtensionIn,
-                     NewPermission, ThemeIn)
+                     NewPermission, ThemeIn, WorkflowTestIn)
 
 router = APIRouter()
 
@@ -726,8 +726,59 @@ def projects(x: Call, given: list[str]) -> str:
     return lines([f"- {it.ref} · {it.state} · {it.title}" for it in page.items], "No projects yet.")
 
 
+# ---------------------------------------------------------------- /workflows (FLOW-5)
+
+
+def workflows(x: Call, given: list[str]) -> str:
+    """/workflows list, show, test (a dry run) and runs, each what its route gives the caller (docs/dev/workflows.md).
+    `edit` edits a file, so it's `pointman workflows edit`'s alone."""
+    usage = table.BY_NAME["workflows"]["usage"]
+    verb, rest = (given[0], given[1:]) if given else ("", [])
+    if verb == "list" and not rest:
+        return lines([f"- **{f.name}** · {flow_state(f.on, f.revision, f.live_revision)} · {f.trigger or '?'} · "
+                      + (f"last run {f.last_run} {hhmm(f.last_run_at)}" if f.last_run else "no runs yet")
+                      for f in v1_workflows.list_workflows(w=x.w, p=x.p, c=x.c)], "No workflows yet.")
+    if verb == "show" and len(rest) == 1:
+        f = v1_workflows.get_workflow_file(rest[0], Response(), w=x.w, p=x.p, c=x.c)
+        by = f" · saved by @{f.saved_by}" if f.saved_by else ""
+        return (f"**{f.name}** · revision {f.revision}{by} · {flow_state(f.on, f.revision, f.live_revision)}\n"
+                f"```toml\n{f.text.rstrip()}\n```")
+    if verb == "test" and len(rest) == 1:
+        out = v1_workflows.test_workflow(rest[0], WorkflowTestIn(), w=x.w, p=x.p, c=x.c)
+        steps = [f"{i}. `{s['id']}` ({s['kind']}): {s['would']}" for i, s in enumerate(out["steps"], 1)]
+        event = json.dumps(out["event"], ensure_ascii=False)
+        return (f"Dry run of **{rest[0]}**, doing none of it, with this event:\n```json\n{event[:1500]}\n```\n"
+                + lines(steps, "It has no steps."))
+    if verb == "runs" and len(rest) in (1, 2):
+        runs = v1_workflows.workflow_runs(rest[0], limit=50, w=x.w, p=x.p, c=x.c)
+        if len(rest) == 1:
+            return lines([f"- run {r.id} · {run_state(r)} · {hhmm(r.started_at)} · revision {r.revision}"
+                          for r in runs], "No runs yet.")
+        r = next((r for r in runs if str(r.id) == rest[1].removeprefix("#")), None)
+        if r is None:
+            raise Usage(f"{rest[0]} has no run {rest[1]} in its last 50")
+        log = [f"{i}. `{e.get('id')}` ({e.get('kind')}) {hhmm(iso(e.get('at')))}: "
+               + (f"failed: {e['error']}" if e.get("error") else e.get("did") or "done")
+               for i, e in enumerate(r.log, 1)]
+        return f"Run {r.id} of **{rest[0]}** · {run_state(r)} · revision {r.revision}\n" + lines(log, "No steps yet.")
+    raise Usage(f"usage: {usage} (edit edits a file: `pointman workflows edit <name>`)")
+
+
+def flow_state(on: bool, revision: int, live: int | None) -> str:
+    """On, and which revision runs (a newer one beside it is an agent's draft), or off."""
+    if not on:
+        return "off"
+    return "on" if live == revision else f"on, running revision {live}; revision {revision} is a draft"
+
+
+def run_state(r) -> str:
+    """Its state, with what it waits on or why it failed."""
+    on = (r.waiting or {}).get("step") if r.state == "waiting" else None
+    return r.state + (f" on `{on}`" if on else "") + (f": {r.error}" if r.error else "")
+
+
 # each run command: (call, the words after its name) -> its reply
 RUN = {"add": add, "remove": remove, "upgrade": upgrade, "list": listing, "sign-in": sign_in, "ext": ext,
        "permissions": permission_rules, "config": config, "themes": themes, "health": health, "nodes": nodes,
-       "status": status, "devices": devices, "tasks": tasks, "projects": projects}
+       "status": status, "devices": devices, "tasks": tasks, "projects": projects, "workflows": workflows}
 assert set(RUN) | {"secrets"} | set(admin_commands.NAMES) == {c["name"] for c in table.COMMANDS if c.get("private")}

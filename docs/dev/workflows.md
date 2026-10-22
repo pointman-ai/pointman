@@ -116,7 +116,9 @@ show the last 50 per workflow, and a run's log step by step.
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
 - MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft; `ask` sends the card to a person),
   `test_workflow`.
-- `pointman workflows list | show | edit | test | runs` (pm-cli).
+- `pointman workflows list | show | edit | test | runs` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows)), and
+  `/workflows list | show | test | runs`. Neither saves as a person by itself: `edit` and `test` take `--token`
+  or `$POINTMAN_TOKEN`, so an agent's edit is a draft.
 
 ## Versions
 

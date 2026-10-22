@@ -258,6 +258,8 @@ enum Cmd {
     Projects(cli::board::ProjectsArgs),
     /// Find tasks: by number as typed (286, MB-28) or by words, best match first
     Tasks(cli::board::TasksArgs),
+    /// Workflows: list, show, edit (a file here), test (a dry run), runs (docs/dev/workflows.md)
+    Workflows(cli::workflows::WorkflowsArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
     /// Same as /pin: a link pinned to a thread's title bar, which agents see in read_thread (as you)
@@ -1023,6 +1025,7 @@ fn main() -> Result<()> {
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Projects(a) => cli::board::projects(a),
         Cmd::Tasks(a) => cli::board::tasks(a),
+        Cmd::Workflows(a) => cli::workflows::run(a),
         Cmd::Channel(a) => cli::board::channel(a),
         // end P3
         Cmd::Other(args) => cli::other(&args),
