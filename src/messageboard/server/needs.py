@@ -1,7 +1,8 @@
 """Needs you records (docs/dev/needs-you.md; James, thread 7940 [7939], [9134]; MB-413): what waits on a person, each
 reported by whoever knows, on OSC 7501's model. A record is replaced whole by each report and cleared with
 everything under its id. Each source owns the ids under its own prefix: a node `<machine>/…` (its whole set each
-time), core `core/…`, an agent `agents/<handle>/…`. Postgres only (pg.SCHEMA's needs_records and needs_seen)."""
+time), core `core/…`, an agent `agents/<handle>/…`. Postgres only (pg.SCHEMA's needs_records, needs_seen and
+needs_dismissed)."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ MAX_SET = 1024                                # a node's whole set: its terminal
 RESERVED = ("core", "agents")                  # prefixes no machine can be: core's own and agents'
 OFFLINE = 120                                 # a node not seen for this long is offline: its records are hidden
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MARKS = ("needs_seen", "needs_dismissed")      # a person's marks on a record's versions: go when the record goes
 
 
 # the machines whose nodes are on the stream now, bound to them (app.py sets it to Streams'), for who's online
@@ -231,14 +233,15 @@ def replace_set(conn, workspace_id: int, prefix: str, raws: list, source: str) -
     if set(kept) - sent:
         gone = list(set(kept) - sent)
         conn.execute("DELETE FROM needs_records WHERE workspace_id = ? AND id = ANY(?)", (workspace_id, gone))
-        conn.execute("DELETE FROM needs_seen WHERE workspace_id = ? AND id = ANY(?)", (workspace_id, gone))
+        for table in MARKS:
+            conn.execute(f"DELETE FROM {table} WHERE workspace_id = ? AND id = ANY(?)", (workspace_id, gone))
     for r in records:
         old = kept.get(r["id"])
         row = (r["state"], r["kind"], r["app"], r["title"], r["msg"], r["progress"], json.dumps(r["members"]),
                json.dumps(r["action"]) if r["action"] else None)
         if old is not None and (old["state"], old["kind"], old["app"], old["title"], old["msg"], old["progress"],
                                 old["members"], old["action"]) == row:
-            continue                       # unchanged: its version stays, so a seen done stays seen
+            continue                       # unchanged: its version stays, so a seen or dismissed one stays so
         touched.update(r["members"])
         if old is not None:
             touched.update(json.loads(old["members"]))
@@ -297,7 +300,7 @@ def clear(conn, workspace_id: int, rid: str, prefix: str) -> set[int]:
     if not valid_id(rid) or not under(rid, prefix):
         raise Refused(f"id: one of yours, under {prefix}/")
     members = _members_of(conn, workspace_id, rid)
-    for table in ("needs_records", "needs_seen"):
+    for table in ("needs_records", *MARKS):
         conn.execute(f"DELETE FROM {table} WHERE workspace_id = ? AND (id = ? OR starts_with(id, ?))",
                      (workspace_id, rid, rid + "/"))
     return members
@@ -320,10 +323,11 @@ TERMINAL_RECORD = re.compile(r"([^/]+)/terminals/term_(\d{1,18})(/.*)?")
 
 def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
     """What waits on this person, newest first: blocked and error records, and done ones they haven't seen at
-    this version. Hidden while they're stale, until the node's next set says what's still so: an offline node's,
-    and a terminal's that core has closed (its Open would lead nowhere)."""
-    seen = {r["id"]: r["version"] for r in conn.execute(
-        "SELECT id, version FROM needs_seen WHERE member_id = ? AND workspace_id = ?", (member_id, workspace_id))}
+    this version, but none they've dismissed at it. Hidden while they're stale, until the node's next set says
+    what's still so: an offline node's, and a terminal's that core has closed (its Open would lead nowhere)."""
+    seen, dismissed = ({r["id"]: r["version"] for r in conn.execute(
+        f"SELECT id, version FROM {table} WHERE member_id = ? AND workspace_id = ?", (member_id, workspace_id))}
+        for table in MARKS)
     online = None
     open_terminals = None
     out = []
@@ -332,6 +336,8 @@ def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
         if member_id not in json.loads(r["members"]):
             continue
         if r["state"] == "done" and seen.get(r["id"], 0) >= r["version"]:
+            continue
+        if dismissed.get(r["id"], 0) >= r["version"]:          # whatever its state (MB-616)
             continue
         if r["source"].startswith("node:"):
             online = online_machines(conn) if online is None else online
@@ -351,15 +357,26 @@ def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
 def mark_seen(conn, member_id: int, workspace_id: int, rid: str, version: int) -> bool:
     """This person has seen this version of a record: a done one leaves their Needs you until it changes. False
     for a record that isn't theirs; Refused for a version it hasn't had."""
+    return _mark(conn, "needs_seen", member_id, workspace_id, rid, version)
+
+
+def dismiss(conn, member_id: int, workspace_id: int, rid: str, version: int) -> bool:
+    """This person has dismissed this version of a record, whatever its state (MB-616): it leaves their Needs you
+    until it changes. False for a record that isn't theirs; Refused for a version it hasn't had."""
+    return _mark(conn, "needs_dismissed", member_id, workspace_id, rid, version)
+
+
+def _mark(conn, table: str, member_id: int, workspace_id: int, rid: str, version: int) -> bool:
+    """A person's mark on a version of a record of theirs; a late one for an older version never lowers it."""
     row = conn.execute("SELECT members, version FROM needs_records WHERE workspace_id = ? AND id = ?",
                        (workspace_id, rid)).fetchone()
     if row is None or member_id not in json.loads(row["members"]):
         return False
     if not 1 <= version <= row["version"]:
         raise Refused(f"version: at most {row['version']}, the one you were shown", 409)
-    conn.execute("""INSERT INTO needs_seen (member_id, workspace_id, id, version, at) VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT (member_id, workspace_id, id) DO UPDATE
-                    SET version = GREATEST(needs_seen.version, excluded.version), at = excluded.at""",
+    conn.execute(f"""INSERT INTO {table} (member_id, workspace_id, id, version, at) VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT (member_id, workspace_id, id) DO UPDATE
+                     SET version = GREATEST({table}.version, excluded.version), at = excluded.at""",
                  (member_id, workspace_id, rid, version, db.now()))
     return True
 

@@ -1,5 +1,6 @@
 """Needs you records over /v1 (needs.py, docs/dev/needs-you.md; MB-413): a node reports its whole set, a person reads
-theirs and marks a done one seen. A change is a needs_you.changed for the people it's for."""
+theirs and marks a done one seen, or dismisses one whatever its state. A change is a needs_you.changed for the
+people it's for."""
 
 from __future__ import annotations
 
@@ -91,6 +92,20 @@ def record_seen(rid: str, body: NeedSeen, w: Workspace = Depends(workspace), p=D
     """You've seen this version of a record: a done one leaves your Needs you until it changes."""
     try:
         if not needs.mark_seen(c, p.member_id, w.id, rid, body.version):
+            raise ApiError(404, "not_found", "no such record of yours")
+    except needs.Refused as e:
+        raise refused(e) from None
+    decisions.refresh(c, [p.member_id])          # needs_you.changed for their other apps, at once
+    return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/needs-you/records/{rid:path}/dismiss", status_code=204, tags=["attention"])
+def record_dismiss(rid: str, body: NeedSeen, w: Workspace = Depends(workspace), p=Depends(person),
+                   c: sqlite3.Connection = Depends(conn)):
+    """Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
+    hidden from you until it changes past this version."""
+    try:
+        if not needs.dismiss(c, p.member_id, w.id, rid, body.version):
             raise ApiError(404, "not_found", "no such record of yours")
     except needs.Refused as e:
         raise refused(e) from None
