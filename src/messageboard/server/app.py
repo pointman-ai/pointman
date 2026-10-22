@@ -3736,6 +3736,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     dependencies.stream_clients = streams.clients_of
     dependencies.services = lambda: ctx.registry.services if getattr(ctx, "registry", None) is not None else {}
     # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
+    ext_scope.installing = lambda ws: [(n.machine, n.token_name, {e["id"] for e in n.extensions}
+                                        | {c["id"] for c in n.clients or []}) for n in list(streams.nodes.values())
+                                       if n.workspace_id == ws and "extension.install" in n.kinds]
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
                                             and n.machine and any(e.get("id") == ext
                                                                   for e in [*n.extensions, *(n.clients or [])])}
