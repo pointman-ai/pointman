@@ -64,7 +64,7 @@ enum PanelLayoutBridge {
 
     /// How a terminal opens again: an agent's session, or a shell on a machine (in a folder).
     /// A terminal pane as core's layout has it: `{"kind": "terminal", "terminal": {kind, machine, handle,
-    /// folder, driver}, "ref": …}`, the ref beside `terminal`, where core's tools look for it
+    /// folder, driver, command}, "ref": …}`, the ref beside `terminal`, where core's tools look for it
     /// (docs/dev/agent-terminals.md; the app wrote it inside, so core never found an agent's shell: panels,
     /// 7347 [7852]). What else `keeping` has (core's `opened_by`, `state`) stays while it's the same terminal.
     static func terminalSpec(_ target: TerminalTarget, keeping old: PaneLayout.Spec? = nil) -> PaneLayout.Spec {
@@ -72,6 +72,7 @@ enum PanelLayoutBridge {
         if let h = target.handle { t["handle"] = .string(h) }
         if let f = target.folder { t["folder"] = .string(f) }
         if let d = target.driver { t["driver"] = .string(d) }               // an agent's pane (thread 7347)
+        if let c = target.command { t["command"] = .string(c) }             // the program it starts (EXT-16)
         var same = terminalTarget(old)
         same?.paneRef = target.paneRef
         var raw = same == target ? old?.raw ?? [:] : [:]
@@ -86,7 +87,8 @@ enum PanelLayoutBridge {
     static func terminalTarget(_ spec: PaneLayout.Spec?) -> TerminalTarget? {
         guard case .object(let t)? = spec?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
         if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
-        return .shell(on: machine, in: t["folder"]?.string, driver: t["driver"]?.string, paneRef: spec?.raw["ref"]?.string)
+        return .shell(on: machine, in: t["folder"]?.string, driver: t["driver"]?.string, paneRef: spec?.raw["ref"]?.string,
+                      command: t["command"]?.string)
     }
 
     /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.

@@ -191,8 +191,12 @@ enum PanelTitles {
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .terminal:
-            return content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }
-                .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
+            let open = content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }?.target
+            // a shell that starts a program says which (EXT-16): the app signs what the layout says, opening or not
+            if let t = open ?? PanelLayoutBridge.terminalTarget(content.pane), let command = t.command {
+                return "\(command) · \(t.machine)"
+            }
+            return open.map { "Terminal · \($0.machine)" } ?? content.kind.title
         case .page: return content.title ?? content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .pane: return paneTitle(content, model: model)
         case .project:

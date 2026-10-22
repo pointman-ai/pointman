@@ -28,14 +28,7 @@ extension BoardV1 {
     /// key, and answers with the terminal's id for the frames (201). 409: no node there takes
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
-        // an agent's pane: who may type and until when (signed too), and the pane's ref core routes by
-        let driving = r.target.driver != nil && r.driverUntil != nil
-        let body = Components.Schemas.NewTerminal(
-            cols: r.cols, driver: driving ? r.target.driver : nil, driverMode: driving ? ._type : nil,
-            driverUntil: driving ? r.driverUntil : nil, folder: r.target.folder, handle: r.target.handle,
-            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID,
-            paneRef: r.target.paneRef, rows: r.rows, sealedKey: r.sealedKey, signed: r.signed.map(Self.signed))
-        switch try await client.openTerminal(path: .init(ws: ws), body: .json(body)) {
+        switch try await client.openTerminal(path: .init(ws: ws), body: .json(Self.newTerminal(r))) {
         case .created(let made): return try made.body.json.id
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that terminal.")
         case .undocumented(let status, let payload):
@@ -43,6 +36,18 @@ extension BoardV1 {
             if status == 404 || status == 405 { throw TerminalProblem("This board can't open terminals yet.") }
             throw failure
         }
+    }
+
+    /// The open's body. An agent's pane: who may type and until when (signed too), and the pane's ref core
+    /// routes by. A shell that starts a program: its line, as the signed payload has it (EXT-16).
+    static func newTerminal(_ r: TerminalRequest) -> Components.Schemas.NewTerminal {
+        let driving = r.target.driver != nil && r.driverUntil != nil
+        return Components.Schemas.NewTerminal(
+            cols: r.cols, command: r.target.kind == .shell ? r.target.command : nil,
+            driver: driving ? r.target.driver : nil, driverMode: driving ? ._type : nil,
+            driverUntil: driving ? r.driverUntil : nil, folder: r.target.folder, handle: r.target.handle,
+            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID,
+            paneRef: r.target.paneRef, rows: r.rows, sealedKey: r.sealedKey, signed: r.signed.map(Self.signed))
     }
 
     /// Registers this app's iroh endpoint for our relays as this device, and answers their list

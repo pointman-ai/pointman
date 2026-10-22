@@ -33,6 +33,9 @@ struct TerminalTarget: Hashable, Identifiable {
     /// a shell's layout pane, which core routes an agent's reading and typing by (every shell has one,
     /// [7374]): sent with the open, never signed
     var paneRef: String? = nil
+    /// a shell that starts a program instead of a prompt (`nvim .`; EXT-16): the line as the layout's pane
+    /// says it, signed with the open, so its title says it too
+    var command: String? = nil
 
     /// What an open sends as its pane's ref: agents find a shell by it. One you open yourself gets a new one
     /// each time, so a terminal of this device's that froze and still holds the old ref in core can't turn
@@ -52,22 +55,25 @@ struct TerminalTarget: Hashable, Identifiable {
     /// a fresh `ref` for a shell's pane
     static func newRef() -> String { "ref_" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 
-    var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") }
+    var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") + (command.map { "|" + $0 } ?? "") }
 
     static func session(_ handle: String, on machine: String) -> TerminalTarget {
         TerminalTarget(kind: .session, machine: machine, handle: handle)
     }
 
-    static func shell(on machine: String, in folder: String?, driver: String? = nil, paneRef: String? = nil) -> TerminalTarget {
+    /// `command` goes as it is (the device signs that line), and none when it's empty
+    static func shell(on machine: String, in folder: String?, driver: String? = nil, paneRef: String? = nil,
+                      command: String? = nil) -> TerminalTarget {
         let f = folder?.trimmingCharacters(in: .whitespaces)
-        return TerminalTarget(kind: .shell, machine: machine, folder: f?.isEmpty == false ? f : nil, driver: driver, paneRef: paneRef)
+        return TerminalTarget(kind: .shell, machine: machine, folder: f?.isEmpty == false ? f : nil, driver: driver, paneRef: paneRef,
+                              command: command?.isEmpty == false ? command : nil)
     }
 
-    /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents"
+    /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents", "nvim . on nixos · ~/Documents"
     var title: String {
         switch kind {
         case .session: return "@\(handle ?? "agent")'s session on \(machine)"
-        case .shell: return "Shell on \(machine)" + (folder.map { " · \($0)" } ?? "")
+        case .shell: return "\(command ?? "Shell") on \(machine)" + (folder.map { " · \($0)" } ?? "")
         }
     }
 
@@ -269,6 +275,11 @@ enum TermFrame {
     static func ended(_ code: String?) -> Bool {
         let code = code?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         return code == "exited" || code == "exit" || code.hasPrefix("the shell exited") || code == "the agent's session ended"
+    }
+
+    /// It ended by itself, and well: the node said its shell exited with 0
+    static func clean(_ code: String?) -> Bool {
+        code?.trimmingCharacters(in: .whitespaces).lowercased() == "the shell exited (0)"
     }
 }
 
@@ -823,7 +834,7 @@ final class TerminalSession: Identifiable {
         case "closed", "close":
             let reason: String? = TermFrame.field(frame, "reason")
             socket?.close()
-            finish(TermFrame.reason(reason), ended: TermFrame.ended(reason))
+            finish(TermFrame.reason(reason), ended: endedByItself(reason))
         default:
             break
         }
@@ -1159,7 +1170,7 @@ final class TerminalSession: Identifiable {
             let reason: String? = TermFrame.field(frame, "reason")
             socket?.close()
             outside?.close()
-            finish(TermFrame.reason(reason), ended: TermFrame.ended(reason))
+            finish(TermFrame.reason(reason), ended: endedByItself(reason))
         }
     }
 
@@ -1226,6 +1237,13 @@ final class TerminalSession: Identifiable {
             Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }
         }
         finish("Closed in \(outsideApp ?? "your terminal").")
+    }
+
+    /// What it ran ended by itself, so its pane does what `on_exit` says. A program the shell was started
+    /// with (EXT-16) that failed doesn't: the pane stays, saying why as the node did ("The shell exited
+    /// (127)."), else a mistyped command would close it before anyone saw it.
+    private func endedByItself(_ reason: String?) -> Bool {
+        TermFrame.ended(reason) && (target.command == nil || TermFrame.clean(reason))
     }
 
     private func finish(_ why: String, ended: Bool = false) {

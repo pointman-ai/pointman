@@ -94,12 +94,19 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(TermFrame.reason("node gone"), "The machine's node went offline.")
         XCTAssertEqual(TermFrame.reason(nil), "It closed.")
         XCTAssertEqual(TermFrame.reason("the pane went away"), "The pane went away.")
+        XCTAssertEqual(TermFrame.reason("the shell exited (127)"), "The shell exited (127).", "as the node says it")
+        XCTAssertTrue(TermFrame.clean("the shell exited (0)"))
+        XCTAssertFalse(TermFrame.clean("the shell exited (1)") || TermFrame.clean("the shell exited") || TermFrame.clean(nil))
     }
 
     func testTargets() {
         XCTAssertEqual(TerminalTarget.session("scene", on: "mac-m4").title, "@scene's session on mac-m4")
         XCTAssertEqual(TerminalTarget.shell(on: "nixos", in: " ~/Documents ").title, "Shell on nixos · ~/Documents")
         XCTAssertNil(TerminalTarget.shell(on: "nixos", in: "  ").folder, "empty: home")
+        XCTAssertEqual(TerminalTarget.shell(on: "nixos", in: "~/x", command: "nvim .").title, "nvim . on nixos · ~/x")
+        XCTAssertNil(TerminalTarget.shell(on: "nixos", in: nil, command: "").command, "empty: a prompt")
+        XCTAssertNotEqual(TerminalTarget.shell(on: "nixos", in: "~/x", command: "nvim .").id, TerminalTarget.shell(on: "nixos", in: "~/x").id)
+        XCTAssertEqual(TerminalTarget.shell(on: "nixos", in: "~/x").id, "shell|nixos||~/x", "a plain shell's as before")
     }
 
     // MARK: - a terminal against a fake stream
@@ -286,6 +293,89 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(answer, #"{"key":"1","machine":"studio","nonce":"n","op":"session.answer","pane":"w1:p2","question":"q_12","ts":1791340800,"ws":"ws_1"}"#)
         let id = TerminalSigning.openID()
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
+    }
+
+    // MARK: - a shell that starts a program (EXT-16)
+
+    /// The line goes in the payload beside the folder, and in the body exactly as signed; a shell without one
+    /// signs byte for byte as before and sends none, so core and the node see no change.
+    func testAShellsCommandIsSignedAndSent() throws {
+        let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
+        let at = Date(timeIntervalSince1970: 1791340800)
+        let plain = try TerminalSigning.openPayload(.shell(on: "nixos", in: "~/x"), ws: "ws_1", sealedKey: sealed, openID: "o", now: at, nonce: "n")
+        XCTAssertEqual(plain, #"{"folder":"~/x","handle":null,"kind":"shell","machine":"nixos","nonce":"n","op":"terminal.open","open_id":"o","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","ts":1791340800,"ws":"ws_1"}"#)
+        let nvim = TerminalTarget.shell(on: "nixos", in: "~/x", command: "nvim .")
+        let payload = try TerminalSigning.openPayload(nvim, ws: "ws_1", sealedKey: sealed, openID: "o", now: at, nonce: "n")
+        XCTAssertEqual(payload, #"{"command":"nvim .","folder":"~/x","handle":null,"kind":"shell","machine":"nixos","nonce":"n","op":"terminal.open","open_id":"o","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","ts":1791340800,"ws":"ws_1"}"#)
+
+        // quotes, slashes and accents: the payload reads back as the very line the body sends
+        let line = #"cd "a b" && nvim ~/x/é.md"#
+        let odd = TerminalTarget.shell(on: "nixos", in: nil, command: line)
+        let signed = try TerminalSigning.openPayload(odd, ws: "ws_1", sealedKey: sealed, openID: "o", now: at, nonce: "n")
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(signed.utf8)) as? [String: Any])?["command"] as? String, line)
+
+        func body(_ target: TerminalTarget) throws -> [String: Any] {
+            let r = TerminalRequest(target: target, cols: 80, rows: 24, sealedKey: sealed, openID: "o",
+                                    signed: SignedRequest(device: "d", payload: "p", signature: "s"))
+            let data = try JSONEncoder().encode(BoardV1.newTerminal(r))
+            return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        XCTAssertEqual(try body(nvim)["command"] as? String, "nvim .")
+        XCTAssertEqual(try body(odd)["command"] as? String, line, "as signed")
+        XCTAssertEqual(try body(nvim)["folder"] as? String, "~/x")
+        XCTAssertFalse(try body(.shell(on: "nixos", in: "~/x")).keys.contains("command"), "none: the key's left out")
+
+        // a session never starts one: neither signed nor sent, whatever it was given
+        let session = TerminalTarget(kind: .session, machine: "studio", handle: "scene", command: "nvim .")
+        XCTAssertFalse(try TerminalSigning.openPayload(session, ws: "ws_1", sealedKey: sealed, openID: "o", nonce: "n").contains("command"))
+        XCTAssertFalse(try body(session).keys.contains("command"))
+    }
+
+    /// An agent's pane as core's open_pane writes it, `command` inside `terminal`: the app opens that line, writes
+    /// the pane back as it came, and its title says what it starts.
+    @MainActor
+    func testAPanesCommandComesFromTheLayout() {
+        let core = PaneLayout.Spec(["kind": .string("terminal"),
+                                    "terminal": .object(["kind": .string("shell"), "machine": .string("studio"),
+                                                         "folder": .string("~/x"), "command": .string("nvim ."),
+                                                         "driver": .string("termprog")]),
+                                    "ref": .string("ref_cmd"), "opened_by": .string("termprog")])
+        let target = PanelLayoutBridge.terminalTarget(core)
+        XCTAssertEqual(target?.command, "nvim .")
+        XCTAssertEqual(target?.title, "nvim . on studio · ~/x")
+        XCTAssertEqual(PanelLayoutBridge.terminalSpec(target!, keeping: core), core, "back to core as it came")
+        XCTAssertEqual(PanelLayoutBridge.terminalTarget(PanelLayoutBridge.terminalSpec(.shell(on: "studio", in: "~/x")))?.command, nil)
+        #if os(macOS)
+        XCTAssertEqual(PanelTitles.title(PanelContent(kind: .terminal, pane: core), model: AppModel()), "nvim . · studio",
+                       "the panel's header, before it's open too")
+        #else
+        XCTAssertEqual(TileTitles.title(PanelContent(kind: .terminal, pane: core), model: AppModel()), "nvim . on studio")
+        #endif
+    }
+
+    /// The node closes the terminal when its program exits: a clean exit is an end, which on_exit follows; a failed
+    /// one stays, saying why as the node did, else a mistyped line would close its pane unseen. A plain shell's
+    /// exit is an end whatever its code, as before.
+    @MainActor
+    func testAProgramThatFailsStaysToSayWhy() async throws {
+        let cases: [(command: String?, reason: String, ended: Bool, shown: String)] = [
+            ("nvim .", "the shell exited (0)", true, "The shell exited (0)."),
+            ("nvim .", "the shell exited (127)", false, "The shell exited (127)."),
+            ("nvim .", "the shell exited", false, "The shell exited."),
+            (nil, "the shell exited (1)", true, "The shell exited (1)."),
+        ]
+        for c in cases {
+            let wire = FakeStream()
+            let session = TerminalSession(.shell(on: "nixos", in: "~/x", command: c.command), cipher: TermCipher(key: Self.key))
+            session.resized(cols: 80, rows: 24)
+            await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
+            wire.push(["t": "term_ctl", "id": "term_9", "op": "opened", "cols": 80, "rows": 24])
+            try await waitFor { session.isLive }
+            wire.push(["t": "term_ctl", "id": "term_9", "op": "closed", "reason": c.reason])
+            try await waitFor { !session.isOpen }
+            XCTAssertEqual(session.phase, .closed(c.shown), c.reason)
+            XCTAssertEqual(session.ended, c.ended, "\(c.command ?? "a prompt"): \(c.reason)")
+        }
     }
 
     // MARK: - agents in your shells (Panel Control, thread 7347 [7363], [7374])
