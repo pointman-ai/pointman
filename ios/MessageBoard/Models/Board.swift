@@ -562,14 +562,19 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     let updatedAt: Double
     /// core's: whether it notifies you (Banners)
     var alert: Bool? = nil
+    /// core's: the node it's from (its name) and the agent it's about, from its source (MB-611); a core from before says
+    /// neither, and they're read from its id
+    var node: String? = nil
+    var agentHandle: String? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
 
     var isDone: Bool { state == "done" }
 
-    /// the machine it's on: the id's first segment, unless it's core's or an agent's
+    /// the machine it's on: core's node, else the id's first segment, unless it's core's or an agent's
     var machine: String? {
+        if let node { return node }
         let first = id.prefix { $0 != "/" }
         return first.isEmpty || first == "core" || first == "agents" ? nil : String(first)
     }
@@ -577,6 +582,7 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// the agent it's about: one that raised it (`agents/<handle>/…`), or whose session on a machine is blocked or
     /// failed (`<machine>/sessions/<handle>/…`)
     var agent: String? {
+        if let agentHandle { return agentHandle }
         let parts = id.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false)
         if parts.count > 1, parts[0] == "agents" { return String(parts[1]) }
         if parts.count > 2, parts[1] == "sessions", machine != nil { return String(parts[2]) }

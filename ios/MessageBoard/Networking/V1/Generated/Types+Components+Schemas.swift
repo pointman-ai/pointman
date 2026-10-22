@@ -7241,12 +7241,12 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/kind`.
             internal var kind: Swift.String?
-            /// the machine it's from or about, from its id
-            ///
-            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/machine`.
-            internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/msg`.
             internal var msg: Swift.String?
+            /// the node it's from (its name), from its source
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/node`.
+            internal var node: Swift.String?
             /// the post its button opens
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/post`.
@@ -7280,8 +7280,8 @@ extension Components {
             ///   - app: who reported it
             ///   - id: stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
             ///   - kind: with blocked: permission | question | auth | setup | decision
-            ///   - machine: the machine it's from or about, from its id
             ///   - msg:
+            ///   - node: the node it's from (its name), from its source
             ///   - post: the post its button opens
             ///   - progress: 0 to 100, when it's known
             ///   - state: blocked | error | done (a done one until you've seen it)
@@ -7296,8 +7296,8 @@ extension Components {
                 app: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String? = nil,
-                machine: Swift.String? = nil,
                 msg: Swift.String? = nil,
+                node: Swift.String? = nil,
                 post: Swift.String? = nil,
                 progress: Swift.Int? = nil,
                 state: Swift.String,
@@ -7312,8 +7312,8 @@ extension Components {
                 self.app = app
                 self.id = id
                 self.kind = kind
-                self.machine = machine
                 self.msg = msg
+                self.node = node
                 self.post = post
                 self.progress = progress
                 self.state = state
@@ -7329,8 +7329,8 @@ extension Components {
                 case app
                 case id
                 case kind
-                case machine
                 case msg
+                case node
                 case post
                 case progress
                 case state

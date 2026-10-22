@@ -210,6 +210,19 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(model.machine(ofNode: "mac-m4"), "mac-m4")
     }
 
+    /// a Needs you record's node and agent as core names them (MB-611), else as its id says
+    func testARecordsNodeAndAgentAreCores() throws {
+        func record(_ json: String) throws -> NeedRecord? {
+            V1Models.needRecord(try JSONDecoder().decode(BoardV1.NeedRecord.self, from: Data(json.utf8)))
+        }
+        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z", "node": "nixos", "agent": "irohnix"}"#))
+        XCTAssertEqual(named.machine, "nixos")
+        XCTAssertEqual(named.agent, "irohnix")
+        let older = try XCTUnwrap(record(#"{"id": "mac-m4/sessions/refposts/1", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z"}"#))
+        XCTAssertEqual(older.machine, "mac-m4")
+        XCTAssertEqual(older.agent, "refposts")
+    }
+
     /// an agent at work opens the thread it's in at the post that started it; one in no thread, its profile
     func testAnAgentAtWorkOpensWhereItIs() {
         func run(thread: Int?, trigger: Int?) -> AgentRun {

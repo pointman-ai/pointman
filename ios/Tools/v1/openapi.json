@@ -5067,16 +5067,16 @@
       "title": "Kind",
       "type": "string"
      },
-     "machine": {
-      "description": "the machine it's from or about, from its id",
+     "msg": {
+      "title": "Msg",
+      "type": "string"
+     },
+     "node": {
+      "description": "the node it's from (its name), from its source",
       "examples": [
        "mac-m4"
       ],
-      "title": "Machine",
-      "type": "string"
-     },
-     "msg": {
-      "title": "Msg",
+      "title": "Node",
       "type": "string"
      },
      "post": {
