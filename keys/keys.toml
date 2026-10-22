@@ -277,6 +277,13 @@ doc = "Stop the agent you let into the focused terminal reading or typing in it,
 on = ["mac"]
 
 [[action]]
+id = "screen.control"
+name = "Control the Screen"
+keys = ["ctrl+cmd+r"]
+doc = "Send your pointer and every key to the Mac in the focused screen pane, for up to an hour, or give them back; Esc twice gives them back too (EXT-60)"
+on = ["mac"]
+
+[[action]]
 id = "go.jump"
 name = "Jump To"
 keys = ["cmd+k", "cmd+p"]

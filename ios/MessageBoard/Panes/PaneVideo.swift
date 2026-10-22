@@ -423,6 +423,19 @@ final class VideoFeed {
         }
     }
 
+    #if DEBUG
+    /// A picture drawn as if a frame had come on a direct path (keys-smoke's checks and renders): never from a node.
+    func stage(_ image: CGImage) {
+        noPathClock?.cancel()
+        noPathClock = nil
+        noPath = false
+        if info == nil { info = VideoInfo(width: image.width, height: image.height, fps: 10) }
+        path = .peer
+        draw(VideoFrame.Opened.Shown(capturedMs: UInt64(Date().timeIntervalSince1970 * 1000), seq: (shown?.seq ?? 0) + 1,
+                                     width: image.width, height: image.height), image)
+    }
+    #endif
+
     // MARK: hints
 
     /// The view's width in pixels, and whether it's in sight: the node hears `video_ctl hint` once a new size

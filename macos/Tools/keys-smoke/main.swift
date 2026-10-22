@@ -3550,6 +3550,10 @@ Task { @MainActor in
         await sideLongChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "control" {       // just these: KEYS_SMOKE_ONLY=control
+        await controlChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sideinpanel" {   // just these: KEYS_SMOKE_ONLY=sideinpanel
         await sideInPanelChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -4576,7 +4580,7 @@ Task { @MainActor in
         check("the View menu: Reload, Force Reload | Full Screen | Actual Size, Zoom In, Zoom Out | the terminal's, the sidebar",
               BoardCommands.viewMenu == [["view.refresh", "view.force_reload"], ["view.full_screen"],
                                          ["view.actual_size", "view.zoom_in", "view.zoom_out"],
-                                         ["view.terminal", "terminal.let_agent", "terminal.take_back", "view.sidebar"]],
+                                         ["view.terminal", "terminal.let_agent", "terminal.take_back", "screen.control", "view.sidebar"]],
               "\(BoardCommands.viewMenu)")
         let titles = items.prefix(6).map { BoardCommands.title($0, model) }
         check("its titles", titles == ["Reload", "Force Reload", "Toggle Full Screen", "Actual Size", "Zoom In", "Zoom Out"], "\(titles)")
@@ -5421,6 +5425,7 @@ Task { @MainActor in
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
+        await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
