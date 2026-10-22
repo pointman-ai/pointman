@@ -198,6 +198,11 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Projects.swift
         group: Shared
+      # workflows: a trigger, then saved steps (docs/dev/workflows.md, FLOW-4): the file, its editor's state
+      - path: ../ios/MessageBoard/Support/Workflows.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/WorkflowEditor.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/ProjectBoard.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectItem.swift

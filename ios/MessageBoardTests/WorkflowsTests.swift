@@ -1,0 +1,424 @@
+import XCTest
+@testable import MessageBoard
+
+/// Workflows in the apps (FLOW-4, docs/dev/workflows.md): core's answers decoded, a file read into the editor and
+/// written back as core reads it, conditions built by clicking an event's fields (above and below too), the `{{ }}`
+/// picker from core's schema, an agent's draft beside the revision that runs, and names and steps shown so they
+/// can't mention anyone or hide each other (patchbay's reviews, #security 18010 [18541], [18544]).
+@MainActor
+final class WorkflowsTests: XCTestCase {
+    /// docs/dev/workflows.md's canary, as written there.
+    static let canary = """
+    name = "Canary fired"
+    on = true
+
+    [trigger]
+    kind = "canary"                   # a Canarytokens webhook
+
+    [[step]]
+    id = "say"
+    post = { channel = "#security", thread = "Canary", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
+
+    [[step]]
+    id = "check"
+    wake = { agent = "shipwright", instructions = "A decoy fired. Check the machine its memo names, and report." }
+
+    [[step]]
+    id = "ask"
+    ask = { person = "james", text = "Canary {{ event.memo }}: real or a test?", options = ["Real", "A test"] }
+
+    [[step]]
+    if = [{ field = "steps.ask.choice", is = 1 }]
+    needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names" }
+    """
+
+    /// server/workflows.py's SCHEMA, the parts the picker reads.
+    static let schemaJSON = """
+    {"triggers": {"webhook": {"fields": {"verify": "how it's signed", "header": "hmac-sha256's header"},
+                              "gives": ["event (the request's JSON body)"]},
+                  "canary": {"fields": {}, "gives": ["event.memo", "event.src_ip", "event.time"]},
+                  "schedule": {"fields": {"zone": "an IANA time zone", "cron": "five fields"}, "gives": ["event.at"]},
+                  "event": {"fields": {"event": "one of the board's events"}, "gives": ["event (the event)"]}},
+     "steps": {"post": {"fields": {"text*": "the post", "channel": "#name", "thread": "a title", "reply_to": "steps.<id>.post"},
+                        "gives": ["post"]},
+               "wake": {"fields": {"agent*": "a handle", "instructions*": "what to do", "thread": "steps.<id>.post"},
+                        "gives": ["run", "post"]},
+               "ask": {"fields": {"person*": "a handle", "text*": "the question", "options*": "2 to 6"},
+                       "gives": ["choice", "answer", "by", "post"]},
+               "needs_you": {"fields": {"person*": "a handle", "title*": "what's waiting"}, "gives": []}},
+     "tests": ["is", "is_not", "has", "exists", "above", "below"],
+     "board_events": ["post.created", "item.moved"]}
+    """
+
+    private func json(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
+
+    // MARK: decoding core's answers
+
+    /// The list's rows (WorkflowOut): `live_revision` is null while it's off; a draft waits only when it's on and the
+    /// newest revision isn't the one that runs.
+    func testListRowsDecodeAndSayWhenADraftWaits() throws {
+        let rows = try JSONDecoder().decode([BoardV1.WorkflowListed].self, from: Data("""
+        [{"name": "canary", "title": "Canary fired", "on": true, "trigger": "canary", "revision": 3, "live_revision": 2,
+          "updated_at": "2026-10-22T13:00:00Z", "last_run": "done", "last_run_at": "2026-10-22T12:58:00.5Z"},
+         {"name": "ci", "title": "CI failed", "on": true, "trigger": "webhook", "revision": 4, "live_revision": 4,
+          "updated_at": "2026-10-22T13:00:00Z"},
+         {"name": "nightly", "title": "Nightly", "on": false, "trigger": "schedule", "revision": 2, "live_revision": null,
+          "updated_at": "2026-10-22T13:00:00Z", "last_run": null}]
+        """.utf8))
+        XCTAssertEqual(rows.map(WorkflowList.draftWaiting), [true, false, false])
+        XCTAssertEqual(WorkflowList.detail(rows[0]), "Canary · draft waiting")
+        XCTAssertEqual(WorkflowList.detail(rows[2]), "Schedule")
+        XCTAssertEqual(WorkflowList.lastRun(rows[2]), "Never run")
+        XCTAssertTrue(WorkflowList.lastRun(rows[0]).hasPrefix("Done · "))
+        XCTAssertEqual(WorkflowList(rows: rows).summary, "3 workflows · 2 on · 1 draft waiting")
+    }
+
+    /// A file (WorkflowFileOut) with who saved it and whether it has a secret (core e97210a7, 1358da42).
+    func testFileDecodesWithWhoSavedItAndItsSecret() throws {
+        let f = try JSONDecoder().decode(BoardV1.WorkflowFileOut.self, from: Data("""
+        {"name": "canary", "revision": 3, "text": "name = \\"x\\"", "on": true, "live_revision": 2, "saved_by": "pm-cli",
+         "has_secret": true}
+        """.utf8))
+        let editor = WorkflowEditor(name: "canary", file: f)
+        XCTAssertTrue(editor.draftWaiting)
+        XCTAssertEqual(editor.savedBy, "pm-cli")
+        XCTAssertTrue(editor.hasSecret)
+        XCTAssertEqual(editor.addressWords, "New address · the old one stops working")
+    }
+
+    /// A run's log decodes step by step, with core's `at` as seconds (db.now()) and a wait in words.
+    func testRunsDecodeWithTheirLog() throws {
+        let runs = try JSONDecoder().decode([BoardV1.WorkflowRunOut].self, from: Data("""
+        [{"id": 7, "state": "waiting", "step": 2, "revision": 3, "started_at": "2026-10-22T10:58:00Z",
+          "updated_at": "2026-10-22T10:58:05Z", "skipped": 2, "waiting": {"ask": 901, "step": "ask"},
+          "log": [{"id": "say", "kind": "post", "at": 1792666680.5, "did": "posted post 900"},
+                  {"id": "check", "kind": "wake", "at": 1792666681.0, "error": "@shipwright is busy"}],
+          "event": {"memo": "aws keys", "src_ip": "203.0.113.7"}}]
+        """.utf8)).map(WorkflowRun.init)
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs[0].log.map(\.step), ["say", "check"])
+        XCTAssertEqual(runs[0].log[0].did, "posted post 900")
+        XCTAssertEqual(runs[0].log[1].error, "@shipwright is busy")
+        XCTAssertEqual(runs[0].log[0].at, 1792666680.5)
+        XCTAssertEqual(runs[0].waitingOn, "waits for an answer")
+        XCTAssertEqual(runs[0].skipped, 2)
+        XCTAssertEqual(runs[0].event.at("memo"), .string("aws keys"))
+    }
+
+    /// A trigger's events, matched or not, and a dry run's steps.
+    func testEventsAndADryRunDecode() throws {
+        let events = try JSONDecoder().decode([BoardV1.WorkflowEventOut].self, from: Data("""
+        [{"at": "2026-10-22T10:58:00Z", "matched": false, "run": null, "event": {"action": "closed"}},
+         {"at": "2026-10-22T10:50:00Z", "matched": true, "run": 6, "event": {"action": "opened", "number": 42}}]
+        """.utf8)).map(WorkflowEvent.init)
+        XCTAssertEqual(events.map(\.matched), [false, true])
+        XCTAssertEqual(events[1].run, 6)
+        XCTAssertEqual(events[1].event.at("number"), .number(42))
+
+        let run = try WorkflowCalls.dryRun(Data("""
+        {"event": {"memo": "x"}, "steps": [{"id": "say", "kind": "post", "would": "post in #security › Canary: Decoy x"},
+                                           {"id": "ask", "kind": "ask", "would": "ask @james: real?"}]}
+        """.utf8))
+        XCTAssertEqual(run.steps.map(\.id), ["say", "ask"])
+        XCTAssertEqual(run.event.at("memo"), .string("x"))
+    }
+
+    /// Core's refusals keep every problem with where it is, and a 409's revision.
+    func testRefusalsKeepCoresProblems() {
+        let r = WorkflowCalls.refused(422, Data("""
+        {"error": {"code": "invalid_request", "message": "trigger.cron: five fields; step 2 (ask).options: 2 to 6",
+                   "problems": [{"at": "trigger.cron", "message": "five fields"}, {"at": "step 2 (ask).options", "message": "2 to 6"}]}}
+        """.utf8))
+        XCTAssertEqual(r.problems.map(\.at), ["trigger.cron", "step 2 (ask).options"])
+        let stale = WorkflowCalls.refused(409, Data(#"{"error": {"code": "conflict", "message": "changed", "revision": 4}}"#.utf8))
+        XCTAssertEqual(stale.revision, 4)
+        XCTAssertEqual(WorkflowCalls.refused(404, Data()).message, "That workflow isn't there.")
+    }
+
+    // MARK: the editor's model
+
+    /// docs/dev/workflows.md's example reads into the model: the trigger, each step's id, kind and fields in the file's
+    /// order, an `if`, and a step with no id named as core names it.
+    func testTheSpecsExampleReads() throws {
+        let f = try WorkflowFile(toml: Self.canary)
+        XCTAssertEqual(f.name, "Canary fired")
+        XCTAssertTrue(f.on)
+        XCTAssertEqual(f.trigger.kind, "canary")
+        XCTAssertEqual(f.steps.map(\.id), ["say", "check", "ask", "step4"])
+        XCTAssertEqual(f.steps.map(\.kind), ["post", "wake", "ask", "needs_you"])
+        XCTAssertEqual(f.steps[0].fields.order, ["channel", "thread", "text"])
+        XCTAssertEqual(f.steps[2].fields["options"], .array([.string("Real"), .string("A test")]))
+        XCTAssertEqual(f.steps[3].conditions, [Condition(field: "steps.ask.choice", test: .is, value: .int(1))])
+    }
+
+    /// Written back, it reads as the same workflow, and a second write is the same text (no drift on each save).
+    func testItWritesBackAsTheSameWorkflow() throws {
+        let f = try WorkflowFile(toml: Self.canary)
+        let again = try WorkflowFile(toml: f.toml)
+        XCTAssertEqual(again, f)
+        XCTAssertEqual(again.toml, f.toml)
+        XCTAssertTrue(f.toml.contains("if = [{ field = \"steps.ask.choice\", is = 1 }]"))
+        XCTAssertTrue(f.toml.hasPrefix("name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n"))
+    }
+
+    /// Text with quotes, backslashes, new lines and control characters is escaped as TOML's basic strings, and comes
+    /// back as written; numbers keep integer or float.
+    func testTextIsEscapedAndNumbersKeepTheirKind() throws {
+        var f = WorkflowFile(name: "Say \"hi\"\\ now", on: false, trigger: .init(kind: "schedule"))
+        f.trigger.fields["cron"] = .string("0 9 * * 1-5")
+        f.add("post", fields: .init([("channel", .string("#general")), ("text", .string("line one\nline two\t\u{1}end"))]))
+        f.add("wait", fields: .init([("for", .string("time")), ("minutes", .int(30))]))
+        f.trigger.conditions = [Condition(field: "event.score", test: .above, value: .float(0.5))]
+        let back = try WorkflowFile(toml: f.toml)
+        XCTAssertEqual(back.name, "Say \"hi\"\\ now")
+        XCTAssertEqual(back.steps[0].fields.string("text"), "line one\nline two\t\u{1}end")
+        XCTAssertEqual(back.steps[1].fields["minutes"], .int(30))
+        XCTAssertEqual(back.trigger.conditions[0].value, .float(0.5))
+        XCTAssertFalse(f.toml.contains("\u{1}"))
+    }
+
+    /// A field the editor has no row for (a newer core's) is kept through a save.
+    func testFieldsTheEditorDoesntKnowAreKept() throws {
+        let f = try WorkflowFile(toml: """
+        name = "x"
+        [trigger]
+        kind = "webhook"
+        verify = "github"
+        later = { a = 1 }
+        [[step]]
+        id = "p"
+        post = { channel = "#x", text = "y", colour = "green" }
+        """)
+        let back = try WorkflowFile(toml: f.toml)
+        XCTAssertEqual(back.trigger.fields["later"], f.trigger.fields["later"])
+        XCTAssertEqual(back.steps[0].fields.string("colour"), "green")
+    }
+
+    /// What the editor can't hold opens as text instead: an unknown top-level key, two kinds in a step, a condition
+    /// with two tests.
+    func testWhatItCantHoldOpensAsText() {
+        XCTAssertThrowsError(try WorkflowFile(toml: "name = \"x\"\nextra = 1\n"))
+        XCTAssertThrowsError(try WorkflowFile(toml: "[[step]]\npost = {text = \"a\"}\nwake = {agent = \"b\"}\n"))
+        XCTAssertThrowsError(try WorkflowFile(toml: "[trigger]\nkind = \"webhook\"\nwhere = [{field = \"event.a\", is = 1, has = \"x\"}]\n"))
+        let editor = WorkflowEditor(name: "odd", file: .init(name: "odd", on: false, revision: 1, text: "name = \"x\"\nextra = 1\n"))
+        XCTAssertTrue(editor.asText)
+        XCTAssertEqual(editor.unreadable, "extra: not a workflow's field")
+    }
+
+    /// New steps get ids no other step has, as core reads ids.
+    func testNewStepsGetFreeIDs() {
+        var f = WorkflowFile()
+        XCTAssertEqual(f.add("post").id, "post")
+        XCTAssertEqual(f.add("post").id, "post2")
+        XCTAssertEqual(f.add("needs_you").id, "needs_you")
+        XCTAssertEqual(f.freeID("Weird Name!"), "step")
+        XCTAssertTrue(f.steps.allSatisfy { Workflows.validStepID($0.id) })
+    }
+
+    /// A workflow's id from its title.
+    func testIDsFromTitles() {
+        XCTAssertEqual(Workflows.slug("PR opened → review"), "pr-opened-review")
+        XCTAssertEqual(Workflows.slug("  9 o'clock releases "), "o-clock-releases")
+        XCTAssertTrue(Workflows.validName(Workflows.slug("Canary fired")))
+        XCTAssertFalse(Workflows.validName("Canary"))
+    }
+
+    /// The save button says what a person's save does: on, it runs as them (James's rule, workflows.md).
+    func testTheSaveButtonSaysItRunsAsYou() throws {
+        let off = WorkflowEditor(name: "x", file: .init(name: "x", on: false, revision: 1, text: "name = \"x\"\non = false\n"))
+        XCTAssertEqual(off.saveWords, "Save, off")
+        off.file.on = true
+        XCTAssertEqual(off.saveWords, "Save and switch on · runs as you")
+        let on = WorkflowEditor(name: "x", file: .init(liveRevision: 1, name: "x", on: true, revision: 1, text: "name = \"x\"\non = true\n"))
+        XCTAssertEqual(on.saveWords, "Save · runs as you")
+        on.file.on = false
+        XCTAssertEqual(on.saveWords, "Save and switch off")
+    }
+
+    /// Fields and text switch both ways, keeping edits; text that doesn't read stays text, saying why.
+    func testFieldsAndTextSwitch() throws {
+        let e = WorkflowEditor(name: "canary", file: .init(liveRevision: 1, name: "canary", on: true, revision: 1, text: Self.canary))
+        XCTAssertFalse(e.asText)
+        e.file.name = "Canary used"
+        e.toggleText()
+        XCTAssertTrue(e.asText)
+        XCTAssertTrue(e.text.contains("name = \"Canary used\""))
+        e.text = e.text.replacingOccurrences(of: "Canary used", with: "Canary seen")
+        e.toggleText()
+        XCTAssertEqual(e.file.name, "Canary seen")
+        e.toggleText()
+        e.text += "\nnope = 1\n"
+        e.toggleText()
+        XCTAssertTrue(e.asText)
+        XCTAssertEqual(e.unreadable, "nope: not a workflow's field")
+        XCTAssertTrue(e.changed)
+    }
+
+    // MARK: drafts
+
+    /// An agent's draft shows beside the revision that runs, line by line; Accept says what it does.
+    func testADraftShowsAsADiffBesideTheLiveRevision() throws {
+        let live = Self.canary
+        let draft = live.replacingOccurrences(of: "Check the machine its memo names, and report.", with: "Report.")
+        let e = WorkflowEditor(name: "canary", file: .init(liveRevision: 2, name: "canary", on: true, revision: 3,
+                                                           savedBy: "pm-cli", text: draft), live: live)
+        let diff = try XCTUnwrap(e.diff)
+        XCTAssertEqual(WorkflowDiff.counts(diff).added, 1)
+        XCTAssertEqual(WorkflowDiff.counts(diff).removed, 1)
+        XCTAssertEqual(diff.first { $0.change == .removed }?.text.contains("Check the machine"), true)
+        XCTAssertEqual(diff.first { $0.change == .added }?.text.contains("Report."), true)
+        XCTAssertEqual(diff.filter { $0.change == .same }.count, live.components(separatedBy: "\n").count - 1)
+        XCTAssertEqual(e.acceptWords, "Accept · runs as you")
+        // a draft that says off would switch it off
+        let offDraft = WorkflowEditor(name: "canary", file: .init(liveRevision: 2, name: "canary", on: true, revision: 3,
+                                                                  text: draft.replacingOccurrences(of: "on = true", with: "on = false")), live: live)
+        XCTAssertEqual(offDraft.acceptWords, "Accept · switches it off")
+    }
+
+    /// No draft waits when the newest revision is the one that runs, or when it's off.
+    func testNoDraftWhenTheNewestRuns() {
+        XCTAssertNil(WorkflowEditor(name: "x", file: .init(liveRevision: 3, name: "x", on: true, revision: 3, text: Self.canary), live: Self.canary).diff)
+        XCTAssertFalse(WorkflowEditor(name: "x", file: .init(name: "x", on: false, revision: 3, text: Self.canary)).draftWaiting)
+    }
+
+    /// The diff's order: what went, then what came, where they changed; lines added at the end come last.
+    func testDiffOrder() {
+        let lines = WorkflowDiff.lines(from: "a\nb\nc", to: "a\nB\nc\nd")
+        XCTAssertEqual(lines, [.init(change: .same, text: "a"), .init(change: .removed, text: "b"), .init(change: .added, text: "B"),
+                               .init(change: .same, text: "c"), .init(change: .added, text: "d")])
+    }
+
+    // MARK: building `if` by clicking
+
+    static let github = """
+    {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "draft": false,
+     "base": {"ref": "main"}, "user": {"login": "octocat"}, "labels": [{"name": "ci"}], "merged_at": null},
+     "x-hub-id": "abc", "score": 0.75}
+    """
+
+    /// The event's fields as rows, depth first; each click makes the condition the mock shows (action is opened),
+    /// and a second click on the same field takes it out.
+    func testClickingFieldsBuildsWhere() throws {
+        let rows = EventField.rows(try json(Self.github))
+        let ids = rows.map(\.id)
+        XCTAssertEqual(ids.prefix(3), ["action", "number", "pull_request"])
+        XCTAssertTrue(ids.contains("pull_request.base.ref"))
+        XCTAssertTrue(ids.contains("pull_request.labels.0.name"))
+        let ref = try XCTUnwrap(rows.first { $0.id == "pull_request.base.ref" })
+        XCTAssertEqual(ref.depth, 2)
+        XCTAssertEqual(ref.shownValue, "“main”")
+
+        var f = WorkflowFile()
+        for id in ["action", "pull_request.base.ref", "pull_request.draft", "number", "pull_request.merged_at", "pull_request.user"] {
+            let row = try XCTUnwrap(rows.first { $0.id == id })
+            f.toggle(Condition.picked(row.field, row.value))
+        }
+        XCTAssertEqual(f.trigger.conditions.map(\.words), ["action is opened", "pull_request.base.ref is main",
+                                                           "pull_request.draft is false", "number is 42",
+                                                           "pull_request.merged_at exists false", "pull_request.user exists true"])
+        XCTAssertEqual(f.trigger.conditions[3].value, .int(42))
+        XCTAssertTrue(f.filters("event.action"))
+        f.toggle(Condition.picked("event.action", .string("opened")))
+        XCTAssertFalse(f.filters("event.action"))
+        XCTAssertTrue(f.toml.contains("where = [\n  { field = \"event.pull_request.base.ref\", is = \"main\" },\n"))
+    }
+
+    /// A key core can't read (a dash, nine deep) is shown but can't be a condition.
+    func testFieldsCoreCantReadArentUsable() throws {
+        let rows = EventField.rows(try json(Self.github))
+        XCTAssertFalse(try XCTUnwrap(rows.first { $0.id == "x-hub-id" }).usable)
+        XCTAssertTrue(try XCTUnwrap(rows.first { $0.id == "pull_request.labels.0.name" }).usable)
+        XCTAssertFalse(Workflows.validField("event.a.b.c.d.e.f.g.h.i"))
+    }
+
+    /// The operators include above and below for numbers (shipwright's answer, MB-598), and every test holds as
+    /// core's `holds` decides.
+    func testOperatorsHoldAsCoresDo() throws {
+        let ctx = JSONValue.object(["event": try json(Self.github)])
+        XCTAssertEqual(Condition.Test.fitting(.int(1)), [.is, .isNot, .has, .exists, .above, .below])
+        XCTAssertFalse(Condition.Test.fitting(.string("x")).contains(.above))
+        let holds: [(Condition, Bool)] = [
+            (Condition(field: "event.number", test: .above, value: .int(40)), true),
+            (Condition(field: "event.number", test: .below, value: .int(40)), false),
+            (Condition(field: "event.score", test: .below, value: .float(0.8)), true),
+            (Condition(field: "event.action", test: .above, value: .int(1)), false),          // text isn't a number
+            (Condition(field: "event.number", test: .is, value: .int(42)), true),
+            (Condition(field: "event.number", test: .is, value: .string("42")), false),       // as Python: 42 != "42"
+            (Condition(field: "event.action", test: .isNot, value: .string("closed")), true),
+            (Condition(field: "event.pull_request.title", test: .has, value: .string("CANARY")), true),
+            (Condition(field: "event.pull_request.labels", test: .has, value: .string("\"ci\"")), true),
+            (Condition(field: "event.pull_request.merged_at", test: .exists, value: .bool(false)), true),
+            (Condition(field: "event.nothing", test: .exists, value: .bool(true)), false),
+            (Condition(field: "event.pull_request.draft", test: .is, value: .bool(false)), true),
+        ]
+        for (c, want) in holds { XCTAssertEqual(c.holds(in: ctx), want, c.words) }
+        XCTAssertEqual(TOMLWrite.typed("40", for: .above), .int(40))
+        XCTAssertEqual(TOMLWrite.typed("0.5", for: .below), .float(0.5))
+        XCTAssertEqual(TOMLWrite.typed("false", for: .is), .bool(false))
+        XCTAssertEqual(TOMLWrite.typed("main", for: .is), .string("main"))
+    }
+
+    // MARK: the {{ }} picker
+
+    /// The picker lists the trigger's fields core names (a canary's), else the event's own (a webhook's, from its last
+    /// event), then what each earlier step gives, never a later one's.
+    func testThePickerReadsCoresSchema() throws {
+        let schema = WorkflowSchema(try json(Self.schemaJSON))
+        XCTAssertEqual(schema.steps["post"]?.fields.map(\.name), ["channel", "thread", "reply_to", "text"])
+        XCTAssertEqual(schema.steps["post"]?.fields.last?.required, true)
+        XCTAssertEqual(schema.triggers["schedule"]?.fields.map(\.name), ["cron", "zone"])
+        XCTAssertEqual(schema.boardEvents, ["post.created", "item.moved"])
+
+        let f = try WorkflowFile(toml: Self.canary)
+        let canary = schema.picks(trigger: "canary", before: f.steps(before: f.steps[3].tag), sample: nil).map(\.field)
+        XCTAssertEqual(canary, ["event.memo", "event.src_ip", "event.time", "steps.say.post", "steps.check.run",
+                                "steps.check.post", "steps.ask.choice", "steps.ask.answer", "steps.ask.by", "steps.ask.post"])
+        let first = schema.picks(trigger: "canary", before: f.steps(before: f.steps[0].tag), sample: nil).map(\.field)
+        XCTAssertEqual(first, ["event.memo", "event.src_ip", "event.time"])
+
+        let hook = schema.picks(trigger: "webhook", before: [], sample: try json(Self.github)).map(\.field)
+        XCTAssertTrue(hook.contains("event.pull_request.base.ref"))
+        XCTAssertFalse(hook.contains("event.pull_request"))          // what opens isn't a value to fill in
+        XCTAssertFalse(hook.contains("event.x-hub-id"))              // core can't read it
+    }
+
+    /// A wake's text splits into what's written and its `{{ }}` fields, which the editor labels as data.
+    func testAWakesFieldsAreData() {
+        XCTAssertEqual(Workflows.pieces("Review it: {{ event.pull_request.html_url }}, “{{event.title}}”."),
+                       [.text("Review it: "), .field("event.pull_request.html_url"), .text(", “"), .field("event.title"), .text("”.")])
+        XCTAssertEqual(Workflows.pieces("no fields"), [.text("no fields")])
+    }
+
+    // MARK: names and steps, neutralised
+
+    /// A name an agent wrote can't mention anyone or add lines: each @ gets a word joiner, whitespace collapses.
+    func testNamesCantMentionOrAddLines() {
+        XCTAssertEqual(Workflows.name("Ping @shipwright\n\n# Urgent  now"), "Ping @\u{2060}shipwright # Urgent now")
+        let e = WorkflowEditor(name: "x", file: .init(name: "x", on: false, revision: 1, text: "name = \"@james deploy\\nnow\"\n"))
+        XCTAssertEqual(e.title, "@\u{2060}james deploy now")
+        XCTAssertFalse(e.title.contains("@j"))
+    }
+
+    /// Each step's line is cut at 200 characters, marked "(cut short)" as core's card is, on one line, so one long
+    /// step can't hide or fake the others.
+    func testStepsAreCutShortAndCantHideOthers() {
+        let long = String(repeating: "x", count: 500)
+        let cut = Workflows.stepLine(long)
+        XCTAssertEqual(cut.count, 199 + "… (cut short)".count)
+        XCTAssertTrue(cut.hasSuffix("… (cut short)"))
+        XCTAssertEqual(Workflows.stepLine(String(repeating: "y", count: 200)), String(repeating: "y", count: 200))
+        XCTAssertEqual(Workflows.stepLine("post: hi\n2. wake @x: steal"), "post: hi 2. wake @\u{2060}x: steal")
+    }
+
+    /// Before a save that leaves it on, every step shows in the summary, each on one line and cut, however many and
+    /// however long they are.
+    func testTheSummaryShowsEveryStep() {
+        let steps = (1...12).map { WorkflowCalls.DryRun.Step(id: "s\($0)", kind: "post", would: String(repeating: "\($0) ", count: 150)) }
+        let e = WorkflowEditor(name: "x", file: .init(name: "x", on: false, revision: 1, text: Self.canary),
+                               dryRun: .init(event: .object([:]), steps: steps))
+        XCTAssertTrue(e.savesOn)
+        XCTAssertEqual(e.stepLines.count, 12)
+        XCTAssertTrue(e.stepLines.allSatisfy { $0.count <= 199 + "… (cut short)".count && $0.hasSuffix("(cut short)") })
+        XCTAssertTrue(e.stepLines[11].hasPrefix("12 12"))
+    }
+}

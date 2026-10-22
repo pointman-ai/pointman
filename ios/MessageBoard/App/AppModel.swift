@@ -86,7 +86,7 @@ extension Tab: Identifiable {
         case .board: self = .board
         case .projects: self = .projects
         case .machines: self = .mac
-        case .usage: return nil
+        case .usage, .workflows: return nil
         }
     }
 }

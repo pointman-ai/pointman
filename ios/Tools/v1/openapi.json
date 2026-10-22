@@ -10376,6 +10376,12 @@
    },
    "WorkflowFileOut": {
     "properties": {
+     "has_secret": {
+      "default": false,
+      "description": "it has a webhook secret: a new one replaces it, and the old address stops working",
+      "title": "Has Secret",
+      "type": "boolean"
+     },
      "live_revision": {
       "description": "the revision that runs; when it isn't `revision`, this text is a draft an agent saved",
       "title": "Live Revision",

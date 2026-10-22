@@ -14301,6 +14301,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/WorkflowFileOut`.
         internal struct WorkflowFileOut: Codable, Hashable, Sendable {
+            /// it has a webhook secret: a new one replaces it, and the old address stops working
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/has_secret`.
+            internal var hasSecret: Swift.Bool?
             /// the revision that runs; when it isn't `revision`, this text is a draft an agent saved
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/live_revision`.
@@ -14324,6 +14328,7 @@ extension Components {
             /// Creates a new `WorkflowFileOut`.
             ///
             /// - Parameters:
+            ///   - hasSecret: it has a webhook secret: a new one replaces it, and the old address stops working
             ///   - liveRevision: the revision that runs; when it isn't `revision`, this text is a draft an agent saved
             ///   - name:
             ///   - on:
@@ -14331,6 +14336,7 @@ extension Components {
             ///   - savedBy: who saved this revision (a handle)
             ///   - text: the workflow's file as last saved, TOML (docs/dev/workflows.md)
             internal init(
+                hasSecret: Swift.Bool? = nil,
                 liveRevision: Swift.Int? = nil,
                 name: Swift.String,
                 on: Swift.Bool,
@@ -14338,6 +14344,7 @@ extension Components {
                 savedBy: Swift.String? = nil,
                 text: Swift.String
             ) {
+                self.hasSecret = hasSecret
                 self.liveRevision = liveRevision
                 self.name = name
                 self.on = on
@@ -14346,6 +14353,7 @@ extension Components {
                 self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case hasSecret = "has_secret"
                 case liveRevision = "live_revision"
                 case name
                 case on
