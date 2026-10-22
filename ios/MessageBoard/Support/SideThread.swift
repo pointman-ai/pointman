@@ -51,7 +51,7 @@ struct InPanelSides: Codable, Hashable {
         guard !open.isEmpty else { return }
         var shown: [UUID: PanelContent] = [:]
         for p in tree.leaves { shown[p.id] = p.content }
-        let kept = open.filter { id, ref in shown[id] == .thread(ref.thread) }
+        let kept = open.filter { id, ref in shown[id]?.isThread(ref.thread) == true }
         if kept.count != open.count {
             open = kept
             keyed = keyed.filter { kept[$0] != nil }

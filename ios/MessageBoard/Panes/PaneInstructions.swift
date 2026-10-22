@@ -124,10 +124,10 @@ struct PaneInstructionsCard: View {
             .accessibilityIdentifier("pane-instructions-text")
             HStack(spacing: Space.s) {
                 Button(action: done) { label("Done", key: "instructions.done") }
-                    .buttonStyle(.borderedProminent).tint(Tone.working)
+                    .buttonStyle(CardButton(prominent: true))
                     .accessibilityIdentifier("pane-instructions-done")
                 Button(action: hide) { label("Hide", key: "instructions.hide") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(CardButton(prominent: false))
                     .accessibilityIdentifier("pane-instructions-hide")
             }
         }
@@ -153,10 +153,25 @@ struct PaneInstructionsCard: View {
             let k = Keys.shared.symbols(id)
             if !k.isEmpty {
                 Text(k).font(.caption2.weight(.semibold)).padding(.horizontal, 5).padding(.vertical, 1)
-                    .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                    .overlay(Capsule().strokeBorder(ForegroundStyle().opacity(0.5)))
             }
             #endif
         }
+    }
+}
+
+/// Done filled with the accent and Hide on a tint of it, as the mock has them: the same with the window in front or not (a
+/// Mac's prominent button goes grey in a window that isn't).
+private struct CardButton: ButtonStyle {
+    let prominent: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, Space.m).padding(.vertical, 7)
+            .foregroundStyle(prominent ? Tone.ink : Tone.working)
+            .background(Capsule().fill(Tone.working.opacity(prominent ? 1 : Fill.chip)))
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

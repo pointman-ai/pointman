@@ -148,7 +148,7 @@ final class Navigator {
            jump.root != inPanel.root {
             panels.focus(panels.focused, side: false)     // from the side half of its thread's panel: the thread's half
         } else if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
-            if let main = panels.tree.leaves.first(where: { $0.content == .thread(jump.thread) }) {
+            if let main = panels.tree.leaves.first(where: { $0.content?.isThread(jump.thread) == true }) {
                 panels.focus(main.id)
             } else {
                 withAnimation(.snappy(duration: 0.2)) { panels.open(.thread(jump.thread), from: panels.focused) }
@@ -222,7 +222,7 @@ final class Navigator {
         showPanels()
         detailPath = []
         withAnimation(.snappy(duration: 0.2)) { panels.show(board: content) }
-        if let thread, !panels.tree.leaves.contains(where: { $0.content == .thread(thread) }) { self.thread = nil }
+        if let thread, !panels.tree.leaves.contains(where: { $0.content?.isThread(thread) == true }) { self.thread = nil }
         Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
     }
 

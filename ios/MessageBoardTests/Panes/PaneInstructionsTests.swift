@@ -165,6 +165,20 @@ final class PaneInstructionsTests: XCTestCase {
         XCTAssertEqual(PanelLayoutBridge.node(t.tree).panes, again.front.root.panes)
     }
 
+    /// Its thread picked (in the list, a link, the panel focused): the panel already on it, instructions and all; it was
+    /// taken for another thread's, and a bare thread put in it dropped them
+    func testPickingItsThreadKeepsThem() throws {
+        let t = tiles(try layout())
+        let first = try XCTUnwrap(t.tree.leaves.first)
+        t.focus(t.tree.leaves[1].id)
+        t.show(thread: 18010)
+        XCTAssertEqual(t.focused, first.id)
+        XCTAssertEqual(t.tree.panel(first.id)?.content?.instructions?.by, "board")
+        XCTAssertEqual(t.tree.leaves.compactMap { $0.content?.instructions }.count, 5)
+        XCTAssertTrue(try XCTUnwrap(first.content).isThread(18010))
+        XCTAssertFalse(PanelContent.side(18010, root: 1).isThread(18010), "a side thread's isn't its thread's")
+    }
+
     // MARK: Hide
 
     func testHideIsThisAppsUntilOthersCome() throws {
