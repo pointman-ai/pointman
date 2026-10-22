@@ -111,9 +111,10 @@ def check(changes: dict) -> dict:
         elif key == "folder":
             if value is not None:
                 value = str(value)
-                if not (value.startswith("/") or value.startswith("~/")) or "\x00" in value or "\n" in value \
-                        or len(value) > 500 or "/../" in value + "/":
-                    raise Invalid("folder: an absolute path (or ~/…), without ..")
+                # ~ alone is the home folder, as the node takes it (MB-587: a /spawn into ~ was never registered)
+                if not (value == "~" or value.startswith("/") or value.startswith("~/")) or "\x00" in value \
+                        or "\n" in value or len(value) > 500 or "/../" in value + "/":
+                    raise Invalid("folder: an absolute path (or ~, or ~/…), without ..")
         elif key == "client":
             if value == "gemini":
                 raise Invalid(NO_GEMINI)
@@ -214,12 +215,10 @@ def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, mod
     /spawn gave them, and the profile it's from (none: it isn't), as a node's wake.toml would have said
     (source `node`, so never over settings edited in core). `resident` is a profile's say; None leaves it
     as it was, as are its other settings. The Rust node keeps no wake.toml (MB-349): core's wakes learn
-    them here."""
-    try:
-        row = check({"machine": machine, "folder": folder, "client": client, "model": model, "profile": profile,
-                     "resident": bool(resident)})
-    except Invalid:
-        return
+    them here. Invalid for a setting the registry can't keep: the spawn says so (MB-587), never "ready" for an
+    agent nothing would wake."""
+    row = check({"machine": machine, "folder": folder, "client": client, "model": model, "profile": profile,
+                 "resident": bool(resident)})
     keep = "agent_settings.resident" if resident is None else "excluded.resident"
     ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
                       "LIMIT 1", (member_id,)).fetchone()
