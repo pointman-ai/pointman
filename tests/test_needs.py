@@ -300,9 +300,10 @@ def test_a_record_says_the_agent_machine_and_post_it_is_about(env):  # noqa: F81
     assert report(env, blocked).json()["refused"] == []
     got = mine(env)[0]
     assert (got["agent"], got["machine"], got["thread"], got["post"]) == ("scene", "studio", "thr_40", "post_1170")
-    assert about("studio/health/fseventsd", None) == {"agent": None, "machine": "studio", "thread": None, "post": None}
-    assert about("agents/refposts/review", {"open": "pointman://thread/7"})["agent"] == "refposts"
-    assert about("agents/refposts/review", {"open": "pointman://thread/7"})["thread"] == "thr_7"
-    assert about("agents/unregistered/mac-m4", None)["machine"] == "mac-m4"
-    assert about("agents/unregistered/unplaced", None) == {"agent": None, "machine": None, "thread": None, "post": None}
-    assert about("core/relays/bytes", {"open": "https://example.com/thread/4"})["thread"] is None
+    none = {"agent": None, "machine": None, "thread": None, "post": None}
+    assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "machine": "studio"}
+    mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})
+    assert mine_ == {**none, "agent": "refposts", "thread": "thr_7"}
+    # a family of records core doesn't know yet names no machine (loupe, thread 2141 [18771])
+    assert about({"id": "ext/trace/stuck", "source": "core"}, None) == none
+    assert about({"id": "core/relays/bytes", "source": "core"}, {"open": "https://example.com/thread/4"}) == none
