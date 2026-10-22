@@ -1883,6 +1883,7 @@ class ItemOut(BaseModel):
     labels: NamedList = []
     rank: str = Field(description="its place in the manual order: sort by it")
     x: dict = Field({}, description="other tools' fields we don't map (x.<tool>.*), kept intact")
+    body_refs: list[TextRefOut] = Field([], description="what its body names, each a span and its object (MB-613)")
     attention: list[str] = Field([], description="held | blocked | waiting | stale | working (worked out by the board)")
     waiting_on: list[Ref] = Field([], description="what blocks it, or who it waits on (MB-611; empty until core "
                                                   "sends Refs)")

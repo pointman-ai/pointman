@@ -34,3 +34,34 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     got = next(x for x in c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
                if x["id"] == p["id"])
     assert [(r["at"], r["written"]) for r in got["refs"]] == [([9, 15], "@scene")]
+
+
+def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
+    from messageboard.server import db, text_refs
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    a = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "First", "parent": "MB"}, headers=james).json()
+    b = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Second", "parent": "MB",
+                                                   "body": f"after {a['ref']}, ask @scene"}, headers=james).json()
+    got = c.get(f"/v1/workspaces/ws_1/items/{b['ref']}", headers=james).json()
+    assert [(r["written"], r["ref"]["kind"]) for r in got["body_refs"]] == [(a["ref"], "item"), ("@scene", "agent")]
+    c.patch(f"/v1/workspaces/ws_1/items/{b['ref']}", json={"body": "nothing now"}, headers=james)
+    assert c.get(f"/v1/workspaces/ws_1/items/{b['ref']}", headers=james).json()["body_refs"] == []
+    # a post from before references were found: none until the backfill reaches it, then its own
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Old", "text": f"see {a['ref']}"},
+               headers=scene).json()
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        pid = int(t["id"][4:])
+        conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
+        conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
+        assert text_refs.backfill(conn) >= 1
+        assert [r["written"] for r in text_refs.load(conn, "post", [pid])[pid]] == [a["ref"]]
+        while text_refs.backfill(conn):
+            pass
+        assert text_refs.backfill(conn) == 0
+    finally:
+        conn.close()

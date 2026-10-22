@@ -296,6 +296,9 @@ def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, k
         conn.execute("UPDATE items SET project_id = id WHERE id = ?", (iid,))
     _people(conn, iid, doers, reviewers)
     _relations(conn, workspace_id, iid, needs=needs, links=links)
+    if cols.get("body"):
+        from . import text_refs   # what its text names (MB-613)
+        text_refs.store(conn, workspace_id, "item", iid, cols["body"])
     return iid
 
 
@@ -362,6 +365,9 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
         _relations(conn, it["workspace_id"], it["id"], **relations)
     if cols or people or relations:
         conn.execute("UPDATE items SET revision = revision + 1, updated_at = ? WHERE id = ?", (db.now(), it["id"]))
+    if "body" in cols:
+        from . import text_refs   # what its text names (MB-613)
+        text_refs.store(conn, it["workspace_id"], "item", it["id"], cols["body"] or "")
     if it["category"] == "todo" and (people or "owner_id" in cols or (relations and "needs" in relations)):
         # who it's for, or what it waits on, changed in Todo: auto mode's cooldown starts again (MB-534)
         conn.execute("UPDATE items SET todo_at = ? WHERE id = ?", (db.now(), it["id"]))
@@ -399,6 +405,9 @@ def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, 
                        (it["workspace_id"], it["id"], it["state"], s["name"], it["category"], s["category"], by,
                         (reason or "")[:1000] or None, db.dumps(evidence) if evidence else None, undo_of,
                         t)).fetchone()[0]
+    if reason:
+        from . import text_refs   # what its reason names (MB-613)
+        text_refs.store(conn, it["workspace_id"], "move", mid, reason[:1000])
     # into Todo: auto mode's cooldown starts (MB-534); out of it, it's kept, as no query reads it there
     todo_at = t if s["category"] == "todo" else it.get("todo_at")
     conn.execute("""UPDATE items SET state = ?, category = ?, outcome = ?, closed_at = ?, revision = revision + 1,

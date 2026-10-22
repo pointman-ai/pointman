@@ -14,11 +14,12 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 
 from .. import db as core_db
 from .. import projects as pj
+from .. import refs as refs_, text_refs
 from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, core, once, posts_out, threads_out
 from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
-                     NewSprint, Page, PostInThread, RankChange, SprintOut)
+                     NewSprint, Page, PostInThread, RankChange, SprintOut, TextRefOut)
 
 router = APIRouter()
 
@@ -148,6 +149,13 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
     working = _working(c, rows)
     started = _started(c, rows)
     posts = pj.post_counts(c, ids)
+    found = text_refs.load(c, "item", ids)
+    named = refs_.Refs(c, rows[0]["workspace_id"])
+    for fs in found.values():
+        for f in fs:
+            named.want(f["kind"], f["target"])
+    if found:
+        named.resolve()
     kinds: dict[tuple[int, str], dict] = {}
     out = []
     for r in rows:
@@ -172,6 +180,8 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             done_when=core_db.loads(r["done_when"]) or k.get("done_when") or [], priority=r["priority"],
             estimate=r["estimate"], start=r["start"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
             hill=r["hill"], labels=core_db.loads(r["labels"]) or [], rank=r["rank"], x=core_db.loads(r["extra"]) or {},
+            body_refs=[TextRefOut(at=[f["start"], f["stop"]], written=f["written"],
+                                  ref=named.named(f["kind"], f["target"], f["written"])) for f in found.get(r["id"], [])],
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
             auto=bool(r["auto"]), post_count=posts.get(r["id"], 0),
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
