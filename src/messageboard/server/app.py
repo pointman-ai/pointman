@@ -1068,6 +1068,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     ctx.media_url = media_url       # (splits.py: a link a node fetches a part's preview from)
 
+    def derive(label: str) -> bytes:
+        """A key of core's own for `label`, from its signing secret: the same each time, never stored (a workflow's
+        webhook secret: workflows.py)."""
+        return hmac.new(secret, f"derive:{label}".encode(), hashlib.sha256).digest()
+
+    ctx.derive = derive
+
     def page_url(version_id: int, path: str) -> str:
         exp = expiry()
         return f"/p/{version_id}/{exp}/{sign(f'p:{version_id}:{exp}')}/{quote(path)}"

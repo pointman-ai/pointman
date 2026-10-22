@@ -1973,6 +1973,63 @@ class NewMilestone(BaseModel):
 
 
 
+class WorkflowOut(BaseModel):
+    """One of the workspace's workflows (docs/dev/workflows.md)."""
+    name: str = Field(examples=["canary"], description="its id in routes")
+    title: str = Field(description="its file's `name`")
+    on: bool = Field(description="switched on by a person, and running as them; off: a draft or switched off")
+    trigger: str | None = Field(None, description="webhook | canary | schedule | event")
+    revision: int
+    updated_at: str
+    last_run: str | None = Field(None, description="its last run's state: queued | running | waiting | done | failed")
+    last_run_at: str | None = None
+
+
+class WorkflowFileOut(BaseModel):
+    name: str
+    revision: int = Field(description="send it back as If-Match with your edit")
+    text: str = Field(description="the workflow's file, TOML (docs/dev/workflows.md)")
+    on: bool
+
+
+class WorkflowFileIn(BaseModel):
+    text: str = Field(max_length=65_536, description="the whole file, TOML")
+
+
+class WorkflowSaved(BaseModel):
+    name: str
+    revision: int = Field(description="its revision now (with dry_run: what it would be)")
+    on: bool = Field(description="whether it's on now")
+    draft: bool = Field(description="it said `on = true`, but an agent saved it: off until a person saves it on")
+    saved: bool = Field(description="false for a dry run")
+
+
+class WorkflowSecret(BaseModel):
+    secret: str = Field(description="shown this once: give it to the sender (its webhook's secret), or keep only url")
+    url: str = Field(description="where deliveries go: the secret is in it")
+
+
+class WorkflowEventOut(BaseModel):
+    at: str
+    matched: bool = Field(description="its trigger's `where` held")
+    run: int | None = Field(None, description="the run it started (none: off, didn't match, or over the limit)")
+    event: dict
+
+
+class WorkflowRunOut(BaseModel):
+    id: int
+    state: str = Field(description="queued | running | waiting | done | failed")
+    step: int = Field(description="the next step's place, from 0")
+    revision: int = Field(description="the file's revision it runs")
+    started_at: str
+    updated_at: str
+    error: str | None = None
+    skipped: int = Field(0, description="firings over the limit while it was the newest run")
+    waiting: dict | None = Field(None, description="what it waits on: an ask's post, a reply, a time")
+    log: list[dict] = Field(description="each step as it ran: id, kind, at, and what it did, or why not")
+    event: dict
+
+
 class ProjectFileOut(BaseModel):
     project: str = Field(examples=["MB"], description="its key")
     revision: int = Field(description="send it back as If-Match with your edit")

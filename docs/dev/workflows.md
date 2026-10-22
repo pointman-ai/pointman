@@ -40,7 +40,7 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 
 | `kind` | Fires when | Its fields |
 |---|---|---|
-| `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (a header, its name and the vault secret), `github`, `stripe`. The body is `event`, at most 64 KB of JSON |
+| `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (`header` names where the signature comes), `github`, `stripe`; each signed with the workflow's own secret, which core derives from its key and never stores. The body is `event`, at most 64 KB of JSON |
 | `canary` | A Canarytokens alert arrives | A `webhook` with Canarytokens' fields: `memo`, `src_ip`, `time`, `channel`, `token_type`, `manage_url`, `additional_data` |
 | `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
 | `event` | Something on the board | `event`: one of core's change feed's (`post.created`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the owner may see it |

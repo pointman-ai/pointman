@@ -50,8 +50,7 @@ def test_each_trigger_and_its_fields_are_checked():
     assert wf.parse('name = "x"\n[trigger]\nkind = "event"\nevent = "item.moved"\n'
                     'where = [{ field = "event.to", is = "In review" }]\n' + base).where == [
         {"field": "event.to", "is": "In review"}]
-    assert wf.parse('name = "x"\n[trigger]\nkind = "webhook"\nverify = "hmac-sha256"\nheader = "X-Sig"\n'
-                    'secret = "CI_HOOK"\n' + base)
+    assert wf.parse('name = "x"\n[trigger]\nkind = "webhook"\nverify = "hmac-sha256"\nheader = "X-Sig"\n' + base)
     for trigger, says in [
         ('kind = "extension"', "trigger.kind: an extension's events start workflows in version 2"),
         ('kind = "email"', "trigger.kind: one of webhook, canary, schedule, event"),
@@ -60,7 +59,7 @@ def test_each_trigger_and_its_fields_are_checked():
         ('kind = "schedule"\ncron = "0 8 * * *"\nzone = "Mars/Olympus"', "trigger.zone: an IANA time zone"),
         ('kind = "event"\nevent = "post.liked"', "trigger.event: one of post.created"),
         ('kind = "webhook"\nverify = "basic"', "trigger.verify: one of secret-url"),
-        ('kind = "webhook"\nverify = "hmac-sha256"', "trigger: hmac-sha256 names the header"),
+        ('kind = "webhook"\nverify = "hmac-sha256"', "trigger.header: hmac-sha256 names the header"),
         ('kind = "canary"\ncron = "* * * * *"', "trigger.cron: not a canary trigger's field"),
         ('kind = "event"\nevent = "post.created"\nwhere = [{ field = "steps.x.post", is = 1 }]',
          "trigger.where[1].field: 'steps.x.post': a trigger's conditions read the event only"),

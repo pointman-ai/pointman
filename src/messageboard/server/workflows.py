@@ -8,16 +8,28 @@ them all at once, as a project's file does.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import re
+import secrets
 import tomllib
 import zoneinfo
 from dataclasses import dataclass, field
+
+from . import db
 
 MAX_BYTES = 64 * 1024                    # a workflow's file
 MAX_STEPS = 50
 MAX_TEXT = 4000                          # a post's text, an agent's instructions, an ask's question
 MAX_OPTIONS = 6
 MAX_WAIT_MINUTES = 7 * 24 * 60           # a wait, at most a week
+NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")   # a workflow's name: its id in routes (canary, ci-failed)
+KEEP_EVENTS = 50                         # what each trigger saw lately, matched or not
+EVENT_DAYS = 7
+RUNS_PER_MINUTE = 5                      # more than this a minute are counted, and the next run says how many
+MAX_EVENT = 64 * 1024                    # a webhook's body
 ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 FIELD = re.compile(r"(event|steps)(\.[A-Za-z0-9_]+){1,8}")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
@@ -25,9 +37,9 @@ TESTS = ("is", "is_not", "has", "exists", "above", "below")
 
 # what starts a run, and its own fields (a webhook's, canary's or event's payload is `event`)
 TRIGGERS: dict[str, dict] = {
-    "webhook": {"fields": {"verify": "secret-url | hmac-sha256 | github | stripe",
-                           "header": "hmac-sha256: the header the signature comes in",
-                           "secret": "hmac-sha256: the vault secret it's made with"},
+    "webhook": {"fields": {"verify": "secret-url | hmac-sha256 | github | stripe: how a delivery's signed, with the "
+                                     "workflow's own secret (POST …/secret shows it once)",
+                           "header": "hmac-sha256: the header the signature comes in"},
                 "gives": ["event (the request's JSON body)"]},
     "canary": {"fields": {}, "gives": ["event.memo", "event.src_ip", "event.time", "event.channel",
                                        "event.token_type", "event.manage_url", "event.additional_data"]},
@@ -151,8 +163,8 @@ def _trigger(t: dict, say) -> list[dict]:
         verify = t.get("verify", "secret-url")
         if verify not in VERIFY:
             say("trigger.verify", f"one of {', '.join(VERIFY)}")
-        if verify == "hmac-sha256" and not all(isinstance(t.get(k), str) and t[k] for k in ("header", "secret")):
-            say("trigger", "hmac-sha256 names the header and the vault secret: header and secret")
+        if verify == "hmac-sha256" and not (isinstance(t.get("header"), str) and t["header"]):
+            say("trigger.header", "hmac-sha256 names the header its signature comes in")
     if kind == "schedule":
         if (why := cron_problem(t.get("cron"))) is not None:
             say("trigger.cron", why)
@@ -344,3 +356,170 @@ def cron_values(part: str, lo: int, hi: int) -> set[int] | None:
             return None
         out.update(range(a, b + 1, int(step) if step else 1))
     return out
+
+
+# ------------------------------------------------------------------------------------------- the store
+
+
+class Stale(Exception):
+    """A save made from an older revision than the one kept (409)."""
+
+    def __init__(self, revision: int):
+        super().__init__(f"the workflow has changed since revision {revision - 1 if revision else 0}: read it again")
+        self.revision = revision
+
+
+def get(conn, workspace_id: int, name: str):
+    return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? AND name = ?", (workspace_id, name)).fetchone()
+
+
+def listed(conn, workspace_id: int) -> list:
+    return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? ORDER BY name", (workspace_id,)).fetchall()
+
+
+def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, person: bool,
+         revision: int | None = None) -> dict:
+    """Inside the caller's transaction: `text` as workflow `name`'s next revision, checked whole (Problems). With
+    `revision`, refused (Stale) when it isn't the one kept. `on = true` switches it on only when a person saves it, and
+    it then runs as them; an agent's save is a draft, off until a person switches it on (docs/dev/workflows.md)."""
+    w = parse(text)
+    row = get(conn, workspace_id, name)
+    if revision is not None and (row["revision"] if row else 0) != revision:
+        raise Stale(row["revision"] if row else 0)
+    enabled = w.on and person
+    now = db.now()
+    if row is None:
+        wid = conn.execute("""INSERT INTO workflows (workspace_id, name, text, revision, enabled, enabled_by, made_by,
+                                                     created_at, updated_at)
+                              VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id""",
+                           (workspace_id, name, text, enabled, member_id if enabled else None, member_id, now,
+                            now)).fetchone()[0]
+        rev = 1
+    else:
+        wid, rev = row["id"], row["revision"] + 1
+        # who switched it on stays, unless this save switches it off or another person switches it on
+        by = (member_id if not row["enabled"] or row["enabled_by"] is None else row["enabled_by"]) if enabled else None
+        conn.execute("""UPDATE workflows SET text = ?, revision = ?, enabled = ?, enabled_by = ?, failures = 0,
+                                             updated_at = ? WHERE id = ?""", (text, rev, enabled, by, now, wid))
+    conn.execute("INSERT INTO workflow_revisions (workflow_id, revision, text, saved_by, saved_at) VALUES (?, ?, ?, ?, ?)",
+                 (wid, rev, text, member_id, now))
+    return {"id": wid, "revision": rev, "on": enabled, "draft": w.on and not person}
+
+
+def remove(conn, workspace_id: int, name: str) -> bool:
+    return conn.execute("DELETE FROM workflows WHERE workspace_id = ? AND name = ?", (workspace_id, name)).rowcount > 0
+
+
+def secret_of(row, derive) -> str | None:
+    """Its webhook's secret: derived from core's own key (`derive`, ctx.derive) and its salt, never stored, so core can
+    check a signature made with it; None until one's been made."""
+    if not row["secret_salt"]:
+        return None
+    raw = derive(f"workflow:{row['id']}:{row['secret_salt']}")
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")[:32]
+
+
+def new_secret(conn, row, derive) -> str:
+    """A new secret for its webhook: the old one stops working. Shown once."""
+    salt = secrets.token_hex(8)
+    conn.execute("UPDATE workflows SET secret_salt = ?, updated_at = ? WHERE id = ?", (salt, db.now(), row["id"]))
+    return secret_of({"id": row["id"], "secret_salt": salt}, derive)
+
+
+def secret_ok(row, secret: str, derive) -> bool:
+    want = secret_of(row, derive)
+    return want is not None and hmac.compare_digest(want, secret)
+
+
+def signed_ok(trigger: dict, secret: str, body: bytes, headers) -> bool:
+    """Whether a webhook's body is signed as its trigger's `verify` says, with the workflow's secret. The secret
+    address itself is checked first, for every kind."""
+    verify = trigger.get("verify", "secret-url")
+    if verify == "secret-url" or trigger.get("kind") == "canary":
+        return True
+    def mac(data: bytes) -> str:
+        return hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
+    if verify == "github":
+        got = headers.get("x-hub-signature-256") or ""
+        return hmac.compare_digest(got, "sha256=" + mac(body))
+    if verify == "hmac-sha256":
+        got = (headers.get(trigger.get("header", "").lower()) or "").removeprefix("sha256=")
+        return hmac.compare_digest(got, mac(body))
+    if verify == "stripe":
+        parts = dict(p.split("=", 1) for p in (headers.get("stripe-signature") or "").split(",") if "=" in p)
+        return "t" in parts and hmac.compare_digest(parts.get("v1", ""), mac(f"{parts['t']}.".encode() + body))
+    return False
+
+
+# ------------------------------------------------------------------------------------------- conditions
+
+
+def value_at(ctx: dict, ref: str):
+    """`event.memo` or `steps.ask.choice` in `ctx` ({event, steps}), or None where it isn't."""
+    v = ctx
+    for part in ref.split("."):
+        if isinstance(v, dict) and part in v:
+            v = v[part]
+        elif isinstance(v, list) and part.isdigit() and int(part) < len(v):
+            v = v[int(part)]
+        else:
+            return None
+    return v
+
+
+def holds(conditions: list[dict], ctx: dict) -> bool:
+    """Whether every condition holds of `ctx`."""
+    for c in conditions:
+        test = next(t for t in TESTS if t in c)
+        want, got = c[test], value_at(ctx, c["field"])
+        if test == "exists":
+            ok = (got is not None) == want
+        elif test == "is":
+            ok = got == want
+        elif test == "is_not":
+            ok = got != want
+        elif test == "has":
+            ok = str(want).lower() in (json.dumps(got) if isinstance(got, (dict, list)) else str(got or "")).lower()
+        else:
+            ok = type(got) in (int, float) and (got > want if test == "above" else got < want)
+        if not ok:
+            return False
+    return True
+
+
+def fill(text: str, ctx: dict, *, markdown: bool = False) -> str:
+    """`text` with each {{ field }} filled in from `ctx`; escaped for Markdown when it goes in a post."""
+    def one(m: re.Match) -> str:
+        v = value_at(ctx, m.group(1))
+        s = "" if v is None else (json.dumps(v) if isinstance(v, (dict, list)) else str(v))
+        return re.sub(r"([\\`*_{}\[\]<>()#+!|~])", r"\\\1", s) if markdown else s
+    return TEMPLATE.sub(one, text)
+
+
+# ------------------------------------------------------------------------------------------- what a trigger saw
+
+
+def saw(conn, row, event: dict) -> int | None:
+    """Inside the caller's transaction: `event` reached workflow `row`'s trigger. Kept (the last KEEP_EVENTS, a week),
+    matched against its `where`; a run queued when it's on and matched, unless RUNS_PER_MINUTE have started this
+    minute (counted: the next run says how many). The run's id, or None."""
+    w = parse(row["text"])
+    now = db.now()
+    matched = holds(w.where, {"event": event})
+    run_id = None
+    if matched and row["enabled"]:
+        recent = conn.execute("SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ? AND started_at > ?",
+                              (row["id"], now - 60)).fetchone()[0]
+        if recent >= RUNS_PER_MINUTE:
+            conn.execute("""UPDATE workflow_runs SET skipped = skipped + 1 WHERE id =
+                            (SELECT MAX(id) FROM workflow_runs WHERE workflow_id = ?)""", (row["id"],))
+        else:
+            run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at)
+                                     VALUES (?, ?, ?, 'queued', ?, ?) RETURNING id""",
+                                  (row["id"], row["revision"], db.dumps(event), now, now)).fetchone()[0]
+    conn.execute("INSERT INTO workflow_events (workflow_id, event, matched, run_id, at) VALUES (?, ?, ?, ?, ?)",
+                 (row["id"], db.dumps(event), matched, run_id, now))
+    conn.execute("""DELETE FROM workflow_events WHERE workflow_id = ? AND (at < ? OR id <= COALESCE(
+                        (SELECT id FROM workflow_events WHERE workflow_id = ? ORDER BY id DESC OFFSET ? LIMIT 1), 0))""",
+                 (row["id"], now - EVENT_DAYS * 86400, row["id"], KEEP_EVENTS))
+    return run_id
