@@ -149,6 +149,11 @@ impl Phone {
 
 /// The node up with the stand-in running, and `pane.open` among what it takes.
 async fn ready(dir: &Scratch, phone: &Phone, extra: &[&str]) -> (Mock, Node, UnboundedSender<Ctl>) {
+    setup(dir, phone);
+    boot(dir, extra).await
+}
+
+fn setup(dir: &Scratch, phone: &Phone) {
     let root = dir.path("ext/voice/0.1.0");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
@@ -170,6 +175,10 @@ async fn ready(dir: &Scratch, phone: &Phone, extra: &[&str]) -> (Mock, Node, Unb
     .unwrap();
     std::fs::create_dir_all(dir.path("state")).unwrap();
     std::fs::create_dir_all(dir.path("sdk")).unwrap();
+}
+
+/// The node up on what's set up in `dir` (again, after it stopped), its one extension running.
+async fn boot(dir: &Scratch, extra: &[&str]) -> (Mock, Node, UnboundedSender<Ctl>) {
     let mut core = Mock::start(Opts::default()).await;
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let mut args = vec![
@@ -575,6 +584,31 @@ async fn opens_that_arent_a_calls_are_refused_and_an_unwatched_call_closes() {
         json!({"t": "pane_ctl", "id": "pane_52", "op": "closed", "reason": "no_viewer", "bytes_down": 0, "bytes_up": 0})
     );
     assert!(started.elapsed() >= Duration::from_millis(1500), "{:?}", started.elapsed());
+}
+
+/// A call's key is good for one open, ever (shipwright, thread 17032 [18948]): its nonces count from 0, so a second
+/// open under it would seal sound under nonces already used. The node writes each key down before it uses it, so
+/// the same key is refused while its pane is open, and again by the node started after this one, for the same
+/// pane's open sent again. The extension hears of it once.
+#[tokio::test]
+async fn a_calls_key_opens_one_pane_ever_even_after_the_node_restarts() {
+    let dir = Scratch::new("callkey");
+    let phone = Phone::new(7);
+    let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
+    let app = App::new(&dir, 70, "call");
+    open_call(&mut core, &node, &ctl, app.open(&phone, 1031, "pane_70", json!({"quiet": true}), 31)).await;
+    ctl.send(Ctl::Send(app.open(&phone, 1032, "pane_71", json!({}), 32))).unwrap();
+    let closed = ctl_frame(&mut core, &node, "pane_71", "closed", 10.0).await;
+    assert!(closed["reason"].as_str().unwrap().contains("used before"), "{closed}");
+
+    // the node's process goes, and its pane with it; the node started next is sent the same open again
+    drop((ctl, node, core));
+    let (mut core, node, ctl) = boot(&dir, &[]).await;
+    ctl.send(Ctl::Send(app.open(&phone, 1033, "pane_70", json!({}), 33))).unwrap();
+    let closed = ctl_frame(&mut core, &node, "pane_70", "closed", 10.0).await;
+    let reason = closed["reason"].as_str().unwrap();
+    assert!(reason.contains("used before: each call pane needs a fresh one"), "{closed}");
+    assert_eq!(ext_log(&dir).matches("open pane_70 ").count(), 1, "the extension heard of it once:\n{}", ext_log(&dir));
 }
 
 // ------------------------------------------------------------------------------- iroh
