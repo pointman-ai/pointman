@@ -339,6 +339,14 @@ tail -f ~/Library/Logs/message-board/agent.log
   thread 1018 [18801]). A grant holds across upgrades only while the build is signed with the same identity
   (Apple Development, team 73UM3JNDJ3): an ad-hoc build's identity is its own hash, so each one asks again.
   Keep extensions out of these folders: install them, rather than linking a checkout.
+- **Many Macs, no clicks** (MB-612; James, thread 1018 [18726]): the best fix is needing no grant, with agents'
+  folders outside the guarded ones (`~/pointman/…`, `~/code/…`). Where they must stay, a device-management (MDM)
+  server can grant the folder ahead of time with a Privacy Preferences Policy Control payload
+  (`com.apple.TCC.configuration-profile-policy`): the folder's service (`SystemPolicyDocumentsFolder`,
+  `SystemPolicyDesktopFolder` or `SystemPolicyDownloadsFolder`), `IdentifierType` `path`, `Identifier`
+  `/Users/<you>/.local/bin/pointman-node`, `CodeRequirement` its designated requirement (`codesign -d -r-
+  ~/.local/bin/pointman-node`), and `Authorization` `Allow`. macOS takes this payload only from an MDM server,
+  never from a profile installed by hand, and it holds across upgrades while the signing identity does.
 - **The stub server:** `ai.aurelio.messageboard.server` runs `mb serve --moved-to
   https://james.pointman.network` at the old local address. Every request gets `410` with
   `X-MB-Moved-To`.
