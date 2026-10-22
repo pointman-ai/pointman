@@ -19,12 +19,18 @@ So an agent can:
 1. **An agent opens one.** `open_pane(shell={"machine": "studio", "folder": "~/x"})` puts a pane in the
    person's layout:
    `{"kind": "terminal", "terminal": {"kind": "shell", "machine", "folder", "driver": "<agent>"}, "ref": "<random>", "opened_by": "<agent>"}`.
+   With `"command": "nvim ."` (EXT-16) the pane's `terminal` has it too, and the shell starts that program
+   instead of a prompt: one line, at most 1024 characters, no control characters. The layout refuses one
+   anywhere but on a shell.
 2. **Their app opens it at once:** no card and no tap. It's a normal shell open
    (`POST /v1/workspaces/{ws}/terminals`, [terminals.md](terminals.md)), signed by the device, plus:
    - `driver` (the agent's handle), `driver_until` (unix seconds, integer: now + 1 h by default, at most 8 h
      ahead) and `driver_mode` (`type`). With a signature, all three are in its payload too, and core checks
      them like the rest;
    - `pane_ref`: the pane's `ref`. It's for routing only and isn't signed.
+   - `command`, when the pane has one, in the body and in the signed payload. Core and the node refuse one
+     that isn't exactly what the device signed, and one in an unsigned open
+     ([terminals-signing.md](terminals-signing.md), "A shell that starts a program").
 3. **Core** sends the node `terminal.open` with `driver`, `driver_until` and `driver_mode` in its params,
    and keeps them, with `pane_ref`, on the terminal's record.
 4. **The agent drives it** with `terminal_send`, `terminal_read` and `terminal_wait` on the pane's address.
@@ -83,11 +89,11 @@ The node reads with a screen model of its PTY (the `vt100` crate, 1000 lines of 
 
 | Tool | Does |
 |---|---|
-| `open_pane(shell={"machine", "folder"}, at?, split?, new_tab?)` | Puts a shell on the person's screen with the agent let type in it. Answers its address |
+| `open_pane(shell={"machine", "folder", "command"?}, at?, split?, new_tab?)` | Puts a shell on the person's screen with the agent let type in it, running `command` (`nvim .`) when it's given. Answers its address |
 | `terminal_send(pane, text?, keys?)` | Types, then answers with the screen |
 | `terminal_read(pane, lines=40)` | The last lines |
 | `terminal_wait(pane, pattern, timeout=30)` | Waits for a regex, then answers with the screen (or "not seen") |
-| `read_layout()` | For each shell: where it is, and who may read or type in it |
+| `read_layout()` | For each shell: where it is, what it runs, and who may read or type in it |
 
 A shell just put on the screen takes the app a moment to open, so the terminal tools wait up to 8 s for it.
 
@@ -111,10 +117,10 @@ person let that agent drive, and only until `until`.
 | | |
 |---|---|
 | `server/pane_agents.py` | `open_pane` gives an agent's shell pane its `driver` and `ref`; `pane_at` |
-| `server/terminals.py` | `driver*` and `pane_ref` on the open, `driven` (a pane's terminal), `drive` (the job, its checks, the audit), the relay's `driver` op |
+| `server/terminals.py` | `driver*`, `pane_ref` and `command` on the open, `driven` (a pane's terminal), `drive` (the job, its checks, the audit), the relay's `driver` op |
 | `server/v1/terminals.py` | `POST …/terminals` takes `driver`, `driver_until`, `driver_mode`, `pane_ref` |
 | `server/mcp_tools.py` | `open_pane(shell=)`, `terminal_send`, `terminal_read`, `terminal_wait`, `read_layout`'s shells |
-| `server/pg.py` | `terminals.driver`, `driver_until`, `driver_mode`, `pane_ref` |
+| `server/pg.py` | `terminals.driver`, `driver_until`, `driver_mode`, `pane_ref`, `command` |
 | `tests/test_agent_terminals.py` | Opening one, each op end to end, the node's word on who may drive, the refusals |
 
 ## The behaviour: how to walk someone through it
