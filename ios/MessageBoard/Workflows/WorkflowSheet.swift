@@ -276,17 +276,21 @@ struct WorkflowNames: View {
             HStack {
                 if !editor.asText {
                     // whether it runs now, not what the file says: an agent's `on = true` switches nothing until a
-                    // person saves it, and the words say what saving does
+                    // person saves it, and the words under it say what saving does
                     Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) })).toggleStyle(.switch)
+                        .fixedSize()
                         .accessibilityIdentifier("workflow-on")
-                    Text(editor.onWords)
-                        .font(.callout).foregroundStyle(editor.onShown == editor.savesOn ? .secondary : Tone.warm)
-                        .accessibilityIdentifier("workflow-on-words")
                 }
                 Spacer()
                 Button(editor.asText ? "Edit the fields" : "Edit the file") { editor.toggleText() }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("workflow-as-text")
+            }
+            if !editor.asText {
+                Text(editor.onWords)
+                    .font(.callout).foregroundStyle(editor.onShown == editor.savesOn ? .secondary : Tone.warm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("workflow-on-words")
             }
         }
     }
