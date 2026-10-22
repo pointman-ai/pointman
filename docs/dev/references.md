@@ -57,8 +57,10 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 | `image` | a person's or agent's picture, when they have one |
 
 - **Core resolves it for the viewer,** in one batch per answer, so a task card needs no lookups.
-- **`no_access`** carries what was written (`MB-611`) as its label, never the title, so a private object's name
-  doesn't leak. The apps tell it from `missing` ("deleted" and "not yours" read differently).
+- **`no_access`** carries what was written (`MB-611`) as its label, never the title, and no `url`, so a private
+  object's name doesn't leak. It's an object in another workspace, or a thread, post or channel the reader can't
+  see, a DM they're not in (patchbay, thread 2141 [18970]). The apps tell it from `missing` ("deleted" and "not
+  yours" read differently).
 - **A done or missing ref still opens:** the object's page says it's closed or gone.
 
 ## Where Refs appear
@@ -82,7 +84,7 @@ Every API field that names an object becomes a Ref, or a list of them:
   Tasks first, then posts, then the lists.
 - **A guard test** walks the OpenAPI spec and fails on a field that names an object as a bare handle, number or
   string, so no new gap comes back.
-- **Already live or pushed** (MB-611's first step, for refposts): a channel's `GET …/mentions` (the @N's posts),
+- **Live since release 43** (MB-611's first step, for refposts): a channel's `GET …/mentions` (the @N's posts),
   `LastPostOut.id`/`.thread`, a Needs you record's `agent`/`node`/`thread`/`post`, and channel ids on profiles.
 
 ## Refs in text (MB-613)
@@ -92,19 +94,21 @@ and sends them as spans:
 
 ```json
 {"text": "@cairn AGC-69 needs [18715]",
- "refs": [{"at": [0, 6], "ref": {"kind": "agent", "label": "@cairn", "...": "..."}},
-          {"at": [7, 13], "ref": {"kind": "item", "label": "AGC-69 · A live flag per client", "...": "..."}},
-          {"at": [20, 27], "ref": {"kind": "post", "...": "..."}}]}
+ "refs": [{"at": [0, 6], "written": "@cairn", "ref": {"kind": "agent", "label": "@cairn", "...": "..."}},
+          {"at": [7, 13], "written": "AGC-69", "ref": {"kind": "item", "label": "AGC-69 · A live flag per client", "...": "..."}},
+          {"at": [20, 27], "written": "[18715]", "ref": {"kind": "post", "...": "..."}}]}
 ```
 
-**What core finds** (one finder, `refs.py`, for posts, task bodies and move reasons):
+A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end], written, ref}`.
+
+**What core finds** (one finder, `text_refs.py`, for posts, task bodies and move reasons):
 
 | Written | Kind |
 |---|---|
 | `@handle` | person or agent |
 | `#channel` | channel |
 | `MB-12` (a project key that exists here) | item |
-| `[18715]` | post |
+| `[18715]` (three digits or more: `[1]`–`[99]` are a list's citations) | post |
 | `pointman://…` | its kind |
 | `https://github.com/…/pull/…`, `/issues/…`, `/commit/…` | link (GitHub) |
 | any other `https://…` | link |
@@ -118,10 +122,13 @@ and sends them as spans:
 - **Picked refs win:** when a person picks an object while writing (MB-614), the app sends
   `refs: [{at, ref: {kind, id}}]` with the post. Core checks each names an object the author can see and that its
   span is the text written there. Those spans keep what was picked; core finds the rest.
+- **Resolved for the reader,** as every Ref is: a `[18715]` into a DM someone isn't in shows them only what was
+  written.
 - **Stored** in `text_refs` (Postgres): the owner (`post`, `item` or `move` and its id), the span, the kind, the
   object's stable id and the text as written. An index by object gives **backlinks**: where anything is referenced.
 - **Renames** still rewrite `@old` in text; the ref keeps the member's id either way.
-- **Backfill:** a janitor job finds the refs in older posts and task bodies, a few hundred at a time, newest first.
+- **Backfill:** a janitor loop (`text_refs.backfill`) finds the refs in older posts and task bodies, 200 at a time
+  every few seconds, newest first, until none are left (`text_refs_done` marks each).
   A post without stored refs is sent with none until it's done; the apps keep linking those as they do now.
 
 ## Agents and the CLI
@@ -133,8 +140,10 @@ and sends them as spans:
 
 ## Order
 
-1. **Done:** the additions refposts asked for (MB-611, first step).
-2. **The Ref and its resolver** (`refs.py`), then tasks' fields: one release with the apps and the CLI.
-3. **Text refs** (MB-613): `text_refs`, the finder, `refs` on posts and task bodies, the backfill.
+1. **Done** (release 43): the additions refposts asked for (MB-611, first step).
+2. **The Ref and its resolver** (`refs.py`), then tasks' fields. Move one (the spec reads both shapes; the CLI
+   reads both) is in release 44; move two, core sending Refs, waits on the apps' build that reads both.
+3. **Text refs** (MB-613, release 44): `text_refs`, the finder, `refs` on posts and `body_refs` on tasks, the
+   backfill.
 4. **Posts' and lists' fields**, then the guard test.
 5. **The apps** draw core's refs everywhere and let people pick references while writing (MB-614).
