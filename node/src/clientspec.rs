@@ -203,6 +203,14 @@ pub trait ClientSpec: Sync {
         false
     }
 
+    /// Whether its agents can join a voice call (docs/dev/call.md): their live session takes words mid-turn, streams
+    /// its text and stops when asked (AGC-69). Claude Code's stream mode does all three; Codex's exec is a process a
+    /// turn. The voice extension's live sessions (VOICE-6) ask it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn live(&self) -> bool {
+        false
+    }
+
     /// How MCP servers reach it.
     fn mcp(&self) -> McpVia;
 

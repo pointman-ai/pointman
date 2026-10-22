@@ -61,10 +61,11 @@ rename = { headers = "http_headers" }
 drop = ["type"]
 ```
 
-Claude Code's is `protocol = "claude-stream"`, `from = "native"`, signed in with `claude auth login` (checked by
-`auth status --json`), and its MCP servers by `--mcp-config {value}` (`via = "flag"`). Gemini CLI's is
-`protocol = "acp"` (no node runs it until the ACP host, AGC-35), `from = "npm"` with `package = "@google/gemini-cli"`,
-and `how = "gemini"` with no check. The copies in `tests/fixtures/extensions` are what each repo releases.
+Claude Code's is `protocol = "claude-stream"` with `live = true` (its agents join voice calls), `from = "native"`,
+signed in with `claude auth login` (checked by `auth status --json`), and its MCP servers by `--mcp-config {value}`
+(`via = "flag"`). Gemini CLI's is `protocol = "acp"` (no node runs it until the ACP host, AGC-35), `from = "npm"` with
+`package = "@google/gemini-cli"`, and `how = "gemini"` with no check. The copies in `tests/fixtures/extensions` are
+what each repo releases.
 
 **A node installs a client with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
 Each comes from its maker, checked against the sha-256 they publish, from the node's own table
@@ -207,6 +208,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
 | `client` | `binaries`, `protocol`, `[client.install]` | for the `client` kind | A coding client agents run on ([Clients are extensions](#one-concept-extensions)). `binaries`: its program, 1 to 4 names (`^[a-z0-9][a-z0-9._-]{0,63}$`), looked for in this order, the first the name it's installed as. `protocol`: how its runs talk, `claude-stream` (Claude Code's stream-json), `codex-exec` (Codex's `exec --json`), `text` (plain text out) or `acp` (once the ACP host lands, AGC-35). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it |
 | | `npm` | no | npm's package (`@openai/codex`), where its newest version is said (health, the catalogue). The detail's `npm` when there is one |
+| | `live` | no | `true` when its agents can join a voice call ([call.md](call.md), AGC-69): a live session takes words mid-turn, streams its text and stops when asked. Only `protocol = "claude-stream"` does that, so core and the node refuse it on any other; a node also needs to run the client. Default `false` |
 | | `home_env` | no | The env var naming its own home, one per agent (`CODEX_HOME`, `^[A-Z][A-Z0-9_]{0,63}$`). Needed by `[client.mcp] via = "config-file"`, `[client.instructions] via = "file"` and `{home}` in `[client.run] args` |
 | | `api_keys` | no | Its vendor's keys, by env name (16 at most): never passed to a run, which is on its own login |
 | `client.install` | `from` | yes | How a node installs it with nothing else on the machine: `native` (its own installer: Claude Code's only, code in the node, so refused for any other id), `release` (a GitHub release binary, checked against GitHub's sha-256: `repo`, `owner/name`, and `asset`, the latest release's file name, with `{triple}` in it and no `/`), `npm` (with the node's own Node.js: `package`) or `binary` (a download: `url`, `https://` with `{platform}` in it and no spaces, and `sha256`, a table of `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` → 64 lowercase hex, at least one). Each key is required for its `from` and refused for another |

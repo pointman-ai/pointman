@@ -69,6 +69,14 @@
     {
       "case": "a blank sign_in.how",
       "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in coding client.\"\n\n[client]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[client.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[client.sign_in]\nhow = \"   \"\n\n[client.run]\nargs = [\"{prompt}\"]\n\n[client.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "live on a protocol that can't take words mid-turn",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in coding client.\"\n\n[client]\nbinaries = [\"toy\"]\nprotocol = \"text\"\nlive = true\n\n[client.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[client.sign_in]\nhow = \"toy login\"\n\n[client.run]\nargs = [\"{prompt}\"]\n\n[client.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "live that isn't true or false",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in coding client.\"\n\n[client]\nbinaries = [\"toy\"]\nprotocol = \"text\"\nlive = \"yes\"\n\n[client.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[client.sign_in]\nhow = \"toy login\"\n\n[client.run]\nargs = [\"{prompt}\"]\n\n[client.limits]\nwords = [\"(?i)quota spent\"]\n"
     }
   ]
 }
