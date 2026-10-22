@@ -191,6 +191,11 @@ final class WorkflowsRenderTests: XCTestCase {
         let schema = WorkflowsTests.schemaJSON
         BoardV1.answer(api, with: StubTransport { method, path, _ in Self.answer(method, path, schema: schema) })
         let model = AppModel(api: api)
+        // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
+        model.channels = ["general", "security", "message-board"].enumerated().compactMap { i, name in
+            try? API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+                "id": i + 1, "name": name, "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
+        }
         model.config = AppConfig(values: [SidebarLayout.itemsKey: .array(["today", "needs_you", "workflows", "extensions", "board"].map(JSONValue.string))])
         model.columns = columns
         return model

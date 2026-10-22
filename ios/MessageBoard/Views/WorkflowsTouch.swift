@@ -180,9 +180,14 @@ struct WorkflowPages: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action: back) { Label(page.back(from: start)?.title ?? "Workflows", systemImage: "chevron.left") }
-                    .labelStyle(.titleAndIcon)
-                    .accessibilityIdentifier("workflow-back")
+                // the page it goes back to, by name ("‹ Source"), as the mock's: a Label in a bar shows its icon only
+                Button(action: back) {
+                    HStack(spacing: Space.xs) {
+                        Image(systemName: "chevron.left").fontWeight(.semibold)
+                        Text(page.back(from: start)?.title ?? "Workflows")
+                    }
+                }
+                .accessibilityIdentifier("workflow-back")
             }
             ToolbarItem(placement: .principal) {
                 Text(editor.title.isEmpty ? "New workflow" : editor.title).font(.subheadline.weight(.semibold)).lineLimit(1)
