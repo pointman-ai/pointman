@@ -94,7 +94,7 @@ const NPM_WAIT: Duration = Duration::from_secs(900);
 const ASK: Duration = Duration::from_secs(60);
 
 /// Node.js for clients only on npm (Gemini CLI): this version's official build, each sha-256 from its SHASUMS256.txt.
-const NODE_JS: &str = "v24.22.0";
+const NODE_JS: &str = "v24.22.1";
 
 /// The file in the node's copy that says the version of a release binary, and the mark in `clients/claude` that the
 /// node ran Claude's own installer (its version).
@@ -135,10 +135,10 @@ fn node_platform() -> Option<&'static str> {
 fn node_js() -> Option<(String, &'static str)> {
     let platform = node_platform()?;
     let sha = match platform {
-        "darwin-arm64" => "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5",
-        "darwin-x64" => "495e3f273c645f3c4677d438304cdfc701729ea5dec5728f5c8e76a2dece4b91",
-        "linux-arm64" => "b7e7991d5407815adfa74a2a9cd4db683552c8ce32ff4a295c22e972849c3f5d",
-        _ => "28ea0a438de9a13bd7891fd758eee6c7819ee8af5442dfd8d45bd65e56d4228c",
+        "darwin-arm64" => "89c682593d76cd44233fa53b1563264e7de9cbb189cad169135c5b4fadfbc0a7",
+        "darwin-x64" => "d132557e7ee2b85af08b0c8c34338e65c6430f2238d01f727728ef42dc83b035",
+        "linux-arm64" => "33c37be234ba8bee041961047b19160f4d7d0f164e8e246f78bdd10feff148b3",
+        _ => "eb6728e77c576a35162c122c45ccadf224d89ff00abc8dae46cc2897c6002d7c",
     };
     Some((format!("node-{NODE_JS}-{platform}.tar.gz"), sha))
 }
@@ -1301,8 +1301,8 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             assert_eq!(claude_platform().as_deref(), Some("darwin-arm64"));
             assert_eq!(release_triple(), Some("aarch64-apple-darwin"));
             let (url, sha) = v.node.unwrap();
-            assert_eq!(url, "https://nodejs.org/dist/v24.22.0/node-v24.22.0-darwin-arm64.tar.gz");
-            assert_eq!(sha, "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5");
+            assert_eq!(url, "https://nodejs.org/dist/v24.22.1/node-v24.22.1-darwin-arm64.tar.gz");
+            assert_eq!(sha, "89c682593d76cd44233fa53b1563264e7de9cbb189cad169135c5b4fadfbc0a7");
         }
         if cfg!(target_os = "linux") {
             assert!(release_triple().unwrap().ends_with("-unknown-linux-musl"), "musl's, which NixOS runs");

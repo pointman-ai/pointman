@@ -152,7 +152,7 @@ fn write_streamed(mut from: impl Read, dest: &Path, check: Option<(&str, &str)>)
 }
 
 /// A whole .tar.gz into `dest` (made if it isn't there), the first `strip` parts of each path dropped (Node.js's
-/// `node-v24.22.0-darwin-arm64/`), its files' modes and its links kept. Anything that would land outside `dest`
+/// `node-v24.22.1-darwin-arm64/`), its files' modes and its links kept. Anything that would land outside `dest`
 /// stops it.
 pub fn unpack_all(tar_gz: &[u8], dest: &Path, strip: usize) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| format!("making {}: {e}", dest.display()))?;
