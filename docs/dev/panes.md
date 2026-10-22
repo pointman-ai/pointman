@@ -213,7 +213,7 @@ table` (get_message shows them as JSON).
 | `credential` | `form` (one of the extension's `[[credentials]]`), `title`, `label` | The extension's credentials form, opened in place in the pane: Sign in where the form can (MB-216), or paste a value, sealed on the device as `/rota add` is. Once it's in the vault the pane gets `tap` with the block's id and `"added"`. No secret ever passes through the pane |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 | `review` | `review`, `rev`, `files_rev`, `machine`, `folder`, `thread`, `title`, `source`, `uncommitted`, `files` (as `diff`'s), `threads: [{id, path, side, line, end, state, outdated, events}]`, `rounds: [{id, n, title, answers, files, state, reason}]`, `waiting`, `outbox` | A review of a diff: comments as conversations on its lines, and agents' rounds to accept or reject ([review.md](review.md#the-review-block), EXT-15). A pane's only, never a post's. Its inputs and keys are review.md's. An app posts an `outbox` only under a key it made itself |
-| `waterfall` | `title`, `state` (`live`, `done`), `started`, `totals`, `spans: [{id, parent, kind, name, detail, agent, model, service, start_ms, end_ms, cost_usd, tokens_in, tokens_out, tokens_cached, state, input, output}]` | Agents' work as timed bars: a tree of agents, their runs, and the runs' model and tool calls, growing while it's live ([below](#the-waterfall-block), EXT-54). A pane's only, never a post's |
+| `waterfall` | `title`, `state` (`live`, `done`), `started`, `compact` (bool), `thread`, `totals`, `spans: [{id, parent, kind, name, detail, agent, model, service, start_ms, end_ms, cost_usd, tokens_in, tokens_out, tokens_cached, state, input, output}]` | Agents' work as timed bars: a tree of agents, their runs, and the runs' model and tool calls, growing while it's live ([below](#the-waterfall-block), EXT-54). A pane's only, never a post's |
 
 - **`tone`** (stat, meter, ring, list items and their swipes, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
   (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
@@ -251,6 +251,8 @@ has one is refused.
 | `state` | `live` while the trace grows, `done` once it's finished |
 | `started` | When it starts, as an ISO time. Every `start_ms` and `end_ms` counts ms from it |
 | `totals` | `ms`, `cost_usd`, `tokens`, `tokens_cached`, `llm_calls`, `tool_calls`, `errors`: the stat tiles |
+| `compact` | True in the Live pane (EXT-55): no stat tiles, a one-line header (title · agents · duration · cost · Live or "ended 12 min ago"), folded to agents |
+| `thread` | The thread it's the trace of. ↩ on a compact block's header runs `/trace <thread>`, which opens the full trace |
 | A span's `kind` | `agent`, `run`, `llm` (a model call), `tool`, or `task` (a sub-agent) |
 | `name`, `detail` | What it is. A model call is named "Model call", with the tools it asked for as its `detail` ("Bash, Read"), so the apps can group repeats |
 | `agent`, `model` or `service` | Whose span it is, and its model or service, for its icon |
@@ -263,10 +265,13 @@ has one is refused.
 - **Spans only append,** sorted by start, each after its parent, so a span's index never changes. The patches are
   `add /b/tr/spans/-`, then `replace` of `/b/tr/spans/<n>/end_ms`, `…/state` and `…/cost_usd`, `/b/tr/totals` and
   `/b/tr/state`.
+- **The Live pane** (`/trace live`, EXT-55) is a list of compact waterfalls: running ones first, then those that
+  finished in the last 2 h. The extension adds a block when a trace starts, replaces its `state` when it ends, and
+  removes the block after 2 h.
 - **Input and output come when asked for.** A `set` carries none, which keeps a trace inside a pane's 1 MiB. ↩ on a
   span sends `{kind: "open", block, span}`, and the extension patches `spans/<n>/input` and `output`.
 - **What the node checks** (node/src/extensions/panes.rs), on a `set` and on the result of every patch:
-  - a `title`, and a `state` of `live` or `done`;
+  - a `title`, and a `state` of `live` or `done`; `compact` true or false, and `thread` a thread's id, when given;
   - `totals`' numbers aren't below 0;
   - at most 10,000 spans, each with an `id` unique among them;
   - each span's `parent` is null or a span before it;

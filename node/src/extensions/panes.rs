@@ -340,6 +340,8 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
             has("title", is_text, "text")?;
             has("state", |v| v == "live" || v == "done", "live or done")?;
             opt("started", is_text, "an ISO time")?;
+            opt("compact", Value::is_boolean, "true or false")?;
+            opt("thread", Value::is_u64, "a thread's id")?;
             opt(
                 "totals",
                 |v| v.as_object().is_some_and(|t| t.values().all(|n| n.is_null() || is_amount(n))),
@@ -1980,7 +1982,8 @@ mod tests {
             b["spans"][n][k] = v;
             block_fields(b.as_object().unwrap())
         };
-        for k in ["started", "totals"] {
+        assert!(with("compact", json!(true)).is_ok() && with("thread", json!(17856)).is_ok());
+        for k in ["started", "totals", "compact", "thread"] {
             let mut b = whole.clone();
             b.as_object_mut().unwrap().remove(k);
             assert!(block_fields(b.as_object().unwrap()).is_ok(), "{k} is optional");
@@ -1994,6 +1997,8 @@ mod tests {
         for (k, v, says) in [
             ("title", json!(null), "title must be text"),
             ("state", json!("running"), "state must be live or done"),
+            ("compact", json!("yes"), "compact must be true or false"),
+            ("thread", json!("17856"), "thread must be a thread's id"),
             ("totals", json!({"ms": -1}), "totals must be"),
             ("totals", json!([1]), "totals must be"),
             ("spans", json!({"a": 1}), "spans must be a list"),
