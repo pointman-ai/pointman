@@ -635,17 +635,22 @@ def spawn_request(conn, rid: int):
     return r
 
 
-def ready(conn, rid: int) -> int:
+def ready(conn, rid: int) -> int | None:
     """The Mac set it up: mention it in the thread and close the request. Its first session starts on
-    the task the /spawn gave it (and reports back to whoever spawned it), or else says hello."""
+    the task the /spawn gave it (and reports back to whoever spawned it), or else says hello. A spawn whose
+    settings the registry can't keep fails, its card saying why (MB-587): None then."""
     r = spawn_request(conn, rid)
     p = db.loads(r["params"], {})
     # it wakes on that machine from now on, in the folder and on the model the /spawn gave it, before its
     # hello: core's wakes take them from here (MB-349)
     member_id = board.member_by_handle(conn, p["handle"])["id"]
+    try:
+        agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"),
+                                  p.get("profile"), p.get("resident") if p.get("profile") else None)
+    except agent_registry.Invalid as e:
+        _end_spawn(conn, r, f"@{p['handle']} was set up on {r['machine']}, but nothing would wake it: {e}")
+        return None
     conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
-    agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"), p.get("profile"),
-                              p.get("resident") if p.get("profile") else None)
     if p.get("profile"):
         seed_memory(conn, r, p, member_id)
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"

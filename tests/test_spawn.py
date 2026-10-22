@@ -464,6 +464,32 @@ def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(wor
     assert registry()[1] == "~/edited"
 
 
+def test_a_spawn_into_home_wakes_and_one_the_registry_cant_keep_fails(world, monkeypatch):
+    """MB-587 (loupe, thread 649 [17798]): /spawn airsetup … ~ said "ready" and never woke. The registry refused a
+    bare ~, and from_spawn dropped it without a word, so core's wakes had no machine for it. ~ is a folder now, and a
+    setting the registry can't keep fails the spawn, saying why, rather than "ready" for an agent nothing wakes."""
+    from messageboard.server import agent_registry, db, waking
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn homer claude studio ~"}, headers=james)
+    assert node.take("spawn")["ready"]["message_id"]
+    p = node.take("agent.wake")["params"]
+    assert (p["handle"], p["folder"]) == ("homer", "~")
+    conn = db.connect(world["data"] / "board.db")
+    a = {a["handle"]: a for a in waking.resident_agents(conn, every=True)}["homer"]
+    assert (a["machine"], a["folder"]) == ("studio", "~")
+
+    def refuse(*args, **kwargs):
+        raise agent_registry.Invalid("model: not one")
+    monkeypatch.setattr(agent_registry, "from_spawn", refuse)
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn nobody claude studio ~/x"}, headers=james)
+    assert node.take("spawn")["ready"]["message_id"] is None
+    r = conn.execute("SELECT status, message FROM requests WHERE kind = 'spawn' ORDER BY id DESC LIMIT 1").fetchone()
+    assert r["status"] == "failed" and "nothing would wake it: model: not one" in r["message"]
+    gone = conn.execute("SELECT despawned_at, wake FROM members WHERE handle = 'nobody'").fetchone()
+    assert gone["despawned_at"] is not None and not gone["wake"]       # off the lists: the same /spawn brings it back
+
+
 def test_spawn_suggests_the_models_its_client_knows(world):
     """James, thread 1018 [5839]: a model picked as you type, not guessed (`sonnet-5.5` isn't one). After
     a type: its client's names for the latest of each, then the full names the machines have run in the
