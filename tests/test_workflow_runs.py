@@ -348,6 +348,16 @@ def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(e
     c.post(f"/api/messages/{again}/answer", json={"choice": 1}, headers=env["james"])
     assert conn.execute("SELECT live_revision FROM workflows WHERE name = 'canary'").fetchone()[0] == 1
     assert "has changed since" in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+    # nothing the drafting agent wrote mentions anyone, every step shows, and asking again settles the last card
+    sly = CANARY.replace('name = "Canary fired"', 'name = "for @scene"').replace(
+        'text = "Decoy {{ event.memo }}', 'text = "' + "x" * 3000 + ' {{ event.memo }}')
+    c.put(f"{URL}/sly/toml", headers=scene, json={"text": sly})
+    one = c.post(f"{URL}/sly/ask-on", headers=scene, json={"person": "james"}).json()["post"]
+    two = c.post(f"{URL}/sly/ask-on", headers=scene, json={"person": "james"}).json()["post"]
+    body = post(env, two)["body"]
+    assert board.mentioned_handles(body) == {"james"} and "4. " in body and "(cut short)" in body
+    assert post(env, two)["thread_id"] == one
+    assert json.loads(post(env, one)["meta"])["decision"]["status"] == "settled"
     # only a member is asked, and only a file that says on = true
     assert c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "nobody"}).status_code == 422
     c.put(f"{URL}/off/toml", headers=scene, json={"text": CANARY.replace("on = true", "on = false")})

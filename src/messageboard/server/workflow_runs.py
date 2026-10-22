@@ -212,7 +212,8 @@ def _person(conn, handle: str, ws: int) -> dict:
 
 
 def _signed(text: str, flow: wf.Workflow) -> str:
-    return f"{text}\n\n*Workflow: {flow.name}*"
+    """A run's post, signed with its workflow's name, which never mentions anyone."""
+    return f"{text}\n\n*Workflow: {flow.name.replace('@', '@' + chr(0x2060))}*"
 
 
 def _where(conn, row, args: dict, gave: dict, board_id: int, person: int) -> tuple[int, int | None, str | None]:
@@ -348,9 +349,16 @@ def do(conn, row, flow: wf.Workflow, run, step: wf.Step, ctx: dict) -> dict:
 ASK_OPTIONS = ["Switch it on", "Leave it off"]
 
 
+STEP_SHOWN = 200            # each step's line on ask_on's card, at most: every step shows
+
+
 def ask_on(conn, row, person: dict, by: dict) -> int:
     """Inside the caller's transaction: ask `person` to switch workflow `row`'s newest revision on, in @board's DM
-    with them, with what each step would do with a sample event. The decision card's id."""
+    with them, with what each step would do with a sample event. Nothing on the card mentions anyone but them (the
+    file's name and steps are the drafting agent's words), and each step's line is cut short so every step shows.
+    Asked again, it's in the same thread, so the earlier card is settled. The decision card's id."""
+    import re
+
     from .thread_status import board_member
 
     flow = wf.parse(row["text"])
@@ -359,13 +367,18 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     me = board_member(conn)
     kind = flow.trigger.get("kind")
     steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))
-    # each line names who a step would reach ("wake @shipwright"), which must not mention them now
-    lines = "\n".join(f"{n}. {s['would']}" for n, s in enumerate(steps, 1))[:3000].replace("@", "@\u2060")
-    text = (f"@{person['handle']} {by['handle']} drafted workflow **{row['name']}** ({flow.name}, revision "
-            f"{row['revision']}, a {kind} trigger) and asks you to switch it on. It runs as you.\n\n"
-            f"What each step would do, with a sample event:\n{lines}")
+    cut = lambda t: t if len(t) <= STEP_SHOWN else t[:STEP_SHOWN - 1] + "… (cut short)"   # noqa: E731
+    lines = "\n".join(f"{n}. {cut(s['would'])}" for n, s in enumerate(steps, 1))
+    title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", flow.name)
+    rest = (f"{by['handle']} drafted workflow **{row['name']}** ({title}, revision {row['revision']}, a {kind} "
+            f"trigger) and asks you to switch it on. It runs as you.\n\nWhat each step would do, with a sample "
+            f"event:\n{lines}").replace("@", "@\u2060")
     cid = board.dm(conn, [me, person["id"]])
-    mid = board.post(conn, cid, me, text, title=f"Switch on {row['name']}?",
+    heading = f"Switch on {row['name']}?"
+    before = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND title = ?
+                             AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, heading)).fetchone()
+    mid = board.post(conn, cid, me, f"@{person['handle']} {rest}", title=None if before else heading,
+                     thread_id=before[0] if before else None,
                      meta={"workflow_enable": {"workflow": row["id"], "revision": row["revision"]}})
     decisions.attach(conn, mid, list(ASK_OPTIONS), None)
     return mid
