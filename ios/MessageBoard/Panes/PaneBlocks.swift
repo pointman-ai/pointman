@@ -5,7 +5,8 @@ import Foundation
 // an id unique in the pane; `stack` and `tabs` hold more. A type this app doesn't know is drawn as
 // `empty` with its type. A block that doesn't check is left out, and `problems` say why, so its
 // author sees it. Drawn by PaneBlocksView.swift. Today is drawn with them too (docs/dev/today.md):
-// `ring`, `checklist` and the list's styles are Today's own looks, wherever they're used. Shared with the Mac.
+// `ring`, `checklist` and the list's styles are Today's own looks, wherever they're used. `waterfall` is a pane's
+// only (PaneTrace.swift). Shared with the Mac.
 
 struct PaneBlock: Identifiable, Hashable {
     let id: String
@@ -35,6 +36,8 @@ struct PaneBlock: Identifiable, Hashable {
         /// an extension's credentials form (its manifest's `[[credentials]]`), opened in place: Sign in or paste
         case credential(form: String, title: String?, label: String?)
         case empty(title: String?, note: String?)
+        /// agents' work as a live trace (PaneTrace.swift, PaneTraceView.swift): a pane's only
+        case waterfall(PaneTrace)
         /// a type this app doesn't know yet: drawn as `empty`, naming it
         case unknown(String)
     }
@@ -456,9 +459,56 @@ private struct Reading {
                                title: try f.may("title", \.string, "a string"), label: try f.may("label", \.string, "a string"))
         case "empty":
             return .empty(title: try f.may("title", \.string, "a string"), note: try f.may("note", \.string, "a string"))
+        case "waterfall":
+            return .waterfall(try waterfall(f))
         default:
             return .unknown(type)
         }
+    }
+
+    /// A trace as the node checks it (docs/dev/panes.md, "The waterfall block"): a title, live or done, and spans
+    /// each with an id used once, a kind, a name, a state and a start. A parent it hasn't had yet puts a span at the
+    /// top rather than failing the trace, and order is by `start_ms` (PaneTrace.Tree), so a live trace that breaks
+    /// either still draws.
+    private func waterfall(_ f: Fields) throws -> PaneTrace {
+        let state = try f.may("state", \.string, "live or done") ?? "done"
+        guard let traceState = PaneTrace.State(rawValue: state) else { throw Unfit(why: "state must be live or done") }
+        var totals = PaneTrace.Totals()
+        if let t = try f.may("totals", \.object, "an object") {
+            let tf = Fields(t, place: "totals: ")
+            totals = PaneTrace.Totals(ms: try tf.may("ms", \.double, "a number"), cost: try tf.may("cost_usd", \.double, "a number"),
+                                      tokens: try tf.may("tokens", \.double, "a number"),
+                                      tokensCached: try tf.may("tokens_cached", \.double, "a number"),
+                                      llmCalls: try tf.may("llm_calls", \.double, "a number"),
+                                      toolCalls: try tf.may("tool_calls", \.double, "a number"), errors: try tf.may("errors", \.double, "a number"))
+        }
+        let list = try f.need("spans", \.list, "a list")
+        var spans: [PaneTrace.Span] = []
+        spans.reserveCapacity(list.count)
+        var seen: Set<String> = []
+        seen.reserveCapacity(list.count)
+        for (i, x) in list.enumerated() {
+            let s = try f.each(x, "spans[\(i)]")
+            let id = try s.need("id", \.string, "a string")
+            guard seen.insert(id).inserted else { throw Unfit(why: "spans[\(i)]: id \(id) used twice") }
+            let k = try s.need("kind", \.string, "agent, run, llm, tool or task")
+            guard let kind = PaneTrace.Span.Kind(rawValue: k) else { throw Unfit(why: "spans[\(i)]: kind \(k) isn't agent, run, llm, tool or task") }
+            let st = try s.need("state", \.string, "running, ok or error")
+            guard let spanState = PaneTrace.Span.State(rawValue: st) else { throw Unfit(why: "spans[\(i)]: state \(st) isn't running, ok or error") }
+            spans.append(PaneTrace.Span(id: id, parent: try s.may("parent", \.string, "a span's id"), kind: kind,
+                                        name: try s.need("name", \.string, "a string"), detail: try s.may("detail", \.string, "a string") ?? "",
+                                        agent: try s.may("agent", \.string, "a handle"), model: try s.may("model", \.string, "a string"),
+                                        service: try s.may("service", \.string, "a string"),
+                                        start: max(0, try s.need("start_ms", \.double, "a number")), end: try s.may("end_ms", \.double, "a number"),
+                                        cost: try s.may("cost_usd", \.double, "a number"), tokensIn: try s.may("tokens_in", \.double, "a number"),
+                                        tokensOut: try s.may("tokens_out", \.double, "a number"),
+                                        tokensCached: try s.may("tokens_cached", \.double, "a number"), state: spanState,
+                                        input: try s.may("input", \.string, "a string"), output: try s.may("output", \.string, "a string")))
+        }
+        return PaneTrace(title: try f.need("title", \.string, "a string"), state: traceState,
+                         started: PaneTime.date(try f.may("started", \.string, "an ISO 8601 time")), totals: totals, spans: spans,
+                         compact: try f.may("compact", \.bool, "true or false") ?? false,
+                         thread: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"))
     }
 }
 

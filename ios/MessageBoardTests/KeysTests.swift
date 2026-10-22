@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 147)
+        XCTAssertEqual(keys.actions.count, 158)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "Panels", "App"])
+                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -129,6 +129,10 @@ final class KeysTests: XCTestCase {
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
+            // a trace's waterfall (EXT-53, thread 17979): the mock's keys, Neovim's moves, h/l fold, ↩ the card, z fits the time
+            "trace.next": ["j", "down"], "trace.previous": ["k", "up"], "trace.first": ["g>g", "home"], "trace.last": ["shift+g", "end"],
+            "trace.fold": ["h", "left"], "trace.unfold": ["l", "right"], "trace.card": ["enter"], "trace.close": ["escape"],
+            "trace.fit": ["z"], "trace.filter": ["/"], "trace.fold_all": ["shift+h"],
             // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder

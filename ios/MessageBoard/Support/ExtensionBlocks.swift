@@ -223,7 +223,7 @@ extension AppModel {
 /// A post's components (James, thread 649 [16405]): blocks version 2's display blocks (docs/dev/panes.md), drawn under
 /// its text with the panes' renderer, in the post's width. The text stays the summary that previews, notifications,
 /// search and agents read. Nobody answers a tap on a post, so only links open: rows and tables send no `tap`, a list
-/// asks for no more, and the blocks only panes use (tabs, checklists, buttons, forms, credentials) are drawn as
+/// asks for no more, and the blocks only panes use (tabs, checklists, buttons, forms, credentials, waterfalls) are drawn as
 /// `empty` naming their type, as a type the app doesn't know is. Core refuses those, so they'd come from elsewhere.
 struct PostComponents: Hashable {
     static let version = 2
@@ -257,7 +257,7 @@ struct PostComponents: Hashable {
         case .list(let items, _, _, let limit, let style):
             kind = .list(items: items.map { var item = $0; item.swipe = []; return item }, tap: false, more: false,
                          limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style)
-        case .tabs, .checklist, .actions, .form, .credential:
+        case .tabs, .checklist, .actions, .form, .credential, .waterfall:
             kind = .empty(title: "Can't show this in a post", note: "“\(block.type)” blocks work in panes.")
         default:
             kind = block.kind

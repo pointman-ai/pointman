@@ -1,0 +1,452 @@
+import SwiftUI
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// The waterfall block (EXT-53; docs/dev/panes.md, "The waterfall block"), on a real trace: patchbay's export of thread
+/// 17856's security work (trace-17856.json, 7 agents, 27 runs, 1,138 spans; 17979 [17986]). It decodes as the node
+/// checks it, grows by the shape's patches, groups repeated calls ("Bash ×12"), and folds idle gaps out of its axis.
+@MainActor
+final class PaneTraceTests: XCTestCase {
+    /// the fixture as the node would send it: one `waterfall` block
+    static func fixture() throws -> JSONValue {
+        let url = try XCTUnwrap(Bundle(for: PaneTraceTests.self).url(forResource: "trace-17856", withExtension: "json"))
+        return try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
+    }
+
+    /// a card's input and output, made up (the fixture keeps none of the real runs')
+    static let syntheticInput = #"{"command": "grep -c 'AAA Certificate Services' cacert.pem", "description": "Check the bundle"}"#
+    static let syntheticOutput = "0\n(grep exits 1 when it finds nothing)"
+
+    static func trace(_ block: JSONValue) throws -> PaneTrace {
+        let read = PaneBlocks.decode(.array([block]))
+        XCTAssertEqual(read.problems, [])
+        guard case .waterfall(let t)? = read.blocks.first?.kind else { throw XCTSkip("not a waterfall: \(read.problems)") }
+        return t
+    }
+
+    // MARK: decode
+
+    func testDecodesTheRealTrace() throws {
+        let t = try Self.trace(Self.fixture())
+        XCTAssertEqual(t.title, "Security check after James's alert, 22 Oct (thread 17856)")
+        XCTAssertEqual(t.state, .done)
+        XCTAssertEqual(t.started, PaneTime.date("2026-10-22T02:18:00Z"))
+        XCTAssertEqual(t.spans.count, 1138)
+        XCTAssertEqual(Dictionary(grouping: t.spans, by: \.kind).mapValues(\.count), [.agent: 7, .run: 27, .llm: 514, .tool: 590])
+        XCTAssertEqual(t.spans.filter { $0.state == .error }.count, 15)
+        XCTAssertEqual(t.totals, PaneTrace.Totals(ms: 4515660, cost: 69.41, tokens: 2455096, tokensCached: 216273872,
+                                                  llmCalls: 514, toolCalls: 590, errors: 15))
+        let first = try XCTUnwrap(t.spans.first)
+        XCTAssertEqual(first.id, "a:pm-cli")
+        XCTAssertNil(first.parent)
+        XCTAssertEqual(first.model, "claude-opus-5-5")
+        XCTAssertEqual(first.cost, 7.1063)
+        let call = try XCTUnwrap(t.spans.first { $0.id == "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx" })
+        XCTAssertEqual(call.kind, .tool)
+        XCTAssertEqual(call.name, "read_thread")
+        XCTAssertEqual(call.detail, "17856")
+        XCTAssertEqual(call.service, "Pointman")
+        XCTAssertNil(call.input, "a set carries no input or output, and the fixture none of the real runs'")
+        XCTAssertFalse(t.spans.contains { $0.input != nil || $0.output != nil })
+        XCTAssertNil(call.cost, "a call's own cost isn't known")
+        XCTAssertFalse(t.compact)
+        XCTAssertNil(t.thread)
+    }
+
+    /// What the node refuses (EXT-54) the app leaves out and says why; a parent it hasn't had yet puts a span at the top.
+    func testLeavesOutWhatTheNodeWouldRefuse() {
+        func problems(_ spans: String, state: String = "live") -> [String] {
+            PaneBlocks.decode(PaneFixture.json(#"[{"type": "waterfall", "id": "tr", "title": "t", "state": "\#(state)", "spans": [\#(spans)]}]"#)).problems
+        }
+        let ok = #"{"id": "a", "parent": null, "kind": "agent", "name": "@a", "start_ms": 0, "end_ms": null, "state": "running"}"#
+        XCTAssertEqual(problems(ok), [])
+        XCTAssertEqual(problems(ok, state: "paused"), ["tr (waterfall): state must be live or done"])
+        XCTAssertEqual(problems(ok + "," + ok), ["tr (waterfall): spans[1]: id a used twice"])
+        XCTAssertEqual(problems(#"{"id": "b", "kind": "thought", "name": "x", "start_ms": 0, "state": "ok"}"#),
+                       ["tr (waterfall): spans[0]: kind thought isn't agent, run, llm, tool or task"])
+        XCTAssertEqual(problems(#"{"id": "b", "kind": "tool", "name": "x", "start_ms": 0, "state": "done"}"#),
+                       ["tr (waterfall): spans[0]: state done isn't running, ok or error"])
+        XCTAssertEqual(problems(#"{"id": "b", "kind": "tool", "name": "x", "state": "ok"}"#), ["tr (waterfall): spans[0]: no start_ms"])
+
+        let orphan = PaneBlocks.decode(PaneFixture.json(#"""
+            [{"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "thread": 17856, "spans": [
+              {"id": "t1", "parent": "r:gone", "kind": "tool", "name": "Bash", "start_ms": 10, "end_ms": 5, "state": "ok"}]}]
+            """#))
+        guard case .waterfall(let t)? = orphan.blocks.first?.kind else { return XCTFail("\(orphan.problems)") }
+        XCTAssertTrue(t.compact)
+        XCTAssertEqual(t.thread, "17856", "a thread's number, as the extension sends it")
+        let tree = PaneTrace.Tree(t)
+        XCTAssertEqual(tree.roots, [0], "a parent it hasn't had: at the top")
+        let axis = tree.axis(scope: nil, now: t.now())
+        XCTAssertGreaterThanOrEqual(axis.x(max(t.spans[0].end ?? 0, t.spans[0].start)), axis.x(t.spans[0].start), "an end before its start: clamped")
+    }
+
+    /// Never in a post: a post's components name it, as the other blocks only panes use.
+    func testAPostNamesItAsAPanesOwn() {
+        let post = PostComponents(PaneFixture.json(#"[{"type": "waterfall", "id": "tr", "title": "t", "state": "done", "spans": []}]"#))
+        guard case .empty(let title, let note)? = post.blocks.first?.kind else { return XCTFail("\(post.blocks)") }
+        XCTAssertEqual(title, "Can't show this in a post")
+        XCTAssertEqual(note, "“waterfall” blocks work in panes.")
+    }
+
+    // MARK: the patch flow
+
+    /// A live trace grows as the shape says (17979 [18057]): spans append (`add /b/tr/spans/-`), then their `end_ms`,
+    /// `state` and `cost_usd` are replaced, then `totals` and `state`. Played through a pane, it ends as the export is.
+    func testThePatchFlowEndsAsTheExport() throws {
+        guard case .object(var block) = try Self.fixture(), case .array(let all)? = block["spans"] else { return XCTFail("no spans") }
+        // a set carries no input or output (it would pass 1 MiB)
+        let bare: [JSONValue] = all.map { v in
+            guard case .object(var o) = v else { return v }
+            o["input"] = nil
+            o["output"] = nil
+            return .object(o)
+        }
+        let cut = 600
+        let at = try XCTUnwrap(bare[cut].object?["start_ms"]?.double)
+        /// as the span was at `at`: running if it ended later, its cost not known yet
+        func then(_ v: JSONValue) -> (JSONValue, ended: Bool) {
+            guard case .object(var o) = v, let end = o["end_ms"]?.double, end > at else { return (v, true) }
+            o["end_ms"] = .null
+            o["state"] = .string("running")
+            if o["cost_usd"] != nil { o["cost_usd"] = .null }
+            return (.object(o), false)
+        }
+        var first = block
+        first["spans"] = .array(bare.prefix(cut).map { then($0).0 })
+        first["state"] = .string("live")
+        first["totals"] = .object(["ms": .number(at), "llm_calls": .number(0), "tool_calls": .number(0), "errors": .number(0)])
+
+        final class Sent: PaneLink {
+            var frames: [[String: Any]] = []
+            func send(_ frame: [String: Any]) { frames.append(frame) }
+        }
+        let link = Sent()
+        let pane = PaneSession(PaneOpened(id: "pane_trace", extension: "trace", machine: "mac-m4", state: "opening"), link: link)
+        pane.receive(["t": "pane_ctl", "id": "pane_trace", "op": "opened", "format": "blocks", "title": "Trace"])
+        let set = try XCTUnwrap(PaneJSON.any(.array([.object(first)])))
+        pane.receive(["t": "pane", "id": "pane_trace", "seq": 0, "op": "set", "blocks": set])
+        guard case .waterfall(let live)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("no trace") }
+        XCTAssertEqual(live.state, .live)
+        XCTAssertEqual(live.spans.count, cut)
+        XCTAssertFalse(live.spans.filter { $0.state == .running }.isEmpty, "some were running at the cut")
+        XCTAssertTrue(PaneTrace.Tree(live).roots.contains { live.spans[$0].state == .running }, "an agent still at work")
+
+        // what's left, in frames of 40 operations: the new spans as they'd start (running), then every end
+        var ops: [JSONValue] = []
+        for v in bare[cut...] { ops.append(.object(["op": .string("add"), "path": .string("/b/tr/spans/-"), "value": then(v).0])) }
+        for (n, v) in bare.enumerated() where !then(v).ended {
+            guard case .object(let o) = v else { continue }
+            for key in ["end_ms", "state", "cost_usd"] where o[key] != nil {
+                ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/spans/\(n)/\(key)"), "value": o[key]!]))
+            }
+        }
+        let totals = try XCTUnwrap(block["totals"])
+        ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/totals"), "value": totals]))
+        ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/state"), "value": .string("done")]))
+        var seq = 1
+        for start in stride(from: 0, to: ops.count, by: 40) {
+            let frame = try XCTUnwrap(PaneJSON.any(.array(Array(ops[start..<min(start + 40, ops.count)]))))
+            pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": frame])
+            seq += 1
+        }
+        XCTAssertFalse(pane.stale, "every patch applied")
+        block["spans"] = .array(bare)
+        let done = try Self.trace(.object(block))
+        guard case .waterfall(let patched)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
+        XCTAssertEqual(patched, done, "the patched trace is the export, inputs and outputs aside")
+
+        // its card asks for a span's input and output, and they're added (the set carried none)
+        pane.send(.openSpan(block: "tr", span: "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx"))
+        let event = try XCTUnwrap(link.frames.last?["event"] as? [String: Any])
+        XCTAssertEqual(event["kind"] as? String, "open")
+        XCTAssertEqual(event["block"] as? String, "tr")
+        XCTAssertEqual(event["span"] as? String, "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx")
+        let n = try XCTUnwrap(patched.spans.firstIndex { $0.id == "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx" })
+        pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": [
+            ["op": "add", "path": "/b/tr/spans/\(n)/input", "value": #"{"thread_id": 17856}"#],
+            ["op": "add", "path": "/b/tr/spans/\(n)/output", "value": "announcements"]]])
+        seq += 1
+        guard case .waterfall(let opened)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
+        XCTAssertEqual(opened.spans[n].input, #"{"thread_id": 17856}"#)
+        XCTAssertEqual(opened.spans[n].output, "announcements")
+
+        // a replace of a field that isn't there doesn't apply: the pane asks for the whole set again (PanePatch)
+        let before = link.frames.count
+        pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": [
+            ["op": "replace", "path": "/b/tr/spans/5/input", "value": "x"]]])
+        XCTAssertTrue(pane.stale)
+        XCTAssertEqual(link.frames.count, before + 1)
+        XCTAssertEqual(link.frames.last?["op"] as? String, "resend")
+    }
+
+    /// What each patch costs at this size (the content decoded, its tree, every row open), printed for the report. The
+    /// bound only catches a slide into something far slower: a frame is 16 ms, and patches come a few a second.
+    func testWhatAPatchCosts() throws {
+        let content = JSONValue.array([try Self.fixture()])
+        let clock = ContinuousClock()
+        var tree: PaneTrace.Tree!
+        let decode = clock.measure { _ = PaneBlocks.decode(content) }
+        let t = try Self.trace(Self.fixture())
+        let build = clock.measure { tree = PaneTrace.Tree(t) }
+        let all = Set(t.spans.map(\.id)).union(tree.groups.keys)
+        var rows = 0
+        let lay = clock.measure { rows = tree.rows(open: all).count }
+        let folded = clock.measure { _ = tree.rows(open: []) }
+        print("trace timings: decode \(decode), tree \(build), \(rows) rows open \(lay), folded \(folded)")
+        XCTAssertLessThan(decode + build, .milliseconds(500))
+        XCTAssertLessThan(folded, .milliseconds(5))
+    }
+
+    // MARK: the tree
+
+    func testFoldedToAgentsAtFirst() throws {
+        let tree = PaneTrace.Tree(try Self.trace(Self.fixture()))
+        let rows = tree.rows(open: [])
+        XCTAssertEqual(rows.map(\.id), ["a:pm-cli", "a:cairn", "a:editor", "a:search", "a:routeman", "a:secfix-spark", "a:secfix-libs"])
+        XCTAssertTrue(rows.allSatisfy { $0.foldable && !$0.open && $0.depth == 0 })
+        XCTAssertEqual(rows.map { tree.below[tree.index[$0.id]!] }, [98, 194, 122, 248, 197, 150, 122], "+N when folded")
+        XCTAssertEqual(rows.map { tree.errorsBelow[tree.index[$0.id]!] }, [1, 0, 1, 5, 2, 2, 4])
+
+        let pm = tree.rows(open: ["a:pm-cli"])
+        XCTAssertEqual(pm.prefix(3).map(\.id), ["a:pm-cli", "r:5220", "r:5251"])
+        XCTAssertEqual(pm[1].parent, "a:pm-cli")
+        XCTAssertEqual(pm.count, 9)
+        XCTAssertEqual(tree.rows(open: Set(tree.spans.map(\.id)).union(tree.groups.keys)).count, 1205, "everything open: spans and groups")
+    }
+
+    /// Repeated calls group (17979 [18005]): a model call and the calls it asked for are a step, and steps in a row that
+    /// call one tool are one row, "get_message ×5", until it's opened.
+    func testRepeatsGroup() throws {
+        let tree = PaneTrace.Tree(try Self.trace(Self.fixture()))
+        XCTAssertEqual(tree.groups.count, 67)
+        let runs = tree.spans.indices.filter { tree.spans[$0].kind == .run }
+        XCTAssertEqual(runs.map { tree.children[$0].count }.reduce(0, +), 1104)
+        XCTAssertEqual(runs.map { tree.items[$0].count }.reduce(0, +), 634, "a run's rows: 1,104 calls, 634 rows")
+
+        let run = try XCTUnwrap(tree.index["r:5251"])
+        let titles = tree.items[run].prefix(4).map { item -> String in
+            switch item {
+            case .span(let i): tree.spans[i].name
+            case .group(let g): g.title
+            }
+        }
+        XCTAssertEqual(titles, ["Bash ×2", "get_message ×5", "Model call", "post_message"])
+        guard case .group(let g) = tree.items[run][1] else { return XCTFail("not a group") }
+        XCTAssertEqual(g.members.count, 7, "two model calls and the five calls they asked for")
+        XCTAssertEqual(g.members.filter { tree.spans[$0].kind == .tool }.count, 5)
+        let open = tree.rows(open: ["a:pm-cli", "r:5251", g.id])
+        let at = try XCTUnwrap(open.firstIndex { $0.id == g.id })
+        XCTAssertEqual(open[(at + 1)...].prefix(7).map(\.parent), Array(repeating: g.id, count: 7))
+        XCTAssertEqual(open[at + 1].depth, open[at].depth + 1)
+
+        // a group keeps its id as it grows, so it stays open while calls come in
+        let t = try Self.trace(Self.fixture())
+        let second = try XCTUnwrap(g.members.filter { tree.spans[$0].kind == .tool }.dropFirst().first)
+        var early = t
+        early.spans = Array(t.spans.prefix(second + 1))
+        let then = PaneTrace.Tree(early)
+        let grown = try XCTUnwrap(then.groups[g.id])
+        XCTAssertEqual(grown.count, 2)
+        XCTAssertLessThan(grown.count, g.count)
+    }
+
+    func testSlowestIsEachAgentsSlowestCall() throws {
+        let tree = PaneTrace.Tree(try Self.trace(Self.fixture()))
+        XCTAssertEqual(tree.slowest.count, 7)
+        let pm = try XCTUnwrap(tree.slowest.first { tree.spans[$0].agent == "pm-cli" })
+        XCTAssertEqual(tree.spans[pm].name, "Bash")
+        XCTAssertEqual(TraceText.duration(tree.spans[pm].end! - tree.spans[pm].start), "23s", "the mock's SLOWEST on @pm-cli")
+    }
+
+    /// Spans drawn by start, not list order (shipwright, 17979 [18084]).
+    func testOrderIsByStart() {
+        func s(_ id: String, _ start: Double) -> PaneTrace.Span {
+            PaneTrace.Span(id: id, parent: "r", kind: .tool, name: id, start: start, end: start + 5, state: .ok)
+        }
+        let t = PaneTrace(title: "t", state: .done, totals: .init(), spans: [
+            PaneTrace.Span(id: "r", kind: .run, name: "Run", start: 0, end: 100, state: .ok), s("late", 50), s("early", 10)])
+        let tree = PaneTrace.Tree(t)
+        XCTAssertEqual(tree.children[0].map { tree.spans[$0].id }, ["early", "late"])
+    }
+
+    func testFilterShowsMatchesAndWhatTheyreIn() throws {
+        let tree = PaneTrace.Tree(try Self.trace(Self.fixture()))
+        let rows = tree.rows(open: [], filter: "post_message")
+        XCTAssertFalse(rows.isEmpty)
+        for row in rows where row.parent == nil { XCTAssertTrue(row.open, "\(row.id): opened for the matches in it") }
+        let hits = rows.filter { row in
+            if case .span(let i) = row.item { return tree.spans[i].name == "post_message" }
+            if case .group(let g) = row.item { return g.name == "post_message" }
+            return false
+        }
+        XCTAssertEqual(hits.count, 53 - 2 * 3 + 3, "53 calls: three groups of two, and the rest one by one")
+        XCTAssertTrue(tree.rows(open: [], filter: "no such tool").isEmpty)
+    }
+
+    // MARK: the axis
+
+    /// Idle gaps over 30 s fold into a sliver each; shorter ones stay.
+    func testIdleGapsFold() {
+        let axis = TraceAxis.fitted([(0, 10_000), (45_000, 50_000), (70_000, 80_000)], from: 0, to: 80_000, now: 80_000)
+        XCTAssertEqual(axis.breaks, [TraceAxis.Break(from: 10_000, to: 45_000)], "35 s folds, 20 s doesn't")
+        XCTAssertEqual(axis.units, 80_000 - 35_000 + axis.breakWidth, accuracy: 0.001)
+        XCTAssertEqual(axis.x(0), 0)
+        XCTAssertEqual(axis.x(80_000), 1, accuracy: 0.0001)
+        XCTAssertEqual(axis.x(45_000) - axis.x(10_000), axis.breakWidth / axis.units, accuracy: 0.0001)
+        XCTAssertLessThan(axis.x(20_000), axis.x(30_000), "inside the break, still in order")
+        for tick in axis.ticks(width: 800, every: 40) { XCTAssertFalse(tick.ms > 10_000 && tick.ms < 45_000, "no tick in a break: \(tick.ms)") }
+        // while live, nothing after now is idle
+        let live = TraceAxis.fitted([(0, 10_000)], from: 0, to: 120_000, now: 30_000)
+        XCTAssertEqual(live.breaks, [])
+    }
+
+    /// The axis fits what's open: the whole trace folded to agents, an agent or run once it's opened.
+    func testTheAxisFitsWhatsOpen() throws {
+        let t = try Self.trace(Self.fixture())
+        let tree = PaneTrace.Tree(t)
+        let whole = tree.axis(scope: nil, now: t.now())
+        XCTAssertEqual(whole.from, 108_724)
+        XCTAssertEqual(whole.breaks.count, 2)
+        XCTAssertEqual(whole.breaks.map { Int($0.length / 60_000) }, [21, 14], "minutes nobody was working")
+
+        let cairn = try XCTUnwrap(tree.index["a:cairn"])
+        let theirs = tree.axis(scope: .span(cairn), now: t.now())
+        XCTAssertEqual(theirs.from, t.spans[cairn].start)
+        XCTAssertEqual(theirs.breaks.count, 4)
+        XCTAssertGreaterThan(theirs.breaks.reduce(0) { $0 + $1.length }, 60 * 60_000, "@cairn idles over an hour of its 75 minutes")
+
+        // the scope is the innermost open agent or run the selection is in
+        let rows = tree.rows(open: ["a:pm-cli", "r:5251"])
+        XCTAssertEqual(tree.scope(for: "a:cairn", rows: rows), nil)
+        XCTAssertEqual(tree.scope(for: "r:5220", rows: rows), tree.index["a:pm-cli"])
+        XCTAssertEqual(tree.scope(for: "r:5251", rows: rows), tree.index["r:5251"])
+        let inRun = try XCTUnwrap(rows.first { $0.parent == "r:5251" })
+        XCTAssertEqual(tree.scope(for: inRun.id, rows: rows), tree.index["r:5251"])
+    }
+
+    /// While live, now runs on from `started`, and the axis has room past it that grows in steps.
+    func testLiveRunsToNow() throws {
+        var t = try Self.trace(Self.fixture())
+        t.state = .live
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        t.started = start
+        let now = t.now(at: start.addingTimeInterval(t.last / 1000 + 60))
+        XCTAssertEqual(now, t.last + 60_000, accuracy: 1)
+        XCTAssertEqual(t.now(at: start), t.last, "never before what's already happened")
+        let tree = PaneTrace.Tree(t)
+        let a = tree.axis(scope: nil, now: now)
+        let b = tree.axis(scope: nil, now: now + 1000)
+        XCTAssertGreaterThan(a.to, now)
+        XCTAssertEqual(a.to, b.to, "a second later the bars that don't run stay put")
+    }
+
+    // MARK: words
+
+    func testWords() {
+        XCTAssertEqual(TraceText.model("claude-opus-5-5"), "Opus 5.5")
+        XCTAssertEqual(TraceText.model("claude-fable-5-1"), "Fable 5.1")
+        XCTAssertEqual(TraceText.model("gpt-5"), "gpt-5")
+        XCTAssertEqual(TraceText.duration(964), "964ms")
+        XCTAssertEqual(TraceText.duration(6_100), "6.1s")
+        XCTAssertEqual(TraceText.duration(23_400), "23s")
+        XCTAssertEqual(TraceText.duration(529_341), "8m 49s")
+        XCTAssertEqual(TraceText.duration(4_515_660), "1h 15m")
+        XCTAssertEqual(TraceText.tick(465_000), "7m 45s")
+        XCTAssertEqual(TraceText.money(69.41), "$69.41")
+        XCTAssertEqual(TraceText.money(nil), "—")
+        XCTAssertEqual(TraceText.count(2_455_096), "2.46M")
+        XCTAssertEqual(TraceText.count(216_273_872), "216M")
+        XCTAssertEqual(TraceText.tool("Bash", service: "shell"), "apple.terminal")
+        XCTAssertEqual(TraceText.tool("get_message", service: "Pointman"), "bubble.left.and.text.bubble.right")
+    }
+}
+
+#if os(iOS)
+/// The trace on an iPad and an iPhone, by day and by night, into TRACE_RENDER_DIR (TEST_RUNNER_TRACE_RENDER_DIR): folded to
+/// agents, @pm-cli's second run open with its error's card, and live.
+@MainActor
+final class PaneTraceRenderTests: XCTestCase {
+    private func shoot(_ name: String, in dir: URL, wait: Double = 2, _ screen: @escaping () -> AnyView) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: screen())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(wait))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-trace-\(name)-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    private func pane(_ view: some View) -> AnyView {
+        AnyView(NavigationStack {
+            view
+                .navigationTitle("Trace")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+        }
+        .lookScheme())
+    }
+
+    func testRenderTheTrace() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["TRACE_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("TRACE_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let block = try PaneTraceTests.fixture()
+        let blocks = PaneBlocks.decode(.array([block])).blocks
+        var trace = try PaneTraceTests.trace(block)
+        let error = "t:toolu_016UE4HZiyVHjT8wZUgd9vxT"
+        // the error's input and output as the extension would patch them in: made up, not the run's own
+        let errorAt = try XCTUnwrap(trace.spans.firstIndex { $0.id == error })
+        trace.spans[errorAt].input = PaneTraceTests.syntheticInput
+        trace.spans[errorAt].output = PaneTraceTests.syntheticOutput
+
+        try await shoot("folded", in: dir) { self.pane(PaneBlocksView(blocks: blocks, enabled: true) { _ in }) }
+        try await shoot("agent-open-card", in: dir) {
+            self.pane(PaneTraceView(id: "tr", trace: trace, fills: true,
+                                    start: .init(open: ["a:pm-cli", "r:5251", "g:l:5251:req_011CgGV6mJKPzUTW3PpB3zZn"],
+                                                 selected: error, card: error)))
+        }
+        // live: two thirds of the way through, started that long ago
+        var live = trace
+        let cut = live.spans.count * 2 / 3
+        let at = live.spans[cut].start
+        live.spans = live.spans.prefix(cut).map { s in
+            var s = s
+            if (s.end ?? 0) > at { s.end = nil; s.state = .running; if s.kind == .agent || s.kind == .run { s.cost = nil } }
+            return s
+        }
+        live.state = .live
+        live.started = Date().addingTimeInterval(-at / 1000)
+        try await shoot("live", in: dir) {
+            self.pane(PaneTraceView(id: "tr", trace: live, fills: true, start: .init(open: ["a:routeman"], selected: "a:routeman")))
+        }
+        // EXT-55's Live pane: a list of compact traces, the running one first, then one that ended
+        var running = live, ended = trace
+        running.compact = true
+        running.thread = "thr_17856"
+        ended.compact = true
+        ended.thread = "thr_17856"
+        ended.title = "Release 32 checks"
+        ended.started = Date().addingTimeInterval(-ended.last / 1000 - 12 * 60)
+        let list = [PaneBlock(id: "now", type: "waterfall", kind: .waterfall(running)),
+                    PaneBlock(id: "earlier", type: "waterfall", kind: .waterfall(ended))]
+        try await shoot("live-list", in: dir) { self.pane(PaneBlocksView(blocks: list, enabled: true) { _ in }) }
+    }
+}
+#endif

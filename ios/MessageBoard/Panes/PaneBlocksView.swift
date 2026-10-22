@@ -7,7 +7,8 @@ import SwiftUI
 // kept until the node's content for that block changes; a `refused` snaps a picked tab back and says
 // why under the block that sent it. With the node away (`enabled` false) it all greys and takes no
 // input. Rings, checklists and the lists' cards and lines are Today's own looks (Today/TodayBlocks.swift),
-// in panes too. In Today (`paneScrolls` false) a pane's blocks sit in Today's page, which scrolls.
+// in panes too. In Today (`paneScrolls` false) a pane's blocks sit in Today's page, which scrolls. A pane that's one
+// `waterfall` (a trace) gives it the whole pane, as it scrolls its own rows (PaneTraceView.swift).
 // Shared with the Mac, iPhone and iPad.
 
 struct PaneBlocksView: View {
@@ -33,8 +34,18 @@ struct PaneBlocksView: View {
     @Environment(\.paneScrolls) private var scrolls
 
     var body: some View {
+        let traces = blocks.compactMap(\.compactTrace)
         Group {
-            if scrolls {
+            if scrolls, blocks.count == 1, problems.isEmpty, case .waterfall(let trace) = blocks[0].kind, !trace.compact {
+                PaneTraceView(id: blocks[0].id, trace: trace, fills: true)      // the pane is the trace: its rows scroll, its header stays
+                    .saturation(enabled ? 1 : 0)
+                    .opacity(enabled ? 1 : 0.6)
+            } else if scrolls, !blocks.isEmpty, problems.isEmpty, traces.count == blocks.count {
+                ScrollView { PaneTraceList(traces: traces).padding(Space.m) }                // the Live pane: a list of compact traces
+                    .disabled(!enabled)
+                    .saturation(enabled ? 1 : 0)
+                    .opacity(enabled ? 1 : 0.6)
+            } else if scrolls {
                 ScrollView { content }
             } else {
                 content
@@ -220,6 +231,8 @@ struct PaneBlockView: View {
             PaneCredential(id: block.id, form: form, title: title, label: label)
         case .empty(let title, let note):
             PaneEmpty(title: title, note: note)
+        case .waterfall(let trace):
+            PaneTraceView(id: block.id, trace: trace)
         case .unknown(let type):
             PaneEmpty(title: "Can't show this yet", note: "This app doesn't know “\(type)” blocks. An update may.")
         }
@@ -311,6 +324,10 @@ private struct PaneStack: View {
 
 private extension PaneBlock {
     var isStat: Bool { if case .stat = kind { true } else { false } }
+    /// a compact `waterfall`'s id and trace (EXT-55's Live pane is a list of them)
+    var compactTrace: (id: String, trace: PaneTrace)? {
+        if case .waterfall(let t) = kind, t.compact { (id, t) } else { nil }
+    }
 }
 
 /// Tiles of one width in rows: as many to a row as fit at `narrowest` or wider, each stretched to fill it, and the rest
@@ -430,8 +447,8 @@ private struct PaneHeading: View {
     }
 }
 
-/// A tile: its label, its value large, and what changed in its tone.
-private struct PaneStat: View {
+/// A tile: its label, its value large, and what changed in its tone. The trace's tiles too (PaneTraceView).
+struct PaneStat: View {
     /// the narrowest a tile gets: a row of them wraps below it (EvenRows)
     static let narrowest: CGFloat = 96
 

@@ -864,6 +864,85 @@ keys = ["/"]
 doc = "Back to typing in the search"
 on = ["mac"]
 
+# A trace (trace.*): the waterfall block's agents, runs and calls (EXT-53)
+
+[[action]]
+id = "trace.next"
+name = "Next Span"
+keys = ["j", "down"]
+doc = "The next row of the trace"
+on = ["mac"]
+
+[[action]]
+id = "trace.previous"
+name = "Previous Span"
+keys = ["k", "up"]
+doc = "The row before"
+on = ["mac"]
+
+[[action]]
+id = "trace.first"
+name = "Top of the Trace"
+keys = ["g>g", "home"]
+doc = "The first row"
+on = ["mac"]
+
+[[action]]
+id = "trace.last"
+name = "Bottom of the Trace"
+keys = ["shift+g", "end"]
+doc = "The last row"
+on = ["mac"]
+
+[[action]]
+id = "trace.fold"
+name = "Fold"
+keys = ["h", "left"]
+doc = "Fold the row's calls away, or go to the row it's under"
+on = ["mac"]
+
+[[action]]
+id = "trace.unfold"
+name = "Unfold"
+keys = ["l", "right"]
+doc = "Show the row's runs or calls, or go to the first of them"
+on = ["mac"]
+
+[[action]]
+id = "trace.card"
+name = "Open Its Card"
+keys = ["enter"]
+doc = "A span's card: how long, when, its cost, input and output. On a Live trace, the whole trace"
+on = ["mac"]
+
+[[action]]
+id = "trace.close"
+name = "Close the Card"
+keys = ["escape"]
+doc = "Close the card, then clear the filter"
+on = ["mac"]
+
+[[action]]
+id = "trace.fit"
+name = "Fit the Time to It"
+keys = ["z"]
+doc = "Fit the time axis to the row, and back to what's open"
+on = ["mac"]
+
+[[action]]
+id = "trace.filter"
+name = "Filter"
+keys = ["/"]
+doc = "Type to show only the spans whose name or detail has the words"
+on = ["mac"]
+
+[[action]]
+id = "trace.fold_all"
+name = "Fold to Agents"
+keys = ["shift+h"]
+doc = "Fold everything back to one row for each agent"
+on = ["mac"]
+
 # Panels: Ghostty's keys and Neovim's ctrl+w ones
 
 [[action]]
