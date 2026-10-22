@@ -243,6 +243,7 @@ impl Call {
             if p.held.len() > HELD_EVENTS {
                 p.held.pop_front();
             }
+            return seq;
         }
         for path in &p.list {
             path.events.push(0, sealed.clone(), u64::MAX, EVENTS_MOST);
