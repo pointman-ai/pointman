@@ -124,13 +124,17 @@ pub struct Installed {
 /// The extensions installed in `dir` and not turned off in `state` (the extensions' state folder:
 /// [`crate::extensions::turned_on`]), by id: what every run on this node gets (James, thread 6914 [9835]; thread
 /// 649 [12181]: no allowlist). One whose folder holds another id is left out, and so is an agent profile: its
-/// persona and rules are only its own agents' (patchbay, thread 7431 [13068]).
+/// persona and rules are only its own agents' (patchbay, thread 7431 [13068]). One whose folder doesn't answer
+/// (macOS asking about ~/Documents, MB-612) is left out of this run rather than holding it up (guarded.rs).
 pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
     crate::extensions::turned_on(dir, state, &[])
         .into_iter()
         .filter_map(|id| {
-            let root = find(dir, &id)?;
-            let text = std::fs::read_to_string(root.join("extension.toml")).ok()?;
+            let read = |dir: &Path, id: &str| {
+                let root = find(dir, id)?;
+                Some((std::fs::read_to_string(root.join("extension.toml")).ok()?, root))
+            };
+            let (text, root) = crate::guarded::extension(dir, &id, read).flatten()?;
             let m: Manifest = toml::from_str(&text)
                 .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
                 .ok()?;

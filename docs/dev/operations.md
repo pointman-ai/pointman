@@ -330,6 +330,12 @@ tail -f ~/Library/Logs/message-board/agent.log
 - **The helper app:** a tiny Swift launcher, ad-hoc signed as `ai.aurelio.dailies.agent-helper`,
   so macOS asks once whether *it* may read Documents. It forwards SIGTERM/SIGINT. It's built once
   and kept, so the permission sticks.
+- **Folders macOS guards** (MB-612): ~/Documents, ~/Desktop, ~/Downloads, iCloud Drive and other volumes. macOS
+  holds a program's first read of one while it asks the person at the screen. The node makes each read of an
+  extension's folder on a thread of its own and waits 3 s (`node/src/guarded.rs`). One that hasn't answered is
+  left out, and `<machine>/health/folders` asks the machine's person for Full Disk Access for
+  `~/.local/bin/pointman-node`. Granted once, it holds across upgrades, which keep the signing identity. Keep
+  extensions out of these folders: install them, rather than linking a checkout.
 - **The stub server:** `ai.aurelio.messageboard.server` runs `mb serve --moved-to
   https://james.pointman.network` at the old local address. Every request gets `410` with
   `X-MB-Moved-To`.
