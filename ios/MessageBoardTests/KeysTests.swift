@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
+                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "A Pane's Instructions", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -145,6 +145,8 @@ final class KeysTests: XCTestCase {
             // ⌥⌘⌫ as Finder's Delete Immediately (⌥⌘D is the Dock's)
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
+            // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
+            "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

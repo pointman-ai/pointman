@@ -161,6 +161,10 @@ private struct TilePanel: View {
             if bar == .always { strip }
             TileContent(panel: panel, focused: focused, splits: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // a workflow's instructions on top (FLOW-4), under where a hover bar shows (the strip's 48 points)
+                .paneInstructions(panel, top: bar == .hover ? 48 : 0) { [tiles, id = panel.id] in
+                    if let c = tiles.tree.panel(id)?.content { tiles.set(id, content: c.withoutInstructions) }
+                }
                 // held still on blank space: its own menu (a post's, a terminal's and a page's holds are theirs)
                 .tileMenu(TileMenuItems.offered(panel)) {
                     TileMenuItems(panel: panel, number: number, closes: chrome)
