@@ -91,6 +91,13 @@ const OPEN_WAIT: Duration = Duration::from_secs(30);
 const INPUT_WAIT: Duration = Duration::from_secs(60);
 /// How long a pane waits for its extension to be running.
 const START_WAIT: Duration = Duration::from_secs(10);
+/// Remote control's input (docs/dev/panes.md, "Remote control"; EXT-58): the pointer, scrolling, keys and pasted
+/// text, passed on only while a grant holds, a video pane's too.
+const CONTROL_INPUTS: [&str; 4] = ["pointer", "scroll", "key", "text"];
+/// How long an extension has to say whether it can take control (`pane.control`).
+const CONTROL_WAIT: Duration = Duration::from_secs(10);
+/// Each grant's number, so its end ends only it.
+static GRANTS: AtomicU64 = AtomicU64::new(0);
 
 /// The most operations one patch carries (core's too).
 const MAX_OPS: usize = 1000;
@@ -848,6 +855,43 @@ struct Live {
     video: OnceLock<Arc<Video>>,
     /// Said once: the extension sent a frame over 4 MiB.
     too_big: AtomicBool,
+    /// Who controls it now, until when (EXT-58).
+    control: Mutex<Option<Grant>>,
+}
+
+/// A grant to control a pane, as its node keeps it.
+struct Grant {
+    until: i64,
+    by: String,
+    device: String,
+    n: u64,
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+impl Live {
+    fn controlled(&self) -> bool {
+        self.control.lock().unwrap().as_ref().is_some_and(|g| g.until > unix_now())
+    }
+}
+
+/// Whether the Pointman app is open on this machine (its process, or POINTMAN_APP_PROCESS's in tests): a pane is
+/// controlled only then, so whoever's at it sees it is.
+#[cfg(not(test))]
+fn pointman_open() -> bool {
+    let name = crate::config::env("APP_PROCESS").map(|n| n.to_string_lossy().into_owned());
+    let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Pointman".into());
+    crate::footprint::processes().iter().any(|p| p.name == name)
+}
+
+#[cfg(test)]
+static TEST_APP_OPEN: AtomicBool = AtomicBool::new(true);
+
+#[cfg(test)]
+fn pointman_open() -> bool {
+    TEST_APP_OPEN.load(Ordering::Relaxed)
 }
 
 pub struct Panes {
@@ -1410,9 +1454,14 @@ impl Panes {
             debug!("a {} frame for pane {id:?}, which isn't open here", f["t"]);
             return;
         };
-        // a video pane's frames and hints go on its direct paths, never through core: only its context and
-        // close come this way
-        if live.format == Format::Video && (f["t"] == "pane" || !matches!(f["op"].as_str(), Some("context" | "close")))
+        let control_input = f["t"] == "pane"
+            && f["op"] == "input"
+            && f["event"]["kind"].as_str().is_some_and(|k| CONTROL_INPUTS.contains(&k));
+        // a video pane's frames and hints go on its direct paths, never through core: only its context, close and
+        // remote control come this way
+        if live.format == Format::Video
+            && !control_input
+            && (f["t"] == "pane" || !matches!(f["op"].as_str(), Some("context" | "close" | "control")))
         {
             debug!("pane {id}: a {} {} for a video pane, dropped", f["t"], f["op"]);
             return;
@@ -1429,6 +1478,10 @@ impl Panes {
                     return;
                 }
                 *last = Some(seq);
+            }
+            if control_input && !live.controlled() {
+                self.refused(&live, seq, "control is off");
+                return;
             }
             live.inputs.fetch_add(1, Ordering::Relaxed);
             let event = f["event"].take();
@@ -1474,8 +1527,99 @@ impl Panes {
                 let reason = f["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("closed").to_string();
                 self.close(&id, &reason, false, true);
             }
+            "control" => {
+                let signed = f["signed"].take();
+                let me = self.clone();
+                tokio::spawn(async move { me.control(live, signed).await });
+            }
             other => debug!("pane {id}: control {other:?} ignored"),
         }
+    }
+
+    /// A grant to control the pane, or its end (`signed` null), from one of the person's apps through core
+    /// (docs/dev/panes.md, "Remote control"; EXT-58). Checked as a terminal's open is, for exactly this pane and at
+    /// most an hour, and refused unless Pointman is open on this Mac, so whoever's at it sees it's being controlled.
+    /// The extension says whether it can (`pane.control`, a request), and core hears who controls the pane now
+    /// (`controlled`), or why nobody does.
+    async fn control(self: &Arc<Self>, live: Arc<Live>, signed: Value) {
+        if signed.is_null() {
+            self.end_control(&live, None, "stopped");
+            return;
+        }
+        let person = live.person.as_str().unwrap_or_default().to_string();
+        let granted = if !pointman_open() {
+            Err(format!("Pointman isn't open on {}, so it couldn't show it's being controlled", self.machine))
+        } else {
+            match self.terminals.get() {
+                Some(t) => t.control_grant(&signed, &live.ext, &live.id).await,
+                None => Err("this node can't check a device's signature yet".to_string()),
+            }
+        };
+        let granted = granted.and_then(|g| match g.by.is_empty() || person.is_empty() || g.by == person {
+            true => Ok(g),
+            false => Err(format!("{}'s device can't control {person}'s pane", g.by)),
+        });
+        let g = match granted {
+            Ok(g) => g,
+            Err(why) => {
+                warn!("pane {}: control refused: {why}", live.id);
+                self.ctl(&live.id, "controlled", json!({"until": null, "by": null, "reason": short(&why, 200)}));
+                return;
+            }
+        };
+        let by = if g.by.is_empty() { person } else { g.by };
+        let ask = json!({"pane": live.id, "until": g.until, "by": by, "device": g.device});
+        let answer = match live.host.ask("pane.control", ask) {
+            Ok(asked) => live.host.answer(asked, CONTROL_WAIT).await.map_err(|e| e.message),
+            Err(e) => Err(e.message),
+        };
+        if let Err(why) = answer {
+            info!("pane {}: {} can't be controlled: {why}", live.id, live.ext);
+            self.ctl(&live.id, "controlled", json!({"until": null, "by": null, "reason": short(&why, 200)}));
+            return;
+        }
+        let n = GRANTS.fetch_add(1, Ordering::Relaxed) + 1;
+        let until = g.until;
+        info!("pane {}: controlled by {by} from {} until {until}", live.id, g.device);
+        let shown = json!({"person": by, "device": g.device});
+        *live.control.lock().unwrap() = Some(Grant { until, by, device: g.device, n });
+        self.ctl(&live.id, "controlled", json!({"until": until, "by": shown}));
+        // its end, unless a stop, another grant or the pane's close comes first
+        let me = self.clone();
+        tokio::spawn(async move {
+            let left = Duration::from_secs(u64::try_from(until - unix_now()).unwrap_or(0));
+            let mut closed = live.closed.subscribe();
+            tokio::select! {
+                _ = tokio::time::sleep(left) => me.end_control(&live, Some(n), "its time ran out"),
+                _ = closed.wait_for(|c| *c) => {}
+            }
+        });
+    }
+
+    /// Nobody controls the pane now (`only`: unless another grant than that one holds): the extension hears it, as
+    /// `pane.control` with `until` null, and core, so the switch goes off and the banner goes.
+    fn end_control(&self, live: &Arc<Live>, only: Option<u64>, reason: &str) {
+        let ended = {
+            let mut held = live.control.lock().unwrap();
+            if held.as_ref().is_some_and(|g| only.is_none_or(|n| g.n == n)) {
+                held.take()
+            } else if only.is_some() {
+                return; // a newer grant holds
+            } else {
+                None
+            }
+        };
+        if let Some(g) = ended {
+            info!("pane {}: control by {} ended: {reason}", live.id, g.by);
+            let ask = json!({"pane": live.id, "until": null, "by": g.by, "device": g.device});
+            if let Ok(asked) = live.host.ask("pane.control", ask) {
+                let host = live.host.clone();
+                tokio::spawn(async move {
+                    let _ = host.answer(asked, CONTROL_WAIT).await;
+                });
+            }
+        }
+        self.ctl(&live.id, "controlled", json!({"until": null, "by": null, "reason": reason}));
     }
 
     /// One `pane.open`. Its job lasts as long as the pane: done once it's closed, or failed with why
@@ -1734,6 +1878,7 @@ impl Panes {
             dropped: AtomicU64::new(0),
             video: OnceLock::new(),
             too_big: AtomicBool::new(false),
+            control: Mutex::new(None),
         });
         map.insert(id.to_string(), live.clone());
         Ok((live, notes))
@@ -2442,6 +2587,95 @@ mod tests {
         let patch = frames(&mut rx);
         assert_eq!((patch[0]["op"].as_str(), patch[0]["seq"].as_u64()), (Some("patch"), Some(sent.len() as u64 + 1)));
         assert!(!view.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pane's frames to core, after `f` ran and any task it spawned had a moment.
+    async fn after(rx: &mut mpsc::UnboundedReceiver<String>, f: impl FnOnce()) -> Vec<Value> {
+        f();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        frames(rx)
+    }
+
+    fn pointer(seq: u64) -> Value {
+        json!({"t": "pane", "id": "pane_1", "seq": seq, "op": "input",
+               "event": {"kind": "pointer", "x": 0.5, "y": 0.5, "phase": "down", "button": "left", "clicks": 1}})
+    }
+
+    #[tokio::test]
+    async fn remote_controls_input_passes_only_while_a_grant_holds() {
+        let (panes, live, stream, dir) = test_pane("control");
+        let mut rx = stream.connect_for_test();
+        let reasons = |got: Vec<Value>| -> Vec<String> {
+            got.iter().filter(|f| f["op"] == "refused").map(|f| f["reason"].as_str().unwrap().to_string()).collect()
+        };
+        // no grant: refused here, never asked of the extension
+        assert_eq!(reasons(after(&mut rx, || panes.on_frame(pointer(0))).await), ["control is off"]);
+        // a grant: it reaches the extension (which isn't running here, so the host says no)
+        *live.control.lock().unwrap() =
+            Some(Grant { until: unix_now() + 60, by: "james".into(), device: "iPhone".into(), n: 1 });
+        let got = reasons(after(&mut rx, || panes.on_frame(pointer(1))).await);
+        assert!(got.len() == 1 && got[0] != "control is off", "{got:?}");
+        for kind in ["scroll", "key", "text"] {
+            let mut f = pointer(2);
+            f["event"] = json!({"kind": kind});
+            f["seq"] = json!(match kind {
+                "scroll" => 2,
+                "key" => 3,
+                _ => 4,
+            });
+            let got = reasons(after(&mut rx, || panes.on_frame(f)).await);
+            assert!(got.len() == 1 && got[0] != "control is off", "{kind}: {got:?}");
+        }
+        // its time passed: refused again; a tap needs no grant
+        live.control.lock().unwrap().as_mut().unwrap().until = unix_now() - 1;
+        assert_eq!(reasons(after(&mut rx, || panes.on_frame(pointer(5))).await), ["control is off"]);
+        let tap = json!({"t": "pane", "id": "pane_1", "seq": 6, "op": "input", "event": {"kind": "tap", "block": "b"}});
+        let got = reasons(after(&mut rx, || panes.on_frame(tap)).await);
+        assert!(got.len() == 1 && got[0] != "control is off", "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn control_ends_on_a_stop_or_its_own_time_and_core_hears_it() {
+        let (panes, live, stream, dir) = test_pane("uncontrol");
+        let mut rx = stream.connect_for_test();
+        let controlled = |got: Vec<Value>| -> Vec<Value> {
+            got.into_iter().filter(|f| f["op"] == "controlled").map(|f| json!([f["until"], f["reason"]])).collect()
+        };
+        *live.control.lock().unwrap() =
+            Some(Grant { until: unix_now() + 60, by: "james".into(), device: "iPhone".into(), n: 7 });
+        // an older grant's end leaves a newer one alone
+        assert!(controlled(after(&mut rx, || panes.end_control(&live, Some(6), "its time ran out")).await).is_empty());
+        assert!(live.controlled());
+        assert_eq!(
+            controlled(after(&mut rx, || panes.end_control(&live, Some(7), "its time ran out")).await),
+            [json!([null, "its time ran out"])]
+        );
+        assert!(live.control.lock().unwrap().is_none());
+        // a stop from an app, through core: said whether or not a grant held, so the switch is right
+        *live.control.lock().unwrap() =
+            Some(Grant { until: unix_now() + 60, by: "james".into(), device: "iPhone".into(), n: 8 });
+        let stop = json!({"t": "pane_ctl", "id": "pane_1", "op": "control", "signed": null});
+        assert_eq!(controlled(after(&mut rx, || panes.on_frame(stop.clone())).await), [json!([null, "stopped"])]);
+        assert_eq!(controlled(after(&mut rx, || panes.on_frame(stop)).await), [json!([null, "stopped"])]);
+        assert!(!live.controlled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_grant_is_refused_without_pointman_open_or_a_signature_check() {
+        let (panes, _live, stream, dir) = test_pane("grant");
+        let mut rx = stream.connect_for_test();
+        let grant = json!({"t": "pane_ctl", "id": "pane_1", "op": "control",
+                           "signed": {"device": "1A2B-3C4D-5E6F-7A8B", "payload": "{}", "signature": "x"}});
+        let reason = |got: Vec<Value>| got.into_iter().find(|f| f["op"] == "controlled").map(|f| f["reason"].clone());
+        TEST_APP_OPEN.store(false, Ordering::Relaxed);
+        let got = reason(after(&mut rx, || panes.on_frame(grant.clone())).await);
+        TEST_APP_OPEN.store(true, Ordering::Relaxed);
+        assert_eq!(got, Some(json!("Pointman isn't open on m, so it couldn't show it's being controlled")));
+        let got = reason(after(&mut rx, || panes.on_frame(grant)).await);
+        assert_eq!(got, Some(json!("this node can't check a device's signature yet")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

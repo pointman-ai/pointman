@@ -128,6 +128,9 @@ for line in sys.stdin:
             threading.Thread(target=run, args=(pid,), daemon=True).start()
             if targets[pid].get("sound"):
                 threading.Thread(target=hear, args=(pid,), daemon=True).start()
+    elif meth == "pane.control":
+        log("control %s %s %s %s" % (p["pane"], p.get("until"), p.get("by"), p.get("device")))
+        ok({})
     elif meth == "pane.input":
         ev = p["event"]
         if ev.get("kind") == "hint" and "max_fps" in ev:
@@ -241,6 +244,8 @@ async fn boot(dir: &Scratch, extra: &[&str], opts: Opts) -> (Mock, Node, Unbound
             ("POINTMAN_AGENT_STATE", &state),
             ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python())),
             ("POINTMAN_EXTENSIONS_SDK", &sdk),
+            // the Pointman app counts as open while the node itself runs, so a pane can be controlled here
+            ("POINTMAN_APP_PROCESS", Path::new("pointman")),
         ],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
@@ -577,6 +582,71 @@ async fn a_signed_video_pane_sends_its_frames_direct() {
     assert!(log.contains("video pane pane_31: signed by"), "{log}");
     assert!(log.contains("video pane_31: path 1 attached from 127.0.0.1"), "{log}");
     assert!(!log.contains("n=3;"), "nothing of a frame is logged");
+}
+
+/// Remote control (docs/dev/panes.md, "Remote control"; EXT-58): a grant the person's device signed, for this pane
+/// and within the hour, reaches the extension as `pane.control`, and core hears who controls the pane; control's
+/// input then reaches the extension, though it's a video pane; a stop ends it. A grant that isn't right is refused,
+/// with why, and the extension never hears of it.
+#[tokio::test]
+async fn a_signed_grant_lets_control_in_until_its_stopped() {
+    let dir = Scratch::new("ctl");
+    let phone = Phone::new(9);
+    let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
+    let app = App::new(&dir, 41);
+    let p = "pane_41";
+    open_video(&mut core, &node, &ctl, app.open(&phone, 911, p, json!({"mode": "steady"}), 1, |_| {})).await;
+    let grant = |nonce: u32, edit: &dyn Fn(&mut Value)| {
+        let mut payload = json!({"op": "pane.control", "ws": "ws_1", "machine": MACHINE, "ts": unix_now(),
+            "nonce": format!("{nonce:032x}"), "extension": "demo", "pane": p, "until": unix_now() + 600});
+        edit(&mut payload);
+        json!({"t": "pane_ctl", "id": p, "op": "control", "signed": phone.sign(&payload)})
+    };
+    let pointer = |seq: u64| {
+        json!({"t": "pane", "id": p, "seq": seq, "op": "input",
+               "event": {"kind": "pointer", "x": 0.5, "y": 0.5, "phase": "down", "button": "left", "clicks": 1}})
+    };
+    ctl.send(Ctl::Send(pointer(0))).unwrap(); // no grant yet: dropped here
+
+    let wrong: [(u32, &dyn Fn(&mut Value), &str); 4] = [
+        (2, &|v| v["pane"] = json!("pane_9"), "(pane)"),
+        (3, &|v| v["extension"] = json!("cam"), "(extension)"),
+        (4, &|v| v["until"] = json!(unix_now() + 7200), "within the hour"),
+        (5, &|v| v["until"] = json!(unix_now() - 1), "within the hour"),
+    ];
+    for (nonce, edit, says) in wrong {
+        ctl.send(Ctl::Send(grant(nonce, edit))).unwrap();
+        let said = ctl_frame(&mut core, &node, p, "controlled", 5.0).await;
+        assert!(said["until"].is_null() && said["reason"].as_str().unwrap().contains(says), "{says}: {said}");
+    }
+    assert!(!ext_log(&dir).contains("control pane_41"), "{}", ext_log(&dir));
+
+    ctl.send(Ctl::Send(grant(6, &|_| {}))).unwrap();
+    let said = ctl_frame(&mut core, &node, p, "controlled", 5.0).await;
+    assert_eq!(said["by"], json!({"person": "james", "device": "phone"}), "{said}");
+    assert!(said["until"].as_i64().unwrap() > unix_now(), "{said}");
+    let asked = format!("control pane_41 {} james phone", said["until"]);
+    assert!(heard(&dir, &asked).await, "{}", ext_log(&dir));
+    // the same grant again (its nonce seen): refused
+    ctl.send(Ctl::Send(grant(6, &|_| {}))).unwrap();
+    assert!(ctl_frame(&mut core, &node, p, "controlled", 5.0).await["until"].is_null());
+
+    // control's input now reaches the extension
+    ctl.send(Ctl::Send(pointer(1))).unwrap();
+    let pointed =
+        r#"input pane_41 1 {"button": "left", "clicks": 1, "kind": "pointer", "phase": "down", "x": 0.5, "y": 0.5}"#;
+    assert!(heard(&dir, pointed).await, "{}", ext_log(&dir));
+
+    // stopped: the extension and core hear it, and input stops again
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": p, "op": "control", "signed": null}))).unwrap();
+    let said = ctl_frame(&mut core, &node, p, "controlled", 5.0).await;
+    assert_eq!((said["until"].clone(), said["reason"].clone()), (Value::Null, json!("stopped")), "{said}");
+    assert!(heard(&dir, "control pane_41 None james phone").await, "{}", ext_log(&dir));
+    ctl.send(Ctl::Send(pointer(2))).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let log = ext_log(&dir);
+    assert!(!log.contains("input pane_41 0 ") && !log.contains("input pane_41 2 "), "{log}");
+    assert!(node.log_text().contains("pane pane_41: controlled by james from phone until"));
 }
 
 /// Opens that aren't the person's device's, or reuse a key, are refused before the extension hears of them;

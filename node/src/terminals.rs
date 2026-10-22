@@ -1148,6 +1148,17 @@ pub struct Options {
     pub node_exe: PathBuf,
 }
 
+/// A grant to control a pane, once checked ([`Terminals::control_grant`]): when it ends (unix seconds), whose device
+/// signed it (by handle, empty for a device pinned before handles), and the device's name.
+pub(crate) struct ControlGrant {
+    pub until: i64,
+    pub by: String,
+    pub device: String,
+}
+
+/// A grant to control a pane lasts at most this long after it was signed.
+const CONTROL_SECONDS: i64 = 3600;
+
 pub struct Terminals {
     opts: Options,
     stream: Arc<Stream>,
@@ -2561,6 +2572,34 @@ impl Terminals {
             })
             .await
             .as_ref()
+    }
+
+    // --------------------------------------------------------------------------- remote control's part
+
+    /// A grant to control one of an extension's panes (docs/dev/panes.md, "Remote control"; EXT-58): signed by one
+    /// of the person's devices (op `pane.control`) for exactly this extension and pane, checked as
+    /// terminals-signing.md §4 says for a terminal's open, and ending after now but at most an hour after it was
+    /// signed. Whose device it is, and its name.
+    pub(crate) async fn control_grant(
+        &self,
+        signed: &Value,
+        extension: &str,
+        pane: &str,
+    ) -> Result<ControlGrant, String> {
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let devices = self.opts.joined.devices(signed, &allow).await;
+        let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
+        let v = signed::verify(signed, "pane.control", &here, &self.opts.nonces)?;
+        v.matches(&[("extension", json!(extension)), ("pane", json!(pane))])?;
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let ts = v.payload.get("ts").and_then(Value::as_i64).unwrap_or_default();
+        let until = v.payload.get("until").and_then(Value::as_i64).filter(|u| *u > now && *u <= ts + CONTROL_SECONDS);
+        let until = until.ok_or_else(|| {
+            format!("what {} signed doesn't end after now and within the hour (until)", v.device.fingerprint)
+        })?;
+        info!("pane {pane}: control signed by {}", v.device.fingerprint);
+        Ok(ControlGrant { until, by: v.device.handle.clone(), device: v.device.name.clone() })
     }
 
     // --------------------------------------------------------------------------- video panes' part
