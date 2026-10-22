@@ -675,6 +675,7 @@ struct TodayDoneRow: View {
 /// A task closed today, on one line: a green tick, its ref and title, who owned it, and when. A `lines`
 /// list's item with an icon.
 struct TodayClosedRow: View {
+    @Environment(\.openURL) private var openURL
     let icon: String
     let tone: Color
     let title: String
@@ -688,7 +689,12 @@ struct TodayClosedRow: View {
                 .frame(width: 28, height: 28)
             Text(title).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
-            if let owner { HandleAvatar(handle: owner, size: 20) }
+            if let owner {                                  // opens their profile (MB-610)
+                RefLink(Ref.member(owner)) { HandleAvatar(handle: owner, size: 20) }
+                    #if os(macOS)
+                    .help("Open \(owner)'s profile")
+                    #endif
+            }
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -698,6 +704,9 @@ struct TodayClosedRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Closed \(title)")
+        .accessibilityActions {
+            if let owner { Button("Open \(owner)'s profile") { openURL(Ref.member(owner)) } }
+        }
     }
 }
 

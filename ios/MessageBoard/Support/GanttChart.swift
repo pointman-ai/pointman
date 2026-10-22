@@ -1139,8 +1139,12 @@ struct GanttNameRow: View, Equatable {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if let owner = row.item?.owner {             // only on the row hovered or picked, its room kept
-                            Avatar(member: model.members.first { $0.handle == owner }, size: 18)
+                            RefLink(Ref.member(owner)) { Avatar(member: model.members.first { $0.handle == owner }, size: 18) }
+                                #if os(macOS)
+                                .help("Open \(owner)'s profile")
+                                #endif
                                 .opacity(focus.row == row.id ? 1 : 0)
+                                .allowsHitTesting(focus.row == row.id)  // opens their profile once it shows (MB-610)
                         }
                     } else {
                         Spacer(minLength: 0)

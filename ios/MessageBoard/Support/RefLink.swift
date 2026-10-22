@@ -42,6 +42,8 @@ enum Ref {
 /// opens a post's links (openURL), says it's a link to VoiceOver, and shows the pointing hand on the Mac.
 struct RefLink<Label: View>: View {
     @Environment(\.openURL) private var openURL
+    /// in a card's sheet on iOS (CardSheet): it goes first, so what's opened isn't behind it
+    @Environment(\.closeCardSheet) private var closeCardSheet
     let url: URL
     let label: Label
 
@@ -51,7 +53,10 @@ struct RefLink<Label: View>: View {
     }
 
     var body: some View {
-        Button { openURL(url) } label: { label }
+        Button {
+            closeCardSheet?()
+            openURL(url)
+        } label: { label }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isLink)
             .clickable()

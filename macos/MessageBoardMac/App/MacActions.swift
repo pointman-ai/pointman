@@ -66,6 +66,7 @@ struct MacActions {
         // the selected card on the focused board, or a task's card on its own there (MB-576)
         case "task.close_done", "task.close_not_needed", "task.close_duplicate": return keyTask.map(model.canClose) ?? false
         case "task.delete": return keyTask.map(model.canDelete) ?? false
+        case "task.references": return keyTask.map { !model.references(of: $0).isEmpty } ?? false   // MB-610
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -160,6 +161,9 @@ struct MacActions {
         case "task.delete":
             guard let task = keyTask else { return false }
             model.askDelete(task)
+        case "task.references":                             // Open a Reference…: its picker (MB-610)
+            guard let task = keyTask, !model.references(of: task).isEmpty else { return false }
+            model.askReferences(task)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

@@ -95,6 +95,9 @@ final class ProjectsModel {
     var lastReplan: ShownReplan?
     /// items deleted here (MB-576), by id and by ref: a card open on one says so, and puts itself away
     private(set) var deleted: Set<String> = []
+    /// refs and ids core said aren't there for you (deleted, or not yours to see), looked up for a task's references
+    /// (MB-610): its card still links them, and says so
+    private(set) var missing: Set<String> = []
     /// the card the Mac's task keys act on (keys.toml's task.*): the focused Project panel's selected card, or a task's
     /// card open on its own in the focused panel
     @ObservationIgnored var keyTask: String?
@@ -251,6 +254,19 @@ final class ProjectsModel {
         items[idOrRef] ?? items.values.first { $0.ref == idOrRef }
     }
 
+    /// The tasks a card refers to that aren't loaded (its Needs and its parent, often on another board), each fetched
+    /// once: what it is and where it stands then shows beside its link, and one core hasn't for you is `missing`.
+    func lookUp(_ refs: [String], api: API, ws: String) async {
+        let v1 = BoardV1(api)
+        for ref in Set(refs) where item(ref) == nil && !missing.contains(ref) {
+            do {
+                took(try await v1.item(ref, in: ws))
+            } catch let failure as BoardV1.Failure where failure.status == 404 || failure.status == 403 {
+                missing.insert(ref)
+            } catch {}                              // offline: it's looked up again next time
+        }
+    }
+
     /// An item changed on the board (an `item.*` event, or a fetch): keep the newest copy.
     func took(_ item: BoardV1.Item) {
         if let known = items[item.id], known.revision > item.revision { return }
@@ -304,9 +320,10 @@ final class ProjectsModel {
 
 // MARK: closing and deleting a task, from anywhere (MB-576)
 
-/// Duplicate of… or Delete… asked on a task: its picker or its confirm shows while this is set (AppModel.taskAsked).
+/// Duplicate of…, Delete… or Open a Reference… asked on a task: its picker or its confirm shows while this is set
+/// (AppModel.taskAsked).
 struct TaskAsk: Identifiable, Equatable {
-    enum Kind { case duplicate, delete }
+    enum Kind { case duplicate, delete, references }
     let kind: Kind
     /// the task's id
     let item: String
@@ -389,11 +406,15 @@ struct TaskCloseAsks: ViewModifier {
     private var asked: TaskAsk? { model.taskAsked?.inSheet == sheet ? model.taskAsked : nil }
     private var deleting: TaskAsk? { asked?.kind == .delete ? asked : nil }
     private var duplicating: TaskAsk? { asked?.kind == .duplicate ? asked : nil }
+    private var referring: TaskAsk? { asked?.kind == .references ? asked : nil }
 
     func body(content: Content) -> some View {
         content
             .sheet(item: Binding(get: { duplicating }, set: { if $0 == nil, duplicating != nil { model.taskAsked = nil } })) { ask in
                 DuplicatePicker(ask: ask)
+            }
+            .sheet(item: Binding(get: { referring }, set: { if $0 == nil, referring != nil { model.taskAsked = nil } })) { ask in
+                ReferencePicker(ask: ask)       // Open a Reference… (MB-610)
             }
             .alert(deleting.map { "Delete \($0.name)?" } ?? "",
                    isPresented: Binding(get: { deleting != nil }, set: { if !$0, deleting != nil { model.taskAsked = nil } }),

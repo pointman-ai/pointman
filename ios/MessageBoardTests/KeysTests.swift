@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 159)
+        XCTAssertEqual(keys.actions.count, 160)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -145,6 +145,8 @@ final class KeysTests: XCTestCase {
             // ⌥⌘⌫ as Finder's Delete Immediately (⌥⌘D is the Dock's)
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
+            // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
+            "task.references": ["opt+cmd+l"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
         ]

@@ -260,6 +260,15 @@ keys = ["opt+cmd+delete"]
 doc = "Delete the selected task for good, with its moves, evidence and links, after asking. For the workspace's owners and admins"
 on = ["mac"]
 
+# What a task refers to (MB-610; James, thread 2141 [18715]: every reference opens its object)
+
+[[action]]
+id = "task.references"
+name = "Open a Reference…"
+keys = ["opt+cmd+l"]
+doc = "Pick one of the selected task's references (what it needs, what it's under, its people, its links) and open it"
+on = ["mac"]
+
 # Go
 
 [[action]]
