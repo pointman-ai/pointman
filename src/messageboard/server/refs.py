@@ -49,10 +49,12 @@ class Refs:
         self.member_ids: set[int] = set()
         self.item_ids: set[int] = set()
         self.thread_ids: set[int] = set()
+        self.post_ids: set[int] = set()
         self.channel_ids: set[int] = set()
         self.members: dict[int, dict] = {}
         self.items: dict[int, dict] = {}
         self.threads: dict[int, dict] = {}
+        self.posts: dict[int, dict] = {}
         self.channels: dict[int, dict] = {}
 
     def want_member(self, mid: int | None) -> None:
@@ -70,6 +72,16 @@ class Refs:
     def want_channel(self, cid: int | None) -> None:
         if cid:
             self.channel_ids.add(cid)
+
+    def want_post(self, pid: int | None) -> None:
+        if pid:
+            self.post_ids.add(pid)
+
+    def want(self, kind: str, target: str) -> None:
+        """One a text names (text_refs.py): its kind, and its id or name."""
+        n = int(target) if target.isdigit() else None
+        {"person": self.want_member, "agent": self.want_member, "item": self.want_item, "thread": self.want_thread,
+         "post": self.want_post, "channel": self.want_channel}.get(kind, lambda _: None)(n)
 
     def resolve(self) -> Refs:
         c = self.conn
@@ -101,6 +113,17 @@ class Refs:
                 else:
                     state, label = ("missing" if r["deleted"] else "open"), r["title"] or f"thread {r['id']}"
                 self.threads[r["id"]] = ref("thread", f"thr_{r['id']}", label, f"pointman://thread/{r['id']}", state)
+        if ids := sorted(self.post_ids):
+            for r in c.execute(f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS thread, m.deleted, ch.workspace_id,
+                                          t.title FROM messages m JOIN channels ch ON ch.id = m.channel_id
+                                   LEFT JOIN messages t ON t.id = COALESCE(m.thread_id, m.id)
+                                   WHERE m.id IN ({marks(ids)})""", ids):
+                if r["workspace_id"] != self.ws:
+                    self.posts[r["id"]] = ref("post", f"post_{r['id']}", f"[{r['id']}]", "", "no_access")
+                    continue
+                self.posts[r["id"]] = ref("post", f"post_{r['id']}", f"[{r['id']}] in {r['title'] or 'a thread'}",
+                                          f"pointman://thread/{r['thread']}?post={r['id']}",
+                                          "missing" if r["deleted"] else "open")
         if ids := sorted(self.channel_ids):
             for r in c.execute(f"SELECT id, name, workspace_id, archived FROM channels WHERE id IN ({marks(ids)})", ids):
                 if r["workspace_id"] != self.ws:
@@ -126,6 +149,30 @@ class Refs:
         if not tid:
             return None
         return self.threads.get(tid) or ref("thread", f"thr_{tid}", f"thread {tid}", "", "missing")
+
+    def post(self, pid: int | None) -> dict | None:
+        if not pid:
+            return None
+        return self.posts.get(pid) or ref("post", f"post_{pid}", f"[{pid}]", "", "missing")
+
+    def named(self, kind: str, target: str, written: str) -> dict:
+        """What a text names, as its Ref (text_refs.py): looked up when it's one of these, else by its address."""
+        n = int(target) if target.isdigit() else 0
+        if kind in ("person", "agent"):
+            return self.member(n)
+        if kind == "item":
+            return self.item(n, written)
+        if kind == "thread":
+            return self.thread(n)
+        if kind == "post":
+            return self.post(n)
+        if kind == "channel":
+            return self.channel(n)
+        if kind == "link":
+            return link(target)
+        if kind == "file":
+            return ref("file", f"file_{target}", written, f"pointman://asset/{target}")
+        return ref(kind, target, target, f"pointman://{kind}/{quote(target, safe='')}")
 
     def channel(self, cid: int | None) -> dict | None:
         if not cid:

@@ -280,6 +280,15 @@ class PostItemOut(BaseModel):
     category: str = Field(description="triage | backlog | todo | active | review | done | dropped")
 
 
+class TextRefOut(BaseModel):
+    """A reference in a post's text (docs/dev/references.md, "Refs in text"; MB-613): where it is, what was written
+    there, and the object it names."""
+    at: list[int] = Field(examples=[[0, 6]], description="[start, end) in UTF-16 code units, as NSRange and "
+                                                         "JavaScript count")
+    written: str = Field(examples=["@cairn"], description="the text there, as written")
+    ref: "Ref"
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -292,6 +301,8 @@ class PostOut(BaseModel):
     files: list[AttachedFileOut] = Field([], description="the files attached, in order")
     reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
+    refs: list[TextRefOut] = Field([], description="what its text names, each a span and its object (MB-613); "
+                                                   "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
     secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
                                                           "why, by, status: open | stored, stored_by}; the apps "

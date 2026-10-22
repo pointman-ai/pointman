@@ -14,10 +14,10 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, projects, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
+from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
-from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
+from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
                      DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, MentionOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostItemOut, PostOut, PresentOut,
@@ -211,15 +211,29 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
     items = projects.linked(c, [r["item_id"] for r in rows])
+    found = text_refs.load(c, "post", ids)
+    named: dict[int, refs_.Refs] = {}     # by workspace: a page's posts are almost always in one
+    chans = list({r["channel_id"] for r in rows})
+    spaces = {r[0]: r[1] for r in c.execute(f"SELECT id, workspace_id FROM channels WHERE id IN ({marks(chans)})",
+                                            chans)} if found else {}
+    for r in rows:
+        for f in found.get(r["id"], []):
+            named.setdefault(spaces[r["channel_id"]], refs_.Refs(c, spaces[r["channel_id"]])).want(f["kind"], f["target"])
+    for n in named.values():
+        n.resolve()
     out = []
     for r in rows:
         a = authors[r["author_id"]]
         meta = core_db.loads(r["meta"], {}) or {}
+        n = named.get(spaces.get(r["channel_id"]))
+        text_refs_out = [TextRefOut(at=[f["start"], f["stop"]], written=f["written"],
+                                    ref=n.named(f["kind"], f["target"], f["written"]))
+                         for f in found.get(r["id"], [])] if n else []
         out.append(PostOut(id=encode("post", r["id"]), thread=encode("thread", r["thread_id"] or r["id"]),
                            channel=encode("channel", r["channel_id"]), author=author_out(a, ctx),
                            text=r["body"], created_at=iso(r["created_at"]), edited_at=iso(r["edited_at"]),
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
-                           mentions=mentions.get(r["id"], []), decision=decision_out(r),
+                           mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
                            chart=meta.get("chart") if r["kind"] == "chart" else None,
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
