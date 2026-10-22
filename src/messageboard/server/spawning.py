@@ -86,6 +86,24 @@ def missing_client(machine: str | None, client: str | None) -> str | None:
     return TYPES.get(client, client)
 
 
+# whether the node's built-in clients' agents can join a voice call, as their code says (ClientSpec's live,
+# node/src/claude.rs; AGC-69): a node takes no manifest for them, so neither does core
+BUILT_IN_LIVE = {"claude": True, "codex": False, "gemini": False}
+
+
+def live_client(conn, registry, workspace_id: int, client: str | None) -> bool:
+    """Whether an agent on this client can join a voice call (docs/dev/call.md, AGC-69): its live session takes words
+    mid-turn, streams its text and stops when asked. A built-in client as the node's code says (Claude Code only);
+    any other as its `[client]` in the workspace's catalogue says, with a command line a node can run it by (the
+    node's ManifestClient: live and runs)."""
+    client = client or "claude"
+    if client in BUILT_IN_LIVE:
+        return BUILT_IN_LIVE[client]
+    got = extension_releases.manifests(registry, conn, workspace_id=workspace_id).get(client)
+    spec = got[0].client if got else None
+    return bool(spec and spec.live and spec.run is not None)
+
+
 def add_hint(client: str | None, machine: str | None) -> str:
     """How to install a client there: `pm add codex --nodes nixos`."""
     return f"`pm add {client or 'claude'} --nodes {machine}`"

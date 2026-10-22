@@ -8,6 +8,7 @@ is: any extension can hold a call in one, and the apps carry one call view for i
 | Part | Where | Who |
 |---|---|---|
 | Core: the open, its checks, the control relay (this page) | `src/messageboard/` | shipwright (VOICE-3) |
+| Core: an agent's live session in a call, as a run ([below](#live-sessions-voice-6)) | `src/messageboard/` | boardsmith (VOICE-6) |
 | Node: two-way sound on the direct paths, flushed on barge-in | `node/` | boardsmith (VOICE-5) |
 | Apps: the call view, mic and speaker | `macos/`, `ios/` | loupe (VOICE-10) |
 | The voice extension and its engine | pointman-ai voice repo | patchbay, voicelab (VOICE-2, VOICE-7) |
@@ -146,6 +147,54 @@ come later: an app ignores a kind or a field it doesn't know.
   wire, nonces and tags included: every frame read counts, a mic frame's copy on a second path too.
 - Core records both (`panes.bytes_down`, `panes.bytes_up` and the audit), also when they come after a close
   the app or core made: core waits 60 s for them, as for video.
+
+## Live sessions (VOICE-6)
+
+An agent joins a call as a live session: the voice extension starts it through its node, and core makes it a run,
+so the apps show it working and Stop ends it. Core's part is one route.
+
+`POST /v1/node/agents/{handle}/live?machine=<machine>`, out of the schema as the other `/node` routes:
+
+```json
+{"pane": "pane_40", "thread": 17032}
+```
+
+**Its checks,** in this order:
+
+| Refused | When |
+|---|---|
+| 403 | The caller isn't a node token for `machine` (`node_binding.check`) |
+| 404 `agent` | The agent isn't registered on `machine` (a folder there), in its workspace, or it's despawned |
+| 404 `call pane` | `pane` isn't an open call pane on `machine` (`format = 'call'`, `closed_at IS NULL`) |
+| 403 | The pane's person (`panes.member_id`) can't see the thread: a deleted channel, a DM they're not in, none |
+| 409 | Its client can't go live, saying it can't take words mid-turn |
+| 409 | It has a run going (or stopping), with `{run, thread}` beside the message |
+
+- **A client goes live** as the node says (AGC-69): its built-in clients by their code (`ClientSpec::live`:
+  Claude Code only), any other by its `[client]` in the workspace's catalogue, `live = true` with a `[client.run]`
+  (`spawning.live_client`).
+- `thread` is any post in the thread: the run is in its root.
+
+**The run:** `agent_runs`, status `running`, in the thread's channel and root, with no trigger post, and:
+
+- `session_id`: the agent's one session (`agent_sessions`), resumed, else a new one kept as it, as a wake's is;
+- activity `In a call in #<channel>` (`In a call in a DM` in one);
+- `call_pane`, the pane's id (`pane_40`), and `asked_by`, the pane's person.
+
+**201 answers** what an `agent.wake` carries but its `prompt` and `resident`, plus the agent's voice from the
+registry. One function makes both (`waking.wake_params`), so they can't drift:
+
+```json
+{"run_id": 412, "handle": "scene", "thread": 17032, "folder": "~/scene", "client": "claude", "model": null,
+ "mcp": "board", "session": {"id": "…", "how": "resume"}, "behaviors": [], "mcp_servers": [],
+ "mcp_records": [], "permissions": [], "profile": null, "notes": null, "missing": [],
+ "voice": "af_heart", "voice_speed": 1.0}
+```
+
+**The waker** (James's pick 6, [17048]): nothing goes into a call. While an agent's running run has a
+`call_pane`, its new posts wait: no `agent.prompt`, no new run. The node ends the run as any run (`PATCH
+…/runs/{id}`), and what waited then wakes the agent as usual, in the same session. A person's Stop
+(`…/runs/{run}/stop`) sends `agent.stop` to its node as for any run; another call waits until the stop is done.
 
 ## Between the extension and the node
 
