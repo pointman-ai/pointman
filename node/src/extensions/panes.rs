@@ -195,6 +195,12 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
         }
         Ok(())
     };
+    // a diff's (or a review's) files, each with its path
+    let files = || match b.get("files").and_then(Value::as_array) {
+        Some(files) if files.iter().all(|f| f.get("path").is_some_and(Value::is_string)) => Ok(()),
+        Some(_) => Err(bad("files", "a list of files, each with a path")),
+        None => Err(bad("files", "a list")),
+    };
     match ty {
         "stack" => {
             opt("children", Value::is_array, "a list of blocks")?;
@@ -247,11 +253,41 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
             opt("start", Value::is_u64, "a line number")
         }
         "diff" => {
-            let files = b.get("files").and_then(Value::as_array).ok_or_else(|| bad("files", "a list"))?;
-            if !files.iter().all(|f| f.get("path").is_some_and(Value::is_string)) {
-                return Err(bad("files", "a list of files, each with a path"));
-            }
+            files()?;
             opt("lines", Value::is_array, "a list")
+        }
+        // the diff block's files, with the review's comments as threads on their lines, its rounds, and what a
+        // send posts (docs/dev/review.md, "The review block"; EXT-16)
+        "review" => {
+            has("review", is_text, "text")?;
+            has("rev", Value::is_u64, "a whole number")?;
+            has("files_rev", Value::is_u64, "a whole number")?;
+            files()?;
+            let each = |k: &str, max: usize, ok: fn(&Map<String, Value>) -> bool, want: &str| match b.get(k) {
+                None | Some(Value::Null) => Ok(()),
+                Some(Value::Array(l)) if l.len() <= max && l.iter().all(|x| x.as_object().is_some_and(ok)) => Ok(()),
+                _ => Err(bad(k, &format!("a list of at most {max} {want}"))),
+            };
+            each(
+                "threads",
+                10_000,
+                |t| {
+                    t.get("path").is_some_and(Value::is_string)
+                        && ["line", "end"].iter().all(|k| t.get(*k).is_some_and(Value::is_u64))
+                },
+                "threads, each with a path, line and end",
+            )?;
+            each("rounds", 1_000, |r| r.get("state").is_some_and(Value::is_string), "rounds, each with a state")?;
+            opt("waiting", Value::is_u64, "a whole number")?;
+            opt(
+                "outbox",
+                |v| {
+                    v.get("key").is_some_and(Value::is_string)
+                        && v.get("thread").is_some_and(Value::is_u64)
+                        && v.get("text").is_some_and(Value::is_string)
+                },
+                "null or a post: key, thread and text",
+            )
         }
         "image" => {
             has("file", is_text, "an asset's id or a URL")?;
@@ -1744,6 +1780,7 @@ mod tests {
             {"type": "chart", "id": "c", "spec": {"version": 1}},
             {"type": "code", "id": "cd", "text": "fn x() {}", "language": "rust", "lines": [1, 2], "start": 1},
             {"type": "diff", "id": "d", "files": [{"path": "a.rs", "status": "modified", "patch": "@@"}]},
+            review_block(),
             {"type": "image", "id": "im", "file": "asset_12", "alt": "a still"},
             {"type": "timeline", "id": "tl", "events": [{"id": "e1", "who": "james", "markdown": "lgtm"}]},
             {"type": "actions", "id": "ac", "buttons": [{"id": "ok", "title": "Approve", "confirm": "Sure?"}]},
@@ -1785,6 +1822,58 @@ mod tests {
         )
         .is_err());
         assert!(clean(Format::Blocks, json!({"type": "stack", "id": "root"})).is_err(), "blocks are a list");
+    }
+
+    /// The gc review's block, as docs/dev/review.md draws it.
+    fn review_block() -> Value {
+        json!({"type": "review", "id": "rv", "review": "rv_7", "rev": 12, "files_rev": 9, "machine": "mac-m4",
+               "folder": "/x/mb-gc", "thread": 15864, "title": "shipwright's gc fix", "uncommitted": true,
+               "source": "agent's copy · origin/main…HEAD · uncommitted too",
+               "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19,
+                          "deletions": 1, "patch": "@@"}],
+               "threads": [{"id": "c1", "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503,
+                            "state": "sent", "outdated": false, "key": "k_81f2",
+                            "events": [{"id": "c1", "at": "…", "who": "james", "markdown": "quiet?", "state": "sent"}]}],
+               "rounds": [{"id": "r2", "n": 2, "title": "Round 2", "answers": ["c1"], "files": [], "state": "proposed",
+                           "reason": null}],
+               "waiting": 0, "outbox": {"key": "k_send_14", "thread": 15864, "text": "…"}})
+    }
+
+    #[test]
+    fn a_review_block_checks_its_files_threads_rounds_and_outbox() {
+        let whole = review_block();
+        assert!(block_fields(whole.as_object().unwrap()).is_ok());
+        let without = |k: &str| {
+            let mut b = whole.clone();
+            b.as_object_mut().unwrap().remove(k);
+            block_fields(b.as_object().unwrap())
+        };
+        let with = |k: &str, v: Value| {
+            let mut b = whole.clone();
+            b[k] = v;
+            block_fields(b.as_object().unwrap())
+        };
+        for k in ["threads", "rounds", "waiting", "outbox"] {
+            assert!(without(k).is_ok(), "{k} is optional");
+        }
+        assert!(with("outbox", Value::Null).is_ok());
+        assert!(without("files").unwrap_err().contains("files must be a list"));
+        assert!(with("rev", json!("12")).unwrap_err().contains("rev must be a whole number"));
+        for (k, v) in [
+            ("review", json!(7)),
+            ("files_rev", json!(-1)),
+            ("files", json!([{"status": "added"}])),
+            ("threads", json!([{"path": "a.rs", "line": 3}])),
+            ("threads", json!([{"path": "a.rs", "line": "3", "end": 3}])),
+            ("threads", json!((0..10_001).map(|_| json!({"path": "a", "line": 1, "end": 1})).collect::<Vec<_>>())),
+            ("rounds", json!([{"id": "r1"}])),
+            ("rounds", json!((0..1_001).map(|_| json!({"state": "proposed"})).collect::<Vec<_>>())),
+            ("waiting", json!(1.5)),
+            ("outbox", json!({"key": "k", "thread": 1})),
+            ("outbox", json!("post this")),
+        ] {
+            assert!(with(k, v.clone()).unwrap_err().contains(&format!("{k} must be")), "{k}: {v}");
+        }
     }
 
     #[test]

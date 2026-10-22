@@ -1932,7 +1932,8 @@ def build(ctx) -> MCPServer:
         its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
         web you'd show them, unless they open links in their browser, when it says so), or a shell you type in
         to show them how to do something (shell = {"machine": "studio", "folder": "~/x"}; then terminal_wait,
-        terminal_send and terminal_read on its address). machine: for an extension's pane, which machine's node
+        terminal_send and terminal_read on its address; "command": "nvim ." starts that program there instead of
+        a prompt, one line). machine: for an extension's pane, which machine's node
         opens it, when more than one runs the extension (like a screen on nixos rather than mac-m4). device: which of
         their devices (each has its own panes; read_layout lists them, with which is open now), needed when
         they have more than one. It goes beside `at` (iphone:w1:t2:p3, or a tab: iphone:t2), else beside the
@@ -1973,6 +1974,10 @@ def build(ctx) -> MCPServer:
                 if folder and ("\x00" in folder or "\n" in folder or len(folder) > 1024):
                     raise ToolError("shell: that folder isn't one")
                 spec = {"kind": "terminal", "terminal": {"kind": "shell", "machine": machine, "folder": folder}}
+                if (command := shell.get("command")) is not None:     # their app signs it with the open (EXT-16)
+                    if why := terminals.command_problem(command):
+                        raise ToolError(f"shell: command, {why}")
+                    spec["terminal"]["command"] = command
             else:
                 raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project, page "
                                 "or shell")
@@ -1981,6 +1986,10 @@ def build(ctx) -> MCPServer:
                                                          thread=working, tab=new_tab, device=on)
             except (pane_agents.Refused, panes.Refused) as e:
                 raise ToolError(e.message) from None
+            if shell is not None and spec["terminal"].get("command"):
+                return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
+                        f"starts {spec['terminal']['command']} in it on {spec['terminal']['machine']}, with you let "
+                        f"type in it. {_seen(person, on)} terminal_read({address!r}) shows its screen.")
             if shell is not None:
                 return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
                         f"starts it on {spec['terminal']['machine']}, with you let type in it. {_seen(person, on)} "
@@ -2097,6 +2106,8 @@ def build(ctx) -> MCPServer:
     def _shell_line(conn, ws: int, person: int, term: dict, ref: str | None) -> str:
         """A shell pane as read_layout says it: where, and who may read or type in it now."""
         line = f"shell on {term.get('machine') or '?'} in {term.get('folder') or '~'}"
+        if term.get("command"):
+            line += f" running {term['command']}"
         t = terminals.driven(conn, ws, person, ref)
         if t is None:
             return line + " (not open yet)"

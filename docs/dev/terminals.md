@@ -106,6 +106,10 @@ POST /v1/workspaces/{ws}/terminals
   the node's: `HOME`, `USER`, `PATH`, `LANG`, `TERM=xterm-256color`, and `COLORTERM=truecolor` with
   `TERM_PROGRAM=Pointman`, as Ghostty says it, so Neovim and the like use 24-bit colour, which the apps
   draw.
+- **`command`** (a shell's, EXT-16): one line it runs instead of a prompt (`nvim .`), as an interactive login
+  shell would; the terminal ends when it does. At most 1024 characters, no control characters (422), and
+  only in a signed open, as signed ([terminals-signing.md](terminals-signing.md), "A shell that starts a
+  program").
 - **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
   vault's v1 layout, but in a domain of its own: HKDF info `"pointman terminal v1"` and associated data
   `"<machine>\n<kind>"` (MB-259). The node opens it with `pointman_vault::unseal_terminal_key(sealed,
@@ -120,7 +124,7 @@ POST /v1/workspaces/{ws}/terminals
   terminals in `node-allow.toml`.
 - Core records the terminal (the `terminals` table), audits `terminal.opened` (who, machine, kind,
   target), and queues the node command `terminal.open`:
-  `{terminal, kind, handle, folder, cols, rows, sealed_key, keys}`. `keys` is false for a
+  `{terminal, kind, handle, folder, cols, rows, sealed_key, keys}` (and `command`, when there's one). `keys` is false for a
   session (read-only until `keys on`) and true for a shell. These commands never show among the
   workspace's jobs, and nobody can ask for one as a job (`terminal.` and `session.` kinds are core's).
 - **Only the node that should have them** gets these jobs: one on the stream whose token is bound to the

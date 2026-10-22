@@ -878,6 +878,48 @@ def test_a_signed_open_is_checked_and_passed_through(core):
     assert json.loads(opened[0]["detail"])["device"] == fp
 
 
+def test_a_shell_runs_a_command_only_as_its_device_signed_it(core):
+    """EXT-16: a shell's command, one line, in a signed open: passed to the node with the signature, kept on the
+    terminal and in the audit. Refused on a session, with a control character, too long, unsigned, or other
+    than what the device signed."""
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
+    key, _ = sealed_key()
+    open_id = "open_" + os.urandom(8).hex()
+    asked = {"op": "terminal.open", "ws": "ws_1", "machine": "studio", "kind": "shell", "handle": None,
+             "folder": "~/x", "open_id": open_id, "command": "nvim .",
+             "sealed_key_sha256": __import__("hashlib").sha256(base64.b64decode(key)).hexdigest()}
+    body = {"machine": "studio", "kind": "shell", "folder": "~/x", "cols": 80, "rows": 24, "sealed_key": key,
+            "open_id": open_id, "command": "nvim ."}
+    url = "/v1/workspaces/ws_1/terminals"
+    with stream(c, core["mac"], NODE) as node:
+        for bad, why in (("nvim .\nrm -rf ~", "control"), ("a\tb", "control"), ("\x1b[2J", "control"),
+                         ("\x9b2J", "control"), ("x" * 1025, "1024"), (" ", "a line to run")):
+            r = c.post(url, headers=james, json={**body, "command": bad, "signed": sign(k, fp, **{**asked, "command": bad})})
+            assert r.status_code == 422 and r.json()["error"]["message"].startswith("command: "), (bad, r.text)
+            assert why in r.json()["error"]["message"], (bad, r.text)
+        r = c.post(url, headers=james, json={**body, "kind": "session", "handle": "scene", "folder": None})
+        assert r.status_code == 422 and "only a shell runs one" in r.json()["error"]["message"], r.text
+        r = c.post(url, headers=james, json=body)
+        assert r.status_code == 400 and r.json()["error"]["message"] == "command: only a signed open runs one"
+        for signed in (sign(k, fp, **{x: v for x, v in asked.items() if x != "command"}),
+                       sign(k, fp, **{**asked, "command": "nvim"})):
+            r = c.post(url, headers=james, json={**body, "signed": signed})
+            assert r.status_code == 400 and "command isn't what's asked" in r.json()["error"]["message"], r.text
+        signed = sign(k, fp, **asked)
+        r = c.post(url, headers=james, json={**body, "signed": signed})
+        assert r.status_code == 201 and r.json()["command"] == "nvim .", r.text
+        cmd = next_of(node, "command")
+        assert cmd["params"]["command"] == "nvim ." and cmd["params"]["signed"] == signed
+        assert [t["command"] for t in c.get(f"{url}?open=1", headers=james).json()] == ["nvim ."]
+    assert [r["command"] for r in rows(core, "SELECT command FROM terminals")] == ["nvim ."]
+    opened = rows(core, "SELECT detail FROM audit WHERE action = 'terminal.opened'")
+    assert json.loads(opened[0]["detail"])["target"] == "~/x: nvim ."
+    assert terminals.target_of("shell", None, None, "nvim .") == "~: nvim ."       # the close's too
+    assert terminals.target_of("shell", None, "~/x") == "~/x"
+
+
 def test_a_signed_answer_is_checked_and_passed_through(core):
     c, james = core["c"], core["james"]
     k, public = device_key()

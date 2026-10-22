@@ -72,6 +72,8 @@ NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # shown, never obeyed: no escapes in a card
+COMMAND_MAX = 1024                        # a shell's command (EXT-16): one line, as the device signs it
+COMMAND_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")    # nor a tab or a newline
 # Claude Code's countdown to denying a permission on its own ("will automatically deny this request in 1:58") ticks
 # every second: the same question each time, never a new card (James, thread 1018 [9711]: 39 cards for one ask)
 COUNTDOWN = re.compile(r"(automatically deny this request) in \d+:\d{2}")
@@ -263,21 +265,33 @@ def sealed_key_ok(value: str) -> bool:
         return False
 
 
-def target_of(kind: str, handle: str | None, folder: str | None) -> str:
-    """What a terminal is of, for the audit: an agent's session, or a shell in a folder."""
+def command_problem(command) -> str | None:
+    """Why a shell's `command` (a line it runs instead of a prompt, like `nvim .`) can't be one, else None."""
+    if not isinstance(command, str) or not command.strip():
+        return "a line to run, like nvim ."
+    if len(command) > COMMAND_MAX:
+        return f"at most {COMMAND_MAX} characters"
+    if COMMAND_CONTROL.search(command):
+        return "one line, with no control characters"
+    return None
+
+
+def target_of(kind: str, handle: str | None, folder: str | None, command: str | None = None) -> str:
+    """What a terminal is of, for the audit: an agent's session, or a shell in a folder (and what it runs)."""
     if kind == "session":
         return f"@{handle}"
-    return folder or "~"
+    return f"{folder or '~'}: {command}" if command else folder or "~"
 
 
 def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, folder: str | None,
                   cols: int, rows: int, sealed_key: str, open_id: str | None = None, signed: dict | None = None,
                   device: str | None = None, driver: str | None = None, driver_until: int | None = None,
-                  driver_mode: str | None = None, pane_ref: str | None = None) -> tuple[int, int, float]:
+                  driver_mode: str | None = None, pane_ref: str | None = None,
+                  command: str | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (terminal id, request id, opened at). At most OPEN_PER_PERSON
     open at once, counted under the transaction's writer lock, so two opens at once can't both pass. A
     `driver` is the agent the person lets read (`driver_mode` read) or type (type) here until `driver_until`
-    (docs/dev/agent-terminals.md)."""
+    (docs/dev/agent-terminals.md). A shell's `command` is the line it runs, as the device signed it."""
     t = db.now()
     with db.transaction(conn):
         if conn.execute("SELECT COUNT(*) FROM terminals WHERE member_id = ? AND closed_at IS NULL",
@@ -291,18 +305,20 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
             raise Refused(409, "conflict", "that pane's shell is open already, on another of your devices")
         tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle,
                                                       folder, opened_at, driver, driver_until, driver_mode,
-                                                      pane_ref)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                      pane_ref, command)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                             (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle,
-                             folder, t, driver, driver_until, driver_mode, pane_ref)).fetchone()
+                             folder, t, driver, driver_until, driver_mode, pane_ref, command)).fetchone()
         rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle,
                                       "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
                                       "keys": kind == "shell", "open_id": open_id, "signed": signed}
-                    | ({"driver": driver, "driver_until": driver_until, "driver_mode": driver_mode} if driver else {}),
+                    | ({"driver": driver, "driver_until": driver_until, "driver_mode": driver_mode} if driver else {})
+                    | ({"command": command} if command else {}),
                     machine, p, workspace_id)
         conn.execute("UPDATE terminals SET request_id = ? WHERE id = ?", (rid, tid))
         audit.by(conn, p, "terminal.opened", f"term_{tid}",
-                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, folder), "device": device}
+                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, folder, command),
+                  "device": device}
                  | ({"driver": f"@{driver}", "driver_mode": driver_mode} if driver else {}), workspace_id)
     return tid, rid, t
 
@@ -398,7 +414,7 @@ def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
                          (json.dumps(kept), f"closed: {reason}", t, row["request_id"]))
         audit.record(conn, row["member_id"], "terminal.closed", f"term_{tid}",
                      {"machine": row["machine"], "kind": row["kind"],
-                      "target": target_of(row["kind"], row["handle"], row["folder"]),
+                      "target": target_of(row["kind"], row["handle"], row["folder"], row["command"]),
                       "seconds": round(t - row["opened_at"]), "bytes_up": up, "bytes_down": down, "reason": reason},
                      token_id=row["token_id"], token_kind="app", workspace_id=row["workspace_id"])
 

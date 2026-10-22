@@ -343,7 +343,7 @@ can't: a person's panes are theirs alone.
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder}`), a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder, command?}`: `command` starts a program there, like `nvim .`), a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
   | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, and where it's at (its `state`), never what's in it; for a shell, who may read or type in it |

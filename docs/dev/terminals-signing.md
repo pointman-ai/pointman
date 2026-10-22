@@ -38,7 +38,7 @@ Each signature is over a canonical byte string: JSON with sorted keys and no spa
 
 | Request | Signed fields, beyond those |
 |---|---|
-| Open a terminal | `op: "terminal.open"`, `kind` (shell or session), `target` (the agent's pane, for a session), `sealed_key_sha256`, `open_id` (a random id the app picks; core passes it on and binds its terminal id to it) |
+| Open a terminal | `op: "terminal.open"`, `kind` (shell or session), `target` (the agent's pane, for a session), `sealed_key_sha256`, `open_id` (a random id the app picks; core passes it on and binds its terminal id to it); `command` for a shell that starts a program ("A shell that starts a program", below) |
 | Answer a question | `op: "session.answer"`, `question` (its id), `pane`, `key` (the option) |
 | Show a secret (thread 7431 [13773]) | `op: "secret.reveal"`, `name`, `to` (a one-time X25519 key, base64, that only this device holds). `machine` may be left out: core picks a machine that holds the secret |
 
@@ -53,7 +53,8 @@ For a terminal open and for an answer, the node refuses unless every one of thes
    ("How a node decides", below).
 2. `machine` is this node's own name, and `ws` is its workspace.
 3. `ts` is within 60 s of the node's clock, and the `nonce` hasn't been seen in the last 10 minutes.
-4. The rest matches the job exactly: `kind`, `target`, `sha256(sealed_key)`, `open_id`; or `question`, `pane`, `key`.
+4. The rest matches the job exactly: `kind`, `target`, `sha256(sealed_key)`, `open_id` and `command` (in both
+   or in neither); or `question`, `pane`, `key`.
    A `secret.reveal` (node/src/reveal.rs) is checked the same way, `name` against the job's. Its `machine`, when it's
    there, must be this one. The node opens its seal of the secret and seals the payload to `to`: v1's layout, HKDF info
    `pointman secret reveal v1`, `"{name}\n{nonce}"` as associated data (pointman-vault's `seal_reveal`). Core passes
@@ -80,6 +81,31 @@ the one the machine printed) and refuses to seal to a key whose fingerprint isn'
 - Device keys: `POST /v1/me/devices`, `GET /v1/me/devices`, `DELETE /v1/me/devices/{id}`; audited.
 - Pass `signature`, `device` and the signed payload through `terminal.open` and `session.answer` unchanged.
 - Keep B2: only tokens minted by pairing (paired apps) open terminals, answer questions or register devices.
+
+### A shell that starts a program (EXT-16)
+A shell can open running one line instead of a prompt, so Neovim opens in a folder (`nvim .`). The line is
+`command`: one line of at most 1024 characters with no control characters (no newline or tab), a shell's
+only. The node runs it as an interactive login shell would (`-zsh -i -c LINE`), and the terminal ends when it
+does. It's the most a signature lets a terminal do, so:
+
+- **The device signs it.** `command` goes in the open's payload, beside `folder`. A payload with no command
+  opens a plain shell.
+- **Core can't add, change or drop one.** Core refuses an open whose `command` isn't the signed one, and
+  passes it to the node in `terminal.open`'s params. The node checks it again: the job's `command` and the
+  payload's are the same line, or both absent (or null). Anything else is refused: "what D8B2-… signed
+  doesn't match the request (command)". `driver` is checked the same way.
+- **Never unsigned.** Core refuses an unsigned open with a command (400), and a node refuses one even where
+  shells open unsigned (`require_signed` without `shell`).
+- **Who sees it:** the terminal's row keeps it, `GET …/terminals?open=1` lists it, and the audit's target
+  says it (`~/x: nvim .`). The node logs that a shell runs its signed command, never the line.
+
+The app signs what its layout's pane says, as it does a `driver` ([agent-terminals.md](agent-terminals.md)),
+so the pane should show the command before the person relies on it.
+
+```json
+{"op": "terminal.open", "ws": "ws_1", "machine": "studio", "kind": "shell", "handle": null, "folder": "~/x",
+ "command": "nvim .", "open_id": "…", "sealed_key_sha256": "…", "ts": 1791800000, "nonce": "…"}
+```
 
 ## Tasks
 

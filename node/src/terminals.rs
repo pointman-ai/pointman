@@ -7,7 +7,8 @@
 //!   v1`, this machine's name and the kind as associated data), so no vault job can open or reseal
 //!   it (shipwright's review, B1), and a key sealed for a session can't open a shell. A key the node
 //!   has used before is refused, so a core that replays an old open and its frames can't type them
-//!   into a new shell.
+//!   into a new shell. A shell's `command` (EXT-16: `nvim .`) is the one line it runs instead of a prompt
+//!   (`-zsh -i -c LINE`), only from a signed open whose payload has exactly that line, never from one unsigned.
 //! - **Frames:** `{"t": "term", "id", "seq", "data"}`, `data` base64 of ChaCha20-Poly1305 under the
 //!   key, no associated data. The nonce is a big-endian u32 direction (0 app → node, 1 node → app)
 //!   and the big-endian u64 seq. Each side counts from 0, one by one, whichever path a frame takes. The
@@ -333,7 +334,12 @@ pub struct Open {
     /// The agent the person lets read (or type in) it from the start, until when (unix seconds) and how: a
     /// signed open's.
     pub driver: Option<(String, Option<u64>, Mode)>,
+    /// A shell's one line it runs instead of a prompt (`nvim .`, EXT-16): only a signed open's, as signed.
+    pub command: Option<String>,
 }
+
+/// A shell's `command` at most, in characters: one line (core's limit too).
+pub const COMMAND_MAX: usize = 1024;
 
 /// A terminal's id as core makes them: `term_` and up to 64 letters, digits, `-` and `_`.
 pub fn valid_terminal_id(id: &str) -> bool {
@@ -406,6 +412,18 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
         }
         Some(_) => return Err("driver: an agent's handle, for a shell".into()),
     };
+    let command = match p.get("command") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(c))
+            if kind == Kind::Shell
+                && !c.trim().is_empty()
+                && c.chars().count() <= COMMAND_MAX
+                && !c.chars().any(char::is_control) =>
+        {
+            Some(c.clone())
+        }
+        Some(_) => return Err(format!("command: a shell's one line, at most {COMMAND_MAX} characters")),
+    };
     Ok(Open {
         terminal,
         kind,
@@ -419,6 +437,7 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
         signer: None,
         plain_keys: true,
         driver,
+        command,
     })
 }
 
@@ -2403,11 +2422,18 @@ impl Terminals {
                     }
                 }
             }
+            // and the line a shell runs, exactly as signed: core can neither add one, change one nor leave one out
+            // (EXT-16)
+            if cmd.params.get("command").filter(|x| !x.is_null()) != v.payload.get("command").filter(|x| !x.is_null()) {
+                return Err(format!("what {} signed doesn't match the request (command)", v.device.fingerprint));
+            }
             open.signer = Some(v.device.fingerprint.clone());
         } else if allow.requires(kind) {
             return Err(format!(
                 "this machine opens a {kind} only when one of your devices signs it"
             ));
+        } else if open.command.is_some() {
+            return Err("this machine runs a shell's command only when one of your devices signs it".into());
         }
         if open.signer.is_none() && open.driver.take().is_some() {
             warn!("terminal {}: an agent named in an open no device signed; not let in", open.terminal);
@@ -2682,7 +2708,7 @@ impl Terminals {
             dir: self.terms_dir(),
             id: open.terminal.clone(),
             shell: Some(shell.clone()),
-            command: None,
+            command: open.command.clone(),
             folder: folder.clone(),
             cols: open.cols,
             rows: open.rows,
@@ -2693,9 +2719,10 @@ impl Terminals {
             self.keeper_for(spec, &held).await.map_err(|e| format!("starting {}: {e}", shell.display()))?;
         let (term, input) = self.register(&held, Kind::Shell, key, None, (open.cols, open.rows));
         info!(
-            "terminal {} opened: a shell ({}) in {target}, {}×{}, keys {}, {}",
+            "terminal {} opened: a shell ({}) in {target}{}, {}×{}, keys {}, {}",
             open.terminal,
             shell.display(),
+            if open.command.is_some() { " running its signed command" } else { "" },
             open.cols,
             open.rows,
             if open.keys { "on" } else { "off" },
@@ -3260,6 +3287,30 @@ mod tests {
         assert!(refused(json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "driver": "panels",
                                "driver_mode": "root"}))
         .contains("driver_mode"));
+    }
+
+    #[test]
+    fn a_shells_command_is_one_line() {
+        let open =
+            |c: Value| parse_open(&json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "command": c}));
+        assert_eq!(open(json!("nvim .")).unwrap().command.as_deref(), Some("nvim ."));
+        assert_eq!(open(Value::Null).unwrap().command, None);
+        assert_eq!(open(json!("é".repeat(COMMAND_MAX))).unwrap().command.map(|c| c.chars().count()), Some(COMMAND_MAX));
+        for bad in [
+            json!(""),
+            json!("  "),
+            json!("ls\nrm -rf ~"),
+            json!("a\tb"),
+            json!("\u{1b}[2J"),
+            json!("\u{9b}"),
+            json!("x".repeat(COMMAND_MAX + 1)),
+            json!(["nvim"]),
+        ] {
+            assert!(open(bad.clone()).unwrap_err().contains("command"), "{bad}");
+        }
+        let session = json!({"terminal": "term_1", "kind": "session", "handle": "scene", "sealed_key": "k",
+                             "command": "nvim ."});
+        assert!(parse_open(&session).unwrap_err().contains("command"));
     }
 
     #[test]

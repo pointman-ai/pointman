@@ -6,7 +6,7 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import ConfigDict, BaseModel, Field, field_validator, model_validator
 
-from .. import agent_registry, board, decisions, projects, vault
+from .. import agent_registry, board, decisions, projects, terminals, vault
 
 T = TypeVar("T")
 
@@ -2425,6 +2425,10 @@ class NewTerminal(BaseModel):
     kind: Literal["session", "shell"]
     handle: str | None = Field(None, max_length=64, description="session: the agent (its one session)")
     folder: str | None = Field(None, max_length=1024, description="shell: where it starts; default home")
+    command: str | None = Field(None, max_length=terminals.COMMAND_MAX, examples=["nvim ."],
+                                description="shell: the one line it runs, as an interactive shell would, instead "
+                                            "of a prompt (EXT-16). At most 1024 characters, no control "
+                                            "characters; only in a signed open, and signed")
     cols: int = Field(ge=1, le=1000)
     rows: int = Field(ge=1, le=1000)
     sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
@@ -2433,7 +2437,8 @@ class NewTerminal(BaseModel):
                                 description="a random id the app picks, in its signature: the node binds the "
                                             "terminal to it")
     signed: Signed | None = Field(None, description='op "terminal.open", kind, handle, folder, open_id and '
-                                                    "sealed_key_sha256 (of its 92 bytes, lowercase hex)")
+                                                    "sealed_key_sha256 (of its 92 bytes, lowercase hex); and "
+                                                    "command, when there's one")
     driver: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
                                description="shell: the agent (its handle, no @) let type in it, as the layout pane "
                                            "an agent opened says (docs/dev/agent-terminals.md); signed with "
@@ -2445,6 +2450,16 @@ class NewTerminal(BaseModel):
     pane_ref: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{8,64}$",
                                  description="the layout pane's `ref` this opens, for routing an agent's typing; "
                                              "not signed")
+
+    @field_validator("command")
+    @classmethod
+    def one_line(cls, command, info):
+        if command is not None:
+            if info.data.get("kind") != "shell":
+                raise ValueError("only a shell runs one")
+            if why := terminals.command_problem(command):
+                raise ValueError(why)
+        return command
 
 
 class TerminalDevice(BaseModel):
@@ -2462,6 +2477,7 @@ class TerminalOut(BaseModel):
     kind: str = Field(description="session | shell")
     handle: str | None = None
     folder: str | None = None
+    command: str | None = Field(None, description="shell: the line it runs, when it was opened with one")
     opened_at: str
     device: TerminalDevice | None = Field(None, description="the device that opened it; null once its app is gone")
 
