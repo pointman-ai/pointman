@@ -355,3 +355,58 @@ def test_an_agent_posts_one_too(tally):
 
 def c_job(env, kind):
     return env["client"].post("/api/requests/claim", json={"kinds": [kind], "machine": "studio"}, headers=env["mac"]).json()
+
+
+def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
+    """EXT-65 (waterfall, thread 17979 [18775]): `/trace live` runs on any of the machines Trace is on, with nobody
+    asked which; a command that's one machine's still asks, and a machine named still wins."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": TALLY.replace(
+        'slash = "usage"', 'slash = "usage"\nmachines = "any"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
+    c, james = tally["client"], tally["iphone"]
+    installed(tally, "studio")
+    installed(tally, "air")
+    thr = thread(tally)
+
+    def post(text):
+        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+
+    r = post("/tally usage")
+    assert r.status_code == 201, r.text
+    assert r.json()["extension"]["machine"] == "air"                     # the first by name
+    assert post("/tally usage studio").json()["extension"]["machine"] == "studio"
+    r = post("/tally bump 3")
+    assert r.status_code == 400 and "which machine? It's on air, studio" in r.json()["error"]["message"]
+    r = post("/tally bump 3 studio")
+    assert r.status_code == 201 and r.json()["extension"]["machine"] == "studio"
+    jobs = rows_of(tally, "SELECT kind, machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
+    assert jobs == [("tally.usage", "air"), ("tally.usage", "studio"), ("tally.bump", "studio")]
+
+
+def rows_of(env, sql) -> list[tuple]:
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return [tuple(r) for r in conn.execute(sql).fetchall()]
+    finally:
+        conn.close()
+
+
+def test_an_answer_opens_an_all_pane_with_no_machine(tally):
+    """EXT-65: a pane that opens on every node, opened by a command's answer, names no machine, so the app opens
+    the whole group; one that doesn't still opens on the machine that answered."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": (TALLY + PANES).replace(
+        'opens = ["command"]', 'opens = ["command"]\nmachines = "all"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
+    c, james = tally["client"], tally["iphone"]
+    device = a_device(tally)
+    installed(tally)
+    thr = thread(tally)
+    p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james).json()
+    claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
+    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
+    assert got["extension"]["pane"]["open"] == "counters", got["extension"]
+    conn = db.connect(tally["data"] / "board.db")
+    member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
+    _, layout = pane_agents.current(conn, member, 1, on)
+    opened = [x for w in layout["windows"] for t in w["tabs"] for _, x in pane_agents.tree_panes(t.get("root"))
+              if x.get("extension") == "tally"]
+    assert opened == [{"extension": "tally", "open": "counters", "target": {}, "opened_by": "james"}]
