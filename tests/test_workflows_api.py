@@ -249,7 +249,9 @@ def test_agents_use_workflows_through_mcp(env):
 def test_an_agent_makes_only_a_workflows_first_secret(env):
     c = env["c"]
     put(env, "scene", "canary", CANARY)
+    assert c.get(f"{URL}/canary/toml", headers=env["james"]).json()["has_secret"] is False
     first = c.post(f"{URL}/canary/secret", headers=env["scene"])
     assert first.status_code == 200 and first.json()["secret"]
+    assert c.get(f"{URL}/canary/toml", headers=env["james"]).json()["has_secret"] is True
     assert c.post(f"{URL}/canary/secret", headers=env["scene"]).status_code == 403    # it'd cut the sender off
     assert c.post(f"{URL}/canary/secret", headers=env["james"]).status_code == 200

@@ -84,7 +84,7 @@ def get_workflow_file(name: str, response: Response,
     response.headers["ETag"] = str(n)
     return WorkflowFileOut(name=row["name"], revision=n, text=kept["text"] if kept else row["text"], on=row["enabled"],
                            live_revision=row["live_revision"] if row["enabled"] else None,
-                           saved_by=kept["handle"] if kept else None)
+                           saved_by=kept["handle"] if kept else None, has_secret=bool(row["secret_salt"]))
 
 
 @router.put("/workspaces/{ws}/workflows/{name}/toml", response_model=WorkflowSaved, tags=["workflows"])
