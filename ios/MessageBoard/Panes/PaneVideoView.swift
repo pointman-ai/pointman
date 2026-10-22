@@ -4,7 +4,9 @@ import SwiftUI
 // and one line while there's no picture or no path. Its size goes to the node as a hint, and going out of
 // sight (the panel gone, the app in the background, the Mac's window covered or minimised, its place hidden
 // behind a zoomed panel) pauses it with `max_fps: 0`. A pane with sound has a speaker button
-// (Panes/PaneSound.swift). The header (the panel's subtitle) says how it comes: VideoFeed.line. Shared with the Mac.
+// (Panes/PaneSound.swift). The header (the panel's subtitle) says how it comes: VideoFeed.line. A screen pane can
+// control its Mac (Panes/PaneControlView.swift, EXT-60): its layer goes over the picture, and on the iPhone a field
+// for text under it while it's on. Shared with the Mac.
 
 struct PaneVideoView: View {
     let pane: PaneSession
@@ -18,6 +20,15 @@ struct PaneVideoView: View {
     @State private var windowShows = true
 
     var body: some View {
+        VStack(spacing: 0) {
+            picture
+            #if os(iOS)
+            if let control = pane.control, control.on, RemoteTextBar.wanted { RemoteTextBar(pane: pane) }
+            #endif
+        }
+    }
+
+    private var picture: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
@@ -44,6 +55,11 @@ struct PaneVideoView: View {
                     .transition(.opacity)
                 }
                 if feed.hasSound { speaker }
+                if let control = pane.control {
+                    // the frame's own size, else what the extension said it sends, so it works before the first frame
+                    PaneControlLayer(pane: pane, control: control, picture: feed.image.map { CGSize(width: $0.width, height: $0.height) }
+                                     ?? feed.info.map { CGSize(width: $0.width, height: $0.height) })
+                }
             }
             .onAppear {
                 width = geo.size.width

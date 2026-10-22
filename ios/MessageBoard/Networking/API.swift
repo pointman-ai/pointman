@@ -743,6 +743,14 @@ struct API {
         catch APIError.http(404, _) { return }
     }
 
+    /// A screen pane's control (EXT-60, `POST …/panes/{id}/control`): a grant signed by this device, or `{signed:
+    /// null}` to end it. Core answers `{}`, or why not.
+    func paneControl(_ id: String, signed: SignedRequest?) async throws {
+        let s: Any = signed.map { ["device": $0.device, "payload": $0.payload, "signature": $0.signature] } ?? NSNull()
+        let body = try JSONSerialization.data(withJSONObject: ["signed": s])
+        _ = try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes/\(id)/control", body: body))
+    }
+
     /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
     func paneLayout() async throws -> PaneLayout {
         try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/layout")))

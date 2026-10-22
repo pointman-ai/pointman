@@ -75,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         WrappingFields.install()
         PostTextMenus.install()
         PanelKeys.install { [weak self] in self?.model } nav: { [weak self] in self?.nav }
+        // this Mac controlled from another device: a banner with Stop while it is (EXT-60)
+        ControlledHere.shared.machine = { ThisMacNode.machineHere() }
+        ControlledBanner.shared.start { [weak self] in self?.model }
         #if DEBUG
         DebugSnapshot.install()
         #endif
@@ -202,7 +205,7 @@ struct BoardCommands: Commands {
     /// The View menu's items, each part between dividers.
     static let viewMenu = [["view.refresh", "view.force_reload"], ["view.full_screen"],
                            ["view.actual_size", "view.zoom_in", "view.zoom_out"],
-                           ["view.terminal", "terminal.let_agent", "terminal.take_back", "view.sidebar"]]
+                           ["view.terminal", "terminal.let_agent", "terminal.take_back", "screen.control", "view.sidebar"]]
 
     /// Its title in the View menu.
     static func title(_ id: String, _ model: AppModel) -> String {
@@ -211,6 +214,7 @@ struct BoardCommands: Commands {
         // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
         case "terminal.let_agent": "Let an Agent into the Terminal…"
         case "terminal.take_back": "Take Back the Terminal"
+        case "screen.control": "Control the Screen"                 // on, or the keys given back (EXT-60)
         case "view.sidebar": "Show or Hide Sidebar"
         default: Keys.shared.action(id)?.name ?? id
         }

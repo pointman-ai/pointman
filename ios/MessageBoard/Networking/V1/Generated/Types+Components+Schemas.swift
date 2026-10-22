@@ -2852,6 +2852,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/node`.
             internal var node: Components.Schemas.NodeOut?
+            /// pane.controlled (yours): who controls one of your panes now, or that nobody does (`until` null). A Mac app on `machine` shows it's being controlled
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/pane_control`.
+            internal var paneControl: Components.Schemas.PaneControl?
             /// permission.updated: the request as it is now (also in `post`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/permission`.
@@ -2904,7 +2908,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2935,6 +2939,7 @@ extension Components {
             ///   - needsRecords: needs_you.changed (yours): the records waiting on you now, as GET …/needs-you/records lists them
             ///   - needsYou: needs_you.changed (yours): what's waiting on you now, as GET …/needs-you lists it
             ///   - node: node.updated: the node as GET …/nodes lists it now
+            ///   - paneControl: pane.controlled (yours): who controls one of your panes now, or that nobody does (`until` null). A Mac app on `machine` shows it's being controlled
             ///   - permission: permission.updated: the request as it is now (also in `post`)
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
@@ -2949,7 +2954,7 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -2971,6 +2976,7 @@ extension Components {
                 needsRecords: [Components.Schemas.NeedRecordOut]? = nil,
                 needsYou: [Components.Schemas.NeedsYouItem]? = nil,
                 node: Components.Schemas.NodeOut? = nil,
+                paneControl: Components.Schemas.PaneControl? = nil,
                 permission: Components.Schemas.Permission? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
@@ -3007,6 +3013,7 @@ extension Components {
                 self.needsRecords = needsRecords
                 self.needsYou = needsYou
                 self.node = node
+                self.paneControl = paneControl
                 self.permission = permission
                 self.post = post
                 self.postId = postId
@@ -3044,6 +3051,7 @@ extension Components {
                 case needsRecords = "needs_records"
                 case needsYou = "needs_you"
                 case node
+                case paneControl = "pane_control"
                 case permission
                 case post
                 case postId = "post_id"
@@ -9412,6 +9420,104 @@ extension Components {
                 case code
                 case expiresAt = "expires_at"
                 case link
+            }
+        }
+        /// Who controls a pane (docs/dev/panes.md, "Remote control"; EXT-58), as its node last said.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneControl`.
+        internal struct PaneControl: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneControl/by`.
+            internal var by: Components.Schemas.PaneControlBy?
+            /// - Remark: Generated from `#/components/schemas/PaneControl/extension`.
+            internal var _extension: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneControl/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneControl/pane`.
+            internal var pane: Swift.String
+            /// why control ended or was refused, as the node said
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneControl/reason`.
+            internal var reason: Swift.String?
+            /// unix seconds; null: nobody controls it now
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneControl/until`.
+            internal var until: Swift.Int?
+            /// Creates a new `PaneControl`.
+            ///
+            /// - Parameters:
+            ///   - by:
+            ///   - _extension:
+            ///   - machine:
+            ///   - pane:
+            ///   - reason: why control ended or was refused, as the node said
+            ///   - until: unix seconds; null: nobody controls it now
+            internal init(
+                by: Components.Schemas.PaneControlBy? = nil,
+                _extension: Swift.String,
+                machine: Swift.String,
+                pane: Swift.String,
+                reason: Swift.String? = nil,
+                until: Swift.Int? = nil
+            ) {
+                self.by = by
+                self._extension = _extension
+                self.machine = machine
+                self.pane = pane
+                self.reason = reason
+                self.until = until
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case _extension = "extension"
+                case machine
+                case pane
+                case reason
+                case until
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneControlBy`.
+        internal struct PaneControlBy: Codable, Hashable, Sendable {
+            /// the device's name, as it joined ("James's MacBook Pro")
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneControlBy/device`.
+            internal var device: Swift.String
+            /// whose device controls it, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneControlBy/person`.
+            internal var person: Swift.String
+            /// Creates a new `PaneControlBy`.
+            ///
+            /// - Parameters:
+            ///   - device: the device's name, as it joined ("James's MacBook Pro")
+            ///   - person: whose device controls it, by handle
+            internal init(
+                device: Swift.String,
+                person: Swift.String
+            ) {
+                self.device = device
+                self.person = person
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case person
+            }
+        }
+        /// Control a pane from this device, or stop (signed: null). The grant is signed: {op: "pane.control", ws,
+        /// machine, extension, pane, until, ts, nonce}, `until` at most an hour after `ts`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneControlIn`.
+        internal struct PaneControlIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneControlIn/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// Creates a new `PaneControlIn`.
+            ///
+            /// - Parameters:
+            ///   - signed:
+            internal init(signed: Components.Schemas.Signed? = nil) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
             }
         }
         /// One of a person's devices, as its panes go (James, thread 7235): its own layout, or the one it shares

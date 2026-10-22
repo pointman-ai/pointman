@@ -322,6 +322,7 @@ struct KeyAction: Identifiable, Equatable {
         case "files": "A File Open Full Size"
         case "extensions": "In the Extensions Manager"
         case "trace": "In a Trace"
+        case "screen": "A Screen Pane"                      // a screen pane's Mac controlled from the app (EXT-60)
         default: group.prefix(1).uppercased() + group.dropFirst()
         }
     }

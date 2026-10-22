@@ -214,6 +214,19 @@ final class ThisMacNode {
         return s
     }
 
+    /// The machine this Mac's node is, as core names it (EXT-60: a `pane.controlled` names it): agent.toml's `name`,
+    /// else this computer's name before its first dot, as the node takes it (node/src/config.rs). nil with no node set up.
+    nonisolated static func machine(in toml: String?, host: String? = ProcessInfo.processInfo.hostName) -> String? {
+        guard let toml else { return nil }
+        if case .string(let s)? = (try? TOML.parse(toml))?["name"], !s.trimmingCharacters(in: .whitespaces).isEmpty {
+            return s.trimmingCharacters(in: .whitespaces)
+        }
+        let short = host?.split(separator: ".").first.map(String.init)?.trimmingCharacters(in: .whitespaces)
+        return short?.isEmpty == false ? short : nil
+    }
+
+    nonisolated static func machineHere() -> String? { machine(in: try? String(contentsOf: agentToml, encoding: .utf8)) }
+
     /// Whether `server` is the board at `url`: the same scheme, host and port.
     nonisolated static func same(_ server: String, _ url: URL) -> Bool {
         guard let a = URL(string: server) else { return false }
