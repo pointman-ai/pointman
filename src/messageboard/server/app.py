@@ -3675,9 +3675,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
-        if fields.get("status") == "failed" and r["status"] != "failed" and not limit:
+        if fields.get("status") == "failed" and r["status"] != "failed" and not limit and not r["call_pane"]:
             # a spawned agent that never got going is dropped, and its spawner told (one out of usage isn't: it
-            # works once the limit resets)
+            # works once the limit resets; nor one in a voice call, VOICE-6, which speaks rather than posts)
             with db.transaction(conn):
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):

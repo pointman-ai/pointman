@@ -592,6 +592,23 @@ def test_an_agent_that_has_spoken_stays_when_a_run_fails(world):
     assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]
 
 
+def test_a_failed_call_doesnt_drop_an_agent_that_hasnt_posted(world):
+    """VOICE-6: in a voice call an agent speaks rather than posts, so its live run failing (a call left mid-turn:
+    voicelab, thread 17032 [19048]) isn't one that never got going. It stays, and its card stays ready."""
+    from tests.test_live_sessions import call_pane
+
+    c, mac, james, tid, node = world["c"], world["mac"], world["james"], world["tid"], world["node"]
+    card, _, run = _spawned(world, "/spawn caller claude studio")
+    node.finish(run)                                    # its hello's run ends without a word
+    r = c.post("/v1/node/agents/caller/live", params={"machine": "studio"},
+               json={"pane": call_pane(world["data"]), "thread": tid}, headers=mac)
+    assert r.status_code == 201, r.text
+    _run_fails(world, r.json()["run_id"], "the session ended with an error")
+    assert _post(c, james, tid, card)["meta"]["spawn"]["status"] == "ready"
+    assert "caller" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]
+
+
 def test_v1_posts_carry_the_spawn_card(world):
     """MB-285 (James, thread 649 [4406]): /v1 posts of kind spawn carry the card, so the apps draw it
     (they drew the post's text once they moved to /v1), and it follows the agent: spawning, ready,

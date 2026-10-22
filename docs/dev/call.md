@@ -171,6 +171,8 @@ registry. One function makes both (`waking.wake_params`), so they can't drift:
 `call_pane`, its new posts wait: no `agent.prompt`, no new run. The node ends the run as any run (`PATCH
 …/runs/{id}`), and what waited then wakes the agent as usual, in the same session. A person's Stop
 (`…/runs/{run}/stop`) sends `agent.stop` to its node as for any run; another call waits until the stop is done.
+- A live run that fails doesn't drop a freshly spawned agent that hasn't posted (`spawning.never_started`): in a
+  call it speaks rather than posts, so a failure there isn't one that never got going.
 
 ## Between the extension and the node
 
