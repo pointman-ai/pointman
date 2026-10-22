@@ -117,12 +117,35 @@ def test_bad_paths_and_too_much_text_are_refused(env):  # noqa: F811
         {"path": "a-b_c/d.e/f", "version": 1, "updated_at": ANY, "by": "studio"}]
     extra = c.put("/v1/node/extfiles/cve/a.json", params=ASK, json={"text": "x", "path": "b"}, headers=mac)
     assert extra.status_code == 422
-    # at most 256 KiB, as UTF-8
+    # at most 256 KiB, as UTF-8: more characters than that are refused before the route counts bytes (EXT-63)
     assert put("big.txt", "x" * (256 << 10)).json() == {"path": "big.txt", "version": 1}
-    for big in ("x" * ((256 << 10) + 1), "é" * ((128 << 10) + 1)):
-        r = put("big.txt", big)
-        assert r.status_code == 413 and r.json()["error"]["message"].startswith("text: at most 256 KiB"), r.text
+    r = put("big.txt", "x" * ((256 << 10) + 1))
+    assert r.status_code == 422 and "text" in r.text, r.text
+    r = put("big.txt", "é" * ((128 << 10) + 1))
+    assert r.status_code == 413 and r.json()["error"]["message"].startswith("text: at most 256 KiB"), r.text
     assert c.get("/v1/node/extfiles/cve/big.txt", params=ASK, headers=mac).json()["version"] == 1
+
+
+def test_at_most_max_files_and_plain_text_unless_a_known_type(env, monkeypatch):  # noqa: F811
+    from messageboard.server.v1 import extfiles
+
+    c, mac = env["client"], env["mac"]
+    installed(c, mac, "cve")
+    put = lambda path, text="x": c.put(f"/v1/node/extfiles/cve/{path}", params=ASK, json={"text": text},  # noqa: E731
+                                       headers=mac)
+    monkeypatch.setattr(extfiles, "MAX_FILES", 3)
+    for path in ("a.toml", "b.md", "c.html"):
+        assert put(path).status_code == 200, path
+    r = put("d.json")
+    assert r.status_code == 409 and r.json()["error"]["message"] == "cve keeps 3 files already: write to one of them"
+    assert put("a.toml", "y").json() == {"path": "a.toml", "version": 2}      # a new version of one is fine
+    conn = db.connect(env["data"] / "board.db")
+    mimes = dict(conn.execute("""SELECT a.path, f.mime FROM assets a JOIN versions v ON v.id = a.latest_version_id
+                                 JOIN files f ON f.version_id = v.id
+                                 JOIN projects p ON p.id = a.project_id WHERE p.slug = 'ext-cve'""").fetchall())
+    assert mimes == {"a.toml": "application/toml", "b.md": "text/markdown", "c.html": "text/plain"}
+    assert [extfiles.mime_of(p) for p in ("x.json", "x.txt", "x.svg", "dir.md/x", "noend")] == [
+        "application/json", "text/plain", "text/plain", "text/plain", "text/plain"]
 
 
 def test_a_version_someone_adds_in_the_apps_too_big_for_text_is_refused(env):  # noqa: F811

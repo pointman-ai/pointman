@@ -6,7 +6,8 @@ back, from whichever node it runs on. The CVE tracker keeps its records this way
 - **Who:** only a node, for an extension it last reported installed on its machine (as `/v1/node/vault`),
   and only that extension's own files: the node names the extension, never the extension itself.
 - **What:** a path relative to the project, at most 200 characters of `a-z 0-9 . _ - /`, with no `..` or
-  empty part, and text of at most 256 KiB. A put the same as the newest version is no new version. `by` is the machine
+  empty part, and text of at most 256 KiB; at most MAX_FILES files an extension. Stored as plain text unless its
+  ending is .txt, .md, .json or .toml (MIMES). A put the same as the newest version is no new version. `by` is the machine
   that wrote a version. Every put is audited (`extfile.put`).
 - **Not trusted:** it's an ordinary project, so whoever may add a version to a file there (a person, from the
   apps) can change one; a version bigger than an extension's text is refused, never read whole.
@@ -15,7 +16,6 @@ back, from whichever node it runs on. The CVE tracker keeps its records this way
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 import re
 import sqlite3
 import tempfile
@@ -34,6 +34,10 @@ router = APIRouter()
 EXT = re.compile(r"[a-z][a-z0-9_]{1,31}")       # an extension's id (extensions/manifest.py)
 PATH = re.compile(r"[a-z0-9._/-]{0,200}")
 MAX_TEXT = 256 << 10
+MAX_FILES = 5000                                # an extension's files in a workspace (the node keeps 5,000 own posts)
+# what a file is stored as, by its ending: anything else is plain text, so nothing an extension writes is served as a
+# page or an image (.html, .svg)
+MIMES = {".txt": "text/plain", ".md": "text/markdown", ".json": "application/json", ".toml": "application/toml"}
 
 
 def _ext(ext: str) -> str:
@@ -79,6 +83,12 @@ def make_project(c: sqlite3.Connection, ws: int, ext: str) -> str:
     return slug
 
 
+def mime_of(path: str) -> str:
+    """What a file is stored as: its ending's type when it's one of MIMES, else plain text."""
+    dot = path.rfind(".")
+    return MIMES.get(path[dot:] if dot > path.rfind("/") else "", "text/plain")
+
+
 def store_text(storage, data: bytes, mime: str) -> str:
     sha = hashlib.sha256(data).hexdigest()
     if not storage.has(sha):
@@ -98,8 +108,13 @@ def put_ext_file(ext: str, path: str, body: NodeExtFile, request: Request, machi
     data = body.text.encode()
     if len(data) > MAX_TEXT:
         raise ApiError(413, "too_large", f"text: at most {MAX_TEXT >> 10} KiB, and this is {len(data):,} bytes")
+    pid = project_id(c, ws, ext)
+    new = pid is not None and not c.execute("SELECT 1 FROM assets WHERE project_id = ? AND path = ?",
+                                            (pid, path)).fetchone()
+    if new and c.execute("SELECT COUNT(*) FROM assets WHERE project_id = ?", (pid,)).fetchone()[0] >= MAX_FILES:
+        raise ApiError(409, "conflict", f"{ext} keeps {MAX_FILES:,} files already: write to one of them")
     ctx = request.app.state.ctx
-    mime = mimetypes.guess_type(path)[0] or "text/plain"
+    mime = mime_of(path)
     sha = store_text(ctx.storage, data, mime)
     with core_db.transaction(c):
         c.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)

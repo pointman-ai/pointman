@@ -1457,9 +1457,10 @@ class NodeSecret(BaseModel):
 
 
 class NodeExtFile(BaseModel):
-    """A new version of an extension's own file (extfiles.py): its text, at most 256 KiB as UTF-8."""
+    """A new version of an extension's own file (extfiles.py): its text, at most 256 KiB as UTF-8 (refused here when it
+    has more characters than that, before the route counts its bytes)."""
     model_config = ConfigDict(extra="forbid")
-    text: str
+    text: str = Field(max_length=256 << 10)
 
 
 class SecretOut(BaseModel):
