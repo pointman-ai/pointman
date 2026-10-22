@@ -788,27 +788,43 @@ pub fn set_dir(dir: &Path) {
     }
 }
 
+/// Each extension in `dir` whose manifest has a `[client]`, by id, its folder read with a limit (guarded.rs; the node
+/// asks for these before its socket, and on 22 Oct one linked into ~/Documents held that up for 4 h 47 min): None for
+/// one whose folder hasn't answered.
+fn manifests(dir: &Path) -> Vec<(String, Option<String>)> {
+    let mut ids: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| crate::behaviors::valid_id(id))
+        .collect();
+    ids.sort();
+    ids.into_iter()
+        .filter_map(|id| {
+            let read = |dir: &Path, id: &str| {
+                let root = crate::behaviors::find(dir, id)?;
+                std::fs::read_to_string(root.join("extension.toml")).ok()
+            };
+            match crate::guarded::extension(dir, &id, read) {
+                Some(Some(text)) => text.contains("[client").then_some((id, Some(text))),
+                Some(None) => None,
+                None => Some((id, None)),
+            }
+        })
+        .collect()
+}
+
 /// The clients installed here as extensions, each the newest version installed.
 pub fn installed() -> Vec<&'static dyn ClientSpec> {
     let mut k = KNOWN.lock().unwrap();
     if k.at.is_none_or(|at| at.elapsed() >= AGAIN) {
         let dir = k.dir.clone().unwrap_or_else(|| crate::config::extensions_dir(None));
         let mut now = Vec::new();
-        let mut ids: Vec<String> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|id| crate::behaviors::valid_id(id))
-            .collect();
-        ids.sort();
         let mut texts = BTreeMap::new();
-        for id in ids {
-            let Some(root) = crate::behaviors::find(&dir, &id) else { continue };
-            let Ok(text) = std::fs::read_to_string(root.join("extension.toml")) else { continue };
-            if !text.contains("[client") {
-                continue;
-            }
+        for (id, text) in manifests(&dir) {
+            // one whose folder hasn't answered stays as it was last read
+            let Some(text) = text.or_else(|| k.texts.get(&id).cloned()) else { continue };
             let same = k.texts.get(&id) == Some(&text);
             let kept = same.then(|| k.clients.iter().find(|c| c.client.name == id).copied()).flatten();
             let client = match kept {
@@ -1067,5 +1083,34 @@ mod tests {
             };
             assert_eq!(via, spec.mcp(), "{}", c.name);
         }
+    }
+
+    /// MB-612 (James, thread 1018 [18726]): the node reads these before its socket, so one folder that doesn't answer
+    /// (macOS asking about ~/Documents, here a look still out) is passed over at once, and the others are read.
+    #[test]
+    fn a_folder_that_does_not_answer_is_passed_over_and_the_others_read() {
+        let dir = std::env::temp_dir().join(format!("mb-clientmanifest-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (id, text) in
+            [("toy", TOY.to_string()), ("stuck", TOY.replace("\"toy\"", "\"stuck\"")), ("plain", String::new())]
+        {
+            std::fs::create_dir_all(dir.join(id)).unwrap();
+            std::fs::write(dir.join(id).join("extension.toml"), text).unwrap();
+        }
+        let (answer, held) = std::sync::mpsc::channel::<()>();
+        let out = crate::guarded::look(
+            &format!("extension {}", dir.join("stuck").display()),
+            &dir.join("stuck"),
+            Duration::from_millis(10),
+            move || held.recv(),
+        );
+        assert!(out.is_none());
+        let t = Instant::now();
+        let got = manifests(&dir);
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        let said: Vec<(&str, bool)> = got.iter().map(|(id, text)| (id.as_str(), text.is_some())).collect();
+        assert_eq!(said, [("stuck", false), ("toy", true)], "plain has no [client]");
+        answer.send(()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

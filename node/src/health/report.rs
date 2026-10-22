@@ -79,6 +79,8 @@ pub struct Options {
     pub workspace_mcp: Option<WorkspaceMcp>,
     /// fseventsd's watch, on a Mac (fseventsd.rs): part `fseventsd`, from its last reading.
     pub fseventsd: Option<Arc<super::fseventsd::Watch>>,
+    /// Folders that haven't answered a read (guarded.rs, MB-612): part `folders` while any is out.
+    pub folders: Option<Arc<crate::guarded::Watch>>,
     /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
     pub awake: Option<Arc<crate::awake::Keeper>>,
 }
@@ -289,6 +291,7 @@ impl Health {
         let own = super::parts(&self.o.sessions).await;
         out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
+        out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
@@ -739,6 +742,15 @@ impl Health {
     }
 }
 
+/// An installed extension's manifest, its folder read with a limit: none for a folder that isn't one, can't be
+/// read, or doesn't answer (macOS asking about ~/Documents, MB-612; guarded.rs). Its link is never followed out here:
+/// `is_dir` on one would wait as the read does.
+fn manifest(extensions_dir: &Path, id: &str) -> Option<crate::extensions::manifest::Manifest> {
+    let read =
+        |dir: &Path, id: &str| crate::extensions::manifest::Manifest::load(&crate::behaviors::find(dir, id)?).ok();
+    crate::guarded::extension(extensions_dir, id, read).flatten()
+}
+
 /// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One not turned off
 /// is in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
 pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
@@ -747,15 +759,13 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| !n.starts_with('.'))
         .collect();
     ids.sort();
     let mut out = vec![];
     for id in ids {
-        let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
-        let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
+        let Some(m) = manifest(extensions_dir, &id) else { continue };
         // a process's guidance isn't a part of its own: it's the extension's (health_parts)
         if !m.guidance_only() || m.id() != id {
             continue;
@@ -786,7 +796,6 @@ pub fn profile_parts(
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| crate::behaviors::valid_id(n))
         .collect();
@@ -794,8 +803,7 @@ pub fn profile_parts(
     let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let (mut out, mut have) = (vec![], BTreeSet::new());
     for id in ids {
-        let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
-        let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
+        let Some(m) = manifest(extensions_dir, &id) else { continue };
         if m.agent.is_none() || m.id() != id {
             continue;
         }
@@ -962,6 +970,7 @@ mod tests {
                 other_accounts: None,
                 workspace_mcp: None,
                 fseventsd,
+                folders: None,
                 awake,
             },
             Arc::new(common::System),

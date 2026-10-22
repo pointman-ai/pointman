@@ -29,6 +29,7 @@ mod files;
 mod footprint;
 mod gc;
 mod gemini;
+mod guarded;
 mod health;
 mod hooks;
 mod irohpaths;
@@ -1415,6 +1416,14 @@ async fn run(a: RunArgs) -> Result<()> {
         w.start();
         w
     });
+    // a Needs you record while a folder the node reads hasn't answered, as macOS holds ~/Documents while it asks
+    // (guarded.rs, MB-612)
+    let folders = a.reports.then(|| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let w = guarded::Watch::new(machine_name.clone(), exe, config::home(), needs.clone());
+        w.start();
+        w
+    });
     let health = a.reports.then(|| {
         let h = health::report::Health::new(health::report::Options {
             machine: machine_name.clone(),
@@ -1445,6 +1454,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 parts
             }),
             fseventsd,
+            folders,
             awake: Some(awake.clone()),
         });
         h.start();

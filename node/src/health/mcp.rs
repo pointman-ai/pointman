@@ -96,8 +96,13 @@ fn client_name(client: &str) -> &'static str {
 
 // ------------------------------------------------------------------------------- reading configs
 
+/// A config file, read with a limit: agents' folders can be ones macOS guards (~/Documents), and one that doesn't
+/// answer is left out of this check rather than holding it up (guarded.rs, MB-612; patchbay, thread 1018 [18801]).
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    let p = path.to_path_buf();
+    let read = move || serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok();
+    crate::guarded::look(&format!("file {}", path.display()), path.parent().unwrap_or(path), crate::guarded::WAIT, read)
+        .flatten()
 }
 
 /// A config's `mcpServers`, each `(name, server)`.
