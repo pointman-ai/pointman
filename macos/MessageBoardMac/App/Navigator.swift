@@ -9,6 +9,8 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case today
     case channel(Int)
+    /// the workspace's workflows (docs/dev/workflows.md, FLOW-4)
+    case workflows
 }
 
 /// The main window's parts that say when they have the keys (Navigator.keysIn).
@@ -62,6 +64,8 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
+    /// counts each time the workflows' list is asked to take the keys (go.workflows)
+    var workflowsFocus = 0
     /// The focused panel's list should take the keys (an Inbox panel's: the inbox, Needs you); it sets it back.
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
@@ -236,6 +240,14 @@ final class Navigator {
 
     /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
     /// typing into its search.
+    /// The workflows' list in the middle column, the keys in it (⇧⌘E), whether or not the sidebar shows Workflows.
+    func openWorkflows() {
+        showPanels()
+        search = ""
+        sidebar = .workflows
+        workflowsFocus += 1
+    }
+
     func openExtensions() {
         showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }

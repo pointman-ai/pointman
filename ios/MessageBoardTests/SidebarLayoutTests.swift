@@ -77,7 +77,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(l.shows(.board))
         XCTAssertFalse(l.shows(.extensions))
         XCTAssertEqual(Layout.Item.allCases.map(\.rawValue),
-                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines"],
+                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows"],
                        "settings/app.toml's values, in its order")
     }
 

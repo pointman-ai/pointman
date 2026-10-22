@@ -171,6 +171,9 @@ struct WorkflowRun: Equatable, Identifiable {
 
 /// What a save, a dry run or a secret came back with, and core's words when it refused.
 enum WorkflowCalls {
+    /// the requests' wire: a stand-in core's in keys-smoke and tests
+    nonisolated(unsafe) static var wire: Wire = .shared
+
     /// A file core can't take (422: every problem with where it is), a save from an older revision (409, with the one
     /// kept), or anything else it said.
     struct Refused: LocalizedError, Equatable {
@@ -212,7 +215,7 @@ enum WorkflowCalls {
     /// Saves `text` as workflow `name` (making it, if new), from `revision` (If-Match; nil for a new one). A person's
     /// save that says `on = true` switches that revision on, running as them.
     static func save(_ name: String, text: String, revision: Int?, dryRun: Bool = false, api: API, ws: String,
-                     wire: Wire = .shared) async throws -> Saved {
+                     wire: Wire = WorkflowCalls.wire) async throws -> Saved {
         var path = "v1/workspaces/\(ws)/workflows/\(name)/toml"
         if dryRun { path += "?dry_run=true" }
         let data = try await send("PUT", path, ["text": .string(text)], ifMatch: revision, api: api, wire: wire)
@@ -221,7 +224,7 @@ enum WorkflowCalls {
 
     /// What each step would do with `event` (nil: the last its trigger saw, else a sample), with `text` (an unsaved
     /// file) or the saved one; nothing is done.
-    static func test(_ name: String, text: String?, event: JSONValue?, api: API, ws: String, wire: Wire = .shared) async throws -> DryRun {
+    static func test(_ name: String, text: String?, event: JSONValue?, api: API, ws: String, wire: Wire = WorkflowCalls.wire) async throws -> DryRun {
         var body: [String: JSONValue] = [:]
         if let text { body["text"] = .string(text) }
         if let event { body["event"] = event }

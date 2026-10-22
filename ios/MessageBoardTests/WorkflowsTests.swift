@@ -215,6 +215,34 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertTrue(f.steps.allSatisfy { Workflows.validStepID($0.id) })
     }
 
+    /// Switching on or off from the list writes `on` into a file shown as text: the line changed, else one added after
+    /// the name, never under a table.
+    func testOnIsSetInAFileShownAsText() throws {
+        XCTAssertEqual(WorkflowFile.setting(on: true, in: "name = \"x\"\non = false # off\n[trigger]\nkind = \"canary\"\n"),
+                       "name = \"x\"\non = true\n[trigger]\nkind = \"canary\"\n")
+        XCTAssertEqual(WorkflowFile.setting(on: true, in: "name = \"x\"\n[trigger]\nkind = \"canary\"\non = false\n"),
+                       "name = \"x\"\non = true\n[trigger]\nkind = \"canary\"\non = false\n")
+        XCTAssertEqual(WorkflowFile.setting(on: false, in: "[trigger]\nkind = \"canary\""), "on = false\n[trigger]\nkind = \"canary\"")
+        XCTAssertEqual(try TOML.parse(WorkflowFile.setting(on: true, in: Self.canary.replacingOccurrences(of: "on = true", with: "on = false")))["on"],
+                       .bool(true))
+    }
+
+    /// Steps are changed, moved and taken out by their tag, so a row that outlives its step changes nothing.
+    func testStepsChangeByTag() {
+        var f = WorkflowFile()
+        let a = f.add("post"), b = f.add("wake")
+        f.update(b.tag) { $0.fields.set("agent", text: "shipwright") }
+        XCTAssertEqual(f.step(b.tag)?.fields.string("agent"), "shipwright")
+        f.move(b.tag, by: -1)
+        XCTAssertEqual(f.steps.map(\.id), ["wake", "post"])
+        f.move(b.tag, by: -1)                                   // already first: stays
+        XCTAssertEqual(f.steps.map(\.id), ["wake", "post"])
+        f.steps.removeAll { $0.tag == a.tag }
+        f.update(a.tag) { $0.id = "gone" }                      // taken out: nothing changes
+        XCTAssertEqual(f.steps.map(\.id), ["wake"])
+        XCTAssertNil(f.step(a.tag))
+    }
+
     /// A workflow's id from its title.
     func testIDsFromTitles() {
         XCTAssertEqual(Workflows.slug("PR opened → review"), "pr-opened-review")
@@ -247,7 +275,7 @@ final class WorkflowsTests: XCTestCase {
         e.toggleText()
         XCTAssertEqual(e.file.name, "Canary seen")
         e.toggleText()
-        e.text += "\nnope = 1\n"
+        e.text = "nope = 1\n" + e.text                          // at the top: after [[step]] it'd be the last step's
         e.toggleText()
         XCTAssertTrue(e.asText)
         XCTAssertEqual(e.unreadable, "nope: not a workflow's field")

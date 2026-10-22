@@ -324,6 +324,21 @@ struct WorkflowFile: Equatable {
 
     // MARK: editing it
 
+    /// `text` with its top-level `on` set, for a file the editor shows as text: the line changed, else one added after
+    /// `name`'s (or at the top).
+    static func setting(on: Bool, in text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        let header = lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("[") } ?? lines.count
+        if let i = lines[..<header].firstIndex(where: { $0.wholeMatch(of: /\s*on\s*=\s*(true|false)\s*(#.*)?/) != nil }) {
+            lines[i] = "on = \(on)"
+        } else if let i = lines[..<header].firstIndex(where: { $0.wholeMatch(of: /\s*name\s*=.*/) != nil }) {
+            lines.insert("on = \(on)", at: i + 1)
+        } else {
+            lines.insert("on = \(on)", at: 0)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// A new step of `kind` at the end, with an id no other step has (`post`, then `post2`).
     @discardableResult
     mutating func add(_ kind: String, fields: Fields = Fields()) -> Step {
@@ -341,6 +356,20 @@ struct WorkflowFile: Equatable {
         var n = 2
         while taken.contains("\(stem)\(n)") { n += 1 }
         return "\(stem)\(n)"
+    }
+
+    /// The step tagged `tag`, if it's still there.
+    func step(_ tag: UUID) -> Step? { steps.first { $0.tag == tag } }
+
+    /// Changes the step tagged `tag`, if it's still there (a row can outlive its step for a moment as it's taken out).
+    mutating func update(_ tag: UUID, _ change: (inout Step) -> Void) {
+        if let i = steps.firstIndex(where: { $0.tag == tag }) { change(&steps[i]) }
+    }
+
+    /// Moves the step tagged `tag` by `by` places, staying in the list.
+    mutating func move(_ tag: UUID, by: Int) {
+        guard let i = steps.firstIndex(where: { $0.tag == tag }), steps.indices.contains(i + by) else { return }
+        steps.swapAt(i, i + by)
     }
 
     /// The steps before the one tagged `tag`: what its fields can read.

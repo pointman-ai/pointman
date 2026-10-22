@@ -127,6 +127,7 @@ struct MacActions {
         case "go.jump": post(.jump)
         case "go.inbox": nav.openList(.inbox)              // a panel (James, thread 5179 [12954])
         case "go.extensions": nav.openExtensions()         // its panel, typing into its search, in the sidebar or not
+        case "go.workflows": nav.openWorkflows()           // the middle column's list, with the keys, in the sidebar or not
         case "go.next_unread": nextUnread(1)
         case "go.previous_unread": nextUnread(-1)
         case "go.search": post(.focusSearch)

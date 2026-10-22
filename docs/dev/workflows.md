@@ -117,6 +117,26 @@ show the last 50 per workflow, and a run's log step by step.
   `test_workflow`.
 - `pointman workflows list | show | edit | test | runs` (pm-cli).
 
+## In the apps
+
+The Mac, iPad and iPhone apps' Workflows (FLOW-4, from MB-596's mock) are one set of shared views
+(ios/MessageBoard/Workflows/) over the API above:
+
+- **The list:** a sidebar item to add (`workflows` in app.sidebar.items), the middle column on the Mac and the iPad,
+  a tab on the iPhone. Each row has its name, its trigger, On or Off, "draft waiting" when `live_revision` isn't
+  `revision`, and its last run. Switching one on from it shows every step first.
+- **The editor,** one sheet with Make, Test and Log. Make is "When this happens" (a webhook's address and secret go
+  straight into the vault, as `WORKFLOW_<NAME>_URL` and `_SECRET`, never on screen), "Filter" (click a recent event's
+  fields from `…/events`) and "Do this" (each step's fields from `…/schema`, a `{{ }}` picker, `{{ }}` in a wake's
+  instructions labelled "data"). A file the fields can't show opens as text.
+- **Switching on:** the save button says what a person's save does ("Save · runs as you"). Before a save that leaves
+  it on, every step shows on one line, cut at 200 characters and marked "(cut short)", as `ask-on`'s card. An agent's
+  draft shows as a diff beside the revision that runs (`…/toml?revision=`), with Accept.
+- **Names** show on one line, every `@` followed by a word joiner, whatever core did.
+- **The Mac's keys** are keys.toml's `workflows.*` (j/k, Return, Space on or off, N, T, R, d d, /; in the editor ⌘↩
+  save, ⌃⌘R test, ⌃⇥ the next page, ⌥⌘A add a step, ⌥⌘K the trigger, ⌥⌘E the file as text, ⌃⌘O on or off) and
+  ⇧⌘E goes there.
+
 ## Versions
 
 1. **Version 1** (core: shipwright; apps: loupe, MB-603, 24–29 Oct; CLI: pm-cli): the `webhook`, `canary`,
