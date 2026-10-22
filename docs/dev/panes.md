@@ -66,6 +66,28 @@ spec; keep the two in step.
    The other routes: `GET …/panes` (yours open now), `GET …/panes/{id}` (one, with its snapshot),
    `DELETE …/panes/{id}` (close it, as `pane_ctl close` does).
 
+   **A pane on every node** (EXT-65; James, thread 17979 [18763]: live traces show every machine's activity). A
+   pane its manifest declares `machines = "all"`, opened with no `machine`, opens on every machine whose node runs
+   the extension now. The answer is the first one's, as above, plus `group`: every member, the first too, each
+   `{id, machine, state, format, title, snapshot}` (the whole PaneOut). Those opening come first, by machine name.
+   Then each machine whose node is away, but last reported the extension (node health), joins as `away` with its
+   snapshot and no id, if it has one. An app that doesn't know `group` shows the first.
+
+   ```json
+   POST /v1/workspaces/{ws}/panes  {"extension": "trace", "open": "live", "target": {}}
+   → 201 {"id": "pane_40", "machine": "air", "state": "opening", …,
+          "group": [{"id": "pane_40", "machine": "air", "state": "opening", …},
+                    {"id": "pane_41", "machine": "studio", "state": "opening", …},
+                    {"id": null, "machine": "nixos", "state": "away", "snapshot": {…}}]}
+   ```
+
+   - Each member is an ordinary pane: its own frames, inputs, close and claim. The apps draw the group as one
+     view.
+   - It opens whole or not at all: every member counts against the 32 open at once.
+   - Naming a `machine` opens just that one, with `group: null`, as does any pane not declared `all`.
+   - With no node on the stream: the away members alone (409 when none has a snapshot).
+   - Each machine's snapshot is its own: an `all` pane's key has the machine in it (Kept when the node is away).
+
 2. **Core** checks that the person may use that extension, records the pane (the `panes` table), and
    queues `pane.open` to that machine's node: `{pane, extension, open, target, context, viewer: {person,
    device}}`. Who may open a pane is anyone in the workspace who may use the extension. A pane is its
@@ -83,7 +105,9 @@ show in a layout as panes, and nothing about them changes.
 extension's `/command` can answer `{text, blocks, pane: {open, target}}`. `open` names one of its own `[[panes]]`
 whose `opens` has `command`; `target` is an object of at most 4 KiB. Core puts the post up as usual. Then it adds
 that pane to the layout of whoever ran the command, beside the post's thread, on the device whose app ran it, its
-node the machine that answered. The app opens it as any pane in its layout. The post's `extension.pane` says
+node the machine that answered. A pane declared `machines = "all"` names no machine there, so it opens as a group
+(EXT-65). The app opens it as any pane in its layout. A command declared `machines = "any"` (`/trace live`) runs on
+the first machine by name when none is named, rather than asking which ([extensions.md](extensions.md#fields)). The post's `extension.pane` says
 `{open, at}` (its address on that device). A pane it can't open goes in the post's `extension.problems`: one that
 isn't its extension's, one no command opens, or a command run where no device's app asked (an agent's, the CLI's).
 A button's tap works the same, on the tapper's device.
@@ -520,7 +544,9 @@ don't change.
 ## Kept when the node is away
 
 Core keeps each `blocks` and `board` pane's last content (the `set` with its patches applied), up to
-1 MiB, keyed by who opened it and what it shows (extension, `open`, `target`), not by the pane's id.
+1 MiB, keyed by who opened it and what it shows (extension, `open`, `target`), not by the pane's id. A pane
+declared `machines = "all"` shows each machine's own, so its key has the machine too (`panes.key_of`): a group's
+members never overwrite each other's, and naming a machine draws that machine's.
 
 - When the node's stream drops, core closes the pane with `closed {reason: "node_gone", as_of}`, and
   the apps go on showing its content, greyed, with "as of 13:05 · the Mac is asleep". Inputs are off.
@@ -541,6 +567,8 @@ title = "GitHub"
 format = "blocks"                        # or "board", "page", "video" or "call"
 opens = ["link", "item", "command"]      # what opens it: a matched link, a project item, a /command,
                                          # or "menu": picked by hand in the apps, with no target
+machines = "one"                         # or "all": with no machine named, on every node that runs it,
+                                         # as a group (EXT-65; never a video or call pane)
 ```
 
 JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
