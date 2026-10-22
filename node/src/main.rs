@@ -10,6 +10,7 @@ mod asker; // PT-5: who asked for a read card
 mod awake;
 mod behaviors;
 mod bench;
+mod call;
 mod claude;
 mod claude_logs;
 mod cli;

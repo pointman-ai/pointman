@@ -1186,6 +1186,8 @@ pub struct Terminals {
     also: std::sync::Mutex<Vec<irohpaths::Also>>,
     /// Video panes open here (video.rs): their frames take the same listener and iroh endpoint.
     videos: Arc<crate::video::Videos>,
+    /// Call panes open here (call.rs): their sound does too.
+    calls: Arc<crate::call::Calls>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -1218,6 +1220,7 @@ impl Terminals {
             needs: std::sync::OnceLock::new(),
             also: std::sync::Mutex::default(),
             videos: Arc::default(),
+            calls: Arc::default(),
         })
     }
 
@@ -1863,21 +1866,22 @@ impl Terminals {
         Ok(Some(port))
     }
 
-    /// The listener stops once no terminal is open or opening, and no video pane is open.
+    /// The listener stops once no terminal is open or opening, and no video or call pane is open.
     fn stop_listening_if_idle(&self) {
         let mut d = self.direct.lock().unwrap();
         if d.is_some()
             && self.open.lock().unwrap().is_empty()
             && self.opening.lock().unwrap().is_empty()
             && self.videos.is_empty()
+            && self.calls.is_empty()
         {
             *d = None;
             info!("direct paths: no terminal open; not listening");
         }
     }
 
-    /// One connection to the listener: the WebSocket at `/term` (or `/video`, a video pane's), then a path as
-    /// any other.
+    /// One connection to the listener: the WebSocket at `/term` (or `/video`, a video pane's, or `/call`, a call
+    /// pane's), then a path as any other.
     async fn path(self: Arc<Self>, tcp: TcpStream, conn: direct::Conn) {
         let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
         let deadline = Instant::now() + direct::ATTACH_WITHIN;
@@ -1888,6 +1892,7 @@ impl Terminals {
         match proto {
             direct::Proto::Term => self.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
             direct::Proto::Video => self.videos.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
+            direct::Proto::Call => self.calls.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
         }
     }
 
@@ -1923,7 +1928,12 @@ impl Terminals {
         let reader = async {
             while let Some(h) = wire.rx.recv().await {
                 *heard.lock().unwrap() = Instant::now();
-                let direct::Heard::Text(t) = h else { continue };
+                let t = match h {
+                    direct::Heard::Text(t) => t,
+                    direct::Heard::Alive => continue,
+                    // a terminal's app sends text only
+                    direct::Heard::Binary(_) => break,
+                };
                 match serde_json::from_str::<Value>(&t) {
                     // a path is one terminal's, and one with a frame that doesn't open goes
                     Ok(f) if f["id"] == term.id.as_str() => {
@@ -2528,9 +2538,12 @@ impl Terminals {
         for term in self.terms().into_iter().filter(|t| !t.is_away() && !t.is_closed()) {
             self.ctl(&term.id, "direct", json!({"direct": d}));
         }
-        // and each video pane's, through its pane (panes.rs says `pane_ctl direct`)
+        // and each video and call pane's, through its pane (panes.rs says `pane_ctl direct`)
         for video in self.videos.all() {
             video.reach(d.clone());
+        }
+        for call in self.calls.all() {
+            call.reach(d.clone());
         }
     }
 
@@ -2557,6 +2570,9 @@ impl Terminals {
                                 }
                                 direct::Proto::Video => {
                                     tokio::spawn(async move { me.videos.run_path(wire, peer, deadline, conn).await });
+                                }
+                                direct::Proto::Call => {
+                                    tokio::spawn(async move { me.calls.run_path(wire, peer, deadline, conn).await });
                                 }
                             }
                         }
@@ -2602,18 +2618,18 @@ impl Terminals {
         Ok(ControlGrant { until, by: v.device.handle.clone(), device: v.device.name.clone() })
     }
 
-    // --------------------------------------------------------------------------- video panes' part
+    // --------------------------------------------------------------------------- video and call panes' part
 
-    /// A video pane's key (docs/dev/video.md), from its `pane.open`'s params: only from an open one of the
-    /// person's devices signed (op `pane.open`, with its `extension`, `open`, `target`, `open_id` and the sealed
-    /// key's SHA-256, as terminals-signing.md §4 says for a terminal's), sealed to this machine as a terminal's
-    /// key of kind `video`, and never used before here, by a terminal or a video pane. Without the signature a
-    /// core could seal a key of its own and watch.
-    pub(crate) async fn video_key(&self, params: &Value) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    /// A video pane's key (docs/dev/video.md), or a call pane's (docs/dev/call.md: `kind` says which), from its
+    /// `pane.open`'s params: only from an open one of the person's devices signed (op `pane.open`, with its
+    /// `extension`, `open`, `target`, `open_id` and the sealed key's SHA-256, as terminals-signing.md §4 says for a
+    /// terminal's), sealed to this machine as a terminal's key of that kind, and never used before here, by a
+    /// terminal or a pane. Without the signature a core could seal a key of its own and watch, or listen.
+    pub(crate) async fn pane_key(&self, params: &Value, kind: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
         let sealed = params["sealed_key"].as_str().filter(|k| !k.trim().is_empty());
-        let sealed = sealed.ok_or("a video pane opens only with a key of its own (sealed_key)")?;
+        let sealed = sealed.ok_or_else(|| format!("a {kind} pane opens only with a key of its own (sealed_key)"))?;
         let Some(signed) = params.get("signed").filter(|v| !v.is_null()) else {
-            return Err("a video pane opens only when one of your devices signs it".into());
+            return Err(format!("a {kind} pane opens only when one of your devices signs it"));
         };
         let allow = Allow::load(&self.opts.allow_file)?;
         let devices = self.opts.joined.devices(signed, &allow).await;
@@ -2631,12 +2647,12 @@ impl Terminals {
             ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
         ])?;
         let machine_key = self.vault.key()?;
-        let key = pointman_vault::unseal_terminal_key(sealed, &machine_key, &self.opts.machine, "video")
+        let key = pointman_vault::unseal_terminal_key(sealed, &machine_key, &self.opts.machine, kind)
             .map_err(|e| format!("the pane's key: {e}"))?;
         if !self.used.lock().unwrap().first_use(&key)? {
-            return Err("this pane's key has been used before: each video pane needs a fresh one".into());
+            return Err(format!("this pane's key has been used before: each {kind} pane needs a fresh one"));
         }
-        info!("video pane {}: signed by {}", params["pane"].as_str().unwrap_or_default(), v.device.fingerprint);
+        info!("{kind} pane {}: signed by {}", params["pane"].as_str().unwrap_or_default(), v.device.fingerprint);
         Ok(key)
     }
 
@@ -2645,30 +2661,37 @@ impl Terminals {
         &self.videos
     }
 
-    /// A video pane is open: where the app can reach the node now, for its `opened` (the listener started if it
-    /// isn't up). As for a terminal, `opened` never waits for iroh: once it's up, the pane hears where the node
-    /// is again ([`crate::video::Event::Reach`]), if it's still open.
-    pub(crate) async fn video_opened(self: &Arc<Self>, video: &Arc<crate::video::Video>) -> Option<Value> {
+    /// The call panes open here, for their paths to find.
+    pub(crate) fn calls(&self) -> &Arc<crate::call::Calls> {
+        &self.calls
+    }
+
+    /// A video or call pane is open: where the app can reach the node now, for its `opened` (the listener started
+    /// if it isn't up). As for a terminal, `opened` never waits for iroh: once it's up, the pane hears where the
+    /// node is again ([`crate::video::Event::Reach`]), if it's still open.
+    pub(crate) async fn pane_opened(self: &Arc<Self>, pane: Arc<dyn crate::video::Reachable>) -> Option<Value> {
         let iroh = self.iroh.get();
         let d = self.reach(iroh.and_then(Option::as_ref)).await;
         if iroh.is_none() && self.opts.iroh != irohpaths::Mode::Off {
-            let (me, video) = (self.clone(), video.clone());
+            let me = self.clone();
             tokio::spawn(async move {
                 let Some(i) = me.iroh().await else { return };
-                if video.is_closed() {
+                if pane.is_closed() {
                     return;
                 }
                 if let Some(d) = me.reach(Some(i)).await {
-                    video.reach(d);
+                    pane.reach(d);
                 }
             });
         }
         d
     }
 
-    /// A video pane closed: its paths can't find it any more, and with the last of everything the listener goes.
-    pub(crate) fn video_closed(&self, id: &str) {
+    /// A video or call pane closed: its paths can't find it any more, and with the last of everything the
+    /// listener goes.
+    pub(crate) fn pane_closed(&self, id: &str) {
         self.videos.remove(id);
+        self.calls.remove(id);
         self.stop_listening_if_idle();
     }
 
@@ -3101,11 +3124,10 @@ mod tests {
         // the root's own key, never the parent of the others'
         t.feed(b"\x1b]7501;state=error:app=deploy\x07");
         let got = status_records("term_7", "/srv", &t.records);
-        assert_eq!(got.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), [
-            "terminals/term_7/root",
-            "terminals/term_7/id/eu-west",
-            "terminals/term_7/id/us-east"
-        ]);
+        assert_eq!(
+            got.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(),
+            ["terminals/term_7/root", "terminals/term_7/id/eu-west", "terminals/term_7/id/us-east"]
+        );
         assert_eq!(got[0].title, "deploy in /srv");
     }
 
