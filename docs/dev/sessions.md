@@ -122,6 +122,9 @@ on its events, with nothing going to core. They name no extension: any one that'
   outputs aren't published, and no request is logged in core: the socket is this user's alone (0600), so the call
   runs as the machine, as `pointman` here does. A command's `ready_when` is core's gate for jobs; a call goes
   straight to the extension.
+- **Logged on the node** (shipwright, thread 17734 [17780]): core's request log never sees these, so the node's log
+  has an info line for each call that runs (`ext.call review review.comment: ok in 41 ms`: which command, ok or its
+  code, how long), never its params, which can hold anything. A wait that answers or times out gets a debug line.
 - **`ext.wait`** answers on the event's `rev`, a number that only goes up for its key. It survives a restart of the
   node or the extension: the caller asks again, and gets the review again when `data` is null. An event with no `rev`
   answers only at the timeout.

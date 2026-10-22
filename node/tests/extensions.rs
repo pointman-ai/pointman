@@ -566,6 +566,12 @@ description = "A tick: {rev}"
     let events = &got["extensions"][0]["events"];
     assert_eq!(events["demo.tick"], json!({"rev": 3}), "{got}");
     assert!(events.get("demo.changed").is_none(), "{got}");
+    // core never sees these, so the node's log has a line for each call that ran, never its params (shipwright,
+    // thread 17734 [17780])
+    let log = node.log_text();
+    assert!(log.contains("ext.call demo demo.echo: ok in "), "{log}");
+    assert!(log.contains("ext.call demo demo.fail: stale in "), "{log}");
+    assert!(log.contains("ext.call demo demo.typed: ok in ") && !log.contains("\"n\""), "{log}");
     // and nothing of it went to core: no request for any of these calls (the socket's calls are local)
     let history = core.history.lock().unwrap();
     assert!(!history.iter().any(|f| f.to_string().contains("demo.changed")), "{history:?}");
