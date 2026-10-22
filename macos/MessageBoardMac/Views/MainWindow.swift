@@ -183,6 +183,7 @@ struct BoardSplitView: View {
                     // as panels (James, threads 5179 [12954], 2141 [15646], [16126])
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
+                    case .workflows: MacWorkflows()
                     case .today, nil:
                         TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
                     }
@@ -228,7 +229,7 @@ struct BoardSplitView: View {
     private var middleList: Bool {
         guard nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return true }
         if case .channel? = nav.sidebar { return true }
-        return false
+        return nav.sidebar == .workflows
     }
 
     /// The keys for the window's parts (MacActions posts them, keys.toml's): the sidebar shown or hidden,
@@ -654,6 +655,9 @@ struct Sidebar: View {
                 if model.todayWaiting > 0 { CountBadge(text: "\(model.todayWaiting)", tone: Tone.needsYou, label: "\(model.todayWaiting) waiting on you") }
             }
             .themedRow(SidebarRow.item(.today), selection: cursor)
+        case .workflows:                              // its list in the middle column (FLOW-4)
+            HStack { Label("Workflows", systemImage: "arrow.triangle.branch") }
+                .themedRow(SidebarRow.item(.workflows), selection: cursor)
         case .needsYou:
             panelRow(.list(.needsYou)) {          // red: it's waiting on you
                 Label(PanelList.needsYou.title, systemImage: PanelList.needsYou.symbol)

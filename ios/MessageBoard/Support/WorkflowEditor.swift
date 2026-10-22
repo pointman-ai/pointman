@@ -80,6 +80,8 @@ final class WorkflowEditor {
 
     /// its id in routes (`canary`): fixed once it's saved
     var name: String
+    /// a new one's id follows its title until it's typed itself
+    var slugFollows = true
     private(set) var isNew: Bool
     var page: Page = .make
 
@@ -121,6 +123,8 @@ final class WorkflowEditor {
     private(set) var busy = false
     /// before a save that leaves it on: what each step would do, for the person to read first
     private(set) var summary: [WorkflowCalls.DryRun.Step]?
+    /// the save being asked for is Accept, of an agent's draft
+    private(set) var accepting = false
     /// it has a webhook secret: a new one replaces it, and its old address stops working
     private(set) var hasSecret = false
     /// the webhook's address and secret, kept in the vault under these names once made
@@ -346,7 +350,10 @@ final class WorkflowEditor {
         return false
     }
 
-    func cancelSummary() { summary = nil }
+    func cancelSummary() {
+        summary = nil
+        accepting = false
+    }
 
     /// Saves the file as a person: on, it runs as them from now.
     func save(_ api: API?) async -> Bool {
@@ -362,6 +369,7 @@ final class WorkflowEditor {
             let (v1, ws) = try await api.workflowsV1()
             let saved = try await WorkflowCalls.save(name, text: text, revision: isNew ? 0 : revision, api: api, ws: ws)
             summary = nil
+            accepting = false
             problems = []
             isNew = false
             took(try await v1.workflowFile(name, in: ws))
@@ -384,7 +392,24 @@ final class WorkflowEditor {
     func accept(_ api: API?) async -> Bool {
         asText = true
         text = loadedText
+        accepting = true
         return await askToSave(api)
+    }
+
+    // MARK: switching on or off from the list
+
+    enum Switching { case on, off }
+
+    /// the list's On/Off: what this editor's asked to do
+    var switching: Switching?
+
+    /// Reads it, then says on or off as asked; switching on, a dry run gives the summary every step shows in first.
+    func prepareSwitch(_ api: API?) async {
+        await load(api)
+        guard let switching, message == nil else { return }
+        let want = switching == .on
+        if asText { text = WorkflowFile.setting(on: want, in: text) } else { file.on = want }
+        if want { _ = await askToSave(api) }
     }
 
     // MARK: the webhook's address
@@ -409,8 +434,8 @@ final class WorkflowEditor {
             let (v1, ws) = try await api.workflowsV1()
             let made = try await v1.newWorkflowSecret(name, in: ws)
             let names = vaultNames
-            _ = try await VaultWrite.store(SecretDraft(name: names.url, value: made.url), api: api, ws: ws)
-            _ = try await VaultWrite.store(SecretDraft(name: names.secret, value: made.secret), api: api, ws: ws)
+            _ = try await VaultWrite.store(SecretDraft(name: names.url, value: made.url), api: api, ws: ws, wire: WorkflowCalls.wire)
+            _ = try await VaultWrite.store(SecretDraft(name: names.secret, value: made.secret), api: api, ws: ws, wire: WorkflowCalls.wire)
             vaultURL = names.url
             hasSecret = true
             secretNote = "In the vault as \(names.url) and \(names.secret). Give them to the sender from there."

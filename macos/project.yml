@@ -203,6 +203,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/WorkflowEditor.swift
         group: Shared
+      - path: ../ios/MessageBoard/Workflows
+        group: Shared
       - path: ../ios/MessageBoard/Support/ProjectBoard.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectItem.swift

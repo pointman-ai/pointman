@@ -17,6 +17,7 @@ extension BoardV1 {
     func workflows(in ws: String) async throws -> [WorkflowListed] {
         switch try await client.listWorkflows(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -33,6 +34,7 @@ extension BoardV1 {
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
         switch try await client.workflowSchema(path: .init(ws: ws)) {
         case .ok(let ok): return WorkflowSchema(V1Models.json(try ok.body.json) ?? .null)
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -41,6 +43,7 @@ extension BoardV1 {
     func workflowEvents(_ name: String, in ws: String) async throws -> [WorkflowEvent] {
         switch try await client.workflowEvents(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json.map(WorkflowEvent.init)
+        case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -59,6 +62,7 @@ extension BoardV1 {
     func newWorkflowSecret(_ name: String, in ws: String) async throws -> WorkflowSecret {
         switch try await client.newWorkflowSecret(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -167,6 +171,9 @@ struct WorkflowRun: Equatable, Identifiable {
 
 /// What a save, a dry run or a secret came back with, and core's words when it refused.
 enum WorkflowCalls {
+    /// the requests' wire: a stand-in core's in keys-smoke and tests
+    nonisolated(unsafe) static var wire: Wire = .shared
+
     /// A file core can't take (422: every problem with where it is), a save from an older revision (409, with the one
     /// kept), or anything else it said.
     struct Refused: LocalizedError, Equatable {
@@ -208,7 +215,7 @@ enum WorkflowCalls {
     /// Saves `text` as workflow `name` (making it, if new), from `revision` (If-Match; nil for a new one). A person's
     /// save that says `on = true` switches that revision on, running as them.
     static func save(_ name: String, text: String, revision: Int?, dryRun: Bool = false, api: API, ws: String,
-                     wire: Wire = .shared) async throws -> Saved {
+                     wire: Wire = WorkflowCalls.wire) async throws -> Saved {
         var path = "v1/workspaces/\(ws)/workflows/\(name)/toml"
         if dryRun { path += "?dry_run=true" }
         let data = try await send("PUT", path, ["text": .string(text)], ifMatch: revision, api: api, wire: wire)
@@ -217,7 +224,7 @@ enum WorkflowCalls {
 
     /// What each step would do with `event` (nil: the last its trigger saw, else a sample), with `text` (an unsaved
     /// file) or the saved one; nothing is done.
-    static func test(_ name: String, text: String?, event: JSONValue?, api: API, ws: String, wire: Wire = .shared) async throws -> DryRun {
+    static func test(_ name: String, text: String?, event: JSONValue?, api: API, ws: String, wire: Wire = WorkflowCalls.wire) async throws -> DryRun {
         var body: [String: JSONValue] = [:]
         if let text { body["text"] = .string(text) }
         if let event { body["event"] = event }

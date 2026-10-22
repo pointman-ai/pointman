@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 158)
+        XCTAssertEqual(keys.actions.count, 177)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
+                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "In Workflows", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -145,6 +145,16 @@ final class KeysTests: XCTestCase {
             // ⌥⌘⌫ as Finder's Delete Immediately (⌥⌘D is the Dock's)
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
+            // workflows (FLOW-4, MB-596's mock): ⇧⌘E goes there; the list's keys as the extensions manager's, Space on or off,
+            // N makes one, T and R open its Test and Log; the editor's ⌘↩ saves, ⌃⌘R tests (⌘T is a fixture's below), ⌃⇥
+            // the next page, and ⌥⌘A, ⌥⌘K, ⌥⌘E and ⌃⌘O for what a click does there (a step, the trigger, the file, on)
+            "go.workflows": ["shift+cmd+e"],
+            "workflows.next": ["j", "down"], "workflows.previous": ["k", "up"], "workflows.first": ["g>g", "home"],
+            "workflows.last": ["shift+g", "end"], "workflows.open": ["l", "enter"], "workflows.toggle": ["space"],
+            "workflows.new": ["n"], "workflows.test": ["t"], "workflows.log": ["r"], "workflows.delete": ["d>d"],
+            "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+r"],
+            "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
+            "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
