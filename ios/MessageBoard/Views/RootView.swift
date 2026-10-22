@@ -232,6 +232,8 @@ struct MainTabs: View {
                         }
                     }
             }
+            .overlay(alignment: .bottom) { NeedsUndoToast() }        // over the tabs' own, which the sheet covers (MB-616)
+            .animation(.smooth, value: model.needsPending)
             .frontSheets(model, on: true)
         }
     }
