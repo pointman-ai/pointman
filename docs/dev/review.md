@@ -93,11 +93,11 @@ checks them before the extension sees them.
 | `review.list` | `folder?`, `all?` (closed ones too) | `{reviews: [{id, title, folder, agent, thread, state, rev, waiting, proposed, updated_at}]}`, newest first; a folder's only, with `folder` |
 | `review.open` | one of `folder`, `agent` or `pr`; `base?`, `uncommitted?` (default true), `thread?`, `agent?` (who answers), `title?` | `{review}`: the open review of that source if there is one, else a new one |
 | `review.get` | `review` | `{review}` |
-| `review.comment` | `review`, `rev`, `path`, `side`, `line`, `end?`, `body` | `{review, comment}`: a pending comment, `comment` its id. `stale` when `rev` is below `files_rev` |
-| `review.reply` | `review`, `comment`, `body` | `{review, reply}`: a pending reply in that conversation |
+| `review.comment` | `review`, `rev`, `path`, `side`, `line`, `end?`, `body`, `key?` | `{review, comment}`: a pending comment, `comment` its id. `stale` when `rev` is below `files_rev`. `key` is kept on it, so a view swaps its draft for it |
+| `review.reply` | `review`, `comment`, `body`, `key?` | `{review, reply}`: a pending reply in that conversation, with its `key` |
 | `review.edit` | `review`, `comment` (a comment or reply id), `body` | `{review}`: a pending one's text. `refused` once it's sent |
 | `review.discard` | `review`, `comment?` | `{review}`: that pending comment or reply, or every pending one (neo-herdr's clear) |
-| `review.send` | `review` | `{review, post}`: every pending thing in one post (below). `refused` with nothing waiting |
+| `review.send` | `review`, `key?` | `{review, post}`: every pending thing in one post (below), as the machine. With a `key` (the pane's), it fills the block's `outbox` for the app to post instead, and `post` is null. `refused` with nothing waiting |
 | `review.resolve` | `review`, `comment`, `resolved?` (default true) | `{review}`: folded away, or back |
 | `review.accept` | `review`, `round` | `{review}`: kept (an agent's copy) or applied (a patch round); its verdict waits for the next send |
 | `review.reject` | `review`, `round`, `reason` | `{review}`: reverted (an agent's copy) or dropped (a patch round); the reason goes with the next send |
@@ -126,7 +126,10 @@ Answer each with review.answer (the review behaviour says how).
 
 - **`/review`** in a thread opens the review of an agent's copy (`/review @shipwright`), a folder (`/review
   ~/Documents/pointman`), or a PR (`/review https://github.com/…/pull/42`). It answers by opening the review pane
-  beside the thread (EXT-16: a command's answer opens a pane), on the review's machine.
+  beside the thread, on the review's machine (EXT-16: a command's answer opens a pane). The answer carries
+  `pane: {open: "review", target: {review: "rv_7"}}`. Core opens that pane for whoever ran the command, on the machine
+  that answered, checked as an agent's `open_pane` is: the extension's own `[[panes]]` only, a target of at most 4 KiB.
+  The answer's `text` still goes on the post.
 - **`/nvim review …`** (EXT-21) opens the same review in Neovim, in a terminal pane.
 - **An agent** opens one for you with `run_on_machine("review.open", {folder, agent, thread})`, and posts its link.
 - **The sources:**
@@ -146,45 +149,59 @@ diff block's files plus what's drawn on and between the lines. It is a pane bloc
 
 ```json
 {"type": "review", "id": "rv", "review": "rv_7", "rev": 12, "files_rev": 9,
- "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc",
+ "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc", "thread": 15864,
  "title": "shipwright's gc fix", "source": "agent's copy · origin/main…HEAD · uncommitted too", "uncommitted": true,
  "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19, "deletions": 1, "patch": "…"}],
  "threads": [{"id": "c1", "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503,
-              "state": "sent", "outdated": false,
-              "events": [{"id": "c1", "at": "…", "who": "james", "markdown": "A missing HEAD or index counts as quiet…", "state": "sent"},
+              "state": "sent", "outdated": false, "key": "k_81f2",
+              "events": [{"id": "c1", "at": "…", "who": "james", "markdown": "A missing HEAD or index counts as quiet…", "state": "sent", "key": "k_81f2"},
                          {"id": "c1.1", "at": "…", "who": "shipwright", "markdown": "No: git renames a lock file onto them…", "state": "sent", "post": 16902}]}],
  "rounds": [{"id": "r2", "n": 2, "title": "Round 2 · @shipwright · +2 −1", "answers": ["c1"],
              "files": [ … as above … ], "state": "proposed", "reason": null}],
  "waiting": 0, "outbox": null}
 ```
 
-- `threads` are the review's comments as conversations: each comment and its replies, oldest first, as `events`
-  with `who` a handle and `markdown` the text. A thread draws under its last line, folded to its first line until
-  opened.
+- **A block is the review, with comments as threads.** Each comment is a thread with the comment's id, place, `state`,
+  `outdated` and `key`. Its `events` are the comment, then its replies oldest first: `id`, `at`, `who` (`by`),
+  `markdown` (`body`), `state`, `post` and `key`. `source` is the source object in words: who it is (`your repo`,
+  `agent's copy`, `PR 42`), `base…head`, and `uncommitted too` when it is. EXT-17 makes it this way, and EXT-20 makes it
+  the same way from `review.get`.
+- A thread draws under its last line, folded to its first line until opened. A thread or event with a `key` replaces
+  the draft the app drew for the input with that `key` (loupe, 17734 [17751]).
 - `rounds` draw as a bar under the lines they answer (their first answered comment's place), with Accept and Reject on
-  a proposed one. Opening one shows its `files` as their own diff.
-- `waiting` is the count on the Send key ("2 to send"). Nothing is shown when it's 0.
-- **`outbox`** is how a pane's send posts as you (call 6). `send` from the pane fills it with the post:
-  `{"key": "send_14", "thread": 15864, "text": "…", "blocks": null}`. The app posts that text in that thread as the
-  person, with `key` as its idempotency key, then sends the input `sent {key, post}`. The extension marks the items
-  sent with that post, and empties `outbox`. An app that finds an outbox when it opens the pane posts it then, so a
-  send survives the app quitting halfway. Only the pane's opener's app posts it.
+  a proposed one. A round that answers no comment draws its bar above the first file it changes. Opening one shows
+  its `files` as their own diff.
+- `waiting` is the count on the Send key, with the thread it posts to ("Send 2 to Bug reports"). Nothing is shown
+  when it's 0. `thread` is the review's thread: the only place a pane's send posts.
+- **`outbox`** is how a pane's send posts as you (call 6), and only when you sent it (shipwright, 17734 [17754]):
+  1. On `s`, the app makes a fresh key, keeps it on the device until it's posted, and sends the input `send {key}`.
+  2. The extension fills `outbox` with the post: `{"key": "k_send_14", "thread": 15864, "text": "…"}`.
+  3. The app posts that text as the person, with `key` as its idempotency key, then sends `sent {key, post}`. The
+     extension marks the items sent with that post and empties `outbox`.
+  - **An app posts only an outbox whose key it made, and only in the block's `thread`.** It drops any other. So no
+    extension, and nothing else that can write a pane's content, can post as you by setting `outbox`, and a second app
+    showing the pane (the iPad beside the Mac) never posts it.
+  - A send survives the app quitting halfway: the key is on the device, and the app posts the outbox when it opens the
+    pane again. An outbox not posted within 10 minutes goes, and its items are pending again.
+  - The extension ignores a `sent` whose `key` isn't the outbox's.
 - Patches address the block by id: `/b/rv/threads/0/events/-`, `/b/rv/rounds/0/state`, `/b/rv/waiting`. A change to
-  `files` is a `replace` of `/b/rv/files` with `files_rev`, since lines move.
+  `files` is one patch frame that replaces `/b/rv/files`, `/b/rv/files_rev`, `/b/rv/threads` (the moved anchors) and
+  `/b/rv/rev` together. A frame applies all or nothing, so a conversation never draws on old lines.
 
 ## Inputs from the pane
 
-Pane `input` events ([panes.md](panes.md#frames)), each naming the block. Each is the verb of the same name. One that
+Pane `input` events ([panes.md](panes.md#frames)), each naming the block. Each is the verb of the same name, with the
+verb's own param names, so an input goes to its handler unchanged. One that
 doesn't apply is `refused`, with the error's message ([Errors](#errors)), and the app undoes what it drew early.
 
 ```json
-{"kind": "comment", "block": "rv", "rev": 9, "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503, "body": "…"}
-{"kind": "reply",   "block": "rv", "thread": "c1", "body": "…"}
+{"kind": "comment", "block": "rv", "rev": 9, "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503, "body": "…", "key": "k_81f2"}
+{"kind": "reply",   "block": "rv", "comment": "c1", "body": "…", "key": "k_81f3"}
 {"kind": "edit",    "block": "rv", "comment": "c3", "body": "…"}
 {"kind": "discard", "block": "rv", "comment": "c3"}        // no comment: every pending one
-{"kind": "send",    "block": "rv"}                         // fills outbox
-{"kind": "sent",    "block": "rv", "key": "send_14", "post": 16950}
-{"kind": "resolve", "block": "rv", "thread": "c1", "resolved": true}
+{"kind": "send",    "block": "rv", "key": "k_send_14"}     // the app's own key: fills outbox
+{"kind": "sent",    "block": "rv", "key": "k_send_14", "post": 16950}
+{"kind": "resolve", "block": "rv", "comment": "c1", "resolved": true}
 {"kind": "accept",  "block": "rv", "round": "r2"}
 {"kind": "reject",  "block": "rv", "round": "r2", "reason": "…"}
 {"kind": "diff",    "block": "rv", "uncommitted": false}
@@ -195,8 +212,9 @@ doesn't apply is `refused`, with the error's message ([Errors](#errors)), and th
 
 ## Keys
 
-One map in both (codelab's page): the pane's keys are a `review` place in the apps' key file (EXT-18), and Neovim's
-review view uses the same letters (EXT-19).
+One map in both (codelab's page; `i` `d` `D` `R` agreed by loupe and codelab, 17734 [17756]): the pane's keys are a
+`review` place in the apps' key file (EXT-18), and Neovim's review view uses the same letters (EXT-19). They work only
+while the review has focus.
 
 | Key | Does | In Neovim |
 |---|---|---|
@@ -209,9 +227,20 @@ review view uses the same letters (EXT-19).
 | `↩` `r` | Open the conversation, reply in it | the same |
 | `n` `N` | Next, previous conversation | `]n` `[n` |
 | `a` `x` | Accept, reject the agent's round | the same |
+| `i` | Edit the pending comment or reply under the cursor | the same |
+| `d` `D` | Discard the pending one under the cursor; every pending one (asks first) | the same |
+| `R` | Resolve the conversation (folds it away), or bring it back | the same |
 | `t` | The branch alone, or with what isn't committed | the same |
 | `o` | Open this line in Neovim | not needed |
 | `?` `q` | All keys; close | `g?` `q` |
+
+## In the CLI (EXT-20)
+
+`pm review` runs on the review's machine and reads it as Neovim does: `ext.call review.get` and `ext.wait
+review.changed`, not as a pane (the CLI hosts no panes). It draws the review as the block lays it out (each thread under
+its last line, folded to its first; rounds as a bar with accept and reject; `waiting` on the send key), and its keys
+are the shared ones calling the same verbs. Its `s` posts as the machine, as Neovim's does: it never fills or posts an
+`outbox`, so nothing in a terminal posts as you (pm-cli, 17734 [17752]).
 
 ## The node's socket: `ext.call` and `ext.wait`
 
