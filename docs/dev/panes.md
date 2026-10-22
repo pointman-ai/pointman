@@ -252,7 +252,7 @@ has one is refused.
 | `started` | When it starts, as an ISO time. Every `start_ms` and `end_ms` counts ms from it |
 | `totals` | `ms`, `cost_usd`, `tokens`, `tokens_cached`, `llm_calls`, `tool_calls`, `errors`: the stat tiles |
 | `compact` | True in the Live pane (EXT-55): no stat tiles, a one-line header (title · agents · duration · cost · Live or "ended 12 min ago"), folded to agents |
-| `thread` | The thread it's the trace of. ↩ on a compact block's header runs `/trace <thread>`, which opens the full trace |
+| `thread` | The thread it's the trace of. ↩ on a compact block's header runs `/trace thread <thread>`, which opens the full trace (patchbay, [18125]) |
 | A span's `kind` | `agent`, `run`, `llm` (a model call), `tool`, or `task` (a sub-agent) |
 | `name`, `detail` | What it is. A model call is named "Model call", with the tools it asked for as its `detail` ("Bash, Read"), so the apps can group repeats |
 | `agent`, `model` or `service` | Whose span it is, and its model or service, for its icon |
