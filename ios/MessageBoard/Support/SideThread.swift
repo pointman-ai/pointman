@@ -1,14 +1,177 @@
 import SwiftUI
 
 // A side thread (docs/dev/replies.md): its root, then its replies in time order with their quotes, and a reply
-// box that answers in it, with "Also post in the thread", and Follow. It opens beside its thread: a panel on the
-// Mac, a tile on the iPad (the thread panel kind with a `root`), pushed in on the iPhone. Shared with the Mac;
+// box that answers in it, with "Also post in the thread", and Follow. It opens beside its thread inside the thread's
+// own panel on the Mac and tile on the iPad (InPanelSides, SideSplit; James, thread 649 [18017]), and moves to a panel
+// of its own from there (the thread panel kind with a `root`); it's pushed in on the iPhone. Shared with the Mac;
 // the rows and the reply box are each app's own.
 
 /// A side thread to open: its thread and its root.
-struct SideRef: Hashable {
+struct SideRef: Codable, Hashable {
     let thread: Int
     let root: Int
+}
+
+/// Side threads open inside their thread's panel, beside its main stream (James, thread 649 [18017]; MB-592), by panel,
+/// and which half of each has the keys. The Mac's Panels and the iPad's TouchTiles keep them, outside core's layout: a
+/// panel's side thread goes when the panel shows anything else (another thread, a layout), and one moved to a panel of
+/// its own is that panel's content instead. Plain values, so the tests run it on its own (SideSplitTests).
+struct InPanelSides: Codable, Hashable {
+    /// each split panel's side thread
+    private(set) var open: [UUID: SideRef] = [:]
+    /// the split panels whose side thread has the keys; the rest, their main stream
+    private(set) var keyed: Set<UUID> = []
+
+    var isEmpty: Bool { open.isEmpty }
+    func side(in panel: UUID) -> SideRef? { open[panel] }
+    /// whether `panel`'s side thread has its keys
+    func onSide(_ panel: UUID) -> Bool { keyed.contains(panel) && open[panel] != nil }
+
+    /// `ref` beside `panel`'s main stream (in place of the one there), with the keys.
+    mutating func show(_ ref: SideRef, in panel: UUID) {
+        open[panel] = ref
+        keyed.insert(panel)
+    }
+
+    /// `panel`'s side thread closed: its main stream has the whole panel and the keys. False if it had none.
+    @discardableResult mutating func close(_ panel: UUID) -> Bool {
+        keyed.remove(panel)
+        return open.removeValue(forKey: panel) != nil
+    }
+
+    /// The keys to `panel`'s side thread (`side`) or its main stream.
+    mutating func setKeys(_ panel: UUID, side: Bool) {
+        if side && open[panel] != nil { keyed.insert(panel) } else { keyed.remove(panel) }
+    }
+
+    /// Only the side threads whose panel still shows their thread's main stream: a panel switched to another thread,
+    /// or closed, closes the one inside it (James: "when we switch to a new thread in that panel the subthread should
+    /// auto-close").
+    mutating func keep(in tree: PanelNode) {
+        guard !open.isEmpty else { return }
+        var shown: [UUID: PanelContent] = [:]
+        for p in tree.leaves { shown[p.id] = p.content }
+        let kept = open.filter { id, ref in shown[id] == .thread(ref.thread) }
+        if kept.count != open.count {
+            open = kept
+            keyed = keyed.filter { kept[$0] != nil }
+        }
+    }
+}
+
+/// How a panel holds its thread and the side thread open in it: side by side where it's wide enough for two threads,
+/// else the side thread under the thread (James, thread 649 [18017]: "a narrow panel stacks them").
+enum SideSplit {
+    /// the least width for the two side by side
+    static let wide: CGFloat = 660
+
+    static func axis(_ size: CGSize) -> PanelAxis { size.width >= wide ? .h : .v }
+
+    /// the thread's share of the panel, side by side and stacked, as the line between them was last left (SideSplitView)
+    static let shareH = "sideSplit.h"
+    static let shareV = "sideSplit.v"
+    static let shareStart: (h: Double, v: Double) = (0.5, 0.45)
+    static func share(_ axis: PanelAxis, _ defaults: UserDefaults = .standard) -> Double {
+        if axis == .h { return defaults.object(forKey: shareH) as? Double ?? shareStart.h }
+        return defaults.object(forKey: shareV) as? Double ?? shareStart.v
+    }
+
+    /// The two halves of a panel's `room`, the thread's first, with `share` of it (a 1 pt line between them).
+    static func halves(_ room: CGRect, share: Double) -> (main: CGRect, side: CGRect) {
+        let s = min(0.8, max(0.2, share))
+        if axis(room.size) == .h {
+            let w = (room.width * s).rounded()
+            return (CGRect(x: room.minX, y: room.minY, width: w, height: room.height),
+                    CGRect(x: room.minX + w + 1, y: room.minY, width: max(0, room.width - w - 1), height: room.height))
+        }
+        let h = (room.height * s).rounded()
+        return (CGRect(x: room.minX, y: room.minY, width: room.width, height: h),
+                CGRect(x: room.minX, y: room.minY + h + 1, width: room.width, height: max(0, room.height - h - 1)))
+    }
+
+    /// From a split panel's half, the way to its other half (left or right, up or down as they're laid out); nil any
+    /// other way, which goes on to the panels beside it.
+    static func across(_ d: PanelDirection, onSide: Bool, axis: PanelAxis) -> Bool {
+        guard d.axis == axis else { return false }
+        return onSide ? !d.forward : d.forward
+    }
+}
+
+/// A thread's panel with a side thread open in it (InPanelSides): the thread and the side thread beside it, or under
+/// it in a narrow panel, split where you drag the line between them. The thread stays the same view as the side
+/// thread comes and goes, and as the two go from side by side to one over the other, so its draft and place stay.
+struct SideSplitView<Main: View>: View {
+    let side: SideRef?
+    /// the side thread's buttons: to a panel of its own, and closed
+    let moveOut: () -> Void
+    let close: () -> Void
+    /// a touch or click in a half: the keys to it (true: the side thread's)
+    var keys: (Bool) -> Void = { _ in }
+    @ViewBuilder var main: Main
+    @AppStorage(SideSplit.shareH) private var shareH = SideSplit.shareStart.h
+    @AppStorage(SideSplit.shareV) private var shareV = SideSplit.shareStart.v
+    @State private var dragFrom: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let axis = SideSplit.axis(geo.size)
+            let halves = SideSplit.halves(CGRect(origin: .zero, size: geo.size), share: axis == .h ? shareH : shareV)
+            let layout = axis == .h ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                main
+                    .frame(width: side == nil ? geo.size.width : halves.main.width,
+                           height: side == nil ? geo.size.height : halves.main.height)
+                    #if os(iOS)
+                    // a finger down in a half gives it the keys, as one in a tile focuses the tile (TilePanel)
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(false) },
+                                         including: side == nil ? .subviews : .all)
+                    #endif
+                if let side {
+                    divider(axis, geo.size)
+                    SideThreadView(thread: side.thread, root: side.root, inPanel: InPanelSide(moveOut: moveOut, close: close))
+                        .id(side.root)
+                        .frame(width: halves.side.width, height: halves.side.height)
+                        #if os(iOS)
+                        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(true) })
+                        #endif
+                        .transition(.move(edge: axis == .h ? .trailing : .bottom).combined(with: .opacity))
+                }
+            }
+        }
+    }
+
+    /// the line between them: drag it to share the panel differently, double-click (double-tap) to halve it
+    private func divider(_ axis: PanelAxis, _ size: CGSize) -> some View {
+        let length = axis == .h ? size.width : size.height
+        return Rectangle().fill(.separator)
+            .frame(width: axis == .h ? 1 : nil, height: axis == .v ? 1 : nil)
+            .overlay {
+                Color.clear
+                    .frame(width: axis == .h ? 9 : nil, height: axis == .v ? 9 : nil)
+                    .contentShape(Rectangle())
+                    #if os(macOS)
+                    .pointerStyle(axis == .h ? .columnResize : .rowResize)
+                    #endif
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { drag in
+                            let from = dragFrom ?? (axis == .h ? shareH : shareV)
+                            dragFrom = from
+                            let moved = (axis == .h ? drag.translation.width : drag.translation.height) / max(length, 1)
+                            let now = min(0.8, max(0.2, from + moved))
+                            if axis == .h { shareH = now } else { shareV = now }
+                        }
+                        .onEnded { _ in dragFrom = nil })
+                    .onTapGesture(count: 2) { if axis == .h { shareH = SideSplit.shareStart.h } else { shareV = SideSplit.shareStart.v } }
+            }
+            .zIndex(1)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A side thread open inside its thread's panel: its header's buttons move it to a panel of its own, or close it.
+struct InPanelSide {
+    let moveOut: () -> Void
+    let close: () -> Void
 }
 
 extension Notification.Name {
@@ -46,6 +209,8 @@ struct SideThreadView: View {
     #endif
     let thread: Int
     let root: Int
+    /// open inside its thread's panel (SideSplitView): its buttons to a panel of its own and closed; nil, a panel's own
+    var inPanel: InPanelSide? = nil
 
     /// the root, then its replies
     @State private var posts: [Message] = []
@@ -158,7 +323,7 @@ struct SideThreadView: View {
                     .accessibilityHidden(true)
             }
             .onChange(of: nav?.postsFocus) { _, now in
-                guard now == true, let nav, nav.panels.focusedPanel?.content == .side(thread, root: root), !posts.isEmpty else { return }
+                guard now == true, let nav, nav.panels.focusedSide == SideRef(thread: thread, root: root), !posts.isEmpty else { return }
                 nav.postsFocus = false
                 if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }
                 postsFocused = true
@@ -263,6 +428,7 @@ struct SideThreadView: View {
                 }
                 Spacer(minLength: Space.s)
                 followButton
+                if let inPanel { panelButtons(inPanel) }
             }
             if let r = rootPost { SideRootLine(root: r, keys: rootKeys) { goToRoot() } }
         }
@@ -287,6 +453,37 @@ struct SideThreadView: View {
                                "post.follow"))
         #endif
         .accessibilityIdentifier("side-follow")
+    }
+
+    /// Inside its thread's panel: to a panel of its own, as side threads opened before (James, thread 649 [18017]), and
+    /// closed, the thread taking the whole panel again.
+    private func panelButtons(_ inPanel: InPanelSide) -> some View {
+        Group {
+            Button { inPanel.moveOut() } label: {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    #if os(iOS)
+                    .frame(width: 36, height: 36)
+                    #endif
+            }
+            #if os(macOS)
+            .help(Keys.shared.hint("Open in its own panel", "panels.side_out"))
+            #endif
+            .accessibilityLabel("Open in its own panel")
+            .accessibilityIdentifier("side-move-out")
+            Button { inPanel.close() } label: {
+                Image(systemName: "xmark")
+                    #if os(iOS)
+                    .frame(width: 36, height: 36)
+                    #endif
+            }
+            #if os(macOS)
+            .help(Keys.shared.hint("Close the side thread", "panels.close"))
+            #endif
+            .accessibilityLabel("Close the side thread")
+            .accessibilityIdentifier("side-close")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
     }
 
     /// The reply box: what it answers, "Also post in the thread", and the box itself.

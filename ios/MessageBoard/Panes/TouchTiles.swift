@@ -16,9 +16,13 @@ final class TouchTiles: TileTree {
         didSet {
             let left = oldValue.panesLeft(for: tree)
             if !left.isEmpty { panesLeft?(left) }
+            sides.keep(in: tree)                  // a tile on another thread closes the side thread in it
         }
     }
     private(set) var focused: UUID
+    /// side threads open inside their thread's tile, and which half has the keys (James, thread 649 [18017]); never on
+    /// the iPhone, whose side threads are pushed in
+    private(set) var sides = InPanelSides()
     private(set) var closed: [ClosedPanel] = []
     /// panes an agent opened that you haven't looked at yet (the stack's badge), with who opened each
     private(set) var waiting: [UUID: String] = [:]
@@ -62,6 +66,8 @@ final class TouchTiles: TileTree {
            saved.tree.panel(saved.focused) != nil {
             tree = saved.tree
             focused = saved.focused
+            sides = saved.sides ?? InPanelSides()
+            sides.keep(in: tree)
         } else {
             let first = Panel(content: nil)
             tree = .leaf(first)
@@ -80,11 +86,26 @@ final class TouchTiles: TileTree {
     var count: Int { tree.count }
     var isSingle: Bool { tree.count == 1 }
     var focusedPanel: Panel? { tree.panel(focused) }
+    /// The side thread with the keys: the focused tile's, a side thread's own or the side half of a thread's.
+    var focusedSide: SideRef? {
+        if let c = focusedPanel?.content, let thread = c.thread, let root = c.root { return SideRef(thread: thread, root: root) }
+        return sides.onSide(focused) ? sides.side(in: focused) : nil
+    }
     /// the panels in reading order: the stack's order
     var order: [Panel] { tree.leaves }
     var focusedIndex: Int { order.firstIndex { $0.id == focused } ?? 0 }
 
     // MARK: focus and threads
+
+    /// A tile focused by a touch in one half of a split one: the keys to its side thread (`side`) or its thread.
+    func focus(_ id: UUID, side: Bool) {
+        guard tree.panel(id) != nil else { return }
+        if sides.side(in: id) != nil, sides.onSide(id) != side {
+            sides.setKeys(id, side: side)
+            persist(quietly: true)
+        }
+        focus(id)
+    }
 
     func focus(_ id: UUID) {
         guard tree.panel(id) != nil else { return }
@@ -113,6 +134,10 @@ final class TouchTiles: TileTree {
     /// (its tile may have closed since); from its own side thread's tile (its root's line, a link to a post in the
     /// thread) the thread's tile, or a new one beside.
     func show(jump: PostJump) {
+        if let inPanel = focusedSide, focusedPanel?.content == .thread(jump.thread), jump.root != inPanel.root {
+            focus(focused, side: false)            // from the side half of its thread's tile: the thread's half
+            return
+        }
         if let side = focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
             if let main = tree.leaves.first(where: { $0.content == .thread(jump.thread) }) { focus(main.id) }
             else { open(.thread(jump.thread), from: focused) }
@@ -183,18 +208,55 @@ final class TouchTiles: TileTree {
         if stacked { stackShown = true }
     }
 
-    /// A post's side thread (docs/dev/replies.md), beside its thread, as on the Mac: in the side tile that thread has
-    /// open already (on this root now), else a new tile by the thread where there's room. It takes the focus; on the
-    /// iPhone the stack comes up on it.
+    /// A post's side thread (docs/dev/replies.md), beside its thread inside the thread's own tile, which splits, as on the
+    /// Mac (James, thread 649 [18017]): in place of the side thread there, with the keys. One moved to a tile of its own
+    /// stays there, focused; with no tile on the thread, a tile of its own. In a stack (the iPhone, a narrow window) a
+    /// pane of its own as before, the stack up on it.
     func openSide(_ ref: SideRef) {
+        let content = PanelContent.side(ref.thread, root: ref.root)
+        let main = focusedPanel?.content == .thread(ref.thread) ? focusedPanel : tree.leaves.first { $0.content == .thread(ref.thread) }
+        if stacked {
+            openPanel(ref)
+            stackShown = true
+        } else if let there = tree.leaves.first(where: { $0.content == content }) {
+            focus(there.id)
+        } else if let main {
+            sides.show(ref, in: main.id)
+            if zoomed != nil { zoomed = main.id }
+            take(main.id)
+            persist()
+        } else {
+            openPanel(ref)
+        }
+    }
+
+    /// The focused tile's side thread (`panels.side_out`, its header's button) to a tile of its own, as side threads
+    /// opened before (James, thread 649 [18017]): it stays open when its thread's tile moves on. False with none.
+    @discardableResult func moveSideOut(_ id: UUID? = nil) -> Bool {
+        let id = id ?? focused
+        guard let ref = sides.side(in: id) else { return false }
+        sides.close(id)
+        openPanel(ref, from: id)
+        return true
+    }
+
+    /// The side thread inside a tile closed (its ✕, ⌘W while it has the keys): the thread has the tile again.
+    @discardableResult func closeSide(_ id: UUID? = nil) -> Bool {
+        guard sides.close(id ?? focused) else { return false }
+        persist()
+        return true
+    }
+
+    /// A side thread in a tile of its own: the side tile its thread has open already (on this root now), else a new tile
+    /// by the thread (`from`) where there's room. It takes the focus.
+    private func openPanel(_ ref: SideRef, from id: UUID? = nil) {
         let content = PanelContent.side(ref.thread, root: ref.root)
         if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.thread == ref.thread }) {
             if there.content != content { set(there.id, content: content) }
             focus(there.id)
         } else {
-            open(content, from: tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
+            open(content, from: id ?? tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
         }
-        if stacked { stackShown = true }
     }
 
     /// A web page from a link (James, thread 5404 [7152]), as on the Mac: in the page tile the focused thread
@@ -291,8 +353,13 @@ final class TouchTiles: TileTree {
         persist()
     }
 
-    /// ⌘W: the panel goes, and the one beside it grows into its room. The last one stays.
+    /// ⌘W: the panel goes, and the one beside it grows into its room. The last one stays. The side thread inside the
+    /// focused tile goes first while it has the keys.
     func close(_ id: UUID? = nil) {
+        if id == nil, sides.onSide(focused) {
+            closeSide()
+            return
+        }
         let id = id ?? focused
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         let index = order.firstIndex { $0.id == id }
@@ -323,12 +390,25 @@ final class TouchTiles: TileTree {
 
     var canReopen: Bool { !closed.isEmpty }
 
-    /// ⌥⌘ and an arrow. False when there's no panel that way.
+    /// ⌥⌘ and an arrow. False when there's no panel that way. In a split tile, first to its other half that way (James,
+    /// thread 649 [18017]); from a half, a tile beside takes the keys at its near half.
     @discardableResult
     func moveFocus(_ d: PanelDirection) -> Bool {
+        if sides.side(in: focused) != nil, SideSplit.across(d, onSide: sides.onSide(focused), axis: sideAxis(focused)) {
+            focus(focused, side: !sides.onSide(focused))
+            return true
+        }
         guard let next = tree.neighbour(of: focused, d) else { return false }
+        if sides.side(in: next) != nil { sides.setKeys(next, side: d.axis == sideAxis(next) && !d.forward) }
         focus(next)
         return true
+    }
+
+    /// How a tile's side thread sits in it now: beside its thread, or under it in a narrow tile (SideSplit).
+    func sideAxis(_ id: UUID) -> PanelAxis {
+        let all = CGRect(origin: .zero, size: room)
+        let frame = zoomed == id ? all : tree.frames(in: all, gap: Self.gap)[id] ?? all
+        return SideSplit.axis(frame.size)
     }
 
     /// ⌃⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.
@@ -426,11 +506,13 @@ final class TouchTiles: TileTree {
     private struct Saved: Codable {
         let tree: PanelNode
         let focused: UUID
+        /// none in what was saved before side threads opened inside tiles
+        var sides: InPanelSides? = nil
     }
 
     private func persist(quietly: Bool = false) {
         if !quietly { changed?() }
-        if let data = try? JSONEncoder().encode(Saved(tree: tree, focused: focused)) { defaults.set(data, forKey: key) }
+        if let data = try? JSONEncoder().encode(Saved(tree: tree, focused: focused, sides: sides)) { defaults.set(data, forKey: key) }
     }
 }
 

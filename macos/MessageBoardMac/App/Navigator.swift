@@ -144,7 +144,10 @@ final class Navigator {
         let jump = PostJumps.shared.ask(jump)
         // from its side thread's panel to the thread itself (its root's line, ⌥⌘U, a link there): the panel showing the
         // thread, else one beside; Panels.show leaves a side thread's panel focused for its own thread
-        if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
+        if let inPanel = panels.focusedSide, panels.focusedPanel?.content?.root == nil, inPanel.thread == jump.thread,
+           jump.root != inPanel.root {
+            panels.focus(panels.focused, side: false)     // from the side half of its thread's panel: the thread's half
+        } else if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
             if let main = panels.tree.leaves.first(where: { $0.content == .thread(jump.thread) }) {
                 panels.focus(main.id)
             } else {
@@ -168,8 +171,8 @@ final class Navigator {
 
     /// The focused side thread's post, in its thread (its root's line, keys.toml's thread.side_root): a jump there.
     @discardableResult func goToSideRoot() -> Bool {
-        guard let content = panels.focusedPanel?.content, let thread = content.thread, let root = content.root else { return false }
-        go(PostJump(thread: thread, post: root))
+        guard let side = panels.focusedSide else { return false }
+        go(PostJump(thread: side.thread, post: side.root))
         return true
     }
 

@@ -16,6 +16,7 @@ enum PanelKeys {
     static var frames: [UUID: CGRect] = [:] {
         didSet { if frames != oldValue { PanelTopsHeld.update(window) } }
     }
+
     private static var installed = false
     private static var holding: Task<Void, Never>?
     private static var navigator: (() -> Navigator?)?
@@ -53,9 +54,21 @@ enum PanelKeys {
         }
         // not while a page is open over the panels (a file, a profile): its clicks are its own. Focusing the panel it covers
         // there put that panel's thread in the Navigator, which closed the page (James, 1018 [15386]: Play on an audio file)
+        // In a panel split with a side thread, the half clicked takes the keys (James, thread 649 [18017])
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            guard let nav = nav(), nav.detailPath.isEmpty, !nav.panels.isSingle, isMain(event.window) else { return event }
-            if let hit = panel(at: event.locationInWindow, in: event.window) { nav.panels.focus(hit) }
+            guard let nav = nav(), nav.detailPath.isEmpty, !nav.panels.isSingle || !nav.panels.sides.isEmpty,
+                  isMain(event.window) else { return event }
+            if let hit = panel(at: event.locationInWindow, in: event.window) {
+                let panels = nav.panels
+                if panels.sides.side(in: hit) != nil, let f = frames[hit], let p = point(event.locationInWindow, in: event.window) {
+                    // the panel's body, under its strip when there's one, halved as SideSplitView halves it
+                    let strip: CGFloat = !panels.isSingle && (model()?.config ?? AppConfig()).panesBar == .always ? 30 : 0
+                    let body = CGRect(x: f.minX, y: f.minY + strip, width: f.width, height: max(0, f.height - strip))
+                    panels.focus(hit, side: SideSplit.halves(body, share: SideSplit.share(SideSplit.axis(body.size))).side.contains(p))
+                } else {
+                    panels.focus(hit)
+                }
+            }
             return event
         }
         HeaderPassThrough.install()
@@ -64,10 +77,16 @@ enum PanelKeys {
     /// The panel at a point in the window (its own coordinates): the frames are the zoomed content's (AppZoom), in
     /// its own points.
     static func panel(at point: NSPoint, in window: NSWindow?) -> UUID? {
+        guard let p = self.point(point, in: window) else { return nil }
+        return frames.first(where: { $0.value.contains(p) })?.key
+    }
+
+    /// A point in the window (its own coordinates) in the panels' frames' space: the zoomed content's, top-left origin.
+    static func point(_ point: NSPoint, in window: NSWindow?) -> CGPoint? {
         guard let content = AppZoom.content(in: window) ?? window?.contentView else { return nil }
         var p = content.convert(point, from: nil)
         if !content.isFlipped { p.y = content.bounds.height - p.y }
-        return frames.first(where: { $0.value.contains(p) })?.key
+        return p
     }
 
     /// The window the panels are in (the key window is another while Settings has the keys).
@@ -92,7 +111,7 @@ enum PanelKeys {
         if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
         guard let stroke = KeyStroke(event: event) else { return false }
         let terminal = event.window?.firstResponder is AppTerminalView
-        switch keys.feed(stroke, scope: "window", several: !panels.isSingle, terminal: terminal) {
+        switch keys.feed(stroke, scope: "window", several: panels.several, terminal: terminal) {
         case .pass:
             guard terminal, !stroke.modifiers.contains(.cmd) else { return false }
             // the terminal's, past the menus too (⌃` and ⌃C have items)
@@ -254,6 +273,7 @@ struct PanelCommands: Commands {
             }
             .disabled(!act.can("panels.close"))
             item("Reopen Closed Panel", "panels.reopen", act)
+            item("Move Side Thread to a Panel", "panels.side_out", act)
             Divider()
             item(panels.zoomed == nil ? "Zoom Panel" : "Unzoom Panel", "panels.zoom", act)
             item("Even Out", "panels.even", act)

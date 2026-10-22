@@ -123,9 +123,11 @@ struct PanelsView: View {
             nav.closeDoc(link)
         }
         // a post's side thread (Reply, its line): beside its thread, opened by you, so at its newest reply marked (ThreadOpens)
+        // (inside its thread's panel, which a thread just opened may not be in yet: there first, as `nav.thread` puts it)
         .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
             guard let ref = note.object as? SideRef else { return }
             SideThreads.opening(ref)
+            if nav.thread == ref.thread { panels.show(thread: ref.thread) }
             withAnimation(.snappy(duration: 0.2)) { panels.openSide(ref) }
         }
         // Open as Panel on a file's card: where there's room, from the focused panel
@@ -467,10 +469,21 @@ private struct PanelBody: View {
             if let thread = panel.content?.thread, let root = panel.content?.root {
                 SideThreadView(thread: thread, root: root).id(root)        // a side thread (Support/SideThread.swift)
             } else if let thread = panel.content?.thread {
-                PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
-                    // what the app has of it, in the first frame (MB-309)
-                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
+                // a side thread opened from it, beside it in the panel (James, thread 649 [18017]); each half's reply box
+                // and posts take the keys only while that half has them
+                let panels = nav.panels, id = panel.id
+                let side = panels.sides.side(in: id)
+                let onSide = panels.sides.onSide(id)
+                SideSplitView(side: side,
+                              moveOut: { withAnimation(.snappy(duration: 0.2)) { _ = panels.moveSideOut(id) } },
+                              close: { withAnimation(.snappy(duration: 0.2)) { _ = panels.closeSide(id) } }) {
+                    PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
+                        // what the app has of it, in the first frame (MB-309)
+                        ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
+                    }
+                    .environment(\.panelFocused, focused && !onSide)
                 }
+                .environment(\.panelFocused, focused && onSide)
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
                                        description: Text("A thread picked in the list opens here."))

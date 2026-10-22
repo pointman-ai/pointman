@@ -258,8 +258,8 @@ struct ThreadView: View {
                     .accessibilityHidden(true)
             }
             .onChange(of: nav?.postsFocus) { _, now in
-                // its side thread's panel focused: the keys are that panel's (Support/SideThread.swift)
-                guard now == true, let nav, nav.thread == threadId, nav.panels.focusedPanel?.content?.root == nil else { return }
+                // a side thread with the keys, its own panel or the side half of this one: they're its (Support/SideThread.swift)
+                guard now == true, let nav, nav.thread == threadId, nav.panels.focusedSide == nil else { return }
                 nav.postsFocus = false
                 guard !posts.isEmpty else { return }
                 if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }

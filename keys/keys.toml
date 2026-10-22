@@ -891,7 +891,7 @@ on = ["mac", "ipad"]
 id = "panels.close"
 name = "Close Panel"
 keys = ["cmd+w", "ctrl+w>q"]
-doc = "Close the focused panel (with one panel, ⌘W closes the window as always)"
+doc = "Close the focused panel, or the side thread inside it while that has the keys (with one panel, ⌘W closes the window as always)"
 on = ["mac", "ipad"]
 several = true
 
@@ -900,6 +900,13 @@ id = "panels.reopen"
 name = "Reopen Closed Panel"
 keys = ["shift+cmd+t"]
 doc = "Open the panel you closed last again"
+on = ["mac", "ipad"]
+
+[[action]]
+id = "panels.side_out"
+name = "Move Side Thread to a Panel"
+keys = ["shift+cmd+o", "ctrl+w>shift+t"]
+doc = "A side thread opens inside its thread's panel; this moves the one there to a panel of its own, which stays when the thread's panel shows another (ctrl+w T: Neovim's window to a new tab)"
 on = ["mac", "ipad"]
 
 [[action]]
@@ -938,14 +945,14 @@ several = true
 id = "panels.focus_left"
 name = "Focus Left"
 keys = ["opt+cmd+left", "ctrl+w>h"]
-doc = "Focus the panel to the left; from the leftmost, the thread list, then the sidebar"
+doc = "Focus the panel to the left (in a panel with a side thread, its thread first); from the leftmost, the thread list, then the sidebar"
 on = ["mac", "ipad"]
 
 [[action]]
 id = "panels.focus_right"
 name = "Focus Right"
 keys = ["opt+cmd+right", "ctrl+w>l"]
-doc = "Focus the panel to the right; from the sidebar, the thread list, then the panels"
+doc = "Focus the panel to the right (in a panel with a side thread, the side thread first); from the sidebar, the thread list, then the panels"
 on = ["mac", "ipad"]
 
 [[action]]

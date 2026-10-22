@@ -39,7 +39,7 @@ struct MacActions {
         let panels = nav.panels
         if let n = Self.number(id, after: "go.channel_") { return n <= channels.count }
         if let n = Self.number(id, after: "panels.layout_") { return n <= panels.layouts.count }
-        if Keys.shared.action(id)?.several == true, panels.isSingle { return false }
+        if Keys.shared.action(id)?.several == true, !panels.several { return false }
         switch id {
         case "new.thread", "new.channel", "new.dm", "go.jump", "today.add_todo", "today.history": return model.isPaired
         case "thread.mark_channel_read":
@@ -50,7 +50,8 @@ struct MacActions {
         case "terminal.take_back": return focusedTerminal?.driver != nil
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
-        case "thread.side_root": return panels.focusedPanel?.content?.root != nil
+        case "thread.side_root": return panels.focusedSide != nil
+        case "panels.side_out": return panels.sides.side(in: panels.focused) != nil
         case "project.settings":                        // a project's board in the focused panel (not the Roadmap)
             guard let content = panels.focusedPanel?.content, content.kind == .project, let key = content.project else { return false }
             return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
@@ -158,12 +159,13 @@ struct MacActions {
         case "panels.split_down": withAnimation(snappy) { panels.split(.v) }
         case "panels.close": withAnimation(snappy) { panels.close() }
         case "panels.reopen": withAnimation(snappy) { panels.reopen() }
+        case "panels.side_out": return withAnimation(snappy) { panels.moveSideOut() }
         case "panels.zoom": withAnimation(snappy) { panels.toggleZoom() }
         case "panels.even": withAnimation(snappy) { panels.even() }
         case "panels.focus_previous", "panels.focus_next":
-            let typing = Navigator.typing, was = panels.focused
+            let typing = Navigator.typing, was = (panels.focused, panels.focusedSide)
             panels.focusNext(forward: id == "panels.focus_next")
-            if panels.focused != was { nav.enterPanel(typing: typing) }
+            if panels.focused != was.0 || panels.focusedSide != was.1 { nav.enterPanel(typing: typing) }
         case "panels.save_layout": post(.saveLayout)
         default: return false
         }

@@ -13,9 +13,12 @@ final class Panels: TileTree {
         didSet {
             let left = oldValue.panesLeft(for: tree)
             if !left.isEmpty { panesLeft?(left) }
+            sides.keep(in: tree)                  // a panel on another thread closes the side thread in it
         }
     }
     private(set) var focused: UUID
+    /// side threads open inside their thread's panel, and which half has the keys (James, thread 649 [18017])
+    private(set) var sides = InPanelSides()
     /// one panel filling the window (⇧⌘↩); the others keep their places
     var zoomed: UUID?
     /// ⌘ held a moment: every panel key shows over the panels
@@ -50,6 +53,8 @@ final class Panels: TileTree {
             focused = saved.focused
             layouts = saved.layouts.isEmpty ? [SavedLayout.chat] : saved.layouts
             current = saved.current.flatMap { $0 < saved.layouts.count ? $0 : nil }
+            sides = saved.sides ?? InPanelSides()
+            sides.keep(in: tree)
         } else {
             let first = Panel(content: nil)
             tree = .leaf(first)
@@ -66,10 +71,27 @@ final class Panels: TileTree {
     /// rebuilt on every thread picked, which made clicks slow; 1018 [4469])
     private(set) var isSingle = true
     var focusedPanel: Panel? { tree.panel(focused) }
+    /// The side thread with the keys: the focused panel's, a side thread's own panel or the side half of a thread's.
+    var focusedSide: SideRef? {
+        if let c = focusedPanel?.content, let thread = c.thread, let root = c.root { return SideRef(thread: thread, root: root) }
+        return sides.onSide(focused) ? sides.side(in: focused) : nil
+    }
+    /// What the `several` keys go by: more than one panel, or one whose side thread has the keys (⌘W closes it)
+    var several: Bool { !isSingle || sides.onSide(focused) }
     /// the window has drifted from the saved layout it's on (an amber dot on its name)
     var edited: Bool { current.map { layouts[$0].tree.shape != tree.shape } ?? false }
 
     // MARK: focus and threads
+
+    /// A panel focused; `side`, a click or a key in one half of a split one: the keys to its side thread or its thread.
+    func focus(_ id: UUID, side: Bool) {
+        guard tree.panel(id) != nil else { return }
+        if sides.side(in: id) != nil, sides.onSide(id) != side {
+            sides.setKeys(id, side: side)
+            if id == focused { persist(quietly: true) }
+        }
+        focus(id)
+    }
 
     func focus(_ id: UUID) {
         guard tree.panel(id) != nil, id != focused else { return }
@@ -127,9 +149,44 @@ final class Panels: TileTree {
 
     // MARK: side threads
 
-    /// A post's side thread (docs/dev/replies.md), beside its thread: in the side panel that thread has open already
-    /// (on this root now), else a new panel by the thread where there's room. It takes the focus.
+    /// A post's side thread (docs/dev/replies.md), beside its thread inside the thread's own panel, which splits (James,
+    /// thread 649 [18017]): in place of the side thread there, with the keys. One moved to a panel of its own stays there,
+    /// focused; with no panel on the thread, a panel of its own as before. It takes the focus.
     func openSide(_ ref: SideRef) {
+        let content = PanelContent.side(ref.thread, root: ref.root)
+        if let there = tree.leaves.first(where: { $0.content == content }) {
+            if zoomed != nil { zoomed = there.id }
+            focus(there.id)
+            return
+        }
+        let main = focusedPanel?.content == .thread(ref.thread) ? focusedPanel : tree.leaves.first { $0.content == .thread(ref.thread) }
+        guard let main else { return openPanel(ref) }
+        sides.show(ref, in: main.id)
+        if zoomed != nil { zoomed = main.id }
+        if focused != main.id { focused = main.id; lastThread = main.id }
+        persist()
+    }
+
+    /// The focused panel's side thread (`panels.side_out`, its header's button) to a panel of its own, as side threads
+    /// opened before (James, thread 649 [18017]): it stays open when its thread's panel moves on. False with none.
+    @discardableResult func moveSideOut(_ id: UUID? = nil) -> Bool {
+        let id = id ?? focused
+        guard let ref = sides.side(in: id) else { return false }
+        sides.close(id)
+        openPanel(ref, from: id)
+        return true
+    }
+
+    /// The side thread inside a panel closed (its ✕, ⌘W while it has the keys): the thread has the panel again.
+    @discardableResult func closeSide(_ id: UUID? = nil) -> Bool {
+        guard sides.close(id ?? focused) else { return false }
+        persist()
+        return true
+    }
+
+    /// A side thread in a panel of its own: the side panel its thread has open already (on this root now), else a new
+    /// panel by the thread (`from`) where there's room. It takes the focus.
+    private func openPanel(_ ref: SideRef, from id: UUID? = nil) {
         let content = PanelContent.side(ref.thread, root: ref.root)
         if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.thread == ref.thread }) {
             if there.content != content { tree.set(there.id, content: content) }
@@ -138,7 +195,7 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
+        open(content, from: id ?? tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
     }
 
     // MARK: terminals
@@ -277,8 +334,13 @@ final class Panels: TileTree {
         }
     }
 
-    /// ⌘W: the panel goes, and the one beside it grows into the room. The last one stays.
+    /// ⌘W: the panel goes, and the one beside it grows into the room. The last one stays. The side thread inside the
+    /// focused panel goes first while it has the keys.
     func close(_ id: UUID? = nil) {
+        if id == nil, sides.onSide(focused) {
+            closeSide()
+            return
+        }
         let id = id ?? focused
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         guard let gone = tree.close(id) else { return }
@@ -301,19 +363,37 @@ final class Panels: TileTree {
 
     var canReopen: Bool { !closed.isEmpty }
 
-    /// ⌘⌥ and an arrow. False when there's no panel that way (the key does what it did before).
+    /// ⌘⌥ and an arrow. False when there's no panel that way (the key does what it did before). In a split panel, first
+    /// to its other half that way (James, thread 649 [18017]); from a half, a panel beside takes the keys at its near half.
     @discardableResult
     func moveFocus(_ d: PanelDirection) -> Bool {
+        if sides.side(in: focused) != nil, SideSplit.across(d, onSide: sides.onSide(focused), axis: sideAxis(focused)) {
+            focus(focused, side: !sides.onSide(focused))
+            return true
+        }
         guard zoomed == nil, let next = tree.neighbour(of: focused, d) else { return false }
+        if sides.side(in: next) != nil { sides.setKeys(next, side: d.axis == sideAxis(next) && !d.forward) }
         focus(next)
         return true
     }
 
-    /// ⌘[ and ⌘]: the panel before or after the focused one, round from the last to the first. A zoomed
-    /// window shows that one zoomed instead.
+    /// ⌘[ and ⌘]: the panel before or after the focused one, round from the last to the first, through a split one's
+    /// thread then its side thread. A zoomed window shows that one zoomed instead.
     func focusNext(forward: Bool) {
+        if sides.side(in: focused) != nil, sides.onSide(focused) != forward {
+            focus(focused, side: forward)
+            return
+        }
         guard let next = tree.panel(after: focused, forward: forward) else { return }
+        if sides.side(in: next) != nil { sides.setKeys(next, side: !forward) }
         focus(next)
+    }
+
+    /// How a panel's side thread sits in it now: beside its thread, or under it in a narrow panel (SideSplit).
+    func sideAxis(_ id: UUID) -> PanelAxis {
+        let all = CGRect(origin: .zero, size: room)
+        let frame = zoomed == id ? all : tree.frames(in: all, gap: PanelsView.gap)[id] ?? all
+        return SideSplit.axis(frame.size)
     }
 
     /// ⌃⇧⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.
@@ -404,6 +484,8 @@ final class Panels: TileTree {
         let focused: UUID
         let layouts: [SavedLayout]
         let current: Int?
+        /// none in what was saved before side threads opened inside panels
+        var sides: InPanelSides? = nil
     }
 
     /// Core's layout moved on (another of your apps, an agent): its tree, with the panels the bridge
@@ -420,7 +502,7 @@ final class Panels: TileTree {
     private func persist(quietly: Bool = false) {
         if !quietly { changed?() }
         if (tree.count == 1) != isSingle { isSingle = tree.count == 1 }
-        let saved = Saved(tree: tree, focused: focused, layouts: layouts, current: current)
+        let saved = Saved(tree: tree, focused: focused, layouts: layouts, current: current, sides: sides)
         if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
 }
