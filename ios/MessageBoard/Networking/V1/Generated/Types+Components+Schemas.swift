@@ -14208,6 +14208,530 @@ extension Components {
                 case timeline
             }
         }
+        /// - Remark: Generated from `#/components/schemas/WorkflowAskOnIn`.
+        internal struct WorkflowAskOnIn: Codable, Hashable, Sendable {
+            /// the person to ask to switch it on (a member's handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowAskOnIn/person`.
+            internal var person: Swift.String
+            /// Creates a new `WorkflowAskOnIn`.
+            ///
+            /// - Parameters:
+            ///   - person: the person to ask to switch it on (a member's handle)
+            internal init(person: Swift.String) {
+                self.person = person
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case person
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowEventOut`.
+        internal struct WorkflowEventOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventOut/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventOut/event`.
+            internal struct EventPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `EventPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventOut/event`.
+            internal var event: Components.Schemas.WorkflowEventOut.EventPayload
+            /// its trigger's `where` held
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventOut/matched`.
+            internal var matched: Swift.Bool
+            /// the run it started (none: off, didn't match, or over the limit)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventOut/run`.
+            internal var run: Swift.Int?
+            /// Creates a new `WorkflowEventOut`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - event:
+            ///   - matched: its trigger's `where` held
+            ///   - run: the run it started (none: off, didn't match, or over the limit)
+            internal init(
+                at: Swift.String,
+                event: Components.Schemas.WorkflowEventOut.EventPayload,
+                matched: Swift.Bool,
+                run: Swift.Int? = nil
+            ) {
+                self.at = at
+                self.event = event
+                self.matched = matched
+                self.run = run
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case event
+                case matched
+                case run
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowFileIn`.
+        internal struct WorkflowFileIn: Codable, Hashable, Sendable {
+            /// the whole file, TOML
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileIn/text`.
+            internal var text: Swift.String
+            /// Creates a new `WorkflowFileIn`.
+            ///
+            /// - Parameters:
+            ///   - text: the whole file, TOML
+            internal init(text: Swift.String) {
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowFileOut`.
+        internal struct WorkflowFileOut: Codable, Hashable, Sendable {
+            /// the revision that runs; when it isn't `revision`, this text is a draft an agent saved
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/live_revision`.
+            internal var liveRevision: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/on`.
+            internal var on: Swift.Bool
+            /// send it back as If-Match with your edit
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/revision`.
+            internal var revision: Swift.Int
+            /// who saved this revision (a handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/saved_by`.
+            internal var savedBy: Swift.String?
+            /// the workflow's file as last saved, TOML (docs/dev/workflows.md)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowFileOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `WorkflowFileOut`.
+            ///
+            /// - Parameters:
+            ///   - liveRevision: the revision that runs; when it isn't `revision`, this text is a draft an agent saved
+            ///   - name:
+            ///   - on:
+            ///   - revision: send it back as If-Match with your edit
+            ///   - savedBy: who saved this revision (a handle)
+            ///   - text: the workflow's file as last saved, TOML (docs/dev/workflows.md)
+            internal init(
+                liveRevision: Swift.Int? = nil,
+                name: Swift.String,
+                on: Swift.Bool,
+                revision: Swift.Int,
+                savedBy: Swift.String? = nil,
+                text: Swift.String
+            ) {
+                self.liveRevision = liveRevision
+                self.name = name
+                self.on = on
+                self.revision = revision
+                self.savedBy = savedBy
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case liveRevision = "live_revision"
+                case name
+                case on
+                case revision
+                case savedBy = "saved_by"
+                case text
+            }
+        }
+        /// One of the workspace's workflows (docs/dev/workflows.md).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowOut`.
+        internal struct WorkflowOut: Codable, Hashable, Sendable {
+            /// its last run's state: queued | running | waiting | done | failed
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/last_run`.
+            internal var lastRun: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/last_run_at`.
+            internal var lastRunAt: Swift.String?
+            /// the revision that runs (a person saved it on); none when off
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/live_revision`.
+            internal var liveRevision: Swift.Int?
+            /// its id in routes
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/name`.
+            internal var name: Swift.String
+            /// switched on by a person, and running as them; off: a draft or switched off
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/on`.
+            internal var on: Swift.Bool
+            /// its newest revision, which may be an agent's draft
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/revision`.
+            internal var revision: Swift.Int
+            /// its file's `name`
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/title`.
+            internal var title: Swift.String
+            /// webhook | canary | schedule | event
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/trigger`.
+            internal var trigger: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// Creates a new `WorkflowOut`.
+            ///
+            /// - Parameters:
+            ///   - lastRun: its last run's state: queued | running | waiting | done | failed
+            ///   - lastRunAt:
+            ///   - liveRevision: the revision that runs (a person saved it on); none when off
+            ///   - name: its id in routes
+            ///   - on: switched on by a person, and running as them; off: a draft or switched off
+            ///   - revision: its newest revision, which may be an agent's draft
+            ///   - title: its file's `name`
+            ///   - trigger: webhook | canary | schedule | event
+            ///   - updatedAt:
+            internal init(
+                lastRun: Swift.String? = nil,
+                lastRunAt: Swift.String? = nil,
+                liveRevision: Swift.Int? = nil,
+                name: Swift.String,
+                on: Swift.Bool,
+                revision: Swift.Int,
+                title: Swift.String,
+                trigger: Swift.String? = nil,
+                updatedAt: Swift.String
+            ) {
+                self.lastRun = lastRun
+                self.lastRunAt = lastRunAt
+                self.liveRevision = liveRevision
+                self.name = name
+                self.on = on
+                self.revision = revision
+                self.title = title
+                self.trigger = trigger
+                self.updatedAt = updatedAt
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case lastRun = "last_run"
+                case lastRunAt = "last_run_at"
+                case liveRevision = "live_revision"
+                case name
+                case on
+                case revision
+                case title
+                case trigger
+                case updatedAt = "updated_at"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunOut`.
+        internal struct WorkflowRunOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/error`.
+            internal var error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/event`.
+            internal struct EventPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `EventPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/event`.
+            internal var event: Components.Schemas.WorkflowRunOut.EventPayload
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/id`.
+            internal var id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/LogPayload`.
+            internal struct LogPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `LogPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each step as it ran: id, kind, at, and what it did, or why not
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/log`.
+            internal typealias LogPayload = [Components.Schemas.WorkflowRunOut.LogPayloadPayload]
+            /// each step as it ran: id, kind, at, and what it did, or why not
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/log`.
+            internal var log: Components.Schemas.WorkflowRunOut.LogPayload
+            /// the file's revision it runs
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/revision`.
+            internal var revision: Swift.Int
+            /// firings over the limit while it was the newest run
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/skipped`.
+            internal var skipped: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/started_at`.
+            internal var startedAt: Swift.String
+            /// queued | running | waiting | done | failed
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/state`.
+            internal var state: Swift.String
+            /// the next step's place, from 0
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/step`.
+            internal var step: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// what it waits on: an ask's post, a reply, a time
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/waiting`.
+            internal struct WaitingPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `WaitingPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what it waits on: an ask's post, a reply, a time
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunOut/waiting`.
+            internal var waiting: Components.Schemas.WorkflowRunOut.WaitingPayload?
+            /// Creates a new `WorkflowRunOut`.
+            ///
+            /// - Parameters:
+            ///   - error:
+            ///   - event:
+            ///   - id:
+            ///   - log: each step as it ran: id, kind, at, and what it did, or why not
+            ///   - revision: the file's revision it runs
+            ///   - skipped: firings over the limit while it was the newest run
+            ///   - startedAt:
+            ///   - state: queued | running | waiting | done | failed
+            ///   - step: the next step's place, from 0
+            ///   - updatedAt:
+            ///   - waiting: what it waits on: an ask's post, a reply, a time
+            internal init(
+                error: Swift.String? = nil,
+                event: Components.Schemas.WorkflowRunOut.EventPayload,
+                id: Swift.Int,
+                log: Components.Schemas.WorkflowRunOut.LogPayload,
+                revision: Swift.Int,
+                skipped: Swift.Int? = nil,
+                startedAt: Swift.String,
+                state: Swift.String,
+                step: Swift.Int,
+                updatedAt: Swift.String,
+                waiting: Components.Schemas.WorkflowRunOut.WaitingPayload? = nil
+            ) {
+                self.error = error
+                self.event = event
+                self.id = id
+                self.log = log
+                self.revision = revision
+                self.skipped = skipped
+                self.startedAt = startedAt
+                self.state = state
+                self.step = step
+                self.updatedAt = updatedAt
+                self.waiting = waiting
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case error
+                case event
+                case id
+                case log
+                case revision
+                case skipped
+                case startedAt = "started_at"
+                case state
+                case step
+                case updatedAt = "updated_at"
+                case waiting
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowSaved`.
+        internal struct WorkflowSaved: Codable, Hashable, Sendable {
+            /// an agent saved it: it switches nothing, and runs only once a person saves it
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/draft`.
+            internal var draft: Swift.Bool
+            /// the revision that runs now
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/live_revision`.
+            internal var liveRevision: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/name`.
+            internal var name: Swift.String
+            /// whether it's on now
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/on`.
+            internal var on: Swift.Bool
+            /// its revision now (with dry_run: what it would be)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/revision`.
+            internal var revision: Swift.Int
+            /// false for a dry run
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSaved/saved`.
+            internal var saved: Swift.Bool
+            /// Creates a new `WorkflowSaved`.
+            ///
+            /// - Parameters:
+            ///   - draft: an agent saved it: it switches nothing, and runs only once a person saves it
+            ///   - liveRevision: the revision that runs now
+            ///   - name:
+            ///   - on: whether it's on now
+            ///   - revision: its revision now (with dry_run: what it would be)
+            ///   - saved: false for a dry run
+            internal init(
+                draft: Swift.Bool,
+                liveRevision: Swift.Int? = nil,
+                name: Swift.String,
+                on: Swift.Bool,
+                revision: Swift.Int,
+                saved: Swift.Bool
+            ) {
+                self.draft = draft
+                self.liveRevision = liveRevision
+                self.name = name
+                self.on = on
+                self.revision = revision
+                self.saved = saved
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case draft
+                case liveRevision = "live_revision"
+                case name
+                case on
+                case revision
+                case saved
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowSecret`.
+        internal struct WorkflowSecret: Codable, Hashable, Sendable {
+            /// shown this once: give it to the sender (its webhook's secret), or keep only url
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSecret/secret`.
+            internal var secret: Swift.String
+            /// where deliveries go: the secret is in it
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSecret/url`.
+            internal var url: Swift.String
+            /// Creates a new `WorkflowSecret`.
+            ///
+            /// - Parameters:
+            ///   - secret: shown this once: give it to the sender (its webhook's secret), or keep only url
+            ///   - url: where deliveries go: the secret is in it
+            internal init(
+                secret: Swift.String,
+                url: Swift.String
+            ) {
+                self.secret = secret
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case secret
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowSenderKeyIn`.
+        internal struct WorkflowSenderKeyIn: Codable, Hashable, Sendable {
+            /// the sender's own signing key (Stripe's whsec_…); none takes it away
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSenderKeyIn/key`.
+            internal var key: Swift.String?
+            /// Creates a new `WorkflowSenderKeyIn`.
+            ///
+            /// - Parameters:
+            ///   - key: the sender's own signing key (Stripe's whsec_…); none takes it away
+            internal init(key: Swift.String? = nil) {
+                self.key = key
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowTestIn`.
+        internal struct WorkflowTestIn: Codable, Hashable, Sendable {
+            /// the event to try (default: the last its trigger saw, else a sample)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowTestIn/event`.
+            internal struct EventPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `EventPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// the event to try (default: the last its trigger saw, else a sample)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowTestIn/event`.
+            internal var event: Components.Schemas.WorkflowTestIn.EventPayload?
+            /// an unsaved file to try instead of the saved one
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowTestIn/text`.
+            internal var text: Swift.String?
+            /// Creates a new `WorkflowTestIn`.
+            ///
+            /// - Parameters:
+            ///   - event: the event to try (default: the last its trigger saw, else a sample)
+            ///   - text: an unsaved file to try instead of the saved one
+            internal init(
+                event: Components.Schemas.WorkflowTestIn.EventPayload? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.event = event
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case event
+                case text
+            }
+        }
         /// One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
         /// whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, behaviours, whose text the node
         /// adds to its runs' prompts, and the workspace's MCP servers: James, thread 10562 [10780]).
