@@ -105,7 +105,7 @@ final class Panels: TileTree {
     /// else the focused panel if it holds a thread (or nothing yet), else the thread panel used last.
     func show(thread id: Int) {
         if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's panel
-        if let there = tree.leaves.first(where: { $0.content == .thread(id) }) {
+        if let there = tree.leaves.first(where: { $0.content?.isThread(id) == true }) {
             focus(there.id)
             return
         }
@@ -159,7 +159,7 @@ final class Panels: TileTree {
             focus(there.id)
             return
         }
-        let main = focusedPanel?.content == .thread(ref.thread) ? focusedPanel : tree.leaves.first { $0.content == .thread(ref.thread) }
+        let main = focusedPanel?.content?.isThread(ref.thread) == true ? focusedPanel : tree.leaves.first { $0.content?.isThread(ref.thread) == true }
         guard let main else { return openPanel(ref) }
         sides.show(ref, in: main.id)
         if zoomed != nil { zoomed = main.id }
@@ -195,7 +195,7 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: id ?? tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
+        open(content, from: id ?? tree.leaves.first { $0.content?.isThread(ref.thread) == true }?.id)
     }
 
     // MARK: terminals
@@ -230,7 +230,7 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: tree.leaves.first { $0.content == .thread(thread) }?.id)
+        open(content, from: tree.leaves.first { $0.content?.isThread(thread) == true }?.id)
     }
 
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page panel showing that
@@ -263,7 +263,7 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: tree.leaves.first { $0.content == .thread(thread) }?.id)
+        open(content, from: tree.leaves.first { $0.content?.isThread(thread) == true }?.id)
     }
 
     // MARK: the extensions manager

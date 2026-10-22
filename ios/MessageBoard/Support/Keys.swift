@@ -247,7 +247,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the most keys an action takes
     static let most = 4
     /// the places whose keys only their views take
-    static let places: Set<String> = ["sidebar", "list", "post", "files", "extensions", "trace", "workflows"]
+    static let places: Set<String> = ["sidebar", "list", "post", "files", "extensions", "trace", "workflows", "instructions"]
     /// how long a sequence waits for its next press
     static let wait: TimeInterval = 1
 
@@ -323,6 +323,7 @@ struct KeyAction: Identifiable, Equatable {
         case "extensions": "In the Extensions Manager"
         case "trace": "In a Trace"
         case "workflows": "In Workflows"
+        case "instructions": "A Pane's Instructions"
         default: group.prefix(1).uppercased() + group.dropFirst()
         }
     }

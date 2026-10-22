@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 177)
+        XCTAssertEqual(keys.actions.count, 179)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "In Workflows", "Panels", "App"])
+                        "A File Open Full Size", "In the Extensions Manager", "In a Trace", "In Workflows", "A Pane's Instructions", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -155,6 +155,8 @@ final class KeysTests: XCTestCase {
             "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+r"],
             "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
+            // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
+            "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

@@ -1076,6 +1076,22 @@ id = "workflows.switch_file"
 name = "On or Off When Saved"
 keys = ["ctrl+cmd+o"]
 doc = "In the editor: whether it's on once you save it (on, it runs as you)"
+
+# A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
+# focus (FLOW-4)
+
+[[action]]
+id = "instructions.done"
+name = "Done with the Instructions"
+keys = ["cmd+enter"]
+doc = "Take the instructions off the pane, on your other devices too: only new ones show again"
+on = ["mac"]
+
+[[action]]
+id = "instructions.hide"
+name = "Hide the Instructions"
+keys = ["escape"]
+doc = "Put the instructions away on this Mac; Instructions at the pane's top shows them again"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones
