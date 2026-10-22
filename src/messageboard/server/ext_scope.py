@@ -23,6 +23,8 @@ CHANGES = ("added", "changed", "removed", "granted", "revoked", "installed", "un
 
 # the machines whose nodes run an extension now, from the stream (app.py sets it to the Streams' view)
 running_on = lambda workspace_id, extension: set()  # noqa: E731
+# the workspace's nodes on the stream that take installs, each (machine, its token's name, what it has): app.py sets it
+installing = lambda workspace_id: []  # noqa: E731
 
 
 def get(conn, workspace_id: int, extension: str) -> dict | None:
@@ -68,14 +70,20 @@ def gated(m) -> bool:
     return any(m.detect.model_dump().values())
 
 
-def adopt(conn, workspace_id: int, seen: set[str], known: dict | None = None) -> list[str]:
+def adopt(conn, workspace_id: int, seen: set[str], known: dict | None = None, but: str | None = None) -> list[str]:
     """The packaged extensions in `seen` (what a node of the workspace runs) that have no scope yet: on every node
-    from now on. Returns them."""
+    from now on, and sent at once to the workspace's nodes on the stream that miss them (but `but`, whose caller
+    sends its own), not only to the next to connect (shipwright, thread 649 [17727]). Returns them."""
     known = packaged(conn, workspace_id) if known is None else known
     new = sorted(i for i in seen if i in known and get(conn, workspace_id, i) is None)
     for i in new:
         put(conn, workspace_id, i, ALL, None, None)
         changed(conn, workspace_id, i, "changed")
+    if new:
+        for machine, token, has in installing(workspace_id):
+            if machine and machine != but:
+                for ext, want in missing(conn, workspace_id, machine, has, detected_on(conn, token), known):
+                    queue(conn, workspace_id, machine, ext, "extension.install", want)
     return new
 
 
@@ -180,7 +188,7 @@ def connected(conn, workspace_id: int | None, machine: str | None, has: set[str]
         return []
     with db.transaction(conn):
         known = packaged(conn, workspace_id)
-        adopt(conn, workspace_id, has, known)
+        adopt(conn, workspace_id, has, known, but=machine)
         return [queue(conn, workspace_id, machine, ext, "extension.install", want)
                 for ext, want in missing(conn, workspace_id, machine, has, detected, known)]
 

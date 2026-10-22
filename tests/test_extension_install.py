@@ -252,3 +252,34 @@ def test_the_backfill_puts_what_nodes_ran_on_every_node(env):  # noqa: F811
         assert ext_scope.backfill(conn) == 0        # once
     finally:
         conn.close()
+
+
+def test_a_new_scope_reaches_the_nodes_connected_already(env):  # noqa: F811
+    """What `adopt` puts on every node goes to the nodes on the stream now, not only the next to connect
+    (shipwright, thread 649 [17727]): the Air connected before core's backfill, or before mac-m4 did."""
+    from messageboard.server import db, ext_scope
+    from tests.test_node_adds_extensions import node_token
+
+    c, data = env["client"], env["data"]
+    studio, loft = node_token(data, "studio"), node_token(data, "loft")
+    kinds = ["extension.install", "extension.remove"]
+    runs = [{"id": "spacesheep", "version": "0.2.1", "state": "installed"}]
+    with stream_node(c, loft, node="loft", machine="loft", kinds=kinds) as n:
+        # another node connects running Spacesheep: loft, there already, is sent it
+        with stream_node(c, studio, node="studio", machine="studio", kinds=kinds, extensions=runs):
+            pass
+        cmd = n.command()
+        assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "spacesheep")
+        n.report(cmd["id"], "done", "Spacesheep is on loft")
+        # core's backfill, from a heartbeat: loft is sent Blender too (it's said Blender is there)
+        hb = {"info": {"hostname": "loft", "detected": ["blender"]}}
+        assert c.post("/v1/node/agent/heartbeat", json=hb, headers=loft).status_code == 200
+        hb = {"info": {"hostname": "studio", "extensions": [{"id": "blender", "state": "running"}]}}
+        assert c.post("/v1/node/agent/heartbeat", json=hb, headers=studio).status_code == 200
+        conn = db.connect(data / "board.db")
+        try:
+            assert ext_scope.backfill(conn) == 1
+        finally:
+            conn.close()
+        cmd = n.command()
+        assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "blender")
