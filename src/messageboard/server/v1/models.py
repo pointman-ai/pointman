@@ -1998,6 +1998,81 @@ class NewMilestone(BaseModel):
 
 
 
+class WorkflowOut(BaseModel):
+    """One of the workspace's workflows (docs/dev/workflows.md)."""
+    name: str = Field(examples=["canary"], description="its id in routes")
+    title: str = Field(description="its file's `name`")
+    on: bool = Field(description="switched on by a person, and running as them; off: a draft or switched off")
+    trigger: str | None = Field(None, description="webhook | canary | schedule | event")
+    revision: int = Field(description="its newest revision, which may be an agent's draft")
+    live_revision: int | None = Field(None, description="the revision that runs (a person saved it on); none when off")
+    updated_at: str
+    last_run: str | None = Field(None, description="its last run's state: queued | running | waiting | done | failed")
+    last_run_at: str | None = None
+
+
+class WorkflowFileOut(BaseModel):
+    name: str
+    revision: int = Field(description="send it back as If-Match with your edit")
+    text: str = Field(description="the workflow's file as last saved, TOML (docs/dev/workflows.md)")
+    on: bool
+    live_revision: int | None = Field(None, description="the revision that runs; when it isn't `revision`, this text "
+                                                        "is a draft an agent saved")
+
+
+class WorkflowFileIn(BaseModel):
+    text: str = Field(max_length=65_536, description="the whole file, TOML")
+
+
+class WorkflowSaved(BaseModel):
+    name: str
+    revision: int = Field(description="its revision now (with dry_run: what it would be)")
+    on: bool = Field(description="whether it's on now")
+    draft: bool = Field(description="an agent saved it: it switches nothing, and runs only once a person saves it")
+    live_revision: int | None = Field(None, description="the revision that runs now")
+    saved: bool = Field(description="false for a dry run")
+
+
+class WorkflowTestIn(BaseModel):
+    event: dict | None = Field(None, description="the event to try (default: the last its trigger saw, else a sample)")
+    text: str | None = Field(None, max_length=65_536, description="an unsaved file to try instead of the saved one")
+
+
+class WorkflowAskOnIn(BaseModel):
+    person: str = Field(examples=["james"], description="the person to ask to switch it on (a member's handle)")
+
+
+class WorkflowSenderKeyIn(BaseModel):
+    key: str | None = Field(None, min_length=8, max_length=512,
+                            description="the sender's own signing key (Stripe's whsec_…); none takes it away")
+
+
+class WorkflowSecret(BaseModel):
+    secret: str = Field(description="shown this once: give it to the sender (its webhook's secret), or keep only url")
+    url: str = Field(description="where deliveries go: the secret is in it")
+
+
+class WorkflowEventOut(BaseModel):
+    at: str
+    matched: bool = Field(description="its trigger's `where` held")
+    run: int | None = Field(None, description="the run it started (none: off, didn't match, or over the limit)")
+    event: dict
+
+
+class WorkflowRunOut(BaseModel):
+    id: int
+    state: str = Field(description="queued | running | waiting | done | failed")
+    step: int = Field(description="the next step's place, from 0")
+    revision: int = Field(description="the file's revision it runs")
+    started_at: str
+    updated_at: str
+    error: str | None = None
+    skipped: int = Field(0, description="firings over the limit while it was the newest run")
+    waiting: dict | None = Field(None, description="what it waits on: an ask's post, a reply, a time")
+    log: list[dict] = Field(description="each step as it ran: id, kind, at, and what it did, or why not")
+    event: dict
+
+
 class ProjectFileOut(BaseModel):
     project: str = Field(examples=["MB"], description="its key")
     revision: int = Field(description="send it back as If-Match with your edit")
