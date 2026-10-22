@@ -115,6 +115,8 @@ pub struct MockVault {
     /// `{name, payload, access, headers}`. Real core asks the machine to read and seal it (`secret_read`); the mock
     /// reads the file itself, as that job would.
     pub stored: Vec<Value>,
+    /// The vault's names this machine holds seals for, as `GET /v1/node/vault` lists them under its `prefix`.
+    pub names: Vec<String>,
 }
 
 impl Default for Opts {
@@ -496,6 +498,12 @@ fn answer(
                 json!({"handle": h, "machine": body["machine"], "folder": body["folder"]}),
             ));
         }
+    }
+    if method == "GET" && path == "/api/vault" {
+        let prefix = call["query"]["prefix"].as_str().unwrap_or_default();
+        let names: Vec<String> =
+            vault.lock().unwrap().names.iter().filter(|n| n.starts_with(prefix)).cloned().collect();
+        return Some((Duration::ZERO, 200, json!({"items": names})));
     }
     if path.starts_with("/api/agent/oauth/") {
         let (status, out) =

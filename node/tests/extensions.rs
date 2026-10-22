@@ -276,6 +276,45 @@ async fn posts_job(
     done["body"]["result"]["answers"].clone()
 }
 
+/// EXT-36: an extension lists the vault's names under its own prefix or any its permissions cover (tuis lists the
+/// github extension's accounts, `github.*`), and only names it may open; another prefix is refused before core is
+/// asked, naming the ones it may list.
+#[tokio::test]
+async fn secret_list_takes_any_prefix_its_permissions_cover() {
+    let dir = Scratch::new("list");
+    setup(&dir);
+    let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\", \"github.*\"]");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), with).unwrap();
+    let opts = Opts::default();
+    opts.vault.lock().unwrap().names =
+        ["demo.work", "github.spare", "github.work", "githubx.y", "linear.work"].map(String::from).to_vec();
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let list = |prefix: &str| json!(["secret.list", {"prefix": prefix}]);
+    let asks = json!([list("github."), list("demo."), list("github.w"), list("linear."), list("git"), list("")]);
+    let answers = posts_job(&mut core, &ctl, &node, 540, json!({"post": false, "asks": asks, "calls": []})).await;
+    assert_eq!(answers[0]["result"], json!({"names": ["github.spare", "github.work"]}), "{answers}");
+    assert_eq!(answers[1]["result"], json!({"names": ["demo.work"]}), "its own prefix, as before");
+    for n in 2..6 {
+        let refused = answers[n]["error"]["message"].as_str().unwrap_or("");
+        assert_eq!(refused, "secret.list takes a prefix demo may list: \"demo.\", \"github.\"", "{answers}");
+    }
+    let asked: Vec<Value> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| f["path"] == "/v1/node/vault")
+        .map(|f| f["query"]["prefix"].clone())
+        .collect();
+    assert_eq!(asked, [json!("github."), json!("demo.")], "core is asked only for those");
+}
+
 /// A post an extension made through `files.publish` it may read back with `core.call`, as its reactions alone (a ✅
 /// on a Resolve marker's post turns the marker green; James, thread 13661 [14154]), after the node restarts too. Any
 /// other post is a 404 that core is never asked, and other messages' paths are refused as before.
