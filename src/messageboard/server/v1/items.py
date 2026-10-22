@@ -14,11 +14,12 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 
 from .. import db as core_db
 from .. import projects as pj
+from .. import refs as refs_, text_refs
 from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, core, once, posts_out, threads_out
 from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
-                     NewSprint, Page, PostInThread, RankChange, SprintOut)
+                     NewSprint, Page, PostInThread, RankChange, SprintOut, TextRefOut)
 
 router = APIRouter()
 
@@ -118,7 +119,7 @@ def milestone_id(c: sqlite3.Connection, project_id: int | None, slug: str | None
     return row[0]
 
 
-def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
+def items_out(c: sqlite3.Connection, rows: list[dict], reader: int | None = None) -> list[ItemOut]:
     """In a fixed number of queries, however many items."""
     if not rows:
         return []
@@ -148,6 +149,13 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
     working = _working(c, rows)
     started = _started(c, rows)
     posts = pj.post_counts(c, ids)
+    found = text_refs.load(c, "item", ids)
+    named = refs_.Refs(c, rows[0]["workspace_id"], reader)   # without a reader, DMs' threads and posts stay closed
+    for fs in found.values():
+        for f in fs:
+            named.want(f["kind"], f["target"])
+    if found:
+        named.resolve()
     kinds: dict[tuple[int, str], dict] = {}
     out = []
     for r in rows:
@@ -172,6 +180,8 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             done_when=core_db.loads(r["done_when"]) or k.get("done_when") or [], priority=r["priority"],
             estimate=r["estimate"], start=r["start"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
             hill=r["hill"], labels=core_db.loads(r["labels"]) or [], rank=r["rank"], x=core_db.loads(r["extra"]) or {},
+            body_refs=[TextRefOut(at=[f["start"], f["stop"]], written=f["written"],
+                                  ref=named.named(f["kind"], f["target"], f["written"])) for f in found.get(r["id"], [])],
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
             auto=bool(r["auto"]), post_count=posts.get(r["id"], 0),
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
@@ -244,8 +254,8 @@ def _working(c: sqlite3.Connection, rows: list[dict]) -> dict[int, set[str]]:
     return out
 
 
-def one(c: sqlite3.Connection, w: Workspace, iid: int) -> ItemOut:
-    return items_out(c, [pj.item(c, w.id, iid)])[0]
+def one(c: sqlite3.Connection, w: Workspace, iid: int, reader: int | None = None) -> ItemOut:
+    return items_out(c, [pj.item(c, w.id, iid)], reader)[0]
 
 
 def items_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, ItemOut]:
@@ -333,7 +343,7 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
         found, found_args, order, order_args = search(q)
         rows = [dict(r) for r in c.execute(f"SELECT i.* FROM items i WHERE {' AND '.join(where + found)} "
                                            f"ORDER BY {order} LIMIT ?", (*args, *found_args, *order_args, limit))]
-        return Page[ItemOut](items=items_out(c, rows), next=None)
+        return Page[ItemOut](items=items_out(c, rows, p.member_id), next=None)
     if after:
         last = item_row(c, w, after)
         where.append("(i.rank > ? OR (i.rank = ? AND i.id > ?))")
@@ -342,7 +352,7 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
                                        f"LIMIT ?", (*args, limit + 1))]
     more = len(rows) > limit
     rows = rows[:limit]
-    return Page[ItemOut](items=items_out(c, rows), next=encode("item", rows[-1]["id"]) if more else None)
+    return Page[ItemOut](items=items_out(c, rows, p.member_id), next=encode("item", rows[-1]["id"]) if more else None)
 
 
 @router.post("/workspaces/{ws}/items", response_model=ItemOut, status_code=201, tags=["projects"])
@@ -371,14 +381,14 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
             appetite=body.appetite, hill=body.hill, held=body.held, labels=body.labels, done_when=body.done_when,
             extra=body.x, **({"auto": True} if body.auto else {})))
         pj.touched(c, p.member_id, [iid])
-        return one(c, w, iid).model_dump()
+        return one(c, w, iid, p.member_id).model_dump()
     return once(c, p, idempotency_key, make)
 
 
 @router.get("/workspaces/{ws}/items/{item}", response_model=ItemOut, tags=["projects"])
 def get_item(item: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """One item, by id (item_412) or ref (MB-14, a project's key)."""
-    return items_out(c, [item_row(c, w, item)])[0]
+    return items_out(c, [item_row(c, w, item)], p.member_id)[0]
 
 
 @router.patch("/workspaces/{ws}/items/{item}", response_model=ItemOut, tags=["projects"])
@@ -441,7 +451,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
         errors(lambda: pj.update(c, it, p.member_id, changes, revision=revision, people=people or None,
                                  relations=relations or None))
         pj.touched(c, p.member_id, [it["id"]])
-    return one(c, w, it["id"])
+    return one(c, w, it["id"], p.member_id)
 
 
 @router.delete("/workspaces/{ws}/items/{item}", status_code=204, tags=["projects"])
@@ -549,7 +559,7 @@ def rank_item(item: str, body: RankChange, w: Workspace = Depends(workspace), p=
         c.execute("UPDATE items SET rank = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
                   (rank, core_db.now(), it["id"]))
         pj.touched(c, p.member_id, [it["id"]])
-    return one(c, w, it["id"])
+    return one(c, w, it["id"], p.member_id)
 
 
 # ---------------------------------------------------------------- sprints and milestones

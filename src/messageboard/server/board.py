@@ -652,6 +652,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                          (mid, m["id"]))
             mentioned.add(m["id"])
+    from . import text_refs     # (it imports this module)
+    text_refs.store(conn, ch["workspace_id"], "post", mid, body)
     if side_of is not None:
         replies.on_side_post(conn, mid, side_of, author_id, t, mentioned)
     if thread_id is not None:
@@ -824,6 +826,8 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
         if other and other["id"] != m["author_id"]:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                          (message_id, other["id"]))
+    from . import text_refs
+    text_refs.store(conn, channel(conn, m["channel_id"])["workspace_id"], "post", message_id, body.strip())
 
 
 def _chart(spec: dict) -> tuple[dict, list[str]]:

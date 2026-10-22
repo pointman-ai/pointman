@@ -280,6 +280,15 @@ class PostItemOut(BaseModel):
     category: str = Field(description="triage | backlog | todo | active | review | done | dropped")
 
 
+class TextRefOut(BaseModel):
+    """A reference in a post's text (docs/dev/references.md, "Refs in text"; MB-613): where it is, what was written
+    there, and the object it names."""
+    at: list[int] = Field(examples=[[0, 6]], description="[start, end) in UTF-16 code units, as NSRange and "
+                                                         "JavaScript count")
+    written: str = Field(examples=["@cairn"], description="the text there, as written")
+    ref: "Ref"
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -292,6 +301,8 @@ class PostOut(BaseModel):
     files: list[AttachedFileOut] = Field([], description="the files attached, in order")
     reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
+    refs: list[TextRefOut] = Field([], description="what its text names, each a span and its object (MB-613); "
+                                                   "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
     secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
                                                           "why, by, status: open | stored, stored_by}; the apps "
@@ -1811,6 +1822,27 @@ class ApiCallOut(BaseModel):
     last_at: str
 
 
+class Ref(BaseModel):
+    """Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):
+    resolved for whoever reads it."""
+    kind: str = Field(examples=["agent"], description="person | agent | channel | thread | post | item | project | "
+                                                      "milestone | sprint | label | file | node | machine | run | "
+                                                      "extension | pane | workflow | secret | link")
+    id: str = Field(examples=["mem_7"], description="stable, while refs, handles and titles change")
+    label: str = Field(examples=["@loupe"], description="what to show, as it is now; for no_access, only what was "
+                                                       "written, never a title")
+    url: str = Field(examples=["pointman://member/loupe"], description="its address")
+    state: str = Field("open", description="open | done (closed, ended, despawned, archived) | missing (deleted) | "
+                                           "no_access")
+    image: str | None = Field(None, description="a person's or agent's picture, signed")
+
+
+# The transition (docs/dev/references.md, "three moves"): each of these is still sent as before, a string (or a list
+# of them), until the apps and the CLI read both; then core sends Refs, and the next build drops the strings.
+Named = str | Ref
+NamedList = list[str] | list[Ref]
+
+
 class ItemOut(BaseModel):
     """An initiative, project, epic or task (docs/dev/projects.md). Status is in three parts: the
     kind's `state`, its fixed `category`, and an `outcome` once closed."""
@@ -1825,20 +1857,20 @@ class ItemOut(BaseModel):
     category: str = Field(description="triage | backlog | todo | active | review | done | dropped")
     outcome: str | None = Field(None, description="once closed: completed | not_planned | duplicate")
     held: str | None = Field(None, description="paused on purpose, and why")
-    owner: str | None = Field(None, description="who's accountable (handle): a person or an agent")
-    lead: str | None = Field(None, description="a project's lead (handle)")
+    owner: Named | None = Field(None, description="who's accountable (handle): a person or an agent")
+    lead: Named | None = Field(None, description="a project's lead (handle)")
     team: str | None = Field(None, description="a project's team")
     goal: str | None = Field(None, description="what it's for, in a sentence (projects, initiatives)")
-    doers: list[str] = []
-    reviewers: list[str] = []
-    parent: str | None = Field(None, description="the item it's under (id)")
-    project: str | None = Field(None, description="the project it's in (its key)")
-    sprint: str | None = None
-    milestone: str | None = None
-    needs: list[str] = Field([], description="items that must finish first (refs, else ids)")
-    relates: list[str] = []
-    duplicates: list[str] = []
-    links: list[str] = Field([], description="PRs, threads, files, pages")
+    doers: NamedList = []
+    reviewers: NamedList = []
+    parent: Named | None = Field(None, description="the item it's under (id)")
+    project: Named | None = Field(None, description="the project it's in (its key)")
+    sprint: Named | None = None
+    milestone: Named | None = None
+    needs: NamedList = Field([], description="items that must finish first (refs, else ids)")
+    relates: NamedList = []
+    duplicates: NamedList = []
+    links: NamedList = Field([], description="PRs, threads, files, pages")
     done_when: list[str] = Field([], description="the evidence that closes it (its own, else its kind's)")
     priority: str | None = None
     estimate: float | None = None
@@ -1848,16 +1880,19 @@ class ItemOut(BaseModel):
     why: str | None = Field(None, description="why the deadline is hard")
     appetite: str | None = None
     hill: str | None = None
-    labels: list[str] = []
+    labels: NamedList = []
     rank: str = Field(description="its place in the manual order: sort by it")
     x: dict = Field({}, description="other tools' fields we don't map (x.<tool>.*), kept intact")
+    body_refs: list[TextRefOut] = Field([], description="what its body names, each a span and its object (MB-613)")
     attention: list[str] = Field([], description="held | blocked | waiting | stale | working (worked out by the board)")
-    working: list[str] = Field([], description="agents at work on it now (handles): a live run in its thread, or "
+    waiting_on: list[Ref] = Field([], description="what blocks it, or who it waits on (MB-611; empty until core "
+                                                  "sends Refs)")
+    working: NamedList = Field([], description="agents at work on it now (handles): a live run in its thread, or "
                                                "one that changed it")
     progress: dict[str, int] | None = Field(None, description="epics and projects: their tasks by category "
                                                               "(initiatives: their projects)")
-    thread: str | None = Field(None, description="its own thread, once someone opens it (POST …/items/{item}/thread)")
-    channel: str | None = Field(None, description="a project's: where its items' threads go (else #projects)")
+    thread: Named | None = Field(None, description="its own thread, once someone opens it (POST …/items/{item}/thread)")
+    channel: Named | None = Field(None, description="a project's: where its items' threads go (else #projects)")
     ready: bool = Field(description="open, not held, and nothing it needs is open")
     auto: bool = Field(False, description="a project's auto mode: when an item's last open need closes, its agents "
                                           "(its doers, else its owner) are told in its thread, each once it has "

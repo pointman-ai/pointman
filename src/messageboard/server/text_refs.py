@@ -1,0 +1,167 @@
+"""References in text (docs/dev/references.md, "Refs in text"; MB-613; James, thread 2141 [18780]): text stays as
+people write it, and core finds what it names when it's written or edited, stores each as a span beside it
+(`text_refs`), and sends them with the text as Refs (refs.py), so no client guesses.
+
+- **What's found:** `@handle`, `#channel`, a task ref whose project exists here (`MB-12`), a post number (`[18715]`),
+  `pointman://` addresses, and `https://` links. A Markdown link is one span over the whole `[…](…)`, labelled with
+  the text written (loupe, 2141 [18837]). Nothing inside `code` or a fenced block is a reference, and neither is a
+  name that matches nothing here.
+- **Offsets** are UTF-16 code units, as Swift's NSRange and JavaScript count them.
+- **Stored** per owner (`post`, `item`, `move`) and field, replaced whole on each write; by kind and target the same
+  rows are each object's backlinks."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from . import board, db
+
+FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
+MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
+URL = re.compile(r"(?:pointman|messageboard|dailies)://[^\s)\]>\"'`]+|https://[^\s)\]>\"'`]+")
+MENTION = board.MENTION
+CHANNEL = re.compile(r"(?<![\w&/#])#([a-z0-9][a-z0-9_-]{0,63})\b")
+ITEM = re.compile(r"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w-])")
+# three digits at least: [1]–[99] are a list's citations far more often than a post (patchbay, 2141 [18970])
+POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{2,11})\](?![(\[\]])")
+ADDRESS = re.compile(r"(?:pointman|messageboard|dailies)://([a-z]+)/([^?#\s]*)(?:\?([^#\s]*))?")
+NAMED = {"node", "machine", "extension", "workflow", "secret", "run", "project"}
+
+
+def utf16(text: str, i: int) -> int:
+    """A code-point offset as UTF-16 code units."""
+    return i + sum(1 for ch in text[:i] if ord(ch) > 0xFFFF)
+
+
+def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
+    """A pointman:// address as (kind, target): what it opens, if it's here."""
+    m = ADDRESS.match(url)
+    if not m:
+        return None
+    host, path, query = m[1], m[2].strip("/"), parse_qs(m[3] or "")
+    if host == "member" and path:
+        row = _member(conn, ws, path)
+        return (row[1], str(row[0])) if row else None
+    if host == "item" and path:
+        row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?", (ws, path)).fetchone()
+        return ("item", str(row[0])) if row else None
+    if host in ("thread", "message") and path.isdigit():
+        post = (query.get("post") or [""])[0]
+        if host == "thread" and not post.isdigit():
+            return ("thread", path) if _message(conn, ws, int(path)) else None
+        pid = int(post) if host == "thread" else int(path)
+        return ("post", str(pid)) if _message(conn, ws, pid) else None
+    if host == "channel" and path.isdigit():
+        row = conn.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?", (int(path), ws)).fetchone()
+        return ("channel", path) if row else None
+    if host == "asset" and path.isdigit():
+        return ("file", path)
+    if host in NAMED and path:
+        return (host, path)
+    return None
+
+
+def _member(conn, ws: int, handle: str):
+    row = conn.execute("""SELECT m.id, m.kind FROM members m JOIN workspace_members wm ON wm.member_id = m.id
+                          WHERE wm.workspace_id = ? AND m.handle = ?""", (ws, handle.lstrip("@").lower())).fetchone()
+    return (row["id"], "person" if row["kind"] == "human" else "agent") if row else None
+
+
+def _message(conn, ws: int, mid: int) -> bool:
+    return conn.execute("""SELECT 1 FROM messages m JOIN channels c ON c.id = m.channel_id
+                           WHERE m.id = ? AND c.workspace_id = ? AND m.deleted = 0""", (mid, ws)).fetchone() is not None
+
+
+def find(conn, workspace_id: int, text: str) -> list[dict]:
+    """The references in `text`, in order: each {start, stop (UTF-16), kind, target, written}."""
+    text = text or ""
+    taken = [m.span() for m in FENCE.finditer(text)]
+    out: list[tuple[int, int, str, str]] = []
+
+    def free(a: int, b: int) -> bool:
+        return all(b <= x or a >= y for x, y in taken)
+
+    def add(a: int, b: int, kind: str, target: str) -> None:
+        taken.append((a, b))
+        out.append((a, b, kind, target))
+
+    ws = workspace_id
+    for m in MDLINK.finditer(text):
+        if free(*m.span()):
+            url = m[2]
+            got = _address(conn, ws, url) if not url.startswith("https://") else ("link", url)
+            if got:
+                add(m.start(), m.end(), *got)
+    for m in URL.finditer(text):
+        if free(*m.span()):
+            url = m[0].rstrip(".,;:!?")
+            got = ("link", url) if url.startswith("https://") else _address(conn, ws, url)
+            if got:
+                add(m.start(), m.start() + len(url), *got)
+    for m in MENTION.finditer(text):
+        if free(*m.span()) and (row := _member(conn, ws, m[1])):
+            add(m.start(), m.end(), row[1], str(row[0]))
+    for m in CHANNEL.finditer(text):
+        if free(*m.span()):
+            row = conn.execute("""SELECT c.id FROM channels c LEFT JOIN channel_names n ON n.channel_id = c.id
+                                  WHERE c.workspace_id = ? AND (c.name = ? OR n.name = ?) LIMIT 1""",
+                               (ws, m[1].lower(), m[1].lower())).fetchone()
+            if row:
+                add(m.start(), m.end(), "channel", str(row[0]))
+    for m in ITEM.finditer(text):
+        if free(*m.span()):
+            row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?", (ws, m[0])).fetchone()
+            if row:
+                add(m.start(), m.end(), "item", str(row[0]))
+    for m in POST.finditer(text):
+        if free(*m.span()) and _message(conn, ws, int(m[1])):
+            add(m.start(), m.end(), "post", m[1])
+    out.sort()
+    return [{"start": utf16(text, a), "stop": utf16(text, b), "kind": k, "target": t, "written": text[a:b]}
+            for a, b, k, t in out]
+
+
+def store(conn, workspace_id: int, owner: str, owner_id: int, text: str, field: str = "body") -> list[dict]:
+    """Its references found again and kept, replacing what was there (inside the caller's transaction)."""
+    found = find(conn, workspace_id, text)
+    conn.execute("DELETE FROM text_refs WHERE owner = ? AND owner_id = ? AND field = ?", (owner, owner_id, field))
+    for f in found:
+        conn.execute("""INSERT INTO text_refs (owner, owner_id, field, start, stop, kind, target, written)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                     (owner, owner_id, field, f["start"], f["stop"], f["kind"], f["target"], f["written"][:300]))
+    conn.execute("""INSERT INTO text_refs_done (owner, owner_id) VALUES (?, ?) ON CONFLICT DO NOTHING""",
+                 (owner, owner_id))
+    return found
+
+
+def load(conn, owner: str, ids: list[int], field: str = "body") -> dict[int, list[dict]]:
+    """The stored references of each of these, in order."""
+    if not ids:
+        return {}
+    out: dict[int, list[dict]] = {}
+    marks = ",".join("?" * len(ids))
+    for r in conn.execute(f"""SELECT owner_id, start, stop, kind, target, written FROM text_refs
+                              WHERE owner = ? AND field = ? AND owner_id IN ({marks}) ORDER BY owner_id, start""",
+                          (owner, field, *ids)):
+        out.setdefault(r["owner_id"], []).append(dict(r))
+    return out
+
+
+def backfill(conn, limit: int = 200) -> int:
+    """Finds the references in up to `limit` posts and task bodies written before references were found, newest
+    first: the janitor's, a batch at a time, until none are left. How many it did."""
+    posts = conn.execute("""SELECT m.id, m.body, c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id
+                            WHERE m.deleted = 0 AND NOT EXISTS (SELECT 1 FROM text_refs_done d
+                                                                WHERE d.owner = 'post' AND d.owner_id = m.id)
+                            ORDER BY m.id DESC LIMIT ?""", (limit,)).fetchall()
+    items = conn.execute("""SELECT i.id, i.body, i.workspace_id FROM items i
+                            WHERE COALESCE(i.body, '') <> '' AND NOT EXISTS (SELECT 1 FROM text_refs_done d
+                                                                             WHERE d.owner = 'item' AND d.owner_id = i.id)
+                            ORDER BY i.id DESC LIMIT ?""", (limit,)).fetchall()
+    with db.transaction(conn):
+        for r in posts:
+            store(conn, r["workspace_id"], "post", r["id"], r["body"] or "")
+        for r in items:
+            store(conn, r["workspace_id"], "item", r["id"], r["body"] or "")
+    return len(posts) + len(items)

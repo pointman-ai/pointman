@@ -724,6 +724,26 @@ CREATE TABLE IF NOT EXISTS mentions (
     PRIMARY KEY (message_id, member_id)
 );
 CREATE INDEX IF NOT EXISTS mentions_member ON mentions(member_id, message_id);
+-- what a post's, task's or move's text names (text_refs.py, MB-613): spans in UTF-16, each object by its id; by
+-- (kind, target) they're its backlinks
+CREATE TABLE IF NOT EXISTS text_refs (
+    owner text NOT NULL,
+    owner_id bigint NOT NULL,
+    field text NOT NULL,
+    start integer NOT NULL,
+    stop integer NOT NULL,
+    kind text NOT NULL,
+    target text NOT NULL,
+    written text NOT NULL,
+    PRIMARY KEY (owner, owner_id, field, start)
+);
+CREATE INDEX IF NOT EXISTS text_refs_target ON text_refs(kind, target);
+-- the texts whose references have been found (the backfill skips them)
+CREATE TABLE IF NOT EXISTS text_refs_done (
+    owner text NOT NULL,
+    owner_id bigint NOT NULL,
+    PRIMARY KEY (owner, owner_id)
+);
 CREATE TABLE IF NOT EXISTS reactions (
     message_id bigint NOT NULL REFERENCES messages(id),
     member_id bigint NOT NULL REFERENCES members(id),
