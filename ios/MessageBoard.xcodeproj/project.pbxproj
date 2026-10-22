@@ -21,6 +21,7 @@
 		0CEF1794EA4AAE7F72230DBC /* TerminalDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = B856B7F43D603C4D5FC26F49 /* TerminalDirect.swift */; };
 		0E1C334F44C0054B4BCA93E4 /* MachinesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11695B568466DE465AAE34AA /* MachinesTests.swift */; };
 		0E233E80BAA81E73AD040398 /* Docs.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF210EDF3E0F439BC7795B94 /* Docs.swift */; };
+		0EB39F52717C703CE193BBB8 /* RefLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F79A75F2C25D0B742C77B8 /* RefLink.swift */; };
 		0FF02A69B4F67CADF7E9171B /* KeyPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DF7557A271CEC48746A28F /* KeyPickerTests.swift */; };
 		11756D4EFF3BC6AD5C533081 /* TodayScrollUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F3A20475CC05A3601B663D /* TodayScrollUITests.swift */; };
 		120EA80C196F9F36F76BDCBB /* PanelTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = E104C6742175D3AF01E6E0A6 /* PanelTree.swift */; };
@@ -356,6 +357,7 @@
 		2F49CD187CB7ED9C590BAFE4 /* NeedsYou.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeedsYou.swift; sourceTree = "<group>"; };
 		2F8BA75DB204766DCE2C57E9 /* ProjectBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectBoard.swift; sourceTree = "<group>"; };
 		30855856C27EC599CF0B2E86 /* PanelLayoutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLayoutBridge.swift; sourceTree = "<group>"; };
+		30F79A75F2C25D0B742C77B8 /* RefLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefLink.swift; sourceTree = "<group>"; };
 		3247CBA87F80FF088E3BE54F /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Today.swift; sourceTree = "<group>"; };
 		32E940FAF1CFAE103C6DD6DA /* SecretChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretChips.swift; sourceTree = "<group>"; };
 		339C276C716E3FE016FD25B3 /* McpServerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerDraft.swift; sourceTree = "<group>"; };
@@ -882,6 +884,7 @@
 				5113E8A8EC8F7840A74F4A27 /* Projects.swift */,
 				EA29A358C71AD8AD1FFFABA0 /* QuestionCard.swift */,
 				D7BC06362004C4328EDC9C49 /* ReadPlace.swift */,
+				30F79A75F2C25D0B742C77B8 /* RefLink.swift */,
 				4695922AB939E3722D42A847 /* Replies.swift */,
 				CFBCF6407CEDC46CC864015F /* SceneKindsMore.swift */,
 				B50D9DCC8FFBE122A0AC65AB /* SceneLayers.swift */,
@@ -1329,6 +1332,7 @@
 				F6FBD7F38C56E3E93C8C29BB /* Projects.swift in Sources */,
 				CC111FA17EB976806EFB3B2E /* QuestionCard.swift in Sources */,
 				9213E9F5419B53BDC6990C49 /* ReadPlace.swift in Sources */,
+				0EB39F52717C703CE193BBB8 /* RefLink.swift in Sources */,
 				2E8111E37D320ECCB66320C3 /* Replies.swift in Sources */,
 				A4B904B85BB0BCE801B97CE3 /* RootView.swift in Sources */,
 				42727E3BF3004C932FF3D66C /* SceneKindsMore.swift in Sources */,

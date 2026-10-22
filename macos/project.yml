@@ -202,6 +202,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectItem.swift
         group: Shared
+      # every reference opens its object (MB-610): Ref's links and RefLink
+      - path: ../ios/MessageBoard/Support/RefLink.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/MachineParts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ExtensionForms.swift
