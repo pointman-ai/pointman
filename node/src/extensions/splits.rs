@@ -102,7 +102,9 @@ fn original(asset: &Value, query: &str) -> Result<(String, String, String)> {
 }
 
 /// A .zip's one .blend (or the one named as the .zip is), unpacked once into `unpacked/` beside it.
-/// Nothing in it may land outside that folder. macOS's `__MACOSX/` and `._` files aren't counted.
+/// Nothing in it may land outside that folder, and it may hold no links: a link's target is outside its paths' check,
+/// and a .blend never needs one (zip 8's extract could write through one, MB-607). macOS's `__MACOSX/` and `._` files
+/// aren't counted.
 fn unpacked(zip: &Path, name: &str) -> Result<PathBuf> {
     let folder = zip.parent().context("a board file has a folder")?;
     let inside = folder.join("unpacked");
@@ -113,8 +115,12 @@ fn unpacked(zip: &Path, name: &str) -> Result<PathBuf> {
         let mut z = zip::ZipArchive::new(file).with_context(|| format!("{name} isn't a zip"))?;
         for i in 0..z.len() {
             let item = z.by_index_raw(i)?;
+            let path = item.name()?;
             if item.enclosed_name().is_none() {
-                bail!("{name} has a path outside itself: {}", item.name());
+                bail!("{name} has a path outside itself: {path}");
+            }
+            if item.is_symlink() {
+                bail!("{name} holds a link, {path}: unpack it and zip the files themselves");
             }
         }
         z.extract(&tmp).with_context(|| format!("unpacking {name}"))?;

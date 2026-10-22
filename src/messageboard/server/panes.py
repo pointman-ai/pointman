@@ -83,7 +83,8 @@ APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (re
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
 IMAGE_SIDE = 4096                       # an image block's width and height, in px, at most: what the apps draw
-NODE_OPS = ("opened", "title", "closed", "close", "direct")   # direct: a direct-only pane's paths (video.md)
+NODE_OPS = ("opened", "title", "closed", "close", "direct", "controlled")   # direct: a direct-only pane's paths
+                                                                            # (video.md); controlled: who controls it
 CODEC = re.compile(r"[a-z0-9]{1,16}")   # a direct-only pane's frames or sound, as the extension says ("mjpeg", "opus")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
@@ -94,6 +95,11 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # a board's gestures pass through as they are: move, rank, open, edit, and create and comment (loupe, 5179 [6070])
 INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit", "create",
           "comment")
+# a pane's remote control (EXT-58): the pointer, scrolling, keys and pasted text, passed on only while a grant holds,
+# a video pane's too
+CONTROL_INPUTS = ("pointer", "scroll", "key", "text")
+INPUTS = INPUTS + CONTROL_INPUTS
+CONTROL_SECONDS = 3600                  # a grant to control a pane lasts at most this long
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
 NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page", "extensions")   # project: the Project pane (MB-376);
@@ -575,6 +581,16 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
         out.update(path=path, req=req)
     if op in ("close", "closed"):
         out["reason"] = str(msg.get("reason") or "")[:200]
+    if op == "controlled":                    # who controls the pane now, until when, or why nobody does
+        until, by = msg.get("until"), msg.get("by")
+        if until is not None and (type(until) is not int or not 0 < until < 1 << 40):
+            return None
+        if by is not None and (not isinstance(by, dict) or not all(isinstance(by.get(k), str) and len(by[k]) <= 64
+                                                                   for k in ("person", "device"))):
+            return None
+        out.update(until=until, by={"person": by["person"], "device": by["device"]} if by else None)
+        if msg.get("reason"):
+            out["reason"] = str(msg["reason"])[:200]
     if op == "closed":                        # a direct-only pane's bytes on its paths: recorded, not passed on
         for k in ("bytes_down", "bytes_up"):
             v = msg.get(k)
@@ -619,6 +635,7 @@ class Live:
     direct: bool = False              # a direct-only pane with a path attached: never idle here, its frames being elsewhere
     bytes_down: int | None = None     # a direct-only pane's, as its node's `closed` counted them
     bytes_up: int | None = None       # a call pane's mic, likewise
+    controlled_until: int | None = None   # someone controls it until then (unix seconds), as its node says (EXT-58)
 
 
 class Relay:
@@ -698,8 +715,12 @@ class Relay:
                 await app.send({"t": "pane_ctl", "id": got[1]["id"], "op": "closed", "reason": "gone"})
             return
         out = got[1]
-        if p.direct_only and out["t"] == "pane":
-            return                            # a direct-only pane's frames go on its direct paths only (video.md)
+        control = out["t"] == "pane" and out["event"].get("kind") in CONTROL_INPUTS
+        if control and not (p.controlled_until or 0) > time.time():
+            return                            # remote control's input, with no grant holding (the node drops it too)
+        if p.direct_only and out["t"] == "pane" and not control:
+            return                            # a direct-only pane's frames go on its direct paths only (video.md),
+                                              # but for remote control's input
         if p.away is not None:                # its node is away for now: held, not passed on (a resend follows its claim)
             if out.get("op") == "close":
                 reason = out["reason"] or "closed in the app"
@@ -735,6 +756,8 @@ class Relay:
         out = got[1]
         if p.direct_only and out["t"] == "pane":
             return                        # a direct-only pane's frames go on its direct paths only (video.md)
+        if out["op"] == "controlled":     # kept, so a pane.controlled tells the person's apps (the banner)
+            self._controlled(p, out)
         if out["t"] == "pane":
             if out["seq"] <= p.down:
                 return
@@ -838,11 +861,47 @@ class Relay:
         finally:
             conn.close()
 
+    async def control(self, p: Live, signed: dict | None) -> bool:
+        """A grant to control the pane (`signed`, checked by the route), or its end (None), passed to its node:
+        False when no node holds it now. The node checks the grant again, and says who controls it."""
+        node = self.streams.nodes.get(p.node) if p.node else None
+        if node is None or node.send is None or p.away is not None:
+            return False
+        await node.send({"t": "pane_ctl", "id": f"pane_{p.id}", "op": "control", "signed": signed})
+        return True
+
+    def _controlled(self, p: Live, out: dict) -> None:
+        """Its node says who controls the pane now: kept on its row, which tells the person's apps (pane.controlled),
+        so the Mac being controlled shows it."""
+        p.controlled_until = out["until"]
+        control = {"machine": p.machine, "extension": p.extension, "pane": f"pane_{p.id}", "by": out["by"],
+                   "until": out["until"], "reason": out.get("reason")}
+        self._control_soon(p.id, control)
+
+    def _control_soon(self, pid: int, control: dict) -> None:
+        if self.loop is None:
+            return
+        task = asyncio.ensure_future(asyncio.to_thread(self._set_control, pid, control))
+        task.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
+            "pane pane_%d: recording who controls it failed: %s", pid, f.exception()))
+
+    def _set_control(self, pid: int, control: dict) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            with db.transaction(conn):
+                conn.execute("UPDATE panes SET control = ? WHERE id = ?", (db.dumps(control), pid))
+        finally:
+            conn.close()
+
     async def close(self, p: Live, reason: str, *, node: dict | None = None, apps: dict | None = None) -> None:
         """Closed: whoever hasn't heard is told (node, apps: the frames to send), and it's recorded, with
         its snapshot saved as it last was."""
         if self.live.pop(p.id, None) is None:
             return
+        if p.controlled_until is not None:        # nobody controls a closed pane: the banner goes too
+            p.controlled_until = None
+            self._control_soon(p.id, {"machine": p.machine, "extension": p.extension, "pane": f"pane_{p.id}",
+                                      "by": None, "until": None, "reason": "the pane closed"})
         if p.direct_only and p.node and p.bytes_down is None and p.bytes_up is None:
             self.counting[p.id] = (p.node, time.monotonic())    # its node's `closed` brings the counts after
         if p.dirty:

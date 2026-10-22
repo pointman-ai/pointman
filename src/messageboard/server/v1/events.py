@@ -24,7 +24,7 @@ from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
                             status_out)
-from .models import EventCounts, EventOut, EventPage, ThemesVersion, TodayUpdated
+from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
 from .needs import record_out
 
 router = APIRouter()
@@ -134,6 +134,10 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     side_rows = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(side_ids))})",
                                                side_ids)} if side_ids else {}
     sides = replies.sides(c, member_id, list(side_rows.values()))
+    controls = {}       # pane.controlled: who controls each pane now, as its row keeps it
+    if pane_ids := list({r["subject"] for r in rows if r["kind"] == "pane.controlled"}):
+        controls = {r["id"]: core_db.loads(r["control"], None) for r in c.execute(
+            f"SELECT id, control FROM panes WHERE id IN ({','.join('?' * len(pane_ids))})", pane_ids)}
     followed = {}
     if wanted := [i for i in {r["subject"] for r in rows if r["kind"] == "follow.updated"}]:
         found = [f for i in wanted for f in replies.follows(c, member_id, root_id=i)]
@@ -229,7 +233,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "themes.updated", *PROJECTS, *CHANNELS,
                                                           "node.updated", "needs_you.changed", "device.updated",
                                                           "today.updated", "extension.updated", "approval.created",
-                                                          "approval.updated", *MEMBERS)
+                                                          "approval.updated", "pane.controlled", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -266,7 +270,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             else None,
                             side=side_out(sides[r["subject"]]) if r["kind"] == "side.updated" and r["subject"] in sides
                             else None,
-                            follow=followed.get(r["subject"]) if r["kind"] == "follow.updated" else None))
+                            follow=followed.get(r["subject"]) if r["kind"] == "follow.updated" else None,
+                            pane_control=PaneControl(**controls[r["subject"]])
+                            if r["kind"] == "pane.controlled" and controls.get(r["subject"]) else None))
     return out
 
 

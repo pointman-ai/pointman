@@ -4,14 +4,16 @@ stream (stream.py), never here. Agents drive a person's panes through their own 
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import time
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import devices, extension_releases, pairing, pane_agents, panes, terminals
+from .. import audit, devices, extension_releases, pairing, pane_agents, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
-from .models import LayoutIn, LayoutOut, NewPane, PaneDevice, PaneOut, PaneSnapshot
+from .models import LayoutIn, LayoutOut, NewPane, PaneControlIn, PaneDevice, PaneOut, PaneSnapshot
 
 router = APIRouter()
 
@@ -162,6 +164,45 @@ async def close_pane(pane: str, request: Request, w: Workspace = Depends(workspa
     elif row["closed_at"] is None:
         await asyncio.to_thread(panes.record_close, c, row["id"], "closed")
     return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/panes/{pane}/control", tags=["panes"])
+async def control_pane(pane: str, body: PaneControlIn, request: Request, w: Workspace = Depends(workspace),
+                       p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
+    one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
+    Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
+    Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
+    pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it."""
+    import asyncio
+
+    if not await asyncio.to_thread(pairing.is_device, c, p.token_id):
+        raise ApiError(403, "forbidden", "a pane is controlled only from an app paired as a device")
+    row = await asyncio.to_thread(mine, c, w, p, pane)
+    relay = request.app.state.ctx.streams.panes
+    live = relay.live.get(row["id"])
+    if live is None:
+        raise ApiError(409, "conflict", "that pane isn't open")
+    signed = None
+    if body.signed is not None:
+        expected = {"op": "pane.control", "ws": encode("workspace", w.id), "machine": row["machine"],
+                    "extension": row["extension"], "pane": encode("pane", row["id"])}
+        try:
+            device = await asyncio.to_thread(devices.check, c, p.member_id, body.signed, expected)
+        except devices.Refused as e:
+            raise ApiError(403, "forbidden", e.message) from None
+        data = json.loads(body.signed.payload)
+        until = data.get("until")
+        if type(until) is not int or not time.time() < until <= data["ts"] + panes.CONTROL_SECONDS:
+            raise ApiError(422, "invalid_request", "signed.payload: until, in unix seconds, after now and at most "
+                                                   f"{panes.CONTROL_SECONDS // 60} min after ts")
+        signed = body.signed.model_dump()
+        await asyncio.to_thread(audit.by, c, p, "pane.control", encode("pane", row["id"]),
+                                {"machine": row["machine"], "extension": row["extension"], "until": until,
+                                 "device": device}, w.id)
+    if not await relay.control(live, signed):
+        raise ApiError(409, "conflict", f"{row['machine']}'s node isn't holding the pane now")
+    return {}
 
 
 def device_out(d: dict | None) -> PaneDevice | None:

@@ -1956,10 +1956,12 @@ impl NodeMethods for Extensions {
             let id = manifest.id();
             match method {
                 "secret.list" => {
-                    // only its own prefix, and only the names its permissions cover
+                    // under its own prefix or one its permissions cover (`github.` for `github.*`), and only the
+                    // names it may open: so it learns nothing it couldn't already open (EXT-36)
                     let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("").to_string();
-                    if prefix != format!("{id}.") {
-                        return Err(format!("secret.list takes {id}'s own prefix, \"{id}.\""));
+                    if !manifest.lists_secrets(&prefix) {
+                        let may: Vec<String> = manifest.secret_prefixes().iter().map(|p| format!("\"{p}\"")).collect();
+                        return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")));
                     }
                     let mut names: Vec<String> =
                         self.vault_names(&prefix).await?.into_iter().filter(|n| manifest.allows_secret(n)).collect();

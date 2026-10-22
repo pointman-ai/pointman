@@ -564,6 +564,37 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   ([today.md](today.md#extensions-sections)). It opens as any pane does, on the section's `target`, and
   Today shows its first screen.
 
+## Remote control
+
+James, thread 649 [18194]: control a Mac from another device through its screen pane. loupe's design ([18195])
+was settled in [18207]–[18219] (EXT-57). The apps' Control switch is EXT-60, the screen extension's events EXT-59,
+and the grant and its gating EXT-58. The node names no extension: any pane can be controlled, if its extension
+answers `pane.control`.
+
+```json
+{"op": "pane.control", "ws": "ws_1", "machine": "mac-m4", "extension": "screen", "pane": "pane_42",
+ "until": 1792700000, "ts": 1792696400, "nonce": "<32 hex>"}
+```
+
+| Step | Who | What |
+|---|---|---|
+| Grant | the app | Signs the payload above with its device key (terminals-signing.md §3). `until` is unix seconds, at most an hour after `ts`. It sends `POST /v1/workspaces/{ws}/panes/{pane}/control {signed}` |
+| Check | core | Only an app paired as a device, on its person's own pane, an open one. `devices.check` against `op`, `ws`, `machine`, `extension` and `pane`, then `until`. It audits the grant (`pane.control`) and sends the node `pane_ctl {op: "control", signed}`. An agent can't: it has no device key, and the route refuses its token |
+| Check again | node | As a terminal's open (§4): the device's chain, machine, workspace, `ts` within 60 s, a fresh nonce, `extension` and `pane`, `until` after now and within the hour, and the device the pane's person's. It refuses unless the Pointman app is running on that machine, so whoever's at it sees it's being controlled: "Pointman isn't open on mac-m4, so it couldn't show it's being controlled" |
+| Ask | node → extension | A request: `pane.control {pane, until, by, device}`. `by` is the person's handle and `device` the device's name. The extension answers `{}`, or an error (macOS hasn't allowed Accessibility, saying where to) |
+| Say | node → core → apps | `pane_ctl {op: "controlled", until, by: {person, device}}`, or `{until: null, by: null, reason}` when nobody controls it: refused, stopped, its time ran out. Core keeps it on the pane's row, whose change is a `pane.controlled` event for the person's apps (`EventOut.pane_control`) |
+| Stop | any of the person's apps | `POST …/control {signed: null}`: the banner's Stop, or the switch. The node tells the extension `pane.control` with `until: null`, and core as above. The node also ends it when `until` passes; a pane that closes ends it in core |
+
+- **Input** while a grant holds: `pointer {x, y, phase: move|down|up, button: left|right, clicks}`, with `x` and `y`
+  as 0–1 of the picture; `scroll {dx, dy, x, y}`, in pixels, `dy > 0` up; `key {code, chars, mods, phase}`, a macOS
+  virtual key code; and `text {text}`, a paste. They go as `pane` input frames through core, a video pane's too,
+  whose other frames still go direct only. Core and the node both drop them while no grant holds, and the node
+  answers `refused {reason: "control is off"}`.
+- **The banner:** a Mac app on `machine` shows "James is controlling this Mac from his MacBook Pro" with a Stop,
+  from `pane.controlled`. It knows its machine from ThisMacNode, or from the node's `node.health` on a Mac whose
+  node isn't the app's own.
+- **Tests set** `POINTMAN_APP_PROCESS` to a process that runs, as the Pointman app's stand-in.
+
 ## Safety
 
 - **Panes carry no secrets.** A `form` never has a secret field: `secret-ref` opens the app's own

@@ -319,6 +319,26 @@ impl Manifest {
         })
     }
 
+    /// The prefixes it may list the vault's names under (`secret.list`): its own (`<id>.`), and each `prefix.*` of its
+    /// permissions (`github.` for `github.*`, as tuis reads the github extension's accounts, EXT-36).
+    pub fn secret_prefixes(&self) -> Vec<String> {
+        let mut out = vec![format!("{}.", self.id())];
+        for s in &self.permissions.secrets {
+            if let Some(prefix) = s.strip_suffix('*').filter(|p| p.ends_with('.')) {
+                if !out.iter().any(|o| o == prefix) {
+                    out.push(prefix.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether it may list the names under `prefix`: one of its [`secret_prefixes`](Self::secret_prefixes), each an
+    /// extension's id and a dot, as core lists them. What's listed is still only what it may open.
+    pub fn lists_secrets(&self, prefix: &str) -> bool {
+        self.secret_prefixes().iter().any(|p| p == prefix)
+    }
+
     /// The credentials forms, as the heartbeat's `credentials` before counts are added.
     pub fn credential_forms(&self) -> Vec<Value> {
         self.credentials
@@ -440,6 +460,25 @@ mod tests {
         let m = manifest("[permissions]\nsecrets = [\"rota.*\", \"other_token\"]\n");
         assert!(m.allows_secret("rota.work") && m.allows_secret("other_token"));
         assert!(!m.allows_secret("rota.") && !m.allows_secret("rotation.x") && !m.allows_secret("github_token"));
+    }
+
+    #[test]
+    fn secrets_are_listed_under_its_own_prefix_or_one_its_permissions_cover() {
+        let m = manifest("[permissions]\nsecrets = [\"github.*\", \"other_token\", \"github.*\"]\n");
+        assert_eq!(m.secret_prefixes(), [format!("{}.", m.id()), "github.".to_string()]);
+        let own = format!("{}.", m.id());
+        for (prefix, may) in [
+            (own.as_str(), true),
+            ("github.", true),
+            ("github.work", false),
+            ("git", false),
+            ("githubx.", false),
+            ("other_token", false),
+            ("linear.", false),
+            ("", false),
+        ] {
+            assert_eq!(m.lists_secrets(prefix), may, "{prefix:?}");
+        }
     }
 
     #[test]

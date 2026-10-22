@@ -2362,6 +2362,20 @@ CREATE TABLE IF NOT EXISTS panes (
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS token_id bigint;
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_down bigint;
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_up bigint;
+-- who controls a pane now (docs/dev/panes.md, "Remote control"; EXT-58): {machine, extension, pane, by, until,
+-- reason} as its node last said, `until` null once nobody does. Each change is a pane.controlled for its person's
+-- apps, which show the banner on the Mac being controlled
+ALTER TABLE panes ADD COLUMN IF NOT EXISTS control text;
+CREATE OR REPLACE FUNCTION events_pane_control() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, new.member_id, 'pane.controlled', new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE UPDATE OF control ON panes
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_pane_control AFTER UPDATE OF control ON panes
+    FOR EACH ROW WHEN (new.control IS DISTINCT FROM old.control) EXECUTE FUNCTION events_pane_control();
 CREATE INDEX IF NOT EXISTS panes_open ON panes(member_id) WHERE closed_at IS NULL;
 -- what a blocks or board pane last showed its person, by what it shows (panes.key_of)
 CREATE TABLE IF NOT EXISTS pane_snapshots (

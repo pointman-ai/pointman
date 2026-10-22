@@ -877,7 +877,8 @@ class EventOut(BaseModel):
                                   "approval.updated (yours: a command asking to act as you, and every change to it: "
                                   "`approval`) | side.updated (a side thread's count or newest reply changed: `root`, "
                                   "`side`) | follow.updated (yours: a side thread you follow, read, marked done, or "
-                                  "followed or unfollowed: `root`, `follow`)")
+                                  "followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who "
+                                  "controls one of your panes now, or that nobody does: `pane_control`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -930,6 +931,30 @@ class EventOut(BaseModel):
     side: SideOut | None = Field(None, description="side.updated: the root's side thread now (unread: yours)")
     follow: "SideFollowOut | None" = Field(None, description="follow.updated (yours): the follow as GET …/follows "
                                                              "lists it now (null: you don't follow it any more)")
+    pane_control: "PaneControl | None" = Field(None, description="pane.controlled (yours): who controls one of your "
+                                                                 "panes now, or that nobody does (`until` null). A "
+                                                                 "Mac app on `machine` shows it's being controlled")
+
+
+class PaneControlBy(BaseModel):
+    person: str = Field(description="whose device controls it, by handle")
+    device: str = Field(description="the device's name, as it joined (\"James's MacBook Pro\")")
+
+
+class PaneControl(BaseModel):
+    """Who controls a pane (docs/dev/panes.md, "Remote control"; EXT-58), as its node last said."""
+    machine: str
+    extension: str
+    pane: str = Field(examples=["pane_42"])
+    by: PaneControlBy | None = None
+    until: int | None = Field(None, description="unix seconds; null: nobody controls it now")
+    reason: str | None = Field(None, description="why control ended or was refused, as the node said")
+
+
+class PaneControlIn(BaseModel):
+    """Control a pane from this device, or stop (signed: null). The grant is signed: {op: "pane.control", ws,
+    machine, extension, pane, until, ts, nonce}, `until` at most an hour after `ts`."""
+    signed: "Signed | None" = None
 
 
 class SideFollowOut(BaseModel):

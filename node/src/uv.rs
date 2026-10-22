@@ -21,14 +21,14 @@ use tracing::{info, warn};
 
 use crate::fetch;
 
-pub const VERSION: &str = "0.13.1";
+pub const VERSION: &str = "0.13.5";
 
 /// Each platform's archive (`uv-<target>.tar.gz`) and its sha-256, from Astral's release.
 pub const PINS: [(&str, &str); 4] = [
-    ("aarch64-apple-darwin", "cfe454573412ff7380d15fc7dae5997ab53ffce72fce0a78e91ddbc84001acd2"),
-    ("x86_64-apple-darwin", "bb7b805bdcf3d0bc8c74ceb94569e6b3e8aa35bd492acdbb9d46bf46d9d4ff6b"),
-    ("aarch64-unknown-linux-musl", "345a8308e4d1835cdfaadf692836fd3137a6d45864773f05ad7bf59442b1ba16"),
-    ("x86_64-unknown-linux-musl", "6c86040a8f045ab9adc9e3ec4cdafa03fd00e9a988ed2bf28971c7fc2d0debd0"),
+    ("aarch64-apple-darwin", "743f85035a1996ecb350659e01cd9faea9709829be09b1b4b03c73eaf3c9cd73"),
+    ("x86_64-apple-darwin", "b0f52b0e3945b4107d89024ea38e625683011fbfc05a0d98f9fa2d6dcee28c66"),
+    ("aarch64-unknown-linux-musl", "7906c79adb21c81abd559841ba76bb1d9af9d791acac7a041b2972e03ae16538"),
+    ("x86_64-unknown-linux-musl", "57ef9d9ccb01fb1bd998df995b0dd221b52f7d7841fbea93f2d4463bf61fb7a9"),
 ];
 
 /// Where uv comes from: an archive and its sha-256.
@@ -212,7 +212,7 @@ mod tests {
             assert!(sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()), "{target}");
         }
         let here = Source::here().unwrap();
-        assert!(here.url.starts_with("https://github.com/astral-sh/uv/releases/download/0.13.1/uv-"), "{}", here.url);
+        assert!(here.url.starts_with("https://github.com/astral-sh/uv/releases/download/0.13.5/uv-"), "{}", here.url);
         assert!(PINS.iter().any(|(t, sha)| here.url.ends_with(&format!("uv-{t}.tar.gz")) && here.sha256 == *sha));
         if cfg!(target_os = "linux") {
             assert!(here.url.ends_with("-unknown-linux-musl.tar.gz"), "musl's, which NixOS runs");
@@ -257,9 +257,9 @@ mod tests {
     fn its_uv_is_fetched_checked_and_stamped_once_per_archive() {
         let d = scratch("ensure");
         let dest = ours_in(&d.join("home"));
-        let source = stand_in(&d, b"#!/bin/sh\necho uv 0.13.1");
+        let source = stand_in(&d, b"#!/bin/sh\necho uv 0.13.5");
         assert_eq!(ensure(&source, &dest), Ok(true));
-        assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho uv 0.13.1");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho uv 0.13.5");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(std::fs::read_to_string(stamp(&dest)).unwrap(), source.sha256);
@@ -284,7 +284,7 @@ mod tests {
         assert!(!dest.exists() && !stamp(&dest).exists());
         // init's and upgrade's line says so
         let line = place(&Ok(source), &d.join("home"), None).unwrap_err();
-        assert_eq!(line, format!("uv 0.13.1: couldn't fetch it: {err}"));
+        assert_eq!(line, format!("uv 0.13.5: couldn't fetch it: {err}"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -294,9 +294,9 @@ mod tests {
         let home = d.join("home");
         let source = Ok(stand_in(&d, b"uv"));
         let ours = ours_in(&home);
-        assert_eq!(place(&source, &home, None), Ok(format!("uv 0.13.1 → {}", ours.display())));
+        assert_eq!(place(&source, &home, None), Ok(format!("uv 0.13.5 → {}", ours.display())));
         assert!(ours.is_file());
-        assert_eq!(place(&source, &home, None), Ok("uv 0.13.1: up to date".into()));
+        assert_eq!(place(&source, &home, None), Ok("uv 0.13.5: up to date".into()));
         assert_eq!(
             place(&Err("there's no uv for riscv64-linux".into()), &d.join("other"), None),
             Err("uv: there's no uv for riscv64-linux, so Python extensions can't run here".into())

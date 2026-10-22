@@ -21,7 +21,8 @@ RUN cd node && cargo build --release --locked \
     && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
 
 FROM python:3.12-slim
-COPY --from=ghcr.io/astral-sh/uv:0.7 /uv /usr/local/bin/uv
+# uv before 0.13.4 trusts emSign ECC Root CA - G3 in its own bundled roots (GHSA-hq85-5cpj-mr62)
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy MB_DATA=/data
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
