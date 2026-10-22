@@ -3205,7 +3205,10 @@ struct TaskSmokeStub: ClientTransport {
     await settle(0.6)
     nav.postsFocus = true
     await settle(0.5)
-    await press("q", window: window)                                         // the newest post: James's
+    // the newest post, James's: G, as the thread keeps its selection (the root Return was on) now the side thread opens in
+    // its panel; a second panel used to draw the panels again, which dropped it
+    await press("shift+g", window: window)
+    await press("q", window: window)
     for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
     await typeText("quoted")
     await press("enter", window: window)

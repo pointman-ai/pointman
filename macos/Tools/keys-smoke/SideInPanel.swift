@@ -22,12 +22,12 @@ import SwiftUI
         let thread = decode(ForumThread.self, ["id": id, "channel_id": 3, "title": title, "author": james,
                                                "created_at": now - 86_400, "kind": "thread", "last_post_at": now, "reply_count": 1,
                                                "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
-        let first = decode(Message.self, ["id": id * 10, "channel_id": 3, "thread_id": id, "author": james,
-                                          "body": id == 110 ? rootText : "the release notes", "kind": "message", "meta": [:],
-                                          "created_at": now - 3_600, "deleted": false, "reply_count": 0, "attachments": [],
-                                          "attachment_count": 0, "reactions": [], "mentions": [],
-                                          "side": id == 110 ? ["count": 3, "last_at": now - 60, "last_id": 1103, "people": ["loupe"], "unread": 0]
-                                            : [:]])
+        var post: [String: Any] = ["id": id * 10, "channel_id": 3, "thread_id": id, "author": james,
+                                   "body": id == 110 ? rootText : "the release notes", "kind": "message", "meta": [:],
+                                   "created_at": now - 3_600, "deleted": false, "reply_count": 0, "attachments": [],
+                                   "attachment_count": 0, "reactions": [], "mentions": []]
+        if id == 110 { post["side"] = ["count": 3, "last_at": now - 60, "last_id": 1103, "people": ["loupe"], "unread": 0] }
+        let first = decode(Message.self, post)
         model.threadCache[id] = ThreadDetail(thread: thread, posts: [first])
     }
     @Sendable func out(_ id: Int) -> [String: Any] {
@@ -109,7 +109,7 @@ import SwiftUI
     check("⌥⌘← and ⌥⌘→ move the keys between the thread and the side thread inside its panel", toThread && toSide, state())
 
     // a narrow panel (another beside it): the side thread under the thread, ⌥⌘↑ and ⌥⌘↓ between them
-    nav.panels.split(panel, .h, before: false, content: .list(.inbox))
+    nav.panels.split(panel, .h, before: false, content: .thread(111))
     nav.panels.focus(panel, side: true)
     await settle(1.5)
     let stacked = nav.panels.sideAxis(panel) == .v && nav.panels.focusedSide == ref
