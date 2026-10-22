@@ -196,6 +196,49 @@ registry. One function makes both (`waking.wake_params`), so they can't drift:
 …/runs/{id}`), and what waited then wakes the agent as usual, in the same session. A person's Stop
 (`…/runs/{run}/stop`) sends `agent.stop` to its node as for any run; another call waits until the stop is done.
 
+### On the node: what the extension calls
+
+The voice extension asks its node, with `agents = true` in its permissions, as `agents.sessions` does:
+
+| Method | Params | Answer |
+|---|---|---|
+| `agents.join` | `{agent, pane, instructions?, effort?}` | `{live, voice, voice_speed}` once its session has started |
+| `agents.say` | `{live, text}` | `{}` once it's in the session's input |
+| `agents.interrupt` | `{live}` | `{}`: its turn stops now (a barge-in); the session goes on |
+| `agents.leave` | `{live}` | `{}`: its input closes, which ends it; the run is done |
+
+- **`agents.join`** takes one of the extension's own open call panes (its key checked), and the thread its open named
+  (`context.thread`). The node asks core's route above, then starts the session as a wake's run (its folder, client,
+  servers, hooks and account), with three differences: it **resumes the agent's own session** (never a fork: one
+  agent, one session), it's given **no first message**, and what the node adds to a run's first message (its persona,
+  the workspace's notes, its behaviours) goes **after its system prompt** instead, then the extension's
+  `instructions`. `effort` is one of `low`, `medium`, `high`, `xhigh` or `max`. Refused: no such pane of the
+  extension's, an agent with a run going here, or core's refusal, in core's words.
+- **Its system prompt is taken afresh.** A resumed Claude Code session sends the system prompt its first request
+  recorded, whatever a later launch passes, so the call's addition goes in only with `--system-prompt-snapshot off`
+  (with `--append-system-prompt-file`). Measured on mac-m4, Claude Code 2.1.306: "NONE" without it, the added word
+  with it. Off records nothing, so the agent's next run resumes as before.
+- **Words mid-turn.** A `say` while the agent runs a tool reaches it at that tool's result, in the same turn; one
+  while it only writes waits for its turn's end, then has a turn of its own (measured, haiku, one run each).
+- **Only the extension that joined it** speaks to it, interrupts it or takes it out.
+- **The call ending takes it out**, whatever ends the call: the app closing the pane, the extension closing it or
+  stopping, the node losing core. A session whose extension stops taking its events leaves too. A node started later
+  never carries a live session on: it closes one it picks up at its turn's end, as any run.
+
+### On the node: what the agent says
+
+Notifications to the extension that joined it, one `seq` per `live` from 0 across all four, so the extension can
+put them in order whatever runs its handlers:
+
+| Method | Params |
+|---|---|
+| `agents.text` | `{live, seq, text}`: its words as they stream, never its thinking or a subagent's words |
+| `agents.tool` | `{live, seq, name, state: "start" \| "end"}`: a tool call begins, or its result comes back |
+| `agents.turn` | `{live, seq, text}`: a turn ended, with what it said (empty when interrupted) |
+| `agents.left` | `{live, seq, reason, error}`: it's gone, last; `reason` is `left`, `stopped` (Stop in the apps), `limit`, `error` or `ended` |
+
+The node reads a live session's output every 20 ms (150 ms for a run), so its words go on to be spoken.
+
 ## Between the extension and the node
 
 | Method | From | Params |
