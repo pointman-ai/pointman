@@ -34,6 +34,10 @@ COPY themes ./themes
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"
+# the system store distrusts emSign ECC Root CA - G3, whose intermediate's key was compromised (MB-588; Mozilla and
+# certifi 2026.10.19 dropped it), until Debian's ca-certificates does: Python's ssl defaults and curl read this store
+RUN sed -i 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|!mozilla/emSign_ECC_Root_CA_-_G3.crt|' /etc/ca-certificates.conf \
+    && update-ca-certificates --fresh >/dev/null && ! ls /etc/ssl/certs | grep -q emSign_ECC_Root_CA_-_G3
 # not root (Pod Security `restricted` in the cluster, deploy/cluster): uid and gid 10001 own /data, so a new volume or
 # emptyDir starts writable. The board and the cloud service on the server keep their root-owned volumes, so compose
 # runs them as `user: "0:0"`; the cells (deploy/cells) have no volume and run as 10001.
