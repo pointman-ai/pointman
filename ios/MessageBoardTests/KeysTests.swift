@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 159)
+        XCTAssertEqual(keys.actions.count, 161)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
-                        "In the Thread List", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
+                        "In the Thread List", "In Needs You", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -147,6 +147,9 @@ final class KeysTests: XCTestCase {
             "task.delete": ["opt+cmd+delete"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
+            // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
+            // ⌘⌫ deletes the selected message
+            "needs.complete": ["cmd+enter"], "needs.dismiss": ["cmd+delete"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

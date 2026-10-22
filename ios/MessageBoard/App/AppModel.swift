@@ -182,6 +182,14 @@ final class AppModel {
     var needsRecords: [NeedRecord] = [] {
         didSet { if !restoring { disk?.save(needsRecords: needsRecords) } }
     }
+    /// Needs-you items marked complete or dismissed here whose call hasn't gone yet, or is on its way (MB-616,
+    /// Support/NeedsActions.swift): off every list and the badge at once, back with Undo or if core doesn't take it
+    var needsPending: [NeedsPending] = []
+    /// core answered a record's dismiss as a route it hasn't got (one before release 45): a blocked or failed record
+    /// can't be dismissed yet, and its menu says so
+    var recordDismissMissing = false
+    /// how long Undo is offered before the call goes (tests shorten it)
+    @ObservationIgnored var needsUndoFor: Duration = .seconds(5)
     /// Commands on your machines asking to act as you (Support/Approvals.swift): those pending from GET …/approvals,
     /// then each approval.created and approval.updated. An owner's only
     var approvals: [Approval] = []
@@ -230,7 +238,8 @@ final class AppModel {
     @ObservationIgnored var needsYouCache: [NeedsYouItem]? {
         didSet {
             if !restoring, let needsYouCache { disk?.save(needsYou: needsYouCache) }
-            if (needsYouCache?.count ?? 0) != needsPosts { needsPosts = needsYouCache?.count ?? 0 }
+            let posts = shownNeeds(needsYouCache ?? []).count
+            if posts != needsPosts { needsPosts = posts }
         }
     }
     /// how many posts are waiting on you (needsYouCache's, which views don't watch), for Today's badge
@@ -243,6 +252,11 @@ final class AppModel {
     /// the version of each record seen here (dismissed), so an answer or event core made before it had the seen
     /// doesn't bring it back
     @ObservationIgnored private var recordsSeen: [String: Int] = [:]
+    /// the version of each record dismissed here (MB-616), the same way: any state, until a newer version
+    @ObservationIgnored private var recordsDismissed: [String: Int] = [:]
+    /// the posts marked complete or dismissed here and taken by core: left out of the lists screens keep a copy of,
+    /// and of a list core sent before it had them (for this board)
+    @ObservationIgnored private var postsDone: Set<Int> = []
     /// the records as core last sent them, before those seen here are left out: what a seen core didn't take goes
     /// back to (needsRecords is these, less the seen)
     @ObservationIgnored private var coreRecords: [NeedRecord] = []
@@ -1214,9 +1228,11 @@ final class AppModel {
         countNeedsYou()
     }
 
-    /// The badge: the posts waiting on you, the records, and the approvals.
+    /// The badge: the posts waiting on you, the records, and the approvals, less those marked complete or dismissed here.
     func countNeedsYou() {
-        let n = (needsYouCache?.count ?? 0) + needsRecords.count + approvalsWaiting
+        let posts = shownNeeds(needsYouCache ?? []).count
+        if posts != needsPosts { needsPosts = posts }
+        let n = posts + shownNeeds(needsRecords).count + approvalsWaiting
         if n != needsYou { needsYou = n }
     }
 
@@ -1230,7 +1246,9 @@ final class AppModel {
     /// What Needs you shows: core's records less the done ones seen here at that version, whose seen core may not
     /// have had when it sent them.
     private func showRecords() {
-        let shown = coreRecords.filter { !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) }
+        let shown = coreRecords.filter {
+            !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) && (recordsDismissed[$0.id] ?? 0) < $0.version
+        }
         if shown != needsRecords { needsRecords = shown }
         countNeedsYou()
     }
@@ -1286,11 +1304,119 @@ final class AppModel {
         }
     }
 
+    // MARK: Mark complete and Dismiss (MB-616, Support/NeedsActions.swift)
+
+    /// Whether it can be marked complete or dismissed here: a blocked or failed record needs core's dismiss.
+    func canAct(on target: NeedsTarget) -> Bool { !(target.needsDismiss && recordDismissMissing) }
+
+    /// Marks it complete or dismisses it: off every list and the badge at once, with Undo for `needsUndoFor` (`undo`
+    /// false: from a banner, where there's no Undo to show), then the call. A post's says which; a done record's is a
+    /// seen, any other's a dismiss, each with the version shown. If core doesn't take it, it's back, with core's words.
+    func needs(_ act: NeedsAct, _ target: NeedsTarget, undo: Bool = true) {
+        guard api != nil, canAct(on: target), !needsPending.contains(where: { $0.target == target }) else { return }
+        let pending = NeedsPending(target: target, act: act, board: boardGeneration, undoable: undo)
+        needsPending.append(pending)
+        countNeedsYou()
+        let wait = needsUndoFor
+        Task { [weak self] in
+            if undo { try? await Task.sleep(for: wait) }
+            await self?.send(pending)
+        }
+    }
+
+    /// Undo, while it's waiting: back where it was, and nothing goes to core.
+    func undoNeeds(_ pending: NeedsPending) {
+        guard needsPending.contains(pending) else { return }       // gone to core already
+        needsPending.removeAll { $0 == pending }
+        countNeedsYou()
+    }
+
+    /// Whether a list leaves it out: marked complete or dismissed here.
+    func hidesNeeds(_ target: NeedsTarget) -> Bool {
+        switch target {
+        case .post(let id): return postsDone.contains(id) || needsPending.contains { $0.target == target }
+        case .record(let id, _, _):
+            return needsPending.contains { if case .record(id, _, _) = $0.target { true } else { false } }
+        }
+    }
+
+    /// Needs you's posts, records or both, less those marked complete or dismissed here.
+    func shownNeeds(_ posts: [NeedsYouItem]) -> [NeedsYouItem] {
+        needsPending.isEmpty && postsDone.isEmpty ? posts : posts.filter { !hidesNeeds(.post($0.id)) }
+    }
+
+    func shownNeeds(_ records: [NeedRecord]) -> [NeedRecord] {
+        needsPending.isEmpty ? records : records.filter { !hidesNeeds(.record($0)) }
+    }
+
+    func shownNeeds(_ entries: [NeedsEntry]) -> [NeedsEntry] {
+        needsPending.isEmpty && postsDone.isEmpty ? entries : entries.filter { !hidesNeeds(NeedsTarget($0)) }
+    }
+
+    /// The post's Needs you item, when it's in your Needs you now (a post's own menu in a thread offers the acts).
+    func needsItem(post id: Int) -> NeedsTarget? {
+        _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
+        guard needsYouCache?.contains(where: { $0.id == id }) == true, !hidesNeeds(.post(id)) else { return nil }
+        return .post(id)
+    }
+
+    /// The call, once Undo has run out (unless it was undone, or another board signed in to since). Core took it: it
+    /// stays off (a post until core's list has it no more; a record until a newer version). Gone already (a 404 of
+    /// core's own): the same. Anything else: back, saying why in core's words.
+    private func send(_ pending: NeedsPending) async {
+        guard let api, pending.board == boardGeneration, needsPending.contains(pending) else { return }
+        do {
+            switch pending.target {
+            case .post(let id): try await api.needsYouDone(id, reason: pending.act)
+            case .record(let id, let version, true): try await api.needsRecordSeen(id, version: version)
+            case .record(let id, let version, false): try await api.needsRecordDismiss(id, version: version)
+            }
+            took(pending)
+        } catch let e as BoardV1.Failure where e.status == 404 && !Self.noRoute(e) {
+            took(pending)
+            if case .record = pending.target { await loadNeedsRecords() }
+        } catch {
+            guard pending.board == boardGeneration, needsPending.contains(pending) else { return }
+            needsPending.removeAll { $0 == pending }
+            if pending.target.needsDismiss, let e = error as? BoardV1.Failure, Self.noRoute(e) {
+                recordDismissMissing = true
+                notice = "This board can't dismiss blocked or failed ones yet: it needs updating."
+            } else {
+                notice = LoadFailure.line(pending.act == .complete ? "Couldn't mark it complete" : "Couldn't dismiss it", error)
+            }
+            countNeedsYou()
+        }
+    }
+
+    /// Core took it: it stays off as core has it now.
+    private func took(_ pending: NeedsPending) {
+        guard pending.board == boardGeneration else { return }
+        switch pending.target {
+        case .post(let id):
+            postsDone.insert(id)
+            if needsYouCache?.contains(where: { $0.id == id }) == true {
+                needsYouCache?.removeAll { $0.id == id }
+                needsYouRev += 1
+            }
+        case .record(let id, let version, true): recordsSeen[id] = max(recordsSeen[id] ?? 0, version)
+        case .record(let id, let version, false): recordsDismissed[id] = max(recordsDismissed[id] ?? 0, version)
+        }
+        needsPending.removeAll { $0 == pending }
+        showRecords()
+    }
+
+    /// A 404 or 405 that isn't core's own answer: the route isn't there (a core before it), not "no such record".
+    nonisolated static func noRoute(_ e: BoardV1.Failure) -> Bool { e.status == 405 || (e.status == 404 && e.message == "Not Found") }
+
     /// Another board, or none: its records go with what was asked and seen, and what's on its way from it is
     /// dropped when it comes.
     private func forgetRecords() {
         boardGeneration += 1
         recordsSeen = [:]
+        recordsDismissed = [:]
+        postsDone = []
+        needsPending = []                                // what was waiting for the board before goes nowhere
+        recordDismissMissing = false
         recordsAsked = false
         coreRecords = []
         restoring = true

@@ -76,7 +76,8 @@ struct HandleAvatar: View {
 }
 
 /// Waiting on you's cards: each item a NeedsYouRow on the theme's surface, opening its link, swiped (iOS),
-/// right-clicked or long-pressed for what it offers. A swiped card leaves at once.
+/// right-clicked or long-pressed for what it offers. A swiped card leaves at once. Today's own (`needs_you`, a post
+/// each) offer Needs you's Mark Complete and Dismiss instead (MB-616), done as everywhere else, with Undo.
 struct PaneCardList: View {
     let id: String
     let items: [PaneBlock.Item]
@@ -93,10 +94,14 @@ struct PaneCardList: View {
 
     var body: some View {
         let open = RowOpen(block: id, tap: tap, send: send, openURL: openURL)
-        let shown = items.filter { !(gone?.basis == items && gone?.ids.contains($0.id) == true) }
+        let shown = items.filter {
+            !(gone?.basis == items && gone?.ids.contains($0.id) == true) && !(needs($0).map { model?.hidesNeeds($0) == true } ?? false)
+        }
         VStack(alignment: .leading, spacing: Space.m) {
             ForEach(all ? shown : Array(shown.prefix(limit ?? shown.count))) { item in
-                let actions = enabled ? item.swipe : []
+                let target = enabled ? needs(item) : nil
+                // Waiting on you's: Needs you's own two (MB-616), the swipe Mark Complete; any other list's, what it offers
+                let actions = target != nil ? [Self.complete] : enabled ? item.swipe : []
                 Button { open(item) } label: {
                     NeedsYouRow(face: TodayText.member(item.avatar, in: model), icon: item.icon ?? "questionmark.bubble.fill",
                                 tint: item.tone?.color ?? Tone.needsYou, label: item.badge ?? "", context: item.context,
@@ -109,17 +114,31 @@ struct PaneCardList: View {
                 .disabled(!open.opens(item))
                 // what it offers as Needs you's Done is (James, 649 [6608]): right-click or a long press, and a swipe on iOS
                 .contextMenu {
-                    ForEach(actions) { a in
-                        Button { swipe(item, a) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
+                    if let target {
+                        NeedsMenuItems(target: target)
+                    } else {
+                        ForEach(actions) { a in
+                            Button { swipe(item, a) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
+                        }
                     }
                 }
-                .modifier(SwipeActions(item: item, actions: actions) { swipe(item, $0) })
+                .modifier(SwipeActions(item: item, actions: actions) { a in
+                    if let target { model?.needs(.complete, target) } else { swipe(item, a) }
+                })
                 .accessibilityIdentifier("pane-card-\(id)-\(item.id)")
             }
             if let limit, shown.count > limit { ShowAll(count: shown.count, all: $all) }
         }
         .onChange(of: refused) { _, r in if r?.block == id { gone = nil } }
     }
+
+    /// Today's Waiting on you card's post, in your Needs you (with an app to mark it on)
+    private func needs(_ item: PaneBlock.Item) -> NeedsTarget? {
+        id == "needs_you" && model != nil ? NeedsTarget(card: item.id) : nil
+    }
+
+    /// the swipe's: Mark Complete, as Needs you's own Done was
+    private static let complete = PaneBlock.Swipe(id: "done", title: NeedsAct.complete.title, tone: .done)
 
     private func swipe(_ item: PaneBlock.Item, _ action: PaneBlock.Swipe) {
         var ids = gone?.basis == items ? gone?.ids ?? [] : []

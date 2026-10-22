@@ -268,9 +268,11 @@ extension BoardV1 {
         }
     }
 
-    /// Takes a post off Needs you (dealt with elsewhere).
-    func done(_ post: String, in ws: String) async throws {
-        switch try await client.doneNeedsYou(path: .init(post: post, ws: ws)) {
+    /// Takes a post off Needs you: you dealt with it (`complete`, as core takes no reason), or took it off without
+    /// acting (`dismissed`). Core keeps which (MB-616).
+    func done(_ post: String, reason: NeedsAct? = nil, in ws: String) async throws {
+        let body = reason.map { Operations.DoneNeedsYou.Input.Body.json(.init(reason: $0 == .dismissed ? .dismissed : .complete)) }
+        switch try await client.doneNeedsYou(path: .init(post: post, ws: ws), body: body) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -291,6 +293,16 @@ extension BoardV1 {
     /// which go as %2F, so it stays one part of the path.
     func recordSeen(_ id: String, version: Int, in ws: String) async throws {
         switch try await client.recordSeen(path: .init(rid: id, ws: ws), body: .json(.init(version: version))) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take that version.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Takes a record off your Needs you without acting, whatever its state: hidden from you until it changes past
+    /// this version (MB-616). Its id goes as one part of the path, as seen's does.
+    func recordDismiss(_ id: String, version: Int, in ws: String) async throws {
+        switch try await client.recordDismiss(path: .init(rid: id, ws: ws), body: .json(.init(version: version))) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that version.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

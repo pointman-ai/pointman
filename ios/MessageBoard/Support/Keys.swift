@@ -247,7 +247,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the most keys an action takes
     static let most = 4
     /// the places whose keys only their views take
-    static let places: Set<String> = ["sidebar", "list", "post", "files", "extensions", "trace"]
+    static let places: Set<String> = ["sidebar", "list", "needs", "post", "files", "extensions", "trace"]
     /// how long a sequence waits for its next press
     static let wait: TimeInterval = 1
 
@@ -318,6 +318,7 @@ struct KeyAction: Identifiable, Equatable {
         switch group {
         case "sidebar": "In the Sidebar"
         case "list": "In the Thread List"
+        case "needs": "In Needs You"                         // its selected row's Mark Complete and Dismiss (MB-616)
         case "post": "On a Selected Post"
         case "files": "A File Open Full Size"
         case "extensions": "In the Extensions Manager"

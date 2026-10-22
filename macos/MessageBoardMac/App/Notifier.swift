@@ -17,6 +17,8 @@ enum Notifier {
         // harness) would put the system's prompt on the screen of whoever's working
         guard Bundle.main.bundleIdentifier == "ai.aurelio.messageboard.mac" else { return }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        // Mark Complete and Dismiss under a Needs you banner's Options (MB-616)
+        UNUserNotificationCenter.current().setNotificationCategories([NeedsBanner.postActions(), NeedsBanner.recordActions])
     }
 
     static func badge(_ count: Int) {
@@ -24,8 +26,9 @@ enum Notifier {
     }
 
     /// Post a banner for each unread inbox item for you (Banners.posts) newer than the last one notified.
-    /// The first run only remembers where the inbox is, so launching doesn't replay old mentions.
-    static func check(_ api: API, openThread: Int?) async {
+    /// The first run only remembers where the inbox is, so launching doesn't replay old mentions. One in your Needs
+    /// you (`needs`, or core's `needs` why) has Mark Complete and Dismiss.
+    static func check(_ api: API, openThread: Int?, needs: Set<Int> = []) async {
         guard let page = try? await api.inbox(limit: 20) else { return }
         let since = UserDefaults.standard.integer(forKey: key)
         let newest = page.items.map(\.message.id).max() ?? since
@@ -42,6 +45,7 @@ enum Notifier {
             content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
             content.userInfo = ["thread_id": thread, "message_id": m.id, "channel_id": m.channelId]
             content.threadIdentifier = "thread-\(thread)"
+            if item.why == "needs" || needs.contains(m.id) { content.categoryIdentifier = NeedsBanner.postCategory }
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "message-\(m.id)", content: content, trigger: nil))
@@ -59,7 +63,8 @@ enum Notifier {
             let (title, body) = Banners.content(for: r)
             content.title = title
             content.body = body
-            content.userInfo = ["need": r.id]
+            content.userInfo = NeedsBanner.info(r)
+            content.categoryIdentifier = NeedsBanner.recordCategory
             content.threadIdentifier = "needs"
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(

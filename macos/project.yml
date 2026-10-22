@@ -126,6 +126,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/NeedsYou.swift
         group: Shared
+      # Needs you's Mark Complete and Dismiss, wherever an item shows (MB-616)
+      - path: ../ios/MessageBoard/Support/NeedsActions.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Dots.swift

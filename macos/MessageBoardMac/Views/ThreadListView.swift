@@ -359,6 +359,7 @@ struct InboxListView: View {
                 ForEach(items) { item in
                     InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                         .themedRow(item.id, selection: selection, again: { open(item) })
+                        .needsMenu(model.needsItem(post: item.message.id))   // one in your Needs you (MB-616)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                         .itemProvider { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
                 }
@@ -661,9 +662,9 @@ struct RowClick: NSViewRepresentable {
 /// Approvals first (a command on one of your machines asking to act as you), then decisions for you and agents'
 /// questions you haven't answered, and records (a program blocked in one of your shells, a session waiting for
 /// permission, a failed or done build; MB-417), newest first. An approval: Return approves (after Touch ID or your
-/// password), ⌫ denies, E dismisses a decided one. A post: click to open, E (or the menu) for Done once it's dealt
-/// with somewhere else, Return replies. A record: Return (or its button) opens what it links to, E dismisses a done
-/// one. J/K and ↑↓ move.
+/// password), ⌫ denies, E dismisses a decided one. A post: click to open, Return replies. A record: Return (or its
+/// button) opens what it links to. Either: right-click, or ⌘↩ and ⌘⌫ on the selected one, to Mark Complete or Dismiss
+/// it (MB-616), with Undo for 5 s; E marks a post or a done record complete. J/K and ↑↓ move.
 struct NeedsYouListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -677,8 +678,8 @@ struct NeedsYouListView: View {
     @State private var loaded = false
     @FocusState private var listFocused: Bool
 
-    /// the posts and core's records, newest first
-    private var entries: [NeedsEntry] { NeedsEntry.merge(posts: items, records: model.needsRecords) }
+    /// the posts and core's records, newest first, less those marked complete or dismissed here
+    private var entries: [NeedsEntry] { model.shownNeeds(NeedsEntry.merge(posts: items, records: model.needsRecords)) }
     /// the approvals' rows, above them
     private var approvals: [Approval] { model.shownApprovals() }
     private static func row(_ a: Approval) -> String { "approval:\(a.id)" }
@@ -714,12 +715,15 @@ struct NeedsYouListView: View {
                     switch entry {
                     case .post(let item):
                         NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
-                            .contextMenu { Button("Done") { Task { await done(item) } } }
+                            .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
                             .contextMenu {
-                                if let button = record.button { Button(button.label) { openURL(button.url) } }
-                                if record.isDone { Button("Dismiss") { Task { await dismiss(record) } } }
+                                if let button = record.button {
+                                    Button(button.label) { openURL(button.url) }
+                                    Divider()
+                                }
+                                NeedsMenuItems(target: .record(record))
                             }
                     }
                 }
@@ -734,7 +738,19 @@ struct NeedsYouListView: View {
             guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
             open(item)
         }
+        // the selected one marked complete or dismissed (its keys, its menu, its banner): the selection on to the next
+        .onChange(of: entries.map(\.id)) { old, new in
+            guard let id = selection, !new.contains(id), let i = old.firstIndex(of: id),
+                  let gone = NeedsTarget(entry: id), model.hidesNeeds(gone) else { return }
+            selection = new.isEmpty ? nil : new[min(i, new.count - 1)]
+        }
         .onKeyPress(phases: [.down, .repeat]) { press in
+            // ⌘↩ marks the selected one complete, ⌘⌫ dismisses it (keys.toml's needs.*, MB-616)
+            if case .act(let id) = Keys.shared.pressed(in: "needs"), let act = NeedsAct(key: id),
+               let picked = entries.first(where: { $0.id == selection }) {
+                if press.phase == .down { model.needs(act, NeedsTarget(picked)) }
+                return .handled
+            }
             if let a = approvals.first(where: { Self.row($0) == selection }) {      // Return approves, ⌫ denies
                 let open = a.isOpen()
                 return ListKeys.press(press, nav, picked: true, move: move,
@@ -786,13 +802,11 @@ struct NeedsYouListView: View {
         if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
     }
 
-    /// E on the selected row: Done for a post, Dismiss for a done record; nothing for a blocked or failed one, which
-    /// goes when its program says so.
+    /// E on the selected row: Mark Complete for a post or a done record; nothing for a blocked or failed one (⌘⌫
+    /// dismisses it).
     private func doneAction(_ entry: NeedsEntry) -> (() -> Void)? {
-        switch entry {
-        case .post(let item): return { Task { await done(item) } }
-        case .record(let record): return record.isDone ? { Task { await dismiss(record) } } : nil
-        }
+        if case .record(let record) = entry, !record.isDone { return nil }
+        return { model.needs(.complete, NeedsTarget(entry)) }
     }
 
     private func load() async {
@@ -807,40 +821,12 @@ struct NeedsYouListView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    /// The selection on to the next row, from one that's going.
-    private func selectPast(_ id: String) {
-        guard selection == id else { return }
-        let ids = ids
-        guard let i = ids.firstIndex(of: id) else { return }
-        let rest = ids.filter { $0 != id }
-        selection = rest.isEmpty ? nil : rest[min(i, rest.count - 1)]
-    }
-
     /// Its post (a jump, PostJump): in a side thread, the thread at its root and the side thread beside it at the post.
     private func open(_ item: NeedsYouItem) {
         model.engagements.note(.thread(item.thread.id), .mention)
         nav.go(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf))
     }
 
-    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
-    private func done(_ item: NeedsYouItem) async {
-        selectPast(NeedsEntry.post(item).id)
-        items.removeAll { $0.id == item.id }
-        model.needsYouCache?.removeAll { $0.id == item.id }
-        model.needsYou = max(0, model.needsYou - 1)
-        do {
-            try await model.api?.needsYouDone(item.id)
-        } catch {
-            model.notice = LoadFailure.line("Couldn't mark it done", error)
-            await load()
-        }
-    }
-
-    /// A done record off the list: core hears the version you were shown (AppModel.markSeen).
-    private func dismiss(_ record: NeedRecord) async {
-        selectPast(NeedsEntry.record(record).id)
-        await model.markSeen(record)
-    }
 }
 
 struct InboxRow: View {

@@ -142,12 +142,22 @@ struct BoardSplitView: View {
             model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
         }
         .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
-        .overlay(alignment: .bottom) { ArrangedToast(sync: nav.layoutSync(model)).animation(.smooth, value: nav.layoutSync(model).arranged?.by) }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 0) {
+                NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+                ArrangedToast(sync: nav.layoutSync(model))
+            }
+            .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
+            .animation(.smooth, value: model.needsPending)
+        }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it
         .task { await Notifier.requestPermission() }
         .onChange(of: model.inboxUnread) { old, new in
             Notifier.badge(new)
-            if new > old, let api = model.api { Task { await Notifier.check(api, openThread: nav.thread) } }
+            if new > old, let api = model.api {
+                let needs = Set((model.needsYouCache ?? []).map(\.id))
+                Task { await Notifier.check(api, openThread: nav.thread, needs: needs) }
+            }
         }
         .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
         // back in front: with live events the counts are current, so this goes with the others (MB-311)

@@ -159,9 +159,13 @@ struct MainTabs: View {
             tiles.surfaced = nil
         }
         .overlay(alignment: .bottom) {
-            ArrangedToast(sync: tiles.sync(model))
-                .padding(.bottom, model.columns ? 0 : 56)            // over the tab bar
-                .animation(.smooth, value: tiles.sync(model).arranged?.by)
+            VStack(spacing: 0) {
+                NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+                ArrangedToast(sync: tiles.sync(model))
+            }
+            .padding(.bottom, model.columns ? 0 : 56)                // over the tab bar
+            .animation(.smooth, value: tiles.sync(model).arranged?.by)
+            .animation(.smooth, value: model.needsPending)
         }
         .task {
             // the board, the machines and the badges at launch, in one request with the rest of the first
