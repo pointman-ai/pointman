@@ -970,9 +970,18 @@ impl Runs {
                 jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
             if reported {
                 // kept otherwise: the node started next reports it again
-                for ext in
-                    ["meta.json", "in", "prompt", "exit", "stopped", "stuck", "queue", "closed", "queue-lock", "system.md"]
-                {
+                for ext in [
+                    "meta.json",
+                    "in",
+                    "prompt",
+                    "exit",
+                    "stopped",
+                    "stuck",
+                    "queue",
+                    "closed",
+                    "queue-lock",
+                    "system.md",
+                ] {
                     let _ = std::fs::remove_file(p(ext));
                 }
             }
@@ -980,7 +989,9 @@ impl Runs {
     }
 
     /// One part of a run (all of it, unless it moves): its output read as its keeper writes it, steps
-    /// told to core, its input closed at its result. Returns what it said once its keeper is done.
+    /// told to core, its input closed at its result (a live session's to the extension, its input left open).
+    /// Returns what it said once its keeper is done.
+    #[allow(clippy::too_many_arguments)] // the run's own pieces, each the follow loop's
     async fn part(
         &self,
         spec: &'static dyn ClientSpec,
@@ -1369,7 +1380,10 @@ impl Runs {
     }
 
     /// A live session's input, and its spec: refused for a run that isn't one.
-    fn live_input(&self, run_id: i64) -> Result<(Arc<std::sync::atomic::AtomicBool>, Input, Out, &'static dyn ClientSpec), String> {
+    fn live_input(
+        &self,
+        run_id: i64,
+    ) -> Result<(Arc<std::sync::atomic::AtomicBool>, Input, Out, &'static dyn ClientSpec), String> {
         let live = self.live.lock().unwrap();
         let l = live.get(&run_id).ok_or_else(|| format!("no live session {run_id} here"))?;
         let out = l.out.clone().ok_or_else(|| format!("run {run_id} isn't a live session"))?;

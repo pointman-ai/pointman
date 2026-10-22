@@ -529,7 +529,8 @@ impl Extensions {
         *self.live.lock().unwrap() = Some(calls.clone());
         let lives = self.lives.clone();
         self.panes.on_call_closed(Arc::new(move |pane: &str| {
-            let gone: Vec<i64> = lives.lock().unwrap().iter().filter(|(_, (_, p))| p == pane).map(|(l, _)| *l).collect();
+            let gone: Vec<i64> =
+                lives.lock().unwrap().iter().filter(|(_, (_, p))| p == pane).map(|(l, _)| *l).collect();
             for live in gone {
                 let calls = calls.clone();
                 tokio::spawn(async move {

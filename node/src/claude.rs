@@ -10,9 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Value};
 
 use crate::clients::{Client, Search, Source};
-use crate::clientspec::{
-    Check, ClientSpec, CommandLine, Event, LiveEvent, McpVia, Outcome, Protocol, Session, SignIn,
-};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, LiveEvent, McpVia, Outcome, Protocol, Session, SignIn};
 
 /// Each interrupt's request id.
 static INTERRUPTS: AtomicU64 = AtomicU64::new(0);
@@ -196,7 +194,11 @@ impl ClientSpec for Claude {
                 let e = &v["event"];
                 match e["type"].as_str() {
                     Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
-                        Some(text(&e["delta"]["text"])).filter(|t| !t.is_empty()).map(LiveEvent::Text).into_iter().collect()
+                        Some(text(&e["delta"]["text"]))
+                            .filter(|t| !t.is_empty())
+                            .map(LiveEvent::Text)
+                            .into_iter()
+                            .collect()
                     }
                     Some("content_block_start") if e["content_block"]["type"] == "tool_use" => {
                         let b = &e["content_block"];
@@ -347,7 +349,11 @@ mod tests {
             ],
             "its words and tools, never its thinking, a subagent's words, or the whole message again"
         );
-        let live = Claude.live_argv(a(&["claude", "-p", "--resume", "3b64"]), Some(Path::new("/l/run-7.system.md")), Some("low"));
+        let live = Claude.live_argv(
+            a(&["claude", "-p", "--resume", "3b64"]),
+            Some(Path::new("/l/run-7.system.md")),
+            Some("low"),
+        );
         assert_eq!(
             live.unwrap(),
             a(&[
@@ -365,7 +371,10 @@ mod tests {
             ])
         );
         let i: Value = serde_json::from_str(&Claude.interrupt_line().unwrap()).unwrap();
-        assert_eq!((i["type"].as_str(), i["request"]["subtype"].as_str()), (Some("control_request"), Some("interrupt")));
+        assert_eq!(
+            (i["type"].as_str(), i["request"]["subtype"].as_str()),
+            (Some("control_request"), Some("interrupt"))
+        );
         assert_ne!(Claude.interrupt_line(), Claude.interrupt_line(), "each its own request id");
         assert!(Claude.live());
     }

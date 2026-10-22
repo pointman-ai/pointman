@@ -134,8 +134,13 @@ pub enum LiveEvent {
     /// Its words as they stream, never its thinking.
     Text(String),
     /// A tool call began, or its result came back (by the call's id).
-    ToolStart { id: String, name: String },
-    ToolEnd { id: String },
+    ToolStart {
+        id: String,
+        name: String,
+    },
+    ToolEnd {
+        id: String,
+    },
     /// A turn ended, with what it said in it: none when it was interrupted.
     Turn(String),
 }

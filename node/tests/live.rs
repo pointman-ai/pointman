@@ -324,8 +324,12 @@ async fn heard(dir: &Scratch, start: &str, n: usize) -> Vec<String> {
 fn events(dir: &Scratch) -> Vec<(String, Value)> {
     let mut said: Vec<(String, Value)> = ext_log(dir)
         .lines()
-        .filter(|l| l.starts_with("agents.text ") || l.starts_with("agents.tool ") || l.starts_with("agents.turn ")
-            || l.starts_with("agents.left "))
+        .filter(|l| {
+            l.starts_with("agents.text ")
+                || l.starts_with("agents.tool ")
+                || l.starts_with("agents.turn ")
+                || l.starts_with("agents.left ")
+        })
         .filter_map(|l| l.split_once(' ').map(|(m, p)| (m.to_string(), serde_json::from_str::<Value>(p).unwrap())))
         .filter(|(_, p)| p.get("seq").is_some())
         .collect();
@@ -354,6 +358,13 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
 
     let joined = heard(&dir, "agents.join ", 1).await;
     assert_eq!(joined[0], r#"agents.join {"live": 77, "voice": "af_heart", "voice_speed": 1.1}"#);
+    // the join answers once its keeper has started; the session writes its arguments a moment later
+    for _ in 0..100 {
+        if bin.join("args").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let args = std::fs::read_to_string(bin.join("args")).unwrap();
     let args: Vec<&str> = args.lines().collect();
     let after = |flag: &str| args.iter().position(|a| *a == flag).map(|i| args[i + 1]);
@@ -396,7 +407,10 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     let lines: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines[0]["message"]["content"], "James: hello", "the first thing in is the first say");
     assert_eq!(lines[1]["message"]["content"], "James: count to a thousand");
-    assert_eq!((lines[2]["type"].as_str(), lines[2]["request"]["subtype"].as_str()), (Some("control_request"), Some("interrupt")));
+    assert_eq!(
+        (lines[2]["type"].as_str(), lines[2]["request"]["subtype"].as_str()),
+        (Some("control_request"), Some("interrupt"))
+    );
     // the leave ends the run: done, as any run's end
     let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/77" && f["body"]["status"].is_string()).await;
     assert_eq!(end.expect("the run's end")["body"]["status"], "done");

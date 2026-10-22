@@ -1592,7 +1592,10 @@ impl Waker {
             if let Some(pid) = crate::runs::off_runtime(|| spec.open_elsewhere(&id)) {
                 if !self.open_here(&wake.handle).await {
                     let label = spec.client().label;
-                    return Err(format!("@{}'s conversation is open in another {label} process here (pid {pid})", wake.handle));
+                    return Err(format!(
+                        "@{}'s conversation is open in another {label} process here (pid {pid})",
+                        wake.handle
+                    ));
                 }
             }
         }
@@ -1607,7 +1610,8 @@ impl Waker {
             system.push_str(i);
         }
         let file = self.runs.system_file(wake.run_id);
-        let argv = spec.live_argv(spec.run_argv(argv), Some(&file), j.effort.as_deref()).ok_or("it can't join a call")?;
+        let argv =
+            spec.live_argv(spec.run_argv(argv), Some(&file), j.effort.as_deref()).ok_or("it can't join a call")?;
         let mut env = vec![
             ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
             ("PATH".to_string(), session_path()),
@@ -3795,4 +3799,3 @@ mod tests {
         }
     }
 }
-

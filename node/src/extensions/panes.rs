@@ -921,8 +921,11 @@ pub struct Panes {
     /// How long a video or call pane stays with no path attached (60 s; tests say less).
     no_viewer: OnceLock<Duration>,
     /// Told each call pane that closes: its agents' live sessions leave (VOICE-6).
-    call_closed: OnceLock<Arc<dyn Fn(&str) + Send + Sync>>,
+    call_closed: OnceLock<CallClosed>,
 }
+
+/// What's told a call pane's id as it closes.
+pub type CallClosed = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A thread's id as a pane's context names it: `thr_<id>`, or the number.
 fn thread_id(v: &Value) -> Option<u64> {
@@ -1134,14 +1137,15 @@ impl Panes {
     }
 
     /// What's told each call pane that closes (once: the extensions' live sessions).
-    pub fn on_call_closed(&self, f: Arc<dyn Fn(&str) + Send + Sync>) {
+    pub fn on_call_closed(&self, f: CallClosed) {
         let _ = self.call_closed.set(f);
     }
 
     /// The thread of `ext`'s open call pane `pane`, for its agents to join a call in (VOICE-6): only its own, only
     /// a call whose key checked, only one whose open named a thread.
     pub fn call_thread(&self, pane: &str, ext: &str) -> Result<u64, String> {
-        let live = self.open.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane:?} is open here"))?;
+        let live =
+            self.open.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane:?} is open here"))?;
         if live.ext != ext {
             return Err(format!("pane {pane} is {}'s, not {ext}'s", live.ext));
         }

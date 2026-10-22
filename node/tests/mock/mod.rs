@@ -703,15 +703,20 @@ pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Durat
 }
 
 /// An agent's live session in a call (VOICE-6): the next of the answers the test set.
-pub fn live_answer(call: &Value, live: &Mutex<std::collections::VecDeque<(u16, Value)>>) -> Option<(Duration, u16, Value)> {
+pub fn live_answer(
+    call: &Value,
+    live: &Mutex<std::collections::VecDeque<(u16, Value)>>,
+) -> Option<(Duration, u16, Value)> {
     let path = call["path"].as_str()?.split('?').next()?;
     let handle = path.strip_prefix("/v1/node/agents/")?.strip_suffix("/live")?;
     if call["method"] != "POST" || handle.contains('/') {
         return None;
     }
-    let (status, body) = live.lock().unwrap().pop_front().unwrap_or_else(|| {
-        (404, json!({"error": {"code": "not_found", "message": "no such route"}}))
-    });
+    let (status, body) = live
+        .lock()
+        .unwrap()
+        .pop_front()
+        .unwrap_or_else(|| (404, json!({"error": {"code": "not_found", "message": "no such route"}})));
     Some((Duration::ZERO, status, body))
 }
 
