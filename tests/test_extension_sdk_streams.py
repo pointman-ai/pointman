@@ -5,6 +5,7 @@ each."""
 
 from __future__ import annotations
 
+import random
 import sys
 import textwrap
 import threading
@@ -160,3 +161,90 @@ def test_an_idle_stream_stops_its_thread_and_the_next_notification_starts_one(tm
     ext._notified("agents.text", take, {"live": "c", "seq": 2})
     assert done.wait(2)
     assert got == [1, 2]
+
+
+PANE_MANIFEST = MANIFEST.replace('id = "streams"', 'id = "callpane"').replace('"-m", "streams"', '"-m", "callpane"') + """
+[[panes]]
+id = "call"
+title = "Call"
+format = "blocks"
+"""
+
+PANE_MAIN = """
+import threading
+import time
+
+from pointman_extension import Extension
+
+ext = Extension()
+log = []
+lock = threading.Lock()
+
+
+@ext.pane("call")
+def call(pane):
+    @pane.on_input
+    def control(event):
+        with lock:
+            log.append(event["kind"])
+
+    @pane.on_close
+    def closed(reason):
+        with lock:
+            log.append("closed")
+
+    return {"title": "Call", "blocks": [{"type": "text", "id": "t", "markdown": "In a call"}]}
+
+
+@ext.method("pane.mic")
+def mic(params):
+    time.sleep(0.05)
+    with lock:
+        log.append(f"mic{params['seq']}")
+
+
+@ext.method("callpane.log")
+def got(params):
+    with lock:
+        return list(log)
+
+
+ext.run()
+"""
+
+
+def test_an_open_panes_notifications_keep_their_order_with_its_inputs_and_close(tmp_path):
+    # voicelab [18928]: a mute or a close must never overtake the mic frames before it
+    root = tmp_path / "callpane-ext"
+    (root / "callpane").mkdir(parents=True)
+    (root / "extension.toml").write_text(PANE_MANIFEST)
+    (root / "callpane" / "__init__.py").write_text("")
+    (root / "callpane" / "__main__.py").write_text(textwrap.dedent(PANE_MAIN))
+    with StandInNode(root) as node:
+        view = node.open_pane("call")
+        for seq in range(5):
+            node.notify("pane.mic", {"pane": view.id, "seq": seq})
+        view.input("mute")
+        node.notify("pane.mic", {"pane": view.id, "seq": 5})
+        view.close()
+        end = time.monotonic() + 10
+        while "closed" not in (got := node.call("callpane.log")) and time.monotonic() < end:
+            time.sleep(0.05)
+    assert got == ["mic0", "mic1", "mic2", "mic3", "mic4", "mute", "mic5", "closed"]
+
+
+def test_a_notification_as_an_idle_stream_stops_is_neither_lost_nor_reordered(tmp_path, monkeypatch):
+    # voicelab [18928]: a muted person sends nothing for minutes, so a stream's thread stops and the next
+    # frame starts one. Here the idle wait is 5 ms and the gaps straddle it, 300 times over.
+    (tmp_path / "extension.toml").write_text(MANIFEST)
+    ext = Extension(tmp_path)
+    monkeypatch.setattr(pointman_extension, "STREAM_IDLE", 0.005)
+    got: list[int] = []
+    gaps = random.Random(67)
+    for seq in range(300):
+        ext._notified("pane.mic", lambda p: got.append(p["seq"]), {"pane": "pane_9", "seq": seq})
+        time.sleep(gaps.uniform(0, 0.01))
+    end = time.monotonic() + 5
+    while len(got) < 300 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert got == list(range(300))

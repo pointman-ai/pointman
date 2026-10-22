@@ -22,7 +22,8 @@ a thread of its own.
 The node's own requests to an `@ext.method` (an answer wanted) each get a thread of their own. Its
 notifications (no answer) come in streams: those for one `live` session, else one `pane`, else one
 method, run in the order they came, on that stream's thread (a call's 50 mic frames a second, or an
-agent's words as they stream, stay in order and cost one thread, not 50).
+agent's words as they stream, stay in order and cost one thread, not 50). An open pane's run on the
+pane's own thread, in order with its inputs, context and close (a mute never overtakes the mic).
 
 Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
 then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
@@ -382,7 +383,8 @@ class Extension:
         """Answer one of the node's requests beyond commands (an `mcp` extension's `mcp.call_tool`), or
         take its notifications (`agents.text`, `pane.mic`). A request runs on a thread of its own, so a
         slow one never holds up the rest. Notifications run in order within their stream (`stream_key`):
-        one stream's slow handler holds up only that stream."""
+        one stream's slow handler holds up only that stream. An open pane's run on the pane's thread, in
+        order with its inputs, context and close."""
         def register(fn):
             self._methods[name] = fn
             return fn
@@ -594,6 +596,12 @@ class Extension:
         """A notification goes on its stream's queue, in the order it came; a stream with none waiting
         gets a thread, which stops once it has had nothing for STREAM_IDLE."""
         key = stream_key(method, params)
+        if key.startswith("pane:"):
+            with self._panes_lock:
+                pane = self._panes.get(key[len("pane:"):])
+            if pane is not None:        # an open pane's: in order with its inputs, context and close
+                pane._q.put(("notify", (method, fn, params), None))
+                return
         with self._streams_lock:
             q = self._streams.get(key)
             if q is None:
@@ -675,6 +683,13 @@ class Extension:
                 pane.context = value
                 for fn in pane._on_context:
                     self._guarded(fn, value)
+                continue
+            if kind == "notify":            # a notification carrying this pane (a call's pane.mic): no answer
+                method, fn, params = value
+                try:
+                    fn(params)
+                except Exception:  # noqa: BLE001 - one bad notification mustn't stop the pane
+                    self.log(f"{method}: " + traceback.format_exc())
                 continue
             try:
                 if pane._input is None:

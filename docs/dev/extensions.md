@@ -624,8 +624,9 @@ ones for a periodic task to keep current.
 **Notifications** (EXT-67): `@ext.method(name)` also takes the node's notifications, which want no
 answer: a live session's `agents.text`, a call's `pane.mic` frames. A request gets a thread of its own,
 but notifications come in streams, each run in the order it came on one thread: those with the same
-`live`, else the same `pane`, else the same method (`stream_key`). One stream's slow handler holds up
-only that stream, a handler's exception is logged and the stream goes on, and a stream's thread stops
+`live`, else the same `pane`, else the same method (`stream_key`). An open pane's (a call's
+`pane.mic`) run on the pane's own thread, in order with its inputs, context and close, so a mute or a
+close never overtakes the frames before it. One stream's slow handler holds up only that stream, a handler's exception is logged and the stream goes on, and a stream's thread stops
 after 30 s with nothing to do. So 50 mic frames a second cost one thread, in order, not 50. That task builds all of a pane's content each time and
 calls `pane.show(blocks)` (or `show(board=…)`): only what changed goes out, as patches by id (a list's
 new rows added at the end, changed fields set, a board's items by id), so the apps animate in place
