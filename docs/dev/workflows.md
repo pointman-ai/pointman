@@ -102,7 +102,8 @@ show the last 50 per workflow, and a run's log step by step.
 
 ## The API and CLI
 
-- `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
+- `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files; `GET ?revision=<n>` gives
+  any kept revision, such as the live one beside an agent's draft, and each says who saved it, `saved_by`), `GET …/workflows`,
   `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
   (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once; an agent may make only the first, to set a sender up
   before a person switches it on, never a replacement),

@@ -62,6 +62,11 @@ def test_a_persons_save_switches_it_on_and_an_agents_is_a_draft(env):
     assert (got["revision"], got["on"], got["live_revision"], "Canary!" in got["text"]) == (3, True, 2, True)
     [need] = rows(env, "SELECT * FROM needs_records WHERE id = 'workflows/canary/draft'")
     assert "revision 2 still runs" in need["msg"]
+    # the live revision beside the draft, for the editor's diff, each with who saved it
+    live = c.get(f"{URL}/canary/toml", headers=env["james"], params={"revision": 2}).json()
+    assert (live["revision"], live["saved_by"], "Canary!" in live["text"]) == (2, "james", False)
+    assert got["saved_by"] == "scene"
+    assert c.get(f"{URL}/canary/toml", headers=env["james"], params={"revision": 99}).status_code == 404
     # nor can an agent switch it off
     assert put(env, "scene", "canary", CANARY.replace("on = true", "on = false")).json()["on"] is True
     # stale: refused, with the revision now
