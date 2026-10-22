@@ -56,7 +56,7 @@ They run in order. Each has an `id` (its name in later steps) and one kind, and 
 |---|---|---|
 | `post` | Posts in a `thread` (by title, made if missing) or as a reply, in a `channel`. As the workflow, naming who made it | `post` (its id) |
 | `wake` | Wakes an `agent` with `instructions`, in a thread (the post's, else a new one). The event goes in as data, fenced, never as instructions | `run` |
-| `panel` | Opens a pane on a `person`'s device: a thread, a project, a page, or an extension's pane, with `instructions` shown on top | `pane` |
+| `panel` | Opens a pane on a `person`'s device: a thread, a project, a page, or an extension's pane, with `instructions` shown on top (a pane open's new `instructions` field, panes.md; the apps draw it on top, dismissable) | `pane` |
 | `needs_you` | Puts a card in a `person`'s Needs you, with `title` and `actions` | — |
 | `ask` | A decision card for a `person` (`text`, `options`); the run waits for the answer | `choice`, `answer`, `by` |
 | `wait` | Waits: `for = "reply"` (in a step's post, from someone, `up_to` a time), or `for = "time"` (`minutes`) | `timed_out`, `post` |
@@ -76,8 +76,9 @@ show the last 50 per workflow, and a run's log step by step.
 - **Core runs them**, on the clock that drives projects' auto mode (project_auto.py), in a write transaction per
   step. A wake is a post @mentioning the agent, as auto mode's are, so the loop guard doesn't count it.
 - **A wait** is a row, not a sleeping task: an answer or a reply resumes it, and the clock times it out.
-- **A dry run** takes the trigger's last real event (the last 50 are kept, 7 days), or a sample, and shows what each
-  step would do without doing it.
+- **A dry run** takes the trigger's last real event (the last 50 are kept, 7 days, matched or not), or a sample,
+  and shows what each step would do without doing it. The editor builds `where` by clicking a real event's fields,
+  and the events that didn't match are the ones it needs (loupe, [18293]).
 - **A step that fails** is tried 3 times, a minute apart. Then the run fails, and the workflow's owner hears once.
 
 ## Who, and what stops it going wrong
@@ -96,14 +97,17 @@ show the last 50 per workflow, and a run's log step by step.
 ## The API and CLI
 
 - `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
-  `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `POST …/workflows/{id}/secret`
-  (a new secret, shown once), `POST /v1/hooks/w/{id}/{secret}` (webhooks).
+  `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
+  (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once),
+  `POST /v1/hooks/w/{id}/{secret}` (webhooks).
+- `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
+  picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
 - MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft), `test_workflow`.
 - `pointman workflows list | show | edit | test | runs` (pm-cli).
 
 ## Versions
 
-1. **Version 1** (core: shipwright; apps: loupe; CLI: pm-cli): the `webhook`, `canary`, `schedule` and `event`
-   triggers; every step but `call`; runs, dry runs, the log. Then the canaries (MB-595).
+1. **Version 1** (core: shipwright; apps: loupe, MB-603, 24–29 Oct; CLI: pm-cli): the `webhook`, `canary`,
+   `schedule` and `event` triggers; every step but `call`; runs, dry runs, the log. Then the canaries (MB-595).
 2. **Version 2:** `extension` triggers and `call` steps.
 3. **Later:** `http` steps, workflows that run other workflows.
