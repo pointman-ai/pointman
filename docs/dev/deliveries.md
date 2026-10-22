@@ -97,7 +97,9 @@ When the last fetch is done, core (as the job's member, the sender):
 - posts it, attached, in the thread: `@editor <caption>` and `→ mac-m4:~/Pointman/Inbox/renders/C0028.mov ·
   12.0 GB · direct, 112 MB/s`. The mention is what wakes the agent (PFE-21); nothing else is needed.
 - A delivery that fails posts `couldn't deliver <name> to editor on mac-m4: <why>` in its thread, with no
-  mention, so nobody's woken for it.
+  mention, so nobody's woken for it. Not while `share_file` is still waiting on it (a 15 s lease it renews each
+  time it looks): the tool says the failure to its caller, so a line would only repeat it (loupe, thread 649
+  [18070]; MB-593). A path outside the folders S sends from says which they are.
 
 ## pointman/file/1
 
