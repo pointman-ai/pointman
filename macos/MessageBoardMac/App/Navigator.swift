@@ -40,6 +40,18 @@ final class Navigator {
     var pages: [Int: OpenPage] = [:]
     /// The open thread's page fills the window; its bar brings the thread back.
     var pageFull = false
+    /// Each thread's reply-box form while it's open (`/github add`, `/secrets add`), with what's typed in it and its sign-in:
+    /// here, not in the box, since a sign-in's page re-places the thread's panel and the box is made again (James, thread
+    /// 17421 [18748]; EXT-64). In memory only, never saved. Storing, Cancel or Esc closes the form and forgets it.
+    private(set) var secretForms: [Int: KeptSecretForm] = [:]
+
+    /// The reply box's form in `thread`, as its binding: another form keeps nothing of the last one.
+    func secretForm(_ thread: Int) -> Binding<SecretDraft?> {
+        Binding { self.secretForms[thread]?.draft } set: { new in
+            if let new, let kept = self.secretForms[thread], kept.draft.id == new.id { kept.draft = new }
+            else { self.secretForms[thread] = new.map(KeptSecretForm.init) }
+        }
+    }
     var search = ""
     /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
     let panels = Panels()
