@@ -303,6 +303,21 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertEqual(offDraft.acceptWords, "Accept · switches it off")
     }
 
+    /// A file just read isn't changed, however it was written (the fields write it back their own way), so an agent's
+    /// draft opens as Accept; an edit to a field, or to the text, changes it.
+    func testAFileJustReadIsntChanged() {
+        let draft = Self.canary.replacingOccurrences(of: "on = true", with: "on = true   # as the agent wrote it")
+        let e = WorkflowEditor(name: "canary", file: .init(liveRevision: 2, name: "canary", on: true, revision: 3, text: draft), live: Self.canary)
+        XCTAssertNotEqual(e.file.toml, draft)
+        XCTAssertFalse(e.changed)
+        e.file.steps[0].fields.set("text", text: "Decoy used")
+        XCTAssertTrue(e.changed)
+        let t = WorkflowEditor(name: "odd", file: .init(name: "odd", on: false, revision: 1, text: "name = \"x\"\nextra = 1\n"))
+        XCTAssertFalse(t.changed)
+        t.text += "# more\n"
+        XCTAssertTrue(t.changed)
+    }
+
     /// No draft waits when the newest revision is the one that runs, or when it's off.
     func testNoDraftWhenTheNewestRuns() {
         XCTAssertNil(WorkflowEditor(name: "x", file: .init(liveRevision: 3, name: "x", on: true, revision: 3, text: Self.canary), live: Self.canary).diff)

@@ -163,13 +163,14 @@ struct WorkflowsList: View {
         }
     }
 
+    /// A row: its name, its trigger and whether a draft waits, its last run; the switch with On or Off under it.
     private func row(_ w: BoardV1.WorkflowListed) -> some View {
         HStack(alignment: .center, spacing: Space.m) {
             Image(systemName: Workflows.triggerSymbol(w.trigger))
                 .font(.body).foregroundStyle(w.on ? Tone.working : .secondary)
                 .frame(width: 28, height: 28)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.control))
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(Workflows.name(w.title)).font(.body.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(w.on ? .primary : .secondary)
                 HStack(spacing: 4) {
@@ -179,21 +180,22 @@ struct WorkflowsList: View {
                         Text("draft waiting").foregroundStyle(Tone.warm).fontWeight(.medium)
                             .accessibilityIdentifier("workflow-\(w.name)-draft")
                     }
-                    Text("·")
-                    Text(WorkflowList.lastRun(w))
-                        .foregroundStyle(w.lastRun == "failed" ? Tone.needsYou : .secondary)
                 }
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(WorkflowList.lastRun(w))
+                    .font(.callout).foregroundStyle(w.lastRun == "failed" ? Tone.needsYou : .secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
-            Toggle(isOn: Binding(get: { w.on }, set: { _ in toggle(w) })) {
-                Text(w.on ? "On" : "Off")
+            VStack(spacing: 2) {
+                Toggle(isOn: Binding(get: { w.on }, set: { _ in toggle(w) })) {
+                    Text(w.on ? "On" : "Off")
+                }
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel("\(Workflows.name(w.title)): \(w.on ? "on" : "off")")
+                .accessibilityIdentifier("workflow-\(w.name)-switch")
+                Text(w.on ? "On" : "Off").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .accessibilityLabel("\(Workflows.name(w.title)): \(w.on ? "on" : "off")")
-            .accessibilityIdentifier("workflow-\(w.name)-switch")
-            Text(w.on ? "On" : "Off").font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
         }
     }
 

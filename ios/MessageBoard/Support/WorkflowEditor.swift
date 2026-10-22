@@ -100,6 +100,9 @@ final class WorkflowEditor {
     /// who saved the newest revision (an agent, for a draft)
     private(set) var savedBy: String?
     private(set) var loadedText = ""
+    /// the file as read, in the model: what "changed" compares the fields with (the text written back isn't the
+    /// text as written, so comparing texts would call every file changed)
+    private(set) var loadedFile: WorkflowFile?
     /// the revision that runs, beside an agent's draft
     private(set) var liveText: String?
     private(set) var liveProblem: String?
@@ -165,8 +168,11 @@ final class WorkflowEditor {
     /// The file as it would be saved.
     var currentText: String { asText ? text : file.toml }
 
-    /// Something's changed since it was read.
-    var changed: Bool { isNew || currentText != loadedText }
+    /// Something's changed since it was read: the text, or what the fields say.
+    var changed: Bool {
+        if isNew { return true }
+        return asText ? text != loadedText : file != loadedFile
+    }
 
     /// The title as the apps show it (Workflows.name: one line, no mentions).
     var title: String {
@@ -273,8 +279,11 @@ final class WorkflowEditor {
         text = f.text
         do {
             file = try WorkflowFile(toml: f.text)
+            loadedFile = file
             unreadable = nil
+            asText = false
         } catch {
+            loadedFile = nil
             unreadable = WorkflowFile.why(error)
             asText = true
         }
