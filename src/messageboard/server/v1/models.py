@@ -1456,6 +1456,12 @@ class NodeSecret(BaseModel):
     name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
 
 
+class NodeExtFile(BaseModel):
+    """A new version of an extension's own file (extfiles.py): its text, at most 256 KiB as UTF-8."""
+    model_config = ConfigDict(extra="forbid")
+    text: str
+
+
 class SecretOut(BaseModel):
     """An item in the vault: its versions, who may use it, the machines that hold it, and every use.
     Never its value: that's sealed to machines' keys, and only a node opens it."""

@@ -7,7 +7,8 @@
 //! - **Extension to node:** notifications `progress`, `output`, `done`, `failed` (a command's),
 //!   `checkpoint` and `event` (an event its `[[events]]` gives a `key` is kept per that key, for the node's socket
 //!   alone: [`Host::latest_event`]); requests the node answers (`secret.get`, `secret.list`, `files.publish`,
-//!   `core.call`) through [`NodeMethods`], which checks the extension's permissions first.
+//!   `files.put`, `files.list`, `files.get`, `core.call`) through [`NodeMethods`], which checks the extension's
+//!   permissions first.
 //! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
 //!   `pane.close` notifications; the extension's `pane.set`, `pane.patch`, `pane.title` and
 //!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]). A video
