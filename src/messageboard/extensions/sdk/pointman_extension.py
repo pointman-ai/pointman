@@ -19,6 +19,13 @@ Commands in the same lane run one at a time, on the lane's own thread, with its 
 between them (Resolve's API must only ever be driven from one thread). A command with no lane gets
 a thread of its own.
 
+The node's own requests to an `@ext.method` (an answer wanted) each get a thread of their own. Its
+notifications (no answer) come in streams: those for one `live` session, else one `pane`, else one
+method, run in the order they came, on that stream's thread (a call's 50 mic frames a second, or an
+agent's words as they stream, stay in order and cost one thread, not 50). An open pane's run on the
+pane's own thread, in order with its inputs, context and close (a mute never overtakes the mic), and
+one for a pane it has closed is dropped.
+
 Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
 then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
 of its own. To keep one current, pane.show(blocks) (or show(board=…)) takes all of its content each
@@ -56,6 +63,18 @@ from pathlib import Path
 from typing import Any
 
 PROTOCOL = 1
+STREAM_IDLE = 30.0          # seconds a notification stream's thread waits for more before it stops
+CLOSED_KEPT = 1024          # closed panes remembered, so a late notification for one is dropped
+
+
+def stream_key(method: str, params: Any) -> str:
+    """Which stream a notification is in: its `live` session's, else its `pane`'s, else its method's."""
+    if isinstance(params, dict):
+        for field in ("live", "pane"):
+            v = params.get(field)
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and v != "":
+                return f"{field}:{v}"
+    return f"method:{method}"
 
 
 class Retry(Exception):
@@ -345,9 +364,12 @@ class Extension:
         self._stop = threading.Event()
         self._calls = itertools.count(1)
         self._answers: dict[str, list] = {}       # our request id -> [Event, result, error]
+        self._streams: dict[str, queue.SimpleQueue] = {}    # a notification stream's key -> its queue
+        self._streams_lock = threading.Lock()
         self._openers: dict[str, Callable[[Pane], dict]] = {}
         self._panes: dict[str, Pane] = {}
         self._panes_lock = threading.Lock()
+        self._closed: dict[str, None] = {}    # ids of panes it opened and has closed, newest last (CLOSED_KEPT)
 
     # ------------------------------------------------------------ declaring
 
@@ -361,8 +383,11 @@ class Extension:
         return register
 
     def method(self, name: str):
-        """Answer one of the node's requests beyond commands (an `mcp` extension's `mcp.call_tool`).
-        Each runs on a thread of its own, so a slow one never holds up the rest."""
+        """Answer one of the node's requests beyond commands (an `mcp` extension's `mcp.call_tool`), or
+        take its notifications (`agents.text`, `pane.mic`). A request runs on a thread of its own, so a
+        slow one never holds up the rest. Notifications run in order within their stream (`stream_key`):
+        one stream's slow handler holds up only that stream. An open pane's run on the pane's thread, in
+        order with its inputs, context and close."""
         def register(fn):
             self._methods[name] = fn
             return fn
@@ -570,6 +595,42 @@ class Extension:
             if rid is not None:
                 self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}})
 
+    def _notified(self, method: str, fn: Callable[[dict], Any], params: Any) -> None:
+        """A notification goes on its stream's queue, in the order it came; a stream with none waiting
+        gets a thread, which stops once it has had nothing for STREAM_IDLE."""
+        key = stream_key(method, params)
+        if key.startswith("pane:"):
+            pid = key[len("pane:"):]
+            with self._panes_lock:
+                pane, closed = self._panes.get(pid), pid in self._closed
+            if pane is not None:        # an open pane's: in order with its inputs, context and close
+                pane._q.put(("notify", (method, fn, params), None))
+                return
+            if closed:                  # one it opened and has closed: a late frame has nowhere to go
+                return
+        with self._streams_lock:
+            q = self._streams.get(key)
+            if q is None:
+                q = self._streams[key] = queue.SimpleQueue()
+                threading.Thread(target=self._stream, args=(key, q), name=f"stream-{key}", daemon=True).start()
+            q.put((method, fn, params))
+
+    def _stream(self, key: str, q: queue.SimpleQueue) -> None:
+        while True:
+            try:
+                method, fn, params = q.get(timeout=STREAM_IDLE)
+            except queue.Empty:
+                with self._streams_lock:
+                    if q.empty():       # nothing came while it waited: the next one starts a thread again
+                        if self._streams.get(key) is q:
+                            del self._streams[key]
+                        return
+                continue
+            try:
+                fn(params)
+            except Exception:  # noqa: BLE001 - one bad notification mustn't stop its stream
+                self.log(f"{method}: " + traceback.format_exc())
+
     # ------------------------------------------------------------ panes
 
     def _pane_message(self, method: str, p: dict, rid) -> None:
@@ -629,6 +690,13 @@ class Extension:
                 for fn in pane._on_context:
                     self._guarded(fn, value)
                 continue
+            if kind == "notify":            # a notification carrying this pane (a call's pane.mic): no answer
+                method, fn, params = value
+                try:
+                    fn(params)
+                except Exception:  # noqa: BLE001 - one bad notification mustn't stop the pane
+                    self.log(f"{method}: " + traceback.format_exc())
+                continue
             try:
                 if pane._input is None:
                     raise Refused("this pane takes no input")
@@ -665,6 +733,9 @@ class Extension:
         with self._panes_lock:
             if self._panes.get(pane.id) is pane:
                 del self._panes[pane.id]
+            self._closed[pane.id] = None
+            while len(self._closed) > CLOSED_KEPT:
+                del self._closed[next(iter(self._closed))]
         pane._q.put(("close", reason, None))
         return True
 
@@ -700,8 +771,11 @@ class Extension:
                     slot[0].set()
                 continue
             if method in self._methods:
-                threading.Thread(target=self._answer, args=(self._methods[method], msg.get("params") or {}, rid),
-                                 name=f"method-{method}", daemon=True).start()
+                if rid is None:
+                    self._notified(method, self._methods[method], msg.get("params") or {})
+                else:
+                    threading.Thread(target=self._answer, args=(self._methods[method], msg.get("params") or {}, rid),
+                                     name=f"method-{method}", daemon=True).start()
                 continue
             if method in ("pane.open", "pane.input", "pane.context", "pane.close"):
                 self._pane_message(method, msg.get("params") or {}, rid)

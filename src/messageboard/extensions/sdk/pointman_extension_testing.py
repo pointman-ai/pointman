@@ -468,6 +468,11 @@ class StandInNode:
         """Ask it one of its own methods (`@ext.method`), as the node does for an mcp extension."""
         return self._request(method, params or {}, timeout)
 
+    def notify(self, method: str, params: dict | None = None) -> None:
+        """Send it a notification for one of its `@ext.method`s (no answer), as the node sends a call's
+        `pane.mic` frames or a live session's `agents.text`."""
+        self._send({"jsonrpc": "2.0", "method": method, "params": params or {}})
+
     def change_settings(self, settings: dict) -> None:
         self.settings = settings
         self._request("settings.changed", {"settings": settings})
