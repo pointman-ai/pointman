@@ -451,7 +451,7 @@ final class KeysTests: XCTestCase {
         let groups = Keys.shared.groups()
         XCTAssertEqual(groups.map(\.name), ["Panels"])
         XCTAssertEqual(groups[0].actions.map(\.id), [
-            "panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
+            "panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.side_out", "panels.even",
             "panels.focus_left", "panels.focus_right", "panels.focus_up", "panels.focus_down",
             "panels.resize_left", "panels.resize_right", "panels.resize_up", "panels.resize_down",
             "panels.swap_left", "panels.swap_right", "panels.swap_up", "panels.swap_down",
