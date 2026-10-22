@@ -81,6 +81,9 @@ pub struct Opts {
     /// The workspace's MCP servers on the node's machine, as `GET /v1/node/agent/mcp-servers` lists them (each a
     /// record with its `agents`); null answers 404, as a core from before them.
     pub mcp_servers: Arc<Mutex<Value>>,
+    /// Extensions' own files (EXT-62, core's extfiles.py), by `<ext>/<path>`: each version's `{text, by, updated_at}`,
+    /// oldest first. Only `demo` is installed on the node's machine.
+    pub extfiles: Arc<Mutex<std::collections::BTreeMap<String, Vec<Value>>>>,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -140,6 +143,7 @@ impl Default for Opts {
             themes: Arc::new(Mutex::new(Value::Null)),
             themes_delay: Duration::ZERO,
             mcp_servers: Arc::new(Mutex::new(Value::Null)),
+            extfiles: Arc::default(),
         }
     }
 }
@@ -308,6 +312,7 @@ async fn connection(
                         let themes = opts.themes.clone();
                         let themes_delay = opts.themes_delay;
                         let mcp_servers = opts.mcp_servers.clone();
+                        let extfiles = opts.extfiles.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
@@ -321,6 +326,7 @@ async fn connection(
                                 .or_else(|| approvals_answer(&f))
                                 .or_else(|| config_answer(&f, &config))
                                 .or_else(|| themes_answer(&f, &themes, themes_delay))
+                                .or_else(|| extfiles_answer(&f, &extfiles))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -827,6 +833,63 @@ fn config_view(c: &Value, on: Option<&str>, layers: bool) -> Value {
         out["devices"] = json!(devices);
     }
     out
+}
+
+/// An extension's own files as core keeps them (EXT-62, core's extfiles.py): `PUT /v1/node/extfiles/{ext}/{path}`
+/// adds a version (the same text as the newest adds none), `GET /v1/node/extfiles/{ext}?prefix=` lists the newest of
+/// each under the prefix, and `GET /v1/node/extfiles/{ext}/{path}?version=` gives one, 404 when there's none. Only
+/// `demo` is installed: any other extension is a 403, as core's is.
+fn extfiles_answer(
+    call: &Value,
+    files: &Mutex<std::collections::BTreeMap<String, Vec<Value>>>,
+) -> Option<(Duration, u16, Value)> {
+    let (method, rest) = (call["method"].as_str()?, call["path"].as_str()?.strip_prefix("/v1/node/extfiles/")?);
+    let (ext, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let machine = call["query"]["machine"].as_str().unwrap_or_default();
+    let error = |status: u16, code: &str, message: String| {
+        Some((Duration::ZERO, status, json!({"error": {"code": code, "message": message}})))
+    };
+    if ext != "demo" {
+        return error(403, "forbidden", format!("{ext} isn't installed on {machine} (as its node last reported)"));
+    }
+    let mut files = files.lock().unwrap();
+    let key = format!("{ext}/{path}");
+    // a version as core gives it: with its text for a get, without in a list
+    let out = |path: &str, n: usize, v: &Value, text: bool| {
+        let mut o = json!({"path": path, "version": n, "updated_at": v["updated_at"], "by": v["by"]});
+        if text {
+            o["text"] = v["text"].clone();
+        }
+        o
+    };
+    match (method, path) {
+        ("GET", "") => {
+            let prefix = call["query"]["prefix"].as_str().unwrap_or_default();
+            let listed: Vec<Value> = files
+                .iter()
+                .filter_map(|(k, vs)| k.strip_prefix("demo/").filter(|p| p.starts_with(prefix)).map(|p| (p, vs)))
+                .map(|(p, vs)| out(p, vs.len(), vs.last().unwrap(), false))
+                .collect();
+            Some((Duration::ZERO, 200, json!({"files": listed})))
+        }
+        ("PUT", _) => {
+            let versions = files.entry(key).or_default();
+            if versions.last().is_none_or(|v| v["text"] != call["body"]["text"]) {
+                let at = format!("2026-10-22T08:00:{:02}.000Z", versions.len());
+                versions.push(json!({"text": call["body"]["text"], "by": machine, "updated_at": at}));
+            }
+            Some((Duration::ZERO, 200, json!({"path": path, "version": versions.len()})))
+        }
+        ("GET", _) => {
+            let versions = files.get(&key).cloned().unwrap_or_default();
+            let n = call["query"]["version"].as_str().and_then(|v| v.parse().ok()).unwrap_or(versions.len());
+            match versions.get(n.wrapping_sub(1)) {
+                Some(v) => Some((Duration::ZERO, 200, out(path, n, v, true))),
+                None => error(404, "not_found", format!("no file {path}")),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// A person's own themes as core keeps them (MB-382, docs/dev/themes.md § Sync): one version for all of

@@ -493,6 +493,101 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(answers[8]["result"]["body"]["id"], 4401, "{answers}");
 }
 
+/// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,
+/// versioned (`files.put`, `files.list`, `files.get`), through core's routes for the extension the node runs: never one
+/// it names. A bad path or too much text is refused before core is asked.
+#[tokio::test]
+async fn an_extension_keeps_its_own_files_and_reads_them_back() {
+    let dir = Scratch::new("files");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let put = |path: &str, text: &str| json!(["files.put", {"path": path, "text": text}]);
+    let get = |path: &str, version: Value| json!(["files.get", {"path": path, "version": version}]);
+    let asks = json!([
+        put("impacts/mb-607.json", "{\"status\": \"open\"}"),
+        put("impacts/mb-607.json", "{\"status\": \"fixed\"}"),
+        // the extension names another one's: the node asks for its own
+        ["files.put", {"path": "recent.md", "text": "# Recent", "ext": "other"}],
+        ["files.list", {"prefix": "impacts/"}],
+        ["files.list", {}],
+        get("impacts/mb-607.json", Value::Null),
+        get("impacts/mb-607.json", json!(1)),
+        get("impacts/mb-607.json", json!(3)),
+        get("impacts/none.json", Value::Null),
+        put("/etc/passwd", "x"),
+        put("impacts/../../x", "x"),
+        put("Impacts.json", "x"),
+        put(&"x".repeat(201), "x"),
+        put("impacts//x.toml", "x"),
+        put("impacts/", "x"),
+        ["files.put", {"path": "big.txt", "text": "x".repeat((256 << 10) + 1)}],
+        ["files.put", {"path": "a.txt"}],
+        ["files.list", {"prefix": "../"}],
+        ["files.list", {"prefix": "impacts//"}],
+        get("impacts/mb-607.json", json!(0)),
+    ]);
+    let answers = posts_job(&mut core, &ctl, &node, 540, json!({"post": false, "asks": asks, "calls": []})).await;
+    let machine = hello["machine"].as_str().unwrap();
+    assert_eq!(answers[0]["result"], json!({"path": "impacts/mb-607.json", "version": 1}), "{answers}");
+    assert_eq!(answers[1]["result"], json!({"path": "impacts/mb-607.json", "version": 2}), "{answers}");
+    assert_eq!(answers[2]["result"], json!({"path": "recent.md", "version": 1}), "{answers}");
+    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": machine,
+                                    "updated_at": "2026-10-22T08:00:01.000Z"}]});
+    assert_eq!(answers[3]["result"], impacts, "{answers}");
+    let every: Vec<&str> =
+        answers[4]["result"]["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
+    assert_eq!(every, ["impacts/mb-607.json", "recent.md"]);
+    let newest = json!({"path": "impacts/mb-607.json", "version": 2, "text": "{\"status\": \"fixed\"}", "by": machine,
+                        "updated_at": "2026-10-22T08:00:01.000Z"});
+    assert_eq!(answers[5]["result"], newest, "{answers}");
+    assert_eq!(answers[6]["result"]["text"], "{\"status\": \"open\"}", "{answers}");
+    let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+    assert_eq!(refused(7), "no file impacts/mb-607.json at version 3");
+    assert_eq!(refused(8), "no file impacts/none.json");
+    let bad_path = "path: relative, at most 200 characters of a-z 0-9 . _ - /, with no .. or empty part";
+    for n in 9..=14 {
+        assert_eq!(refused(n), bad_path, "{answers}");
+    }
+    assert_eq!(refused(15), format!("text: at most 256 KiB, and this is {} bytes", (256 << 10) + 1));
+    assert_eq!(refused(16), "files.put needs the text to keep");
+    let bad_prefix = "prefix: relative, at most 200 characters of a-z 0-9 . _ - /, with no .. or empty part";
+    assert_eq!((refused(17), refused(18)), (bad_prefix.to_string(), bad_prefix.to_string()));
+    assert_eq!(refused(19), "files.get's version is a number from 1");
+
+    // core was asked for the good ones alone, each for demo on this machine
+    let asked: Vec<Value> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/extfiles/")))
+        .cloned()
+        .collect();
+    let paths: Vec<String> = asked.iter().map(|f| format!("{} {}", f["method"], f["path"]).replace('"', "")).collect();
+    assert_eq!(
+        paths,
+        [
+            "PUT /v1/node/extfiles/demo/impacts/mb-607.json",
+            "PUT /v1/node/extfiles/demo/impacts/mb-607.json",
+            "PUT /v1/node/extfiles/demo/recent.md",
+            "GET /v1/node/extfiles/demo",
+            "GET /v1/node/extfiles/demo",
+            "GET /v1/node/extfiles/demo/impacts/mb-607.json",
+            "GET /v1/node/extfiles/demo/impacts/mb-607.json",
+            "GET /v1/node/extfiles/demo/impacts/mb-607.json",
+            "GET /v1/node/extfiles/demo/impacts/none.json",
+        ]
+    );
+    assert!(asked.iter().all(|f| f["query"]["machine"] == machine), "{asked:?}");
+    assert_eq!(asked[0]["body"], json!({"text": "{\"status\": \"open\"}"}));
+    assert_eq!(asked[6]["query"]["version"], "1");
+}
+
 /// EXT-23 (docs/dev/review.md, "The node's socket"): something on the machine runs an extension's command over the
 /// node's socket (`ext.call`), its params checked first, and waits on its events (`ext.wait`). A keyed event is kept per
 /// key, so one key's change never answers another's wait, and never reaches core; a `failed`'s `code` comes back.

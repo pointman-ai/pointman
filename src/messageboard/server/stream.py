@@ -152,8 +152,15 @@ class Streams:
         return self.gone.get(machine or "", self.started)
 
 
+MAX_KINDS = 512        # the request kinds a node may take: core's own and every extension's commands
+MAX_KIND = 64          # one kind's length
+
+
 def _kinds(value) -> list[str]:
-    return [k for k in value or [] if isinstance(k, str)][:64]
+    """The kinds a node says it takes, as it said them: at most MAX_KINDS, each at most MAX_KIND characters. Core
+    once kept only the first 64, so mac-m4's 65th and on (trace.live, trace.thread, docs.publish) sat queued for
+    good (patchbay, thread 17979 [18586])."""
+    return [k for k in value or [] if isinstance(k, str) and 0 < len(k) <= MAX_KIND][:MAX_KINDS]
 
 
 def _extensions(value) -> list[dict]:

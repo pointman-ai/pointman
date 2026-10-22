@@ -122,6 +122,11 @@ const OWN_POST_KEYS: &[&str] = &["id", "thread_id", "deleted", "reactions"];
 /// (not the extension's own, which it can write).
 const OWN_POSTS_KEPT: usize = 5000;
 
+/// An extension's own files (`files.put`, `files.list`, `files.get`; EXT-62): the longest path and the most text, as
+/// core's extfiles.py has them.
+const FILE_PATH_MAX: usize = 200;
+const FILE_TEXT_MAX: usize = 256 << 10;
+
 /// The agents this node runs, each `{handle, client, session_id, thread_id}`, for extensions' `agents.sessions`.
 pub type AgentSessions = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
 
@@ -1599,6 +1604,58 @@ impl Extensions {
         outputs::publish(files.as_ref(), cmd, done, roots, dailies, &self.opts.node).await
     }
 
+    /// `files.put`, `files.list` and `files.get`: the extension's own files, versioned in the workspace (core's
+    /// extfiles.py, EXT-62), so it reads back what it kept from any node it runs on. `id` is the extension the node
+    /// runs, never one it names; a bad path or too much text is refused before core is asked.
+    async fn own_files(&self, id: &str, method: &str, p: &Value) -> Result<Value, String> {
+        let said = |status: u16, body: &Value| {
+            let why = body["error"]["message"].as_str().or(body["detail"].as_str());
+            why.map_or_else(|| format!("core answered {status}"), str::to_string)
+        };
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        if method == "files.list" {
+            let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("");
+            file_path(prefix, "prefix")?;
+            q.insert("prefix".into(), json!(prefix));
+            let (status, body) = self.core("GET", &format!("/v1/node/extfiles/{id}"), q, None).await?;
+            if status != 200 {
+                return Err(said(status, &body));
+            }
+            return Ok(json!({"files": body.get("files").cloned().unwrap_or_else(|| json!([]))}));
+        }
+        let path = p.get("path").and_then(Value::as_str).ok_or_else(|| format!("{method} needs the file's path"))?;
+        file_path(path, "path")?;
+        let at = format!("/v1/node/extfiles/{id}/{path}");
+        if method == "files.put" {
+            let text = p.get("text").and_then(Value::as_str).ok_or("files.put needs the text to keep")?;
+            if text.len() > FILE_TEXT_MAX {
+                return Err(format!("text: at most 256 KiB, and this is {} bytes", text.len()));
+            }
+            let (status, body) = self.core("PUT", &at, q, Some(json!({"text": text}))).await?;
+            if status != 200 {
+                return Err(said(status, &body));
+            }
+            return Ok(json!({"path": path, "version": body["version"]}));
+        }
+        let version = match p.get("version") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_i64().filter(|n| *n > 0).ok_or("files.get's version is a number from 1")?),
+        };
+        if let Some(v) = version {
+            q.insert("version".into(), json!(v.to_string()));
+        }
+        let (status, body) = self.core("GET", &at, q, None).await?;
+        if status == 404 {
+            return Err(version.map_or_else(|| format!("no file {path}"), |v| format!("no file {path} at version {v}")));
+        }
+        if status != 200 {
+            return Err(said(status, &body));
+        }
+        Ok(json!({"path": path, "version": body["version"], "text": body["text"], "updated_at": body["updated_at"],
+                  "by": body["by"]}))
+    }
+
     async fn patch(&self, path: &str, body: Value) {
         let body = to_raw_value(&body).expect("encodes");
         if let Err(e) = self.stream.call("PATCH", path, &Map::new(), &BTreeMap::new(), Some(&body)).await {
@@ -1989,6 +2046,7 @@ impl NodeMethods for Extensions {
                     }
                     Ok(published)
                 }
+                "files.put" | "files.list" | "files.get" => self.own_files(id, method, &p).await,
                 "agents.sessions" => {
                     if !manifest.permissions.agents {
                         return Err(format!(
@@ -2075,6 +2133,24 @@ impl NodeMethods for Extensions {
                 other => Err(format!("no method {other}")),
             }
         })
+    }
+}
+
+/// A path of an extension's own file (or a prefix of them, which may be empty), as core's extfiles.py takes one:
+/// relative, at most 200 characters of `a-z 0-9 . _ - /`, with no `..` and no empty part (a prefix may end in `/`).
+fn file_path(path: &str, what: &str) -> Result<(), String> {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    if what == "prefix" {
+        parts.pop();
+    }
+    let ok = path.len() <= FILE_PATH_MAX
+        && path.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/'))
+        && !path.contains("..")
+        && !parts.contains(&"");
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{what}: relative, at most 200 characters of a-z 0-9 . _ - /, with no .. or empty part"))
     }
 }
 
