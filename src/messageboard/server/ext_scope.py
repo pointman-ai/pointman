@@ -92,7 +92,12 @@ def missing(conn, workspace_id: int, machine: str, has: set[str]) -> list[tuple[
 
 def queue(conn, workspace_id: int, machine: str, extension: str, kind: str, want: str | None = None,
           version: str | None = None, by: tuple[str, int | None] = ("core", None)) -> int:
-    """An `extension.install` or `extension.remove` job for one machine's node. Returns its id."""
+    """An `extension.install` or `extension.remove` job for one machine's node. Returns its id. An install's
+    extension's vault items are sealed for that machine first (ext_vault.follow), so they're there when it starts."""
+    if kind == "extension.install":
+        from . import ext_vault      # ext_vault → mcp_servers → this module
+
+        ext_vault.follow(conn, workspace_id, machine, extension)
     t = db.now()
     params = {"id": extension, **({"version": version} if version else {}), **({"want": want} if want is not None else {})}
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,

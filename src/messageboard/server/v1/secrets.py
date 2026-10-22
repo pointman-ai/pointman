@@ -24,8 +24,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, node_binding, secret_access, secret_requests, sessions, sign_ins, terminals,
-                vault)
+from .. import (audit, board, devices, ext_vault, node_binding, secret_access, secret_requests, sessions, sign_ins,
+                terminals, vault)
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
@@ -328,11 +328,14 @@ def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[st
 @router.get("/node/vault", include_in_schema=False)
 def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> list[dict]:
     """An extension's items this machine holds a seal of (`prefix`: "rota."): their names and newest
-    versions, never a value."""
+    versions, never a value. Those it has no seal of yet are sealed for it by a machine that holds them
+    (ext_vault.follow; MB-585), and listed once that's done."""
     ext = prefix[:-1] if prefix.endswith(".") else ""
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext):
         raise ApiError(400, "invalid_request", 'prefix: an extension\'s id and a dot, like "rota."')
     machine, ws = _for_extension(c, p, machine, ext)
+    with core_db.transaction(c):
+        ext_vault.follow(c, ws, machine, ext)
     rows = c.execute("""SELECT i.name, MAX(s.version) AS version FROM vault_items i
                         JOIN secrets s ON s.item = i.name AND s.status = 'ready'
                              AND (s.expires_at IS NULL OR s.expires_at > ?)

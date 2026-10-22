@@ -85,11 +85,14 @@ def machines(conn, secret) -> list[str]:
         return sorted(r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_key IS NOT NULL"))
     ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
     rows = conn.execute(f"SELECT machine FROM members WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
-    # and where the workspace's MCP servers that name it are: their nodes resolve it (mcp_servers.py)
+    # and where the workspace's MCP servers that name it are: their nodes resolve it (mcp_servers.py), and an
+    # extension's item (rota.work) where that extension runs (ext_vault.py)
+    from . import ext_vault
     from .mcp_servers import machines_for_item
 
     servers = machines_for_item(conn, secret["item"]) if secret["item"] else set()
-    return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"]), *servers})
+    running = ext_vault.machines_for_item(conn, secret["item"]) if secret["item"] else set()
+    return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"]), *servers, *running})
 
 
 def key_status(row) -> str:
