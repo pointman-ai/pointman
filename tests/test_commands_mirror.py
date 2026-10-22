@@ -94,8 +94,8 @@ def test_who_may_run_what(core):  # noqa: F811
         assert run(core, text, who="mac").status_code == 403, text           # a node never runs one
     assert run(core, "/member list", who="scene").status_code == 403         # an owner's or admin's, from an app
     assert run(core, "/member list", who="editor").status_code == 403
-    assert refused(run(core, "/add blender", who="scene"), 403)               # an owner's, as its install route
-    assert "only the workspace's owners and admins" in refused(run(core, "/add blender", who="editor"), 403)
+    assert refused(run(core, "/upgrade blender", who="scene"), 403)            # an owner's, as its route (/add and /remove: agents too, MB-586)
+    assert "only the workspace's owners and admins" in refused(run(core, "/add blender --url https://x.dev/mcp", who="editor"), 403)
     assert refused(run(core, "/config list", who="scene"), 403)              # a person's own settings
     assert refused(run(core, "/devices", who="scene"), 403)
     for bad in ("/nonsense", "health", "/tasks", "/projects export MB", "/devices add phone"):

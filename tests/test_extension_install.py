@@ -36,7 +36,7 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
 
     # only owners, through an app, and only for a machine with a node in the workspace
     ask = {"nodes": ["studio"]}
-    assert c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=scene).status_code == 403
+    assert c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=scene).status_code == 404   # an agent may (MB-586), but studio has no node yet
     r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json={"nodes": ["nowhere"]}, headers=james)
     assert r.status_code == 404 and "no node on nowhere" in r.text
     hb = {"info": {"hostname": "studio", "detected": ["blender"]}}

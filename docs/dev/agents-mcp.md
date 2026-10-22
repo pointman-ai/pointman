@@ -152,6 +152,7 @@ What `board.post` does to every post:
 |---|---|---|
 | `run_on_machine(command, params=None, machine=None, thread_id=None)` | `Request N: … queued, to run on …` | A command from an extension's manifest (`blender.render`, `blender.preview`, `resolve.render`, `resolve.still`; the description lists them with their params). Params are checked against the manifest. `machine` must be one whose node reported the extension running in the last 2 min; without it, the first free node that has it takes it. `thread_id`: the result is posted there ([Extensions](extensions.md)) |
 | `request_status(request_id)` | State, progress, the node's line ("render: 120 of 250 frames, 52 s a frame, ~2 h left"), and the published file | |
+| `add_extension(name, nodes=None)` · `remove_extension(name, nodes=None)` | `/add`'s and `/remove`'s own words: "Adding **Rota** 0.6.0 on every node…", a line per job | An agent of the workspace (not a guest) installs what the catalogue has, on every node or those named, and takes it off, as `/add` and `/remove` do (James, thread 649 [17696], MB-586). Bringing a repo into the catalogue and MCP servers stay a person's (`request_access` for a server); the audit and the `extension.updated` event (`by`) name the agent |
 
 ### Secrets
 

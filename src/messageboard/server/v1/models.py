@@ -1193,6 +1193,8 @@ class ApprovalCallIn(BaseModel):
 class ExtensionChange(BaseModel):
     id: str = Field(examples=["linear"], description="the extension's id (an MCP server's name)")
     change: Literal["added", "changed", "removed", "granted", "revoked", "installed", "uninstalled", "signed_in"]
+    by: str | None = Field(None, examples=["loupe"], description="the handle of whoever installed or uninstalled it "
+                           "(a person, an agent or a node's machine); null for a change nobody made by hand")
 
 
 class AgentChanges(BaseModel):

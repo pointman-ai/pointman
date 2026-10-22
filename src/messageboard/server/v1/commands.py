@@ -236,6 +236,12 @@ def spec(given: str) -> tuple[str, str | None]:
     return ext, f"=={version}" if version else rng.replace(" ", "") if rng else None
 
 
+def person_or_agent(p) -> None:
+    """/add and /remove of a catalogue extension are an app's, or an agent's own (MB-586); the rest need an app."""
+    if p.kind != "agent":
+        person(p)
+
+
 def jobs_line(jobs, doing: str) -> list[str]:
     return [f"- {j.machine}: {doing} ({j.job})" for j in jobs]
 
@@ -254,7 +260,7 @@ def add(x: Call, given: list[str]) -> str:
         raise Usage(f"usage: {usage}")
     if opts.keys() & {"url", "command", "oauth", "no-oauth", "header", "env"} or program_args is not None:
         return add_mcp(x, pos[0], opts, program_args)
-    person(x.p)
+    person_or_agent(x.p)
     registry = _registry(x.request)
     added = ""
     if REPO.match(pos[0]):              # its repo, as the marketplace's install line names it
@@ -336,7 +342,7 @@ def remove(x: Call, given: list[str]) -> str:
         extensions.remove_extension(name, x.request, x.w, x.p, x.c)
         return f"Removed the MCP server **{name}**: the agents it was for restart without it when each is next idle. " \
                "Its secrets stay in the vault."
-    person(x.p)
+    person_or_agent(x.p)
     out = extensions.uninstall_extension(name, ExtensionNodesIn(nodes=nodes_scope(opts)), x.request, x.w, x.p, x.c)
     said = [f"Removing **{name}** from " + ("every node" if "nodes" not in opts else ", ".join(nodes_scope(opts)))
             + ". The catalogue keeps it, so adding it back is quick."]

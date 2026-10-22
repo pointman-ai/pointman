@@ -122,11 +122,12 @@ def machines(conn, workspace_id: int, extension: str) -> list[str]:
     return mcp_servers.machines_of(conn, workspace_id) if s == ALL else list(s)
 
 
-def changed(conn, workspace_id: int, extension: str, change: str) -> None:
-    """extension.updated for the apps: which extension, and how (inside the caller's transaction)."""
+def changed(conn, workspace_id: int, extension: str, change: str, by: int | None = None) -> None:
+    """extension.updated for the apps: which extension, how, and who (a member's id) when someone did it (inside
+    the caller's transaction)."""
     assert change in CHANGES, change
-    conn.execute("INSERT INTO extension_changes (workspace_id, extension, change, at) VALUES (?, ?, ?, ?)",
-                 (workspace_id, extension, change, db.now()))
+    conn.execute("INSERT INTO extension_changes (workspace_id, extension, change, at, by_member) VALUES (?, ?, ?, ?, ?)",
+                 (workspace_id, extension, change, db.now(), by))
 
 
 # ---------------------------------------------------------------- a node that connects

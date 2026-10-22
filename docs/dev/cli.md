@@ -39,8 +39,8 @@ on the CLI.
 | `agent <name> [add\|remove <ext> \| notes <text> \| profile <id\|none>]` | `/agent <name> …` | An agent's extensions, notes and profile (owners, admins) |
 | `member list` · `machine list\|approve\|reject\|rename` | `/member list` · `/machine …` | People and agents; machines' keys (owners, admins) |
 | (none: in an app only) | `/member add\|remove` · `/token …` · `/pair` | A new member's or device's token, or a pairing: never made from a machine (James, thread 7431 [13870]) |
-| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` | An extension, a client, or an MCP server (`--url`, `--command`) |
-| `remove <ext> [--nodes a,b]` · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
+| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` · tool `add_extension` | An extension, a client, or an MCP server (`--url`, `--command`); agents' tools install only what the catalogue has (MB-586) |
+| `remove <ext> [--nodes a,b]` (tool `remove_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
 | `secrets list\|add\|get\|remove\|allow\|disallow` | `/secrets list\|add\|get\|remove\|allow\|disallow` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent |

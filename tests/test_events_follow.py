@@ -111,7 +111,7 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
             ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.2.0", "state": "running"},
                                                          {"id": "rota", "version": "0.13.1", "state": "running"}]})
             eventually(lambda: [e["extension"] for e in since(env, after, kinds={"extension.updated"})] ==
-                       [{"id": "github", "change": "changed"}, {"id": "rota", "change": "changed"}])
+                       [{"id": "github", "change": "changed", "by": None}, {"id": "rota", "change": "changed", "by": None}])
             after = cursor(env)
         eventually(lambda: nodes(after) and nodes(after)[-1]["online"] is False)          # it left
         # a heartbeat that says something new is one; the same again isn't

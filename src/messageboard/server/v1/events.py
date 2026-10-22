@@ -179,8 +179,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     if changes := list({r["subject"] for r in rows if r["kind"] == "extension.updated"}):
         from .models import ExtensionChange
 
-        extensions = {r["id"]: ExtensionChange(id=r["extension"], change=r["change"]) for r in c.execute(
-            f"SELECT id, extension, change FROM extension_changes WHERE id IN ({','.join('?' * len(changes))})",
+        extensions = {r["id"]: ExtensionChange(id=r["extension"], change=r["change"], by=r["handle"]) for r in c.execute(
+            f"""SELECT x.id, x.extension, x.change, m.handle FROM extension_changes x
+                LEFT JOIN members m ON m.id = x.by_member WHERE x.id IN ({','.join('?' * len(changes))})""",
             changes)}
     approvals_ = {}     # each approval.created / approval.updated's approval as it is now (yours only: member_id)
     if asked := list({r["subject"] for r in rows if r["kind"] in ("approval.created", "approval.updated")}):
