@@ -84,6 +84,9 @@ pub struct Opts {
     /// Extensions' own files (EXT-62, core's extfiles.py), by `<ext>/<path>`: each version's `{text, by, updated_at}`,
     /// oldest first. Only `demo` is installed on the node's machine.
     pub extfiles: Arc<Mutex<std::collections::BTreeMap<String, Vec<Value>>>>,
+    /// What `POST /v1/node/agents/{handle}/live` answers (VOICE-6), each once and in order: `(status, body)`. With none
+    /// left, a 404, as a core from before it.
+    pub live: Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -144,6 +147,7 @@ impl Default for Opts {
             themes_delay: Duration::ZERO,
             mcp_servers: Arc::new(Mutex::new(Value::Null)),
             extfiles: Arc::default(),
+            live: Arc::default(),
         }
     }
 }
@@ -313,6 +317,7 @@ async fn connection(
                         let themes_delay = opts.themes_delay;
                         let mcp_servers = opts.mcp_servers.clone();
                         let extfiles = opts.extfiles.clone();
+                        let live = opts.live.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
@@ -327,6 +332,7 @@ async fn connection(
                                 .or_else(|| config_answer(&f, &config))
                                 .or_else(|| themes_answer(&f, &themes, themes_delay))
                                 .or_else(|| extfiles_answer(&f, &extfiles))
+                                .or_else(|| live_answer(&f, &live))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -694,6 +700,19 @@ pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Durat
         (false, Some("studio")) => (Duration::ZERO, 200, json!({"servers": servers})),
         (false, m) => (Duration::ZERO, 403, json!({"detail": format!("this token isn't {m:?}'s")})),
     })
+}
+
+/// An agent's live session in a call (VOICE-6): the next of the answers the test set.
+pub fn live_answer(call: &Value, live: &Mutex<std::collections::VecDeque<(u16, Value)>>) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.split('?').next()?;
+    let handle = path.strip_prefix("/v1/node/agents/")?.strip_suffix("/live")?;
+    if call["method"] != "POST" || handle.contains('/') {
+        return None;
+    }
+    let (status, body) = live.lock().unwrap().pop_front().unwrap_or_else(|| {
+        (404, json!({"error": {"code": "not_found", "message": "no such route"}}))
+    });
+    Some((Duration::ZERO, status, body))
 }
 
 pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {

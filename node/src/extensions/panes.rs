@@ -869,6 +869,8 @@ struct Live {
     video: OnceLock<Arc<Video>>,
     /// A call pane's sound and paths, the same.
     call: OnceLock<Arc<Call>>,
+    /// The thread its open named (`context.thread`, `thr_<id>`): a call's agents join in it (VOICE-6).
+    thread: Option<u64>,
     /// Said once: the extension sent a frame over 4 MiB.
     too_big: AtomicBool,
     /// Who controls it now, until when (EXT-58).
@@ -918,6 +920,13 @@ pub struct Panes {
     terminals: OnceLock<Arc<crate::terminals::Terminals>>,
     /// How long a video or call pane stays with no path attached (60 s; tests say less).
     no_viewer: OnceLock<Duration>,
+    /// Told each call pane that closes: its agents' live sessions leave (VOICE-6).
+    call_closed: OnceLock<Arc<dyn Fn(&str) + Send + Sync>>,
+}
+
+/// A thread's id as a pane's context names it: `thr_<id>`, or the number.
+fn thread_id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.strip_prefix("thr_")?.parse().ok()).filter(|t| *t > 0)
 }
 
 /// What a video or call pane's task keeps of its paths.
@@ -1120,7 +1129,26 @@ impl Panes {
             open: Mutex::default(),
             terminals: OnceLock::new(),
             no_viewer: OnceLock::new(),
+            call_closed: OnceLock::new(),
         })
+    }
+
+    /// What's told each call pane that closes (once: the extensions' live sessions).
+    pub fn on_call_closed(&self, f: Arc<dyn Fn(&str) + Send + Sync>) {
+        let _ = self.call_closed.set(f);
+    }
+
+    /// The thread of `ext`'s open call pane `pane`, for its agents to join a call in (VOICE-6): only its own, only
+    /// a call whose key checked, only one whose open named a thread.
+    pub fn call_thread(&self, pane: &str, ext: &str) -> Result<u64, String> {
+        let live = self.open.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane:?} is open here"))?;
+        if live.ext != ext {
+            return Err(format!("pane {pane} is {}'s, not {ext}'s", live.ext));
+        }
+        if live.format != Format::Call || live.call.get().is_none() || *live.closed.borrow() {
+            return Err(format!("pane {pane} isn't an open call"));
+        }
+        live.thread.ok_or_else(|| format!("pane {pane}'s call names no thread (context.thread)"))
     }
 
     /// Video and call panes take terminals' keys, listener and iroh endpoint, and close after `no_viewer` without
@@ -1289,6 +1317,11 @@ impl Panes {
         live.host.unwatch_pane(id);
         if ext {
             let _ = live.host.notify("pane.close", json!({"pane": id, "reason": reason}));
+        }
+        if live.format == Format::Call {
+            if let Some(f) = self.call_closed.get() {
+                f(id);
+            }
         }
         let video = live.video.get().map(|v| {
             v.close();
@@ -1957,6 +1990,7 @@ impl Panes {
             open: open.to_string(),
             target: p["target"].clone(),
             person: p["viewer"]["person"].clone(),
+            thread: thread_id(&p["context"]["thread"]),
             held: AtomicBool::new(false),
             format,
             host,
