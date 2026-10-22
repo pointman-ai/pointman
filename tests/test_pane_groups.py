@@ -307,7 +307,7 @@ def test_closing_a_groups_first_closes_its_members(core):
         closes(studio, s, "closed")
         told = [next_of(app, "pane_ctl") for _ in range(3)]
         assert [(t["id"], t["op"], t["reason"]) for t in told] == [(x, "closed", "closed") for x in (a, n, s)]
-        assert listed(core) == set()
+        eventually(lambda: listed(core) == set())     # the record follows the nodes' and apps' word
         assert core["c"].delete(f"{URL}/{n}", headers=core["james"]).status_code == 204   # an EXT-65 app's own, after
 
         a, n, s = opened_group(core, (air, nixos, studio), app)              # again, closed in the app
@@ -317,7 +317,7 @@ def test_closing_a_groups_first_closes_its_members(core):
         closes(studio, s, "tab closed")
         told = [next_of(app, "pane_ctl") for _ in range(3)]
         assert [(t["id"], t["op"], t["reason"]) for t in told] == [(x, "closed", "tab closed") for x in (a, n, s)]
-        assert listed(core) == set()
+        eventually(lambda: listed(core) == set())
     eventually(lambda: {r["close_reason"] for r in rows(core, "SELECT close_reason FROM panes")} == {"closed",
                                                                                                    "tab closed"})
 
@@ -326,10 +326,10 @@ def test_closing_a_member_closes_only_it(core):
     with three(core) as ((air, nixos, studio), app, (a, n, s)):
         assert core["c"].delete(f"{URL}/{n}", headers=core["james"]).status_code == 204
         closes(nixos, n, "closed")
-        assert listed(core) == {a, s}
+        eventually(lambda: listed(core) == {a, s})
         app.send_json({"t": "pane_ctl", "id": s, "op": "close", "reason": "done"})
         closes(studio, s, "done")
-        assert listed(core) == {a}
+        eventually(lambda: listed(core) == {a})       # a close from the app is recorded just after it's said
 
 
 def test_a_groups_first_left_out_of_panes_held_closes_its_members(core, monkeypatch):
@@ -361,7 +361,7 @@ def test_a_groups_first_losing_its_node_closes_nothing_else(soon, core):
                 a, s = opened_group(core, (air, studio), app)
             closed = next_of(app, "pane_ctl")                           # unclaimed: closed, as its node's gone
             assert (closed["id"], closed["reason"]) == (a, "node_gone")
-            assert listed(core) == {s}
+            eventually(lambda: listed(core) == {s})
             app.send_json({"t": "pane", "id": s, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "h"}})
             assert next_of(studio, "pane")["event"]["block"] == "h"     # the studio's carries on
             if close == "pane_ctl":
@@ -371,4 +371,4 @@ def test_a_groups_first_losing_its_node_closes_nothing_else(soon, core):
             why = "tab closed" if close == "pane_ctl" else "closed"
             closes(studio, s, why)
             assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": s, "op": "closed", "reason": why}
-            assert listed(core) == set()
+            eventually(lambda: listed(core) == set())

@@ -173,4 +173,4 @@ def test_it_stays_quick_as_the_board_grows(env):
     assert len(out["needs_you"]) >= 8 and len(out["runs"]["items"]) == 8
     big = statements(r)
     assert big <= small, (small, big)
-    assert big <= 100, big
+    assert big <= 102, big     # 100, and 2 for its posts' references (MB-613): a fixed cost, however many posts
