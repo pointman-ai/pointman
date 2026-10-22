@@ -47,6 +47,9 @@ struct PaneOpened: Decodable, Hashable {
     var snapshot: Snapshot?
     /// a video pane's key, from this app's own open (core's answer never has it)
     var video: VideoKey? = nil
+    /// a pane opened on every machine that runs its extension (`machines = "all"`; EXT-65): each machine's open
+    /// answer, this one's first among them
+    var group: [PaneOpened]? = nil
 
     struct Snapshot: Codable, Hashable {
         var format: PaneFormat?
@@ -63,7 +66,7 @@ struct PaneOpened: Decodable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, `extension`, open, machine, state, format, title, snapshot
+        case id, `extension`, open, machine, state, format, title, snapshot, group
         case openedBy = "opened_by"
     }
 }
@@ -118,6 +121,9 @@ final class PaneSession: Identifiable {
     private(set) var pagePath: String?
     /// a video pane's frames, on a path of their own (Panes/PaneVideo.swift)
     let video: VideoFeed?
+    /// the same pane on the group's other machines (EXT-65): each an ordinary pane, its frames by its own id, drawn
+    /// with this one as one view (PaneGroupView)
+    let members: [PaneSession]
     /// a screen pane's control of its Mac (Panes/PaneControl.swift, EXT-60)
     let control: PaneControl?
     /// its pointer moves and scrolls, at most 30 a second
@@ -159,6 +165,8 @@ final class PaneSession: Identifiable {
         }
         self.link = link
         video = opened.id == nil ? nil : opened.video.map { VideoFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
+        // every machine but this one's (core lists it first too); an away one has no id, only its snapshot
+        members = (opened.group ?? []).filter { $0.machine != opened.machine }.map { PaneSession($0, link: link) }
         control = Self.controllable(ext: opened.extension, video: video != nil) ? PaneControl() : nil
         if control != nil { remotePacer = RemotePacer { [weak self] in self?.put($0) } }
     }
@@ -335,17 +343,28 @@ final class PaneSession: Identifiable {
 
     /// Ask the node for the whole content again: a patch didn't apply, or frames may have been missed
     /// while the stream was down.
+    /// Every pane of its group's ids, this one's first (an away one has none).
+    var everyID: [String] { ([id] + members.map(\.id)).filter { !$0.isEmpty } }
+
+    /// The pane with this id: this one, or one of its group's.
+    func session(for paneID: String) -> PaneSession? {
+        paneID == id ? self : members.first { $0.id == paneID }
+    }
+
     func resend() {
+        members.forEach { $0.resend() }
         guard phase.takesInput || phase == .opening, format == nil || format == .blocks || format == .board else { return }
         link?.send(["t": "pane_ctl", "id": id, "op": "resend"])
     }
 
     func context(_ c: PaneContext) {
+        members.forEach { $0.context(c) }
         guard phase.takesInput else { return }
         link?.send(["t": "pane_ctl", "id": id, "op": "context", "context": c.json])
     }
 
     func close() {
+        members.forEach { $0.close() }
         if case .closed = phase { return }
         guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
         link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
