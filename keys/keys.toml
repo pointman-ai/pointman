@@ -1076,6 +1076,7 @@ id = "workflows.switch_file"
 name = "On or Off When Saved"
 keys = ["ctrl+cmd+o"]
 doc = "In the editor: whether it's on once you save it (on, it runs as you)"
+on = ["mac"]
 
 # A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
 # focus (FLOW-4)

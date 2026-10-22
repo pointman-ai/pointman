@@ -163,7 +163,8 @@ enum WorkflowFixtures {
     func saves() -> [(path: String, ifMatch: String?, text: String)] { WorkflowSmoke.saved.withLock { $0 } }
     func said() -> String {
         "sidebar \(String(describing: nav.sidebar)), sheet \(window.attachedSheet != nil)\(window.attachedSheet?.attachedSheet != nil ? " + its sheet" : ""), "
-            + "asked \(hits.withLock { $0 }.filter { $0.contains("workflows") }.suffix(6)), raw \(WorkflowSmoke.asked.withLock { $0 }.suffix(4)), saves \(saves().map { "\($0.path) If-Match \($0.ifMatch ?? "-")" })"
+            + "asked \(hits.withLock { $0 }.filter { $0.contains("workflows") }.suffix(6)), raw \(WorkflowSmoke.asked.withLock { $0 }.suffix(4)), saves \(saves().map { "\($0.path) If-Match \($0.ifMatch ?? "-")" }), "
+            + "last saved \(saves().last.map { $0.text.split(separator: "\n").prefix(2).joined(separator: " / ") } ?? "-")"
     }
     @MainActor func waitSheet(_ on: Bool, in w: NSWindow? = nil) async {
         for _ in 0..<24 where ((w ?? window).attachedSheet != nil) != on { await settle(0.25) }
@@ -193,6 +194,7 @@ enum WorkflowFixtures {
     await shots("workflows-editor", sheet)
 
     // typing: the name field has the keys as the sheet opens; what's typed goes into the file
+    for _ in 0..<16 where !(sheet.firstResponder is NSTextView) { await settle(0.25) }   // the name has the keys
     await press("cmd+right", window: sheet)                                  // past what's there: focusing it selects it all
     for c in " now" { await press(c == " " ? "space" : String(c), window: sheet, gap: 0.05) }
     await settle(0.4)
