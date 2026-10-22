@@ -243,13 +243,15 @@ struct WorkflowPages: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Button {
-                Task { _ = await editor.askToSave(model.api) }
+                // saved (not waiting on the summary): back to the list, as the iPad's sheet closes
+                Task { if await editor.askToSave(model.api) { close() } }
             } label: {
                 Text(editor.saveWords).font(.headline).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(editor.busy || !editor.changed)
+            // as the sheet's: nothing to save unless it's changed, or it saves on (and then runs as you)
+            .disabled(editor.busy || !editor.changed && !editor.savesOn)
             .accessibilityIdentifier("workflow-save")
         }
         .padding(.horizontal, Space.l)
