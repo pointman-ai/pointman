@@ -198,7 +198,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `ready_when` | no | A field of the extension's status event (`<id>.status`, Resolve's `connected`): the node offers the command only while it's true, so core holds it otherwise. A job that arrives just as it turns false waits on the node ("waiting for DaVinci Resolve: …") for up to 30 minutes, then runs |
 | | `outputs` | no | The output kinds it may produce (below) |
 | | `slash`, `summary` | no | Its own slash command, `/<id> <slash>`, and what it does for the "/" menu: see [Slash commands and blocks](#slash-commands-and-blocks). `form`: the id of a `credentials` form its slash command opens in the apps (rota's `/rota add`); an `add` verb beside `credentials` must name one |
-| | `machines` | no | Where it runs when nobody names a machine and the extension is on more than one (EXT-65): `one` (the default) asks "which machine?", `any` runs it on the first by name. For a command whose answer is the same from any of them, or opens a `machines = "all"` pane (Trace's `/trace live`). A machine named still wins. Any other value is refused |
+| | `machines` | no | Where it runs when nobody names a machine and the extension is on more than one (EXT-65): `one` (the default) asks "which machine?", `any` runs it on the first by name whose node is online now (the first by name when none is: a laptop asleep would hold it). For a command whose answer is the same from any of them, or opens a `machines = "all"` pane (Trace's `/trace live`). A machine named still wins. Any other value is refused |
 | `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params` |
 | | `returns` | no | `accepted` (default) gives the request's id at once, for long jobs; `result` waits for the result, for quick ones (a still) |
 | `events[]` | `name`, `description` | yes | `<id>.<noun>`. Status the extension reports. The latest of each per node is kept in core and shown under the machine |
@@ -264,7 +264,7 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
   (running, done, failed). Posted at the top of a channel, it starts a thread. A machine named last
   (`/rota usage mac-m4`) picks where; with none, an extension on one machine runs there, and one on several
   asks "which machine?", unless the command says `machines = "any"`: then it runs on the first by name
-  (EXT-65).
+  whose node is online now, or the first by name when none is (EXT-65).
 - **The answer:** the command's result is `{text, blocks}`. Core puts both on the post (`text` for agents
   and older apps; `blocks` and `blocks_version` for the apps) and never makes a mention from it. A failure
   says why on the post. Blocks, version 1:

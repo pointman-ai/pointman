@@ -410,3 +410,25 @@ def test_an_answer_opens_an_all_pane_with_no_machine(tally):
     opened = [x for w in layout["windows"] for t in w["tabs"] for _, x in pane_agents.tree_panes(t.get("root"))
               if x.get("extension") == "tally"]
     assert opened == [{"extension": "tally", "open": "counters", "target": {}, "opened_by": "james"}]
+
+
+def test_a_command_any_machine_runs_where_a_node_is_online(tally):
+    """shipwright, thread 17979 [18836]: the first machine by name is often a laptop asleep, so a command that runs on
+    any takes the first of those whose node is online now, and the first by name only when none is."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": TALLY.replace(
+        'slash = "usage"', 'slash = "usage"\nmachines = "any"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
+    c, james = tally["client"], tally["iphone"]
+    installed(tally, "studio")                       # the Mac's node, bound to the studio
+    installed(tally, "air")                          # the Air, first by name, last heard of an hour ago
+    thr = thread(tally)
+
+    def ran_on(text):
+        r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+        assert r.status_code == 201, r.text
+        return r.json()["extension"]["machine"]
+
+    assert ran_on("/tally usage") == "air"                                 # none online: the first by name
+    hb = {"hostname": "studio", "extensions": [{"id": "tally", "version": "0.1.0", "state": "running"}]}
+    assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=tally["mac"]).status_code == 200
+    assert ran_on("/tally usage") == "studio"                              # the Air asleep: the studio's online
+    assert ran_on("/tally usage air") == "air"                             # named, it still wins

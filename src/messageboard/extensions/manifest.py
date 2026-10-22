@@ -195,9 +195,9 @@ class Command(_Strict):
     form: str | None = Field(default=None, description="the id of the [[credentials]] form its slash command opens "
                                                        "in the apps")
     # where it runs when nobody names a machine and the extension is on several (EXT-65): "one" asks which, "any"
-    # runs on the first by name (a command whose answer is the same from any of them, or opens an "all" pane)
+    # runs on the first online by name (a command whose answer is the same from any of them, or opens an "all" pane)
     machines: Literal["one", "any"] = Field(default="one", description='with no machine named, on several: "one" '
-                                                                       'asks which, "any" runs on the first')
+                                                                       'asks which, "any" runs on the first online')
 
     @field_validator("params")
     @classmethod

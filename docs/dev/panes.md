@@ -107,7 +107,7 @@ whose `opens` has `command`; `target` is an object of at most 4 KiB. Core puts t
 that pane to the layout of whoever ran the command, beside the post's thread, on the device whose app ran it, its
 node the machine that answered. A pane declared `machines = "all"` names no machine there, so it opens as a group
 (EXT-65). The app opens it as any pane in its layout. A command declared `machines = "any"` (`/trace live`) runs on
-the first machine by name when none is named, rather than asking which ([extensions.md](extensions.md#fields)). The post's `extension.pane` says
+the first machine online by name when none is named, rather than asking which ([extensions.md](extensions.md#fields)). The post's `extension.pane` says
 `{open, at}` (its address on that device). A pane it can't open goes in the post's `extension.problems`: one that
 isn't its extension's, one no command opens, or a command run where no device's app asked (an agent's, the CLI's).
 A button's tap works the same, on the tapper's device.

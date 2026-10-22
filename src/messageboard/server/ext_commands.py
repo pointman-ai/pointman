@@ -63,6 +63,15 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
 
 
+def first_online(conn, machines: list[str]) -> str:
+    """The first of these machines (by name) whose node is there now, as needs.online_machines says; the first of
+    them when none is. The first by name is often a laptop asleep (shipwright, thread 17979 [18836])."""
+    from . import needs
+
+    online = needs.online_machines(conn)
+    return next((m for m in machines if m in online), machines[0])
+
+
 def machine_member(conn, machine: str) -> int | None:
     """The member a machine's node posts as (@mac): its node token's, as bound (node_binding)."""
     row = conn.execute("""SELECT t.member_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
@@ -210,9 +219,10 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     machines = machines_with(conn, workspace_id, ext_id)
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
-    # a machine named last wins; with none, one it's on, or the first by name for a command that runs on any (EXT-65)
+    # a machine named last wins; with none, the one it's on, or for a command that runs on any of them (EXT-65) the
+    # first by name of those online now
     machine = rest.pop() if rest and rest[-1] in machines else \
-        (machines[0] if len(machines) == 1 or cmd.machines == "any" else None)
+        machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
         raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
     params = _params(ext_id, cmd, rest)
