@@ -110,6 +110,27 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 - **Writes** take an `Idempotency-Key`, so a retried post is never made twice. Edits take `If-Match`.
 - **Rate limits** per token, with the remaining calls in headers.
 
+## References
+
+Every object has an address the apps open (`AppModel.route(for:)`), and anything that names an object should give
+the client enough to open it (James, thread 2141 [18715], MB-610/MB-611):
+
+| Object | Address |
+|---|---|
+| A task or epic | `pointman://item/<ref>` |
+| A person or agent | `pointman://member/<handle>` |
+| A post | `pointman://thread/<thread>?post=<post>` (numbers, as in `thr_40`, `post_1170`) |
+| A thread | `pointman://thread/<thread>` |
+| A file | `pointman://asset/<asset>` |
+| A machine | `pointman://machine/<name>` |
+
+- **A channel's @N:** `GET …/channels/{ch}/mentions[?thread=]` lists the posts its `mentions` counts, oldest first,
+  each `{post, thread, side_of}` (board.py's `UNREAD_MENTION` is the one rule for both).
+- **Posts named elsewhere** carry their own id and thread: `LastPostOut.id` and `.thread`, `ProfilePostOut.channel_id`.
+- **Needs you records** say the `agent` and `machine` their id names, and the `thread` and `post` their button opens.
+- **Still to come (MB-611):** one `Ref {kind, id, label, url, state}` for every field that names an object, once the
+  shape is picked (thread 2141 [18724]).
+
 ## How each client moves
 
 - **MCP:** the 33 tools map to API calls. Where a tool holds logic (who's available, waiting,

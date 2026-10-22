@@ -19,7 +19,7 @@ from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
                      DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
-                     LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
+                     LastPostOut, MentionOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostItemOut, PostOut, PresentOut,
                      StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
                      ReactionOut, ReadThrough, RenditionOut, ReplyQuoteOut, SearchOut, Settle, SideFollowOut, SideOut,
@@ -151,7 +151,7 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
             JOIN mentions x ON x.message_id = m.id AND x.member_id = ? {newer}
             GROUP BY COALESCE(m.thread_id, m.id)""", (me, me, *ids, *ids))}
     last_ids = [r["last_post_id"] for r in roots if r["last_post_id"] and r["last_post_id"] != r["id"]]
-    lasts = {r["id"]: r for r in c.execute(f"SELECT id, author_id, body, created_at FROM messages "
+    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, author_id, body, created_at FROM messages "
                                           f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
     authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()])
     files = attached(c, ctx, ids)
@@ -171,7 +171,8 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
             started_by=author_out(authors[r["author_id"]], ctx) if r["author_id"] in authors else None,
             preview=preview(r["body"]), unread=unread.get(r["id"], 0), mentions=mentioned.get(r["id"], 0),
             read_through=encode("post", reads.get(r["id"])),
-            last_post=LastPostOut(author=author_out(authors[last["author_id"]], ctx), text=preview(last["body"]),
+            last_post=LastPostOut(id=encode("post", last["id"]), thread=encode("thread", last["thread_id"] or last["id"]),
+                                  author=author_out(authors[last["author_id"]], ctx), text=preview(last["body"]),
                                   at=iso(last["created_at"])) if last and last["author_id"] in authors else None,
             file_count=len(mine), first_file=mine[0] if mine else None, sync=syncs.get(r["id"]),
             item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None))
@@ -347,7 +348,7 @@ def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite
     what's unread for you and its newest post."""
     rows = [r for r in board.channels_for(c, p.member_id) if r["workspace_id"] == w.id]
     last_ids = [r["last_message_id"] for r in rows if r["last_message_id"]]
-    lasts = {r["id"]: r for r in c.execute(f"SELECT id, author_id, body, created_at FROM messages "
+    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, author_id, body, created_at FROM messages "
                                           f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
     latest = [r["latest_thread_id"] for r in rows if r["latest_thread_id"]]
     titles = {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(latest)})",
@@ -368,7 +369,8 @@ def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite
                        latest_thread=ThreadRef(id=encode("thread", r["latest_thread_id"]),
                                                title=titles.get(r["latest_thread_id"]))
                        if r["latest_thread_id"] else None,
-                       last_post=LastPostOut(author=author_out(people[lp["author_id"]], x), text=preview(lp["body"]),
+                       last_post=LastPostOut(id=encode("post", lp["id"]), thread=encode("thread", lp["thread_id"] or lp["id"]),
+                                             author=author_out(people[lp["author_id"]], x), text=preview(lp["body"]),
                                              at=iso(lp["created_at"]))
                        if (lp := lasts.get(r["last_message_id"])) is not None and lp["author_id"] in people else None)
             for r in rows]
@@ -918,6 +920,23 @@ def read_thread(thr: str, body: ReadThrough | None = None, w: Workspace = Depend
     return Response(status_code=204)
 
 
+@router.get("/workspaces/{ws}/channels/{ch}/mentions", response_model=Page[MentionOut], tags=["attention"])
+def channel_mentions(ch: str, thread: str | None = None, after: str | None = None,
+                     limit: int = Query(50, ge=1, le=200), w: Workspace = Depends(workspace), p=Depends(actor),
+                     c: sqlite3.Connection = Depends(conn)):
+    """Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
+    can open the first and then the next (MB-611). `thread` keeps one thread's."""
+    channel = visible(c, w, p, decode("channel", ch))
+    tid = thread_row(c, w, p, thread)["id"] if thread else None
+    rows = board.unread_mentions(c, p.member_id, channel["id"], thread_id=tid, after=cursor(after), limit=limit + 1)
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return Page[MentionOut](items=[MentionOut(post=encode("post", r["id"]),
+                                              thread=encode("thread", r["thread_id"] or r["id"]),
+                                              side_of=encode("post", r["side_of"])) for r in rows],
+                            next=f"cur_{rows[-1]['id']}" if more else None)
+
+
 @router.post("/workspaces/{ws}/channels/{ch}/read", status_code=204, tags=["attention"])
 def read_channel(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                  c: sqlite3.Connection = Depends(conn)):
@@ -1046,9 +1065,10 @@ def get_profile(handle: str, after: str | None = None, limit: int = Query(30, ge
     return ProfileOut(
         member=m, stats=ProfileStatsOut(posts=stats["posts"] or 0, threads=stats["threads"],
                                         first_post_at=iso(stats["first_post_at"]),
-                                        last_post_at=iso(stats["last_post_at"]), channels=stats["channels"]),
+                                        last_post_at=iso(stats["last_post_at"]),
+                                        channels=[{**ch, "id": encode("channel", ch["id"])} for ch in stats["channels"]]),
         posts=[ProfilePostOut(post=o, thread_title=titles.get(r["thread_id"] or r["id"]),
                               channel=chans[r["channel_id"]]["name"] if chans[r["channel_id"]]["kind"] == "channel"
-                              else None)
+                              else None, channel_id=encode("channel", r["channel_id"]))
                for r, o in zip(rows, posts_out(c, x, p.member_id, rows))],
         next=encode("post", rows[-1]["id"]) if more else None)

@@ -287,3 +287,22 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
 
     text, err = call(c, env["james"], "raise_need", id="x", title="x")
     assert err and "for agents" in text
+
+
+def test_a_record_says_the_agent_machine_and_post_it_is_about(env):  # noqa: F811
+    """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id."""
+    from messageboard.server.v1.needs import about
+
+    bind(env)
+    blocked = {"id": "studio/sessions/scene/permission", "state": "blocked", "kind": "permission", "app": "claude-code",
+               "title": "Bash: rm -rf build", "for": ["james"],
+               "action": {"label": "Open", "open": "pointman://thread/40?post=1170"}}
+    assert report(env, blocked).json()["refused"] == []
+    got = mine(env)[0]
+    assert (got["agent"], got["machine"], got["thread"], got["post"]) == ("scene", "studio", "thr_40", "post_1170")
+    assert about("studio/health/fseventsd", None) == {"agent": None, "machine": "studio", "thread": None, "post": None}
+    assert about("agents/refposts/review", {"open": "pointman://thread/7"})["agent"] == "refposts"
+    assert about("agents/refposts/review", {"open": "pointman://thread/7"})["thread"] == "thr_7"
+    assert about("agents/unregistered/mac-m4", None)["machine"] == "mac-m4"
+    assert about("agents/unregistered/unplaced", None) == {"agent": None, "machine": None, "thread": None, "post": None}
+    assert about("core/relays/bytes", {"open": "https://example.com/thread/4"})["thread"] is None

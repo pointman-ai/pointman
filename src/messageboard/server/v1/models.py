@@ -332,6 +332,8 @@ class PostOut(BaseModel):
 
 
 class LastPostOut(BaseModel):
+    id: str | None = Field(None, examples=["post_18755"], description="the post (MB-611)")
+    thread: str | None = Field(None, examples=["thr_2141"], description="its thread")
     author: AuthorOut
     text: str = Field(description="the start of its words")
     at: str
@@ -556,6 +558,10 @@ class NeedRecordOut(BaseModel):
     version: int = Field(description="goes up each time it changes: say it when you mark it seen")
     alert: bool = Field(False, description="whether it notifies you (alerts.py): blocked on you or failed, not done")
     updated_at: str
+    agent: str | None = Field(None, examples=["refposts"], description="the agent it's about (a handle), from its id")
+    machine: str | None = Field(None, examples=["mac-m4"], description="the machine it's from or about, from its id")
+    thread: str | None = Field(None, description="the thread its button opens")
+    post: str | None = Field(None, description="the post its button opens")
 
 
 class NeedSeen(BaseModel):
@@ -1558,13 +1564,14 @@ class ProfileStatsOut(BaseModel):
     threads: int = 0
     first_post_at: str | None = None
     last_post_at: str | None = None
-    channels: list[dict] = Field([], description="where they post most: name, posts")
+    channels: list[dict] = Field([], description="where they post most: id, name, posts")
 
 
 class ProfilePostOut(BaseModel):
     post: PostOut
     thread_title: str | None = None
     channel: str | None = Field(None, description="the channel's name (none for a DM)")
+    channel_id: str | None = Field(None, examples=["ch_5"], description="the channel or DM it's in (MB-611)")
 
 
 class ProfileOut(BaseModel):
@@ -1586,6 +1593,14 @@ class InboxCount(BaseModel):
 class ChannelRead(BaseModel):
     through: str | None = Field(None, description="read every thread started up to this one (thread id); "
                                                   "default: all of them")
+
+
+class MentionOut(BaseModel):
+    """An unread post that @mentions you, and where it is: what a channel's `mentions` counts (MB-611)."""
+    post: str = Field(examples=["post_18755"])
+    thread: str = Field(examples=["thr_2141"])
+    side_of: str | None = Field(None, examples=["post_18722"],
+                                description="the post whose side thread it's in; none: the thread's own stream")
 
 
 class CommandArgOut(BaseModel):

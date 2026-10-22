@@ -791,6 +791,43 @@ def test_agents_available_runs_and_stopping_one(env):
                                                              headers=env["editor"]).json()["items"]}
 
 
+def test_a_channels_mention_badge_opens_each_post_it_counts(env):
+    """MB-611 (refposts, thread 2141 [18755]): a channel's @N as its posts, oldest first, so the badge opens the first
+    and then the next. Exactly what the count counts: a post that's read, or doesn't name you, isn't one."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    threads = f"/v1/workspaces/ws_1/channels/{general}/threads"
+    url = f"/v1/workspaces/ws_1/channels/{general}/mentions"
+    c.post(f"/v1/workspaces/ws_1/channels/{general}/read", headers=james)
+    t = c.post(threads, json={"title": "Badge", "text": "start"}, headers=scene).json()
+    say = lambda text, **more: c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": text, **more},
+                                      headers=scene).json()
+    first = say("@james one")
+    say("nothing for james")
+    side = say("@james in its side thread", side_of=first["id"])
+    u = c.post(threads, json={"title": "Other", "text": "@james two"}, headers=scene).json()
+    u_post = u["id"].replace("thr", "post")
+    got = c.get(url, headers=james).json()
+    assert [(m["post"], m["thread"], m["side_of"]) for m in got["items"]] == [
+        (first["id"], t["id"], None), (side["id"], t["id"], first["id"]), (u_post, u["id"], None)]
+    assert got["next"] is None
+    count = lambda: next(x for x in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                         if x["id"] == general)["mentions"]
+    assert count() == 3
+    # one thread's, and a page at a time
+    assert [m["post"] for m in c.get(url, params={"thread": u["id"]}, headers=james).json()["items"]] == [u_post]
+    page = c.get(url, params={"limit": 2}, headers=james).json()
+    assert [m["post"] for m in page["items"]] == [first["id"], side["id"]] and page["next"]
+    rest = c.get(url, params={"limit": 2, "after": page["next"]}, headers=james).json()
+    assert [m["post"] for m in rest["items"]] == [u_post] and rest["next"] is None
+    # reading a thread takes its mentions off the list as off the count; nobody else sees james's
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", headers=james)
+    assert [m["post"] for m in c.get(url, headers=james).json()["items"]] == [u_post] and count() == 1
+    assert c.get(url, headers=scene).json()["items"] == []
+    assert c.get(url, params={"after": "post_1"}, headers=james).status_code == 400
+
+
 def test_what_the_apps_draw(env):
     """Everything a channel list, a thread list, a thread and the inbox show, so the apps can move."""
     c, james, scene = env["client"], env["james"], env["scene"]
@@ -812,6 +849,8 @@ def test_what_the_apps_draw(env):
     listed = c.get(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james).json()["items"][0]
     assert listed["id"] == t["id"] and listed["unread"] == 2 and listed["mentions"] == 1
     assert listed["last_post"]["author"]["handle"] == "scene" and listed["last_post"]["text"] == "or cooler"
+    newest = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]
+    assert (listed["last_post"]["id"], listed["last_post"]["thread"]) == (newest["id"], t["id"])  # MB-611: it opens
     assert listed["read_through"] == t["id"].replace("thr", "post")      # open at the first new post
     # the channel list
     ch = next(x for x in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if x["id"] == general)
@@ -1257,6 +1296,9 @@ def test_the_thread_screen_and_profiles(env):
     # the channel's newest post, and a DM's people
     ch = next(x for x in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if x["id"] == general)
     assert ch["last_post"]["text"] == "post 5" and ch["last_post"]["author"]["handle"] == "scene"
+    assert (ch["last_post"]["id"], ch["last_post"]["thread"]) == (ids[-1], t["id"])  # MB-611: it opens
+    seen = c.get("/v1/workspaces/ws_1/members/scene", headers=james).json()
+    assert seen["posts"][0]["channel_id"] == general and seen["stats"]["channels"][0]["id"] == general
     # your profile: description, name, picture
     me = c.patch("/v1/me", json={"description": "Runs the board", "name": "James B"}, headers=james).json()
     assert me["description"] == "Runs the board" and me["name"] == "James B" and me["avatar_url"] is None

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Response
 
 from .. import alerts, audit, decisions, needs, node_binding
 from .. import db as core_db
-from .common import ApiError, Workspace, caller, conn, iso, person, workspace
+from ..agent_registry import UNREGISTERED_KEY
+from .common import ApiError, Workspace, caller, conn, encode, iso, person, workspace
 from .models import NeedRecordOut, NeedSeen, NeedsReport
 
 router = APIRouter()
@@ -26,10 +28,33 @@ def refused(e: needs.Refused) -> ApiError:
     return ApiError(e.status, "invalid_request" if e.status == 400 else "conflict", e.message)
 
 
+def about(rid: str, action: dict | None) -> dict:
+    """What a record is about, so the apps can open it (MB-611, refposts in thread 2141 [18755]): the agent and the
+    machine its id names (`<machine>/sessions/<handle>/…`, `<machine>/…`, `agents/<handle>/…`,
+    `agents/unregistered/<machine>`), and the thread and post its button opens."""
+    parts = rid.split("/")
+    agent = machine = thread = post = None
+    if parts[0] == "agents" and len(parts) > 1:
+        if f"agents/{parts[1]}" == UNREGISTERED_KEY:
+            machine = parts[2] if len(parts) > 2 and parts[2] != "unplaced" else None
+        else:
+            agent = parts[1]
+    elif parts[0] != "core":
+        machine = parts[0]
+        agent = parts[2] if len(parts) > 2 and parts[1] == "sessions" else None
+    url = urlsplit(str((action or {}).get("open") or ""))
+    if url.scheme == "pointman" and url.netloc == "thread" and url.path.strip("/").isdigit():
+        thread = encode("thread", int(url.path.strip("/")))
+        at = parse_qs(url.query).get("post", [""])[0]
+        post = encode("post", int(at)) if at.isdigit() and len(at) <= 18 else None
+    return {"agent": agent, "machine": machine, "thread": thread, "post": post}
+
+
 def record_out(r: dict) -> NeedRecordOut:
+    action = json.loads(r["action"]) if r["action"] else None
     return NeedRecordOut(id=r["id"], state=r["state"], kind=r["kind"], app=r["app"], title=r["title"], msg=r["msg"],
-                         progress=r["progress"], action=json.loads(r["action"]) if r["action"] else None,
-                         version=r["version"], alert=alerts.record(r["state"]), updated_at=iso(r["updated_at"]))
+                         progress=r["progress"], action=action, version=r["version"], alert=alerts.record(r["state"]),
+                         updated_at=iso(r["updated_at"]), **about(r["id"], action))
 
 
 @router.put("/node/needs", include_in_schema=False)

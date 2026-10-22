@@ -410,13 +410,31 @@ UNREAD_THREAD = """
 # that @mention them (mentioned_in, joined as mi)
 CHANNEL_UNREAD = f"""(SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
                 AND {UNREAD_THREAD})"""
+# a member's (:me) unread mentions, as posts r: the one rule both the @N badge's count and the posts behind it
+# (unread_mentions) keep
+UNREAD_MENTION = """FROM mentions x JOIN messages r ON r.id = x.message_id
+    LEFT JOIN thread_reads tr ON tr.member_id = :me AND tr.thread_id = COALESCE(r.thread_id, r.id)
+    WHERE x.member_id = :me AND r.deleted = 0 AND r.id > COALESCE(tr.last_read, 0)"""
 # counted for every channel in one pass over the member's mentions: a pass per channel was 27 of the channel
 # list's 32 ms for James (optimisation sprint, thread 6216)
-MENTIONED_IN = """mentioned_in AS MATERIALIZED (
-    SELECT r.channel_id, COUNT(*) AS n FROM mentions x JOIN messages r ON r.id = x.message_id
-    LEFT JOIN thread_reads tr ON tr.member_id = :me AND tr.thread_id = COALESCE(r.thread_id, r.id)
-    WHERE x.member_id = :me AND r.deleted = 0 AND r.id > COALESCE(tr.last_read, 0)
+MENTIONED_IN = f"""mentioned_in AS MATERIALIZED (
+    SELECT r.channel_id, COUNT(*) AS n {UNREAD_MENTION}
     GROUP BY r.channel_id)"""
+
+
+def unread_mentions(conn, member_id: int, channel_id: int, *, thread_id: int | None = None,
+                    after: int | None = None, limit: int = 50) -> list[dict]:
+    """The posts a channel's @N counts for a member, oldest first, each {id, thread_id, side_of} (MB-611, refposts
+    in thread 2141 [18755]: the badge opens the first, then the next): only one thread's with thread_id, and only
+    those after the post `after`."""
+    rows = conn.execute(f"""
+        SELECT r.id, r.thread_id, r.side_of {UNREAD_MENTION} AND r.channel_id = :cid
+          AND (CAST(:thread AS BIGINT) IS NULL OR COALESCE(r.thread_id, r.id) = :thread)
+          AND (CAST(:after AS BIGINT) IS NULL OR r.id > :after)
+        ORDER BY r.id LIMIT :limit""",
+                        {"me": member_id, "cid": channel_id, "thread": thread_id, "after": after,
+                         "limit": limit}).fetchall()
+    return [dict(r) for r in rows]
 
 
 def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tuple[int, int]]:
@@ -747,10 +765,10 @@ def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
     args = {"who": member_id, "me": viewer_id}
     r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(CASE WHEN m.thread_id IS NULL THEN 1 ELSE 0 END) AS threads,
                                 MIN(m.created_at) AS first, MAX(m.created_at) AS last {visible}""", args).fetchone()
-    top = conn.execute(f"""SELECT c.name, COUNT(*) AS n {visible} AND c.kind = 'channel'
+    top = conn.execute(f"""SELECT c.id, c.name, COUNT(*) AS n {visible} AND c.kind = 'channel'
                            GROUP BY c.id ORDER BY n DESC LIMIT 5""", args).fetchall()
     return {"posts": r["posts"], "threads": r["threads"] or 0, "first_post_at": r["first"], "last_post_at": r["last"],
-            "channels": [{"name": t["name"], "posts": t["n"]} for t in top]}
+            "channels": [{"id": t["id"], "name": t["name"], "posts": t["n"]} for t in top]}
 
 
 def rename_thread(conn, thread_id: int, member_id: int, title: str, *, admin: bool = False) -> None:
