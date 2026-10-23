@@ -3,8 +3,7 @@
 //!
 //! Until the switch (TYPES-12) the wire is today's `{"t": …}` objects, which proto.rs, stream.rs, terminals.rs and
 //! the panes build and read as they do now. [`typed`] reads one of today's frames as a Frame, [`today`] writes a Frame
-//! as today's frame, and the `From` impls below make a Frame from proto.rs's own (`Hello`, `Update`, `Call`,
-//! `Incoming`). A frame comes back the same as it went in, the same being what its readers take alike: a field left
+//! as today's frame, and the `From` impls below type proto.rs's own (`Hello`, `Update`, `Call`; `Incoming::typed`). A frame comes back the same as it went in, the same being what its readers take alike: a field left
 //! out, null or empty, and a number by its value (2 and 2.0).
 //!
 //! - **hello and welcome** are a node's or an app's: an app's hello says `kind: "app"`, an app's welcome names its
@@ -30,7 +29,7 @@ use serde_json::{json, Map, Value};
 
 use buffa_types::google::protobuf::{value::Kind as PbKind, Any, Duration, ListValue, Struct, Timestamp};
 
-use crate::proto::{Call, Extension, Hello, Incoming, Update};
+use crate::proto::{Call, Command, Extension, Hello, Incoming, Update};
 use crate::types::pointman::v1::{self as pb, block, frame, node_offer, pane_ctl_frame, pane_frame, term_ctl_frame};
 
 type Obj = Map<String, Value>;
@@ -1261,24 +1260,27 @@ fn offer_pb(kinds: &[String], extensions: &[Extension], clients: &[crate::client
     }
 }
 
-impl From<&Hello<'_>> for pb::Frame {
+/// One frame of this kind (`frame(NodeHelloFrame::from(&hello))`).
+pub fn frame(kind: impl Into<frame::Kind>) -> pb::Frame {
+    pb::Frame { kind: Some(kind.into()), ..Default::default() }
+}
+
+impl From<&Hello<'_>> for pb::NodeHelloFrame {
     fn from(h: &Hello<'_>) -> Self {
-        let hello = pb::NodeHelloFrame {
+        pb::NodeHelloFrame {
             protocol: h.protocol,
             node: h.node.into(),
             machine: id!(MachineId, h.machine.into()).into(),
             version: h.version.into(),
             offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
             ..Default::default()
-        };
-        pb::Frame { kind: Some(hello.into()), ..Default::default() }
+        }
     }
 }
 
-impl From<&Update<'_>> for pb::Frame {
+impl From<&Update<'_>> for pb::UpdateFrame {
     fn from(u: &Update<'_>) -> Self {
-        let update = pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients).into(), ..Default::default() };
-        pb::Frame { kind: Some(update.into()), ..Default::default() }
+        pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients).into(), ..Default::default() }
     }
 }
 
@@ -1288,9 +1290,9 @@ fn raw_body(raw: Option<&serde_json::value::RawValue>) -> Option<PbValue> {
     (!v.is_null()).then(|| pb_value(&v))
 }
 
-impl From<&Call<'_>> for pb::Frame {
+impl From<&Call<'_>> for pb::CallFrame {
     fn from(c: &Call<'_>) -> Self {
-        let call = pb::CallFrame {
+        pb::CallFrame {
             id: c.id,
             method: if c.method.is_empty() { "GET" } else { c.method }.into(),
             path: c.path.into(),
@@ -1298,8 +1300,22 @@ impl From<&Call<'_>> for pb::Frame {
             headers: c.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             body: raw_body(c.body).into(),
             ..Default::default()
-        };
-        pb::Frame { kind: Some(call.into()), ..Default::default() }
+        }
+    }
+}
+
+/// A job as stream.rs takes it from core, typed: what CommandFrame says.
+impl From<&Command> for pb::CommandFrame {
+    fn from(c: &Command) -> Self {
+        pb::CommandFrame {
+            id: id!(JobId, format!("job_{}", c.id)).into(),
+            kind: c.kind.clone(),
+            params: c.params.as_object().map(pb_struct).unwrap_or_default().into(),
+            machine: c.machine.clone().map(|m| id!(MachineId, m)).into(),
+            created_at: c.created_at.and_then(stamp).into(),
+            created_by: c.created_by.as_deref().map(handle_of).into(),
+            ..Default::default()
+        }
     }
 }
 
@@ -1444,18 +1460,18 @@ mod tests {
         let mut want = c["today"].clone();
         want["version"] = VERSION.into();
         assert_eq!(serde_json::to_value(&hello).unwrap(), want);
-        let mut frame = frame_of(&c["typed"]);
-        if let Some(frame::Kind::NodeHello(h)) = frame.kind.as_mut() {
+        let mut typed_hello = frame_of(&c["typed"]);
+        if let Some(frame::Kind::NodeHello(h)) = typed_hello.kind.as_mut() {
             h.version = VERSION.into();
         }
-        assert_eq!(pb::Frame::from(&hello), frame);
-        assert_eq!(typed(&want), Some(frame));
+        assert_eq!(frame(pb::NodeHelloFrame::from(&hello)), typed_hello);
+        assert_eq!(typed(&want), Some(typed_hello));
 
         let c = case("update.json", "update");
         let offer = offer_of(&c["today"]);
         let update = Update::new(&offer);
         assert_eq!(serde_json::to_value(&update).unwrap(), c["today"]);
-        assert_eq!(pb::Frame::from(&update), frame_of(&c["typed"]));
+        assert_eq!(frame(pb::UpdateFrame::from(&update)), frame_of(&c["typed"]));
 
         // a Today section's target goes as a Struct
         let section = TodaySection {
@@ -1468,7 +1484,7 @@ mod tests {
             Extension { id: "rota".into(), version: "0.9.1".into(), state: "running".into(), today: vec![section] };
         let offer = crate::proto::Offer { extensions: vec![ext], ..Default::default() };
         let update = Update::new(&offer);
-        assert_eq!(Some(pb::Frame::from(&update)), typed(&serde_json::to_value(&update).unwrap()));
+        assert_eq!(Some(frame(pb::UpdateFrame::from(&update))), typed(&serde_json::to_value(&update).unwrap()));
 
         for name in ["a tool call", "a query, no body"] {
             let c = case("call.json", name);
@@ -1486,7 +1502,7 @@ mod tests {
                 body: body.as_deref(),
             };
             assert_eq!(serde_json::to_value(&call).unwrap(), *t, "{name}");
-            assert_eq!(pb::Frame::from(&call), frame_of(&c["typed"]), "{name}");
+            assert_eq!(frame(pb::CallFrame::from(&call)), frame_of(&c["typed"]), "{name}");
         }
     }
 
@@ -1502,6 +1518,18 @@ mod tests {
             let f: Incoming = serde_json::from_str(&t.to_string()).unwrap();
             assert_eq!(f.typed(), Some(frame_of(&c["typed"])), "{file}: {}", c["name"]);
             read += 1;
+            if f.t == "command" {
+                // and the job as stream.rs hands it on, created_at kept
+                let job = Command {
+                    id: f.id.unwrap(),
+                    kind: f.kind.clone().unwrap(),
+                    params: f.params.clone().unwrap_or_default(),
+                    machine: f.machine.clone(),
+                    created_at: f.created_at,
+                    created_by: f.created_by.clone(),
+                };
+                assert_eq!(Some(frame(pb::CommandFrame::from(&job))), f.typed(), "{}", c["name"]);
+            }
         }
         assert_eq!(read, 9, "core's replies, commands, cancel, error and a node's welcome");
         let f: Incoming = serde_json::from_str(r#"{"t": "command", "id": 412}"#).unwrap();
