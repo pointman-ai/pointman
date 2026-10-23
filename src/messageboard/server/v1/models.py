@@ -1324,6 +1324,12 @@ class NodeAgentRegistration(AgentRegistration):
     job: int = Field(description="the agents.register or agents.move job, running on this node")
 
 
+class NodeLiveSession(BaseModel):
+    """A node starting an agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions")."""
+    pane: str = Field(examples=["pane_40"], description="the open call pane on this machine the agent joins")
+    thread: int = Field(examples=[17032], ge=1, description="the thread the call is in: its first post, or any in it")
+
+
 class UnregisteredAgentOut(BaseModel):
     """An agent that posts under its name but that nothing wakes: no machine and folder in the registry."""
     id: str = Field(examples=["mem_42"])

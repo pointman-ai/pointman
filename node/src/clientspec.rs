@@ -127,6 +127,28 @@ pub enum Event {
     Result(Outcome),
 }
 
+/// What a live session says as it goes (a voice call's, docs/dev/call.md "Live sessions"; VOICE-6), for the
+/// extension that joined it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveEvent {
+    /// Its words as they stream, never its thinking.
+    Text(String),
+    /// A tool call began, or its result came back (by the call's id).
+    ToolStart {
+        id: String,
+        name: String,
+    },
+    ToolEnd {
+        id: String,
+    },
+    /// A turn ended, with what it said in it, and whether it ended in an error. One a node's interrupt stopped ends
+    /// in one in Claude Code's words (`error_during_execution`), saying nothing.
+    Turn {
+        text: String,
+        error: bool,
+    },
+}
+
 /// A run's end, as its stream says it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -206,7 +228,6 @@ pub trait ClientSpec: Sync {
     /// Whether its agents can join a voice call (docs/dev/call.md): their live session takes words mid-turn, streams
     /// its text and stops when asked (AGC-69). Claude Code's stream mode does all three; Codex's exec is a process a
     /// turn. The voice extension's live sessions (VOICE-6) ask it.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn live(&self) -> bool {
         false
     }
@@ -254,6 +275,23 @@ pub trait ClientSpec: Sync {
 
     /// What one line of its run's output says.
     fn events(&self, line: &str) -> Vec<Event>;
+
+    /// A live session's command line, from its run's ([`ClientSpec::run_argv`]): its words as they stream, the system
+    /// prompt's addition in `system_file` (taken afresh on a resumed session) and its `effort`. None: it can't join a
+    /// call ([`ClientSpec::live`]).
+    fn live_argv(&self, _run: Vec<String>, _system_file: Option<&Path>, _effort: Option<&str>) -> Option<Vec<String>> {
+        None
+    }
+
+    /// What one line of a live session's output says as it goes.
+    fn live_events(&self, _line: &str) -> Vec<LiveEvent> {
+        Vec::new()
+    }
+
+    /// The line into a live session's input that stops its turn now (a barge-in), the session going on.
+    fn interrupt_line(&self) -> Option<String> {
+        None
+    }
 
     /// Its account's limits as its run last reported them, from the run's output.
     fn last_limits(&self, _log: &Path) -> Option<Value> {

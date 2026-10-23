@@ -523,6 +523,30 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
     })
 }
 
+/// What core's live route answers (an `agent.wake`'s params, docs/dev/call.md "Live sessions"; VOICE-6), as a wake:
+/// given no first message, never resident.
+fn parse_live(answer: &Value) -> Result<Wake, String> {
+    let mut p = answer.clone();
+    p["prompt"] = json!("a voice call"); // a wake's must have one; a live session's is none
+    let mut wake = parse_wake(&p)?;
+    wake.prompt = String::new();
+    wake.resident = false;
+    Ok(wake)
+}
+
+/// An agent joining a voice call, as its extension asked (`agents.join`, VOICE-6): the call's pane and thread, what's
+/// added after the session's system prompt, and its effort.
+pub struct LiveJoin {
+    pub agent: String,
+    pub pane: String,
+    pub thread: u64,
+    pub instructions: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// The efforts a live session may run at (Claude Code's `--effort`).
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 /// A granted permission rule this node passes on (agent_registry.rule_problem, checked again here): a known
 /// tool or an MCP server's, never one that's every command or every file, Pointman's own, or as another user.
 pub fn granted_rule_ok(rule: &str) -> bool {
@@ -1506,6 +1530,130 @@ impl Waker {
         });
     }
 
+    /// An agent joins a voice call (docs/dev/call.md "Live sessions"; VOICE-6): core makes its run (`POST
+    /// /v1/node/agents/{handle}/live`, which checks the pane is an open call here, that its person can see the
+    /// thread, and that no run is going), answering what a wake carries, and its session starts as a run's: its
+    /// own session resumed, given no first message, its words streaming to `out`. `{live, voice, voice_speed}`.
+    pub async fn join_live(&self, j: LiveJoin, out: crate::runs::LiveOut) -> Result<Value, String> {
+        let handle = j.agent.trim_start_matches('@').to_lowercase();
+        if !sessions::valid_handle(&handle) {
+            return Err(format!("{:?} isn't an agent's handle", j.agent));
+        }
+        if let Some(e) = j.effort.as_deref().filter(|e| !EFFORTS.contains(e)) {
+            return Err(format!("effort {e:?}: one of {}", EFFORTS.join(", ")));
+        }
+        // one at a time per agent through to its run's start, as a wake; and one run per agent (pick 6)
+        let lock = self.wake_lock(&handle);
+        let _one = lock.lock().await;
+        if let Some(run) = self.runs.has(&handle) {
+            return Err(format!("@{handle} has run {run} going: it can join once that ends"));
+        }
+        let answer = self.live_run(&handle, &j.pane, j.thread).await?;
+        let (voice, voice_speed) = (answer["voice"].clone(), answer["voice_speed"].clone());
+        let wake = parse_live(&answer)?;
+        let run_id = wake.run_id;
+        match self.start_live(wake, &j, out).await {
+            Ok(()) => Ok(json!({"live": run_id, "voice": voice, "voice_speed": voice_speed})),
+            Err(why) => {
+                self.finish_run(run_id, "failed", Some(why.clone()));
+                Err(why)
+            }
+        }
+    }
+
+    /// Core's run for the agent's live session, and what a wake for it carries.
+    async fn live_run(&self, handle: &str, pane: &str, thread: u64) -> Result<Value, String> {
+        let body = serde_json::value::to_raw_value(&json!({"pane": pane, "thread": thread})).expect("always encodes");
+        let mut query = Map::new();
+        query.insert("machine".into(), json!(self.opts.relay.machine));
+        let path = format!("/v1/node/agents/{handle}/live");
+        let r = self
+            .stream
+            .call("POST", &path, &query, &BTreeMap::new(), Some(&body))
+            .await
+            .map_err(|e| format!("asking core for @{handle}'s live session: {e}"))?;
+        let v: Value = r.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+        if r.status >= 300 {
+            let said = v["error"]["message"].as_str().or(v["detail"].as_str()).map(str::to_string);
+            return Err(said.unwrap_or_else(|| format!("core said {} to @{handle}'s live session", r.status)));
+        }
+        Ok(v)
+    }
+
+    /// A live session's start: configured as a wake's run is (its folder, client, servers, hooks and account), with
+    /// what the node adds to a run's first message (its persona, notes and behaviours) after its system prompt
+    /// instead, then the call's instructions.
+    async fn start_live(&self, wake: Wake, j: &LiveJoin, out: crate::runs::LiveOut) -> Result<(), String> {
+        let spec = crate::clientspec::named(&wake.client).ok_or_else(|| format!("no client {:?}", wake.client))?;
+        if !spec.live() {
+            let label = spec.client().label;
+            return Err(format!("@{}'s client {label} can't join a call: it doesn't take words mid-turn", wake.handle));
+        }
+        self.mcp_settled(&wake.handle).await;
+        let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
+            let c = self.configure(wake, true, false)?;
+            Ok((c.wake, c.folder, c.argv, c.env, c.spec))
+        })?;
+        // never one conversation in two processes, as for a wake
+        if wake.resume {
+            let id = wake.session_id.clone();
+            if let Some(pid) = crate::runs::off_runtime(|| spec.open_elsewhere(&id)) {
+                if !self.open_here(&wake.handle).await {
+                    let label = spec.client().label;
+                    return Err(format!(
+                        "@{}'s conversation is open in another {label} process here (pid {pid})",
+                        wake.handle
+                    ));
+                }
+            }
+        }
+        if let (Some(status), true) = (self.status.get(), spec.hooks()) {
+            status.expect(&wake.session_id, &wake.handle, false);
+        }
+        let mut system = wake.prompt.trim().to_string();
+        if let Some(i) = j.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(i);
+        }
+        let file = self.runs.system_file(wake.run_id);
+        let argv =
+            spec.live_argv(spec.run_argv(argv), Some(&file), j.effort.as_deref()).ok_or("it can't join a call")?;
+        let mut env = vec![
+            ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
+            ("PATH".to_string(), session_path()),
+            ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
+        ];
+        env.extend(run_env);
+        env.extend(crate::otlp::env(&wake.client, &wake.handle));
+        let pid = self
+            .runs
+            .start(crate::runs::Start {
+                run_id: wake.run_id,
+                client: &wake.client,
+                handle: &wake.handle,
+                thread: wake.thread,
+                connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
+                model: wake.model.clone(),
+                argv,
+                env,
+                folder: &folder,
+                prompt: "",
+                live: Some(out),
+                system: Some(system),
+            })
+            .await?;
+        self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread, &folder);
+        self.keep();
+        let how = if wake.resume { "resumed" } else { "new" };
+        info!(
+            "agents.join: @{} ({how}) joined the call in {} as {}, pid {pid} (run {}, thread {})",
+            wake.handle, j.pane, wake.client, wake.run_id, wake.thread
+        );
+        Ok(())
+    }
+
     /// One `agent.*` command: done, or failed with why (the run too, when there is one).
     pub async fn perform(&self, cmd: &Command) -> Outcome {
         let run_id = cmd.params.get("run_id").and_then(Value::as_i64);
@@ -1645,6 +1793,8 @@ impl Waker {
                     env,
                     folder: &folder,
                     prompt: &wake.prompt,
+                    live: None,
+                    system: None,
                 })
                 .await?;
             self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread, &folder);
@@ -2802,6 +2952,25 @@ impl Waker {
         }
         last.sessions = Some(now_said);
         last.generation = generation;
+    }
+}
+
+/// The voice extension's live sessions, through the waker (VOICE-6).
+impl crate::extensions::LiveCalls for Waker {
+    fn join(&self, j: LiveJoin, out: crate::runs::LiveOut) -> crate::extensions::BoxFuture<'_, Result<Value, String>> {
+        Box::pin(self.join_live(j, out))
+    }
+
+    fn say(&self, live: i64, text: String) -> crate::extensions::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.runs.say(live, &text).await })
+    }
+
+    fn interrupt(&self, live: i64) -> crate::extensions::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.runs.interrupt(live).await })
+    }
+
+    fn leave(&self, live: i64, why: String) -> crate::extensions::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.runs.leave(live, &why).await })
     }
 }
 

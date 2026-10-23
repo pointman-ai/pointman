@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, value::to_raw_value, Map, Value};
 use tokio::sync::{mpsc, watch};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::docs_publish;
 use crate::jobs::Outcome;
@@ -66,7 +66,7 @@ use crate::stream::Stream;
 use host::{Host, Launch, NodeMethods};
 use manifest::Manifest;
 
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// How often the node looks at what's installed and turned on (MB-105's 10 s).
 const FOLLOW_EVERY: Duration = Duration::from_secs(10);
@@ -129,6 +129,23 @@ const FILE_TEXT_MAX: usize = 256 << 10;
 
 /// The agents this node runs, each `{handle, client, session_id, thread_id}`, for extensions' `agents.sessions`.
 pub type AgentSessions = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
+
+/// Agents' live sessions in voice calls, for the extension calls `agents.join`, `agents.say`, `agents.interrupt`
+/// and `agents.leave` (docs/dev/call.md "Live sessions"; VOICE-6): the waker's (wakes.rs).
+pub trait LiveCalls: Send + Sync {
+    fn join(&self, j: crate::wakes::LiveJoin, out: crate::runs::LiveOut) -> BoxFuture<'_, Result<Value, String>>;
+    fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>>;
+    fn interrupt(&self, live: i64) -> BoxFuture<'_, Result<(), String>>;
+    fn leave(&self, live: i64, why: String) -> BoxFuture<'_, Result<(), String>>;
+}
+
+/// Each live session by its run: the extension that joined it, and its call's pane.
+type Lives = Arc<Mutex<HashMap<i64, (String, String)>>>;
+
+/// What an `agents.join` adds after a live session's system prompt, at most.
+const MAX_INSTRUCTIONS: usize = 16 << 10;
+/// One `agents.say`, at most.
+const MAX_SAY: usize = 16 << 10;
 
 /// Uploads and publishing, for commands' outputs and extensions' `files.publish` (files.rs).
 pub trait Files: Send + Sync {
@@ -196,6 +213,9 @@ pub struct Extensions {
     files: Mutex<Option<Arc<dyn Files>>>,
     /// the agents this node runs, for `agents.sessions` ([`Extensions::set_agents`])
     agents: Mutex<Option<AgentSessions>>,
+    /// agents' live sessions in calls ([`Extensions::set_live`]), and whose each is
+    live: Mutex<Option<Arc<dyn LiveCalls>>>,
+    lives: Lives,
     hosts: Mutex<BTreeMap<String, Arc<Host>>>,
     /// the version folder each was last tried from, so a version that won't start is tried once
     tried: Mutex<HashMap<String, PathBuf>>,
@@ -444,6 +464,8 @@ impl Extensions {
             vault,
             files: Mutex::new(None),
             agents: Mutex::new(None),
+            live: Mutex::new(None),
+            lives: Lives::default(),
             hosts: Mutex::new(BTreeMap::new()),
             tried: Mutex::new(HashMap::new()),
             have: Mutex::new(HashMap::new()),
@@ -498,6 +520,82 @@ impl Extensions {
     /// What `agents.sessions` answers with: the waker's agents ([`crate::wakes::Waker::agent_sessions`]).
     pub fn set_agents(&self, agents: AgentSessions) {
         *self.agents.lock().unwrap() = Some(agents);
+    }
+
+    /// Agents' live sessions in calls (the waker's). A call pane that closes, whatever closes it (the app, the
+    /// extension, the extension stopping, the node losing core), takes its agents' sessions with it, so none holds
+    /// an agent's posts after its call (pick 6).
+    pub fn set_live(&self, calls: Arc<dyn LiveCalls>) {
+        *self.live.lock().unwrap() = Some(calls.clone());
+        let lives = self.lives.clone();
+        self.panes.on_call_closed(Arc::new(move |pane: &str| {
+            let gone: Vec<i64> =
+                lives.lock().unwrap().iter().filter(|(_, (_, p))| p == pane).map(|(l, _)| *l).collect();
+            for live in gone {
+                let calls = calls.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = calls.leave(live, "its call ended".into()).await {
+                        debug!("live session {live}: leaving with its call: {e}");
+                    }
+                });
+            }
+        }));
+    }
+
+    /// A live session of `ext`'s: refused for one it didn't join.
+    fn own_live(&self, ext: &str, p: &Value) -> Result<(Arc<dyn LiveCalls>, i64), String> {
+        let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
+        let live = p.get("live").and_then(Value::as_i64).ok_or("live: the session's id, from agents.join")?;
+        match self.lives.lock().unwrap().get(&live) {
+            Some((owner, _)) if owner == ext => Ok((calls, live)),
+            Some(_) => Err(format!("live session {live} is another extension's")),
+            None => Err(format!("no live session {live} here (it left, or never joined)")),
+        }
+    }
+
+    /// One of `ext`'s calls on agents' live sessions (docs/dev/call.md "Live sessions"; VOICE-6). An agent joins
+    /// in the thread of one of `ext`'s own open call panes; what its session says goes to `ext` alone, and only `ext`
+    /// speaks to it, interrupts it or takes it out.
+    async fn live_call(&self, ext: &str, method: &str, p: Value) -> Result<Value, String> {
+        let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
+        if method != "agents.join" {
+            let (calls, live) = self.own_live(ext, &p)?;
+            return match method {
+                "agents.say" => {
+                    let said = text("text").filter(|t| !t.trim().is_empty()).ok_or("agents.say needs the text")?;
+                    if said.len() > MAX_SAY {
+                        return Err(format!("agents.say's text is over {} KiB", MAX_SAY >> 10));
+                    }
+                    calls.say(live, said).await.map(|_| json!({}))
+                }
+                "agents.interrupt" => calls.interrupt(live).await.map(|_| json!({})),
+                _ => calls.leave(live, format!("{ext} took it out of the call")).await.map(|_| json!({})),
+            };
+        }
+        let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
+        let agent = text("agent").filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
+        let pane = text("pane").ok_or("agents.join needs the call's pane")?;
+        let thread = self.panes.call_thread(&pane, ext)?;
+        let instructions = text("instructions");
+        if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
+            return Err(format!("agents.join's instructions are over {} KiB", MAX_INSTRUCTIONS >> 10));
+        }
+        let host = self.hosts.lock().unwrap().get(ext).cloned().ok_or_else(|| format!("{ext} isn't running"))?;
+        let lives = self.lives.clone();
+        let out: crate::runs::LiveOut = Arc::new(move |method: &'static str, params: Value| {
+            if method == "agents.left" {
+                if let Some(live) = params["live"].as_i64() {
+                    lives.lock().unwrap().remove(&live);
+                }
+            }
+            host.notify(method, params).is_ok()
+        });
+        let join = crate::wakes::LiveJoin { agent, pane: pane.clone(), thread, instructions, effort: text("effort") };
+        let joined = calls.join(join, out).await?;
+        if let Some(live) = joined["live"].as_i64() {
+            self.lives.lock().unwrap().insert(live, (ext.to_string(), pane));
+        }
+        Ok(joined)
     }
 
     fn ext_state(&self) -> PathBuf {
@@ -2055,6 +2153,14 @@ impl NodeMethods for Extensions {
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
                     Ok(json!({"agents": agents()}))
+                }
+                "agents.join" | "agents.say" | "agents.interrupt" | "agents.leave" => {
+                    if !manifest.permissions.agents {
+                        return Err(format!(
+                            "{id} may not have agents join calls: its permissions have no agents = true"
+                        ));
+                    }
+                    self.live_call(id, method, p).await
                 }
                 "board.post" => {
                     if !manifest.permissions.post {
