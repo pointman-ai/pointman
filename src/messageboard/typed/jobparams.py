@@ -122,7 +122,22 @@ def _standard_value(f, v):
             return SKIP
         name = _enum_prefix(f.enum_type) + v.upper()
         return name if name in f.enum_type.values_by_name else SKIP
-    return v
+    return v if _fits(f, v) else SKIP
+
+
+def _fits(f, v) -> bool:
+    """A scalar of its field's type: one that isn't is left out, as a reader skips what it doesn't understand."""
+    T = descriptor.FieldDescriptor
+    if f.type in (T.TYPE_STRING, T.TYPE_BYTES):
+        return isinstance(v, str)
+    if f.type == T.TYPE_BOOL:
+        return isinstance(v, bool)
+    if isinstance(v, bool):
+        return False
+    if f.type in (T.TYPE_DOUBLE, T.TYPE_FLOAT):
+        return isinstance(v, (int, float))
+    whole = isinstance(v, int) or (isinstance(v, float) and v.is_integer())
+    return whole or (f.type in INTS and isinstance(v, str) and v.lstrip("-").isdigit())
 
 
 def _standard_field(f, v):

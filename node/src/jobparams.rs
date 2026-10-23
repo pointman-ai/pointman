@@ -16,7 +16,7 @@ use buffa_types::google::protobuf::{Duration, Timestamp};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::types::pointman::v1::{JobParams, JobResult, V1Form, __buffa::ext};
+use crate::types::pointman::v1::{__buffa::ext, JobParams, JobResult, V1Form};
 use crate::types::pool;
 
 /// The member an extension's own kind goes in.
@@ -116,49 +116,91 @@ fn whole(v: &Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
 }
 
-fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value) -> Option<Value> {
+/// What a field's standard JSON is, or why it isn't one: skipped when reading leniently, refused (naming the field)
+/// when strict. `Ok(None)`: skipped.
+type Got = Result<Option<Value>, String>;
+
+fn bad(path: &str, v: &Value, wanted: &str, strict: bool) -> Got {
+    if strict {
+        Err(format!("{path}: {v} isn't {wanted}"))
+    } else {
+        Ok(None)
+    }
+}
+
+fn words(kind: SingularKind) -> String {
+    let SingularKind::Enum(idx) = kind else { return String::new() };
+    let prefix = enum_prefix(kind).unwrap_or_default();
+    let values = pool().enumeration(idx).values();
+    let names: Vec<String> =
+        values.iter().skip(1).map(|e| e.name().strip_prefix(&prefix).unwrap_or(e.name()).to_lowercase()).collect();
+    format!("one of {}", names.join(", "))
+}
+
+fn scalar_fits(t: ScalarType, v: &Value) -> bool {
+    match t {
+        ScalarType::String | ScalarType::Bytes => v.is_string(),
+        ScalarType::Bool => v.is_boolean(),
+        ScalarType::Double | ScalarType::Float => v.is_number(),
+        ScalarType::Int64 | ScalarType::Sint64 | ScalarType::Sfixed64 | ScalarType::Uint64 | ScalarType::Fixed64 => {
+            whole(v).is_some() || v.as_u64().is_some() || v.as_str().is_some_and(|s| s.parse::<i128>().is_ok())
+        }
+        _ => whole(v).is_some(),
+    }
+}
+
+fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value, path: &str, strict: bool) -> Got {
     match kind {
         SingularKind::Message(idx) => {
             let m = pool().message(idx);
             match m.full_name() {
-                name if FREE.contains(&name) => Some(v.clone()),
+                name if FREE.contains(&name) => Ok(Some(v.clone())),
                 "google.protobuf.Timestamp" => match v {
-                    Value::String(_) => Some(v.clone()),
+                    Value::String(_) => Ok(Some(v.clone())),
                     Value::Number(n) => {
-                        let (seconds, nanos) = split(n.as_f64()?);
-                        serde_json::to_value(Timestamp { seconds, nanos, ..Default::default() }).ok()
+                        let (seconds, nanos) = split(n.as_f64().unwrap_or_default());
+                        Ok(serde_json::to_value(Timestamp { seconds, nanos, ..Default::default() }).ok())
                     }
-                    _ => None,
+                    _ => bad(path, v, "a time", strict),
                 },
                 "google.protobuf.Duration" => {
-                    let Value::Number(n) = v else { return None };
+                    let Some(x) = v.as_f64() else { return bad(path, v, "a number of seconds", strict) };
                     let (seconds, nanos) = if form(f) == V1Form::V1_FORM_MILLISECONDS as i32 {
-                        let ms = n.as_f64()? as i64;
+                        let ms = x as i64;
                         (ms.div_euclid(1000), (ms.rem_euclid(1000) * 1_000_000) as i32)
                     } else {
-                        split(n.as_f64()?)
+                        split(x)
                     };
-                    serde_json::to_value(Duration { seconds, nanos, ..Default::default() }).ok()
+                    Ok(serde_json::to_value(Duration { seconds, nanos, ..Default::default() }).ok())
                 }
-                _ if is_id(m) => match v {
-                    Value::String(s) => Some(json!({"value": s})),
-                    Value::Number(_) => {
+                _ if is_id(m) => match (v, whole(v)) {
+                    (Value::String(s), _) => Ok(Some(json!({"value": s}))),
+                    (Value::Number(_), Some(n)) => {
                         let prefix = m.options().and_then(|o| o.extension(&ext::ID_PREFIX)).unwrap_or_default();
-                        Some(json!({"value": format!("{prefix}_{}", whole(v)?)}))
+                        Ok(Some(json!({"value": format!("{prefix}_{n}")})))
                     }
-                    _ => None,
+                    _ => bad(path, v, "an id", strict),
                 },
-                _ => match v {
-                    Value::Object(_) => Some(standard(m, v)),
-                    _ => None,
-                },
+                _ if v.is_object() => standard_in(m, v, path, strict).map(Some),
+                _ => bad(path, v, "an object", strict),
             }
         }
         SingularKind::Enum(idx) => {
-            let name = format!("{}{}", enum_prefix(kind)?, v.as_str()?.to_uppercase());
-            pool().enumeration(idx).value_by_name(&name).map(|_| Value::String(name))
+            let name = v.as_str().map(|w| format!("{}{}", enum_prefix(kind).unwrap_or_default(), w.to_uppercase()));
+            match name {
+                Some(name) if pool().enumeration(idx).value_by_name(&name).is_some() => Ok(Some(Value::String(name))),
+                _ => bad(path, v, &words(kind), strict),
+            }
         }
-        SingularKind::Scalar(_) => Some(v.clone()),
+        SingularKind::Scalar(t) if scalar_fits(t, v) => Ok(Some(v.clone())),
+        SingularKind::Scalar(t) => {
+            let wanted = match t {
+                ScalarType::String | ScalarType::Bytes => "text",
+                ScalarType::Bool => "true or false",
+                _ => "a number",
+            };
+            bad(path, v, wanted, strict)
+        }
     }
 }
 
@@ -166,27 +208,38 @@ fn is_message(kind: SingularKind) -> bool {
     matches!(kind, SingularKind::Message(idx) if !FREE.contains(&pool().message(idx).full_name()))
 }
 
-fn standard_field(f: &FieldDescriptor, v: &Value) -> Option<Value> {
+/// A list's items and a map's values: one that isn't what it should be is left out, as the node's readers have
+/// always done (`filter_map(as_str)`); a list that isn't one is refused when strict.
+fn standard_field(f: &FieldDescriptor, v: &Value, path: &str, strict: bool) -> Got {
     match f.kind() {
         FieldKind::Map { value, .. } => {
+            let Some(o) = v.as_object() else { return bad(path, v, "an object", strict) };
             let mut out = Map::new();
-            for (k, x) in v.as_object()? {
-                let got = if x.is_null() && is_message(value) { Some(json!({})) } else { standard_value(f, value, x) };
-                if let Some(got) = got {
+            for (k, x) in o {
+                let got = if x.is_null() && is_message(value) {
+                    Ok(Some(json!({})))
+                } else {
+                    standard_value(f, value, x, &format!("{path}.{k}"), strict)
+                };
+                if let Ok(Some(got)) = got {
                     out.insert(k.clone(), got);
                 }
             }
-            Some(Value::Object(out))
+            Ok(Some(Value::Object(out)))
         }
         FieldKind::List(kind) => {
-            Some(Value::Array(v.as_array()?.iter().filter_map(|x| standard_value(f, kind, x)).collect()))
+            let Some(items) = v.as_array() else { return bad(path, v, "a list", strict) };
+            let got = items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, x)| standard_value(f, kind, x, &format!("{path}[{i}]"), strict).ok().flatten());
+            Ok(Some(Value::Array(got.collect())))
         }
-        FieldKind::Singular(kind) => standard_value(f, kind, v),
+        FieldKind::Singular(kind) => standard_value(f, kind, v, path, strict),
     }
 }
 
-/// Today's JSON for message `m` as its standard JSON: unknown fields and nulls left out (a Value's null kept).
-pub fn standard(m: &MessageDescriptor, today: &Value) -> Value {
+fn standard_in(m: &MessageDescriptor, today: &Value, at: &str, strict: bool) -> Result<Value, String> {
     let mut out = Map::new();
     for (k, v) in today.as_object().into_iter().flatten() {
         let Some(f) = field(m, k) else { continue };
@@ -195,11 +248,18 @@ pub fn standard(m: &MessageDescriptor, today: &Value) -> Value {
         if v.is_null() && !value_typed {
             continue;
         }
-        if let Some(got) = standard_field(f, v) {
+        let path = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+        if let Some(got) = standard_field(f, v, &path, strict)? {
             out.insert(f.json_name().to_string(), got);
         }
     }
-    Value::Object(out)
+    Ok(Value::Object(out))
+}
+
+/// Today's JSON for message `m` as its standard JSON: unknown fields, nulls and values of the wrong type left out (a
+/// Value's null kept).
+pub fn standard(m: &MessageDescriptor, today: &Value) -> Value {
+    standard_in(m, today, "", false).unwrap_or_else(|_| json!({}))
 }
 
 fn today_value(f: &FieldDescriptor, kind: SingularKind, v: Value) -> Value {
@@ -239,7 +299,9 @@ fn today_value(f: &FieldDescriptor, kind: SingularKind, v: Value) -> Value {
         SingularKind::Scalar(
             ScalarType::Int64 | ScalarType::Sint64 | ScalarType::Sfixed64 | ScalarType::Uint64 | ScalarType::Fixed64,
         ) => match &v {
-            Value::String(s) => s.parse::<i64>().map(|n| json!(n)).or_else(|_| s.parse::<u64>().map(|n| json!(n))).unwrap_or(v),
+            Value::String(s) => {
+                s.parse::<i64>().map(|n| json!(n)).or_else(|_| s.parse::<u64>().map(|n| json!(n))).unwrap_or(v)
+            }
             _ => v,
         },
         SingularKind::Scalar(ScalarType::Double | ScalarType::Float) => ints(v),
@@ -322,8 +384,12 @@ pub fn result_value(r: &JobResult) -> Value {
 }
 
 /// One kind's own message from today's JSON (a job's params, or what it gives back): `params::<SpawnParams>(&p)`.
+/// Strict about what's there, as the node's readers have been: a value of the wrong type, or a word its enum hasn't
+/// got, is refused, naming the field (`mcp: "none" isn't one of board, all`). Unknown fields are skipped; so is a list
+/// item of the wrong type.
 pub fn params<T: DeserializeOwned + MessageName>(today: &Value) -> Result<T, String> {
-    serde_json::from_value(standard(message(T::FULL_NAME), today)).map_err(|e| format!("{}: {e}", T::NAME))
+    let standard = standard_in(message(T::FULL_NAME), today, "", true)?;
+    serde_json::from_value(standard).map_err(|e| format!("{}: {e}", T::NAME))
 }
 
 /// One kind's own message as today's JSON: a result to report, or params to send on.
@@ -344,9 +410,7 @@ mod tests {
             Value::Object(o) => Value::Object(
                 o.iter()
                     .map(|(k, v)| (k.clone(), bare(v)))
-                    .filter(|(_, v)| {
-                        !v.is_null() && v != &json!([]) && v != &json!({})
-                    })
+                    .filter(|(_, v)| !v.is_null() && v != &json!([]) && v != &json!({}))
                     .collect(),
             ),
             Value::Array(items) => Value::Array(items.iter().map(bare).collect()),
@@ -395,8 +459,8 @@ mod tests {
 
     #[test]
     fn one_kinds_message_and_the_forms_today_has() {
-        let wake: AgentWakeParams = params(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"])
-            .unwrap();
+        let wake: AgentWakeParams =
+            params(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"]).unwrap();
         assert_eq!((wake.run_id.value.as_str(), wake.thread.value.as_str()), ("run_3301", "thr_18120"));
         assert_eq!(wake.session.how, Some(agent_wake_params::session::How::HOW_RESUME.into()));
         let seal = &wake.mcp_records[0].secrets;
@@ -408,13 +472,42 @@ mod tests {
         let open: TerminalOpenParams =
             params(&json!({"terminal": "term_8", "kind": "shell", "driver_until": 1792753860, "rows": 40})).unwrap();
         assert_eq!((open.driver_until.seconds, open.rows), (1_792_753_860, Some(40)));
-        assert_eq!(value(&open), json!({"terminal": "term_8", "kind": "shell", "rows": 40, "driver_until": 1792753860}));
+        assert_eq!(
+            value(&open),
+            json!({"terminal": "term_8", "kind": "shell", "rows": 40, "driver_until": 1792753860})
+        );
         // the node takes a secret's text too, and the apps' ids come as doubles
         let reveal: SecretRevealParams = params(&json!({"secret": "sec_9"})).unwrap();
         assert_eq!(reveal.secret.value, "sec_9");
         let publish: PublishParams = params(&json!({"path": "a", "channel_id": 61.0})).unwrap();
         assert_eq!(publish.channel_id.value, "ch_61");
         assert_eq!(value(&publish), json!({"path": "a", "channel_id": 61}));
+    }
+
+    /// A kind's own reader refuses what isn't its type, naming the field, as the node's readers always have; a list's
+    /// items of the wrong type are left out, as their `filter_map(as_str)` did.
+    #[test]
+    fn a_kinds_reader_names_what_isnt_its_type() {
+        let refused = |p: Value| params::<AgentWakeParams>(&p).unwrap_err();
+        assert_eq!(refused(json!({"mcp": "none"})), r#"mcp: "none" isn't one of board, all"#);
+        assert_eq!(
+            refused(json!({"session": {"id": "x", "how": "fork"}})),
+            r#"session.how: "fork" isn't one of new, resume"#
+        );
+        assert_eq!(refused(json!({"profile": ["loupe"]})), r#"profile: ["loupe"] isn't text"#);
+        assert_eq!(refused(json!({"notes": 4})), "notes: 4 isn't text");
+        assert_eq!(refused(json!({"mcp_servers": "x"})), r#"mcp_servers: "x" isn't a list"#);
+        assert_eq!(refused(json!({"thread": "five", "run_id": true})), r#"run_id: true isn't an id"#);
+        let wake: AgentWakeParams =
+            params(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
+        assert_eq!(wake.behaviors, ["karpathy"]);
+        let open = |p: Value| params::<TerminalOpenParams>(&p).unwrap_err();
+        assert_eq!(open(json!({"driver_mode": "root"})), r#"driver_mode: "root" isn't one of read, type"#);
+        assert_eq!(open(json!({"command": ["nvim"]})), r#"command: ["nvim"] isn't text"#);
+        assert_eq!(open(json!({"cols": "wide"})), r#"cols: "wide" isn't a number"#);
+        // reading a whole job is lenient: what isn't its type is left out, never the job refused
+        let got = params_pb("agent.wake", &json!({"handle": "scene", "mcp": "none", "notes": 4})).unwrap();
+        assert_eq!(params_value(&got), json!({"handle": "scene"}));
     }
 
     #[test]
@@ -425,8 +518,8 @@ mod tests {
         assert_eq!(params_value(&got), json!({"week": 43, "who": ["scene"]}));
         assert!(!built_in("rota.status") && !built_in(EXTENSION));
         // a field or a word a later core may send is skipped
-        let got = params_pb("terminal.drive", &json!({"terminal": "term_1", "op": "scroll", "lines": 5, "x": 1}))
-            .unwrap();
+        let got =
+            params_pb("terminal.drive", &json!({"terminal": "term_1", "op": "scroll", "lines": 5, "x": 1})).unwrap();
         assert_eq!(params_value(&got), json!({"terminal": "term_1", "lines": 5}));
         // a value of the wrong type isn't the kind's
         assert!(params::<SpawnParams>(&json!({"handle": 7})).is_err());

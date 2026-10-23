@@ -83,6 +83,9 @@ def test_open_lists_skip_the_unknown():
     # a field or a word a later core may send is skipped by a reader
     got = jobparams.params_pb("terminal.drive", {"terminal": "term_1", "op": "scroll", "lines": 5, "colour": "red"})
     assert jobparams.params_dict(got) == {"terminal": "term_1", "lines": 5}
+    # and a value of the wrong type is left out, not the job refused
+    got = jobparams.params_pb("agent.wake", {"handle": "scene", "mcp": "none", "notes": 4, "thread": [1]})
+    assert jobparams.params_dict(got) == {"handle": "scene"}
 
 
 def test_core_builds_only_what_fits():
