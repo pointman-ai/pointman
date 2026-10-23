@@ -290,6 +290,9 @@ changes on the wire for anyone until then.
   `/next/v1/…` beside today's `/v1` until the switch: standard JSON in and out, unknown fields refused (400),
   protovalidate's violations as 422 `{"error": {"violations": [{field, message}]}}`, and only the call's callers let
   through (deleting a post is a person's).
+- **MCP tools:** messageboard/typed/mcp.py adds each implemented call agents may make to core's MCP server, named and
+  described by its doors (create_post, list_posts, get_post; delete_post is a person's). Ids are taken as their
+  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's.
 - **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its text blocks;
   other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
 
