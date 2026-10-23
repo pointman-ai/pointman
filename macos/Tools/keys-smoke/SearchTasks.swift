@@ -13,26 +13,35 @@ import SwiftUI
     let bodies = Locked<[String]>([])
     let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
     let task = #"{"id": "item_16", "ref": "AGC-16", "level": "task", "kind": "task", "title": "Node: one ClientSpec per client", "state": "In progress", "category": "active", "project": "AGC", "rank": "a", "ready": true, "revision": 2, "created_at": "2026-10-20T14:00:00Z", "updated_at": "2026-10-21T03:13:00Z", "post_count": 1}"#
-    let post = #"{"id": "post_1601", "thread": "thr_160", "channel": "ch_3", "author": \#(james), "text": "AGC-16 is in release 18, with AGC-21.", "created_at": "2026-10-21T03:13:00Z"}"#
-    let thread = #"{"id": "thr_160", "channel": "ch_3", "title": "Release 18", "created_at": "2026-10-21T03:00:00Z", "replies": 1}"#
-    let head = #"{"id": "thr_160", "channel": "ch_3", "title": "Release 18", "created_at": "2026-10-21T03:00:00Z", "replies": 1, "posts": [{"id": "post_1600", "thread": "thr_160", "channel": "ch_3", "author": \#(james), "text": "Release 18 is out.", "created_at": "2026-10-21T03:00:00Z"}, \#(post)]}"#
+    // SearchPosts and GetThread as the typed calls answer them (TYPES-11)
+    let post = TypedJSON.post(1601, thread: 160, by: 9, "AGC-16 is in release 18, with AGC-21.", at: "2026-10-21T03:13:00Z")
+    let linked: [String: Any] = [
+        "members": [TypedJSON.james], "threads": [TypedJSON.threadSummary(160, title: "Release 18")],
+        "tasks": [["id": TypedJSON.id("task", 16), "ref": "AGC-16", "title": "Node: one ClientSpec per client",
+                   "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]
+    let thread: [String: Any] = ["id": TypedJSON.id("thr", 160), "channel": TypedJSON.id("ch", 3), "title": "Release 18",
+                                 "createdAt": "2026-10-21T03:00:00Z", "replies": 1]
+    let head = TypedJSON.data(["thread": thread, "linked": linked,
+                               "posts": [TypedJSON.post(1600, thread: 160, by: 9, "Release 18 is out.", at: "2026-10-21T03:00:00Z"), post]])
     let project = #"{"id": "item_1", "ref": "AGC", "level": "project", "kind": "project", "title": "Agent clients", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-20T14:00:00Z", "updated_at": "2026-10-20T14:00:00Z"}"#
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.contains("/search") {                   // as core 9c8b402a answers "AGC-16": that task alone
-            let items = older.withLock { $0 } ? "" : #", "items": [\#(task)]"#
-            return (200, Data(#"{"posts": [\#(post)], "threads": [\#(thread)], "files": []\#(items)}"#.utf8))
+        if method == "POST", path.hasSuffix("/posts:search") {           // as core answers "AGC-16": that task alone
+            var found: [String: Any] = ["posts": [post], "threads": [thread], "linked": linked]
+            if !older.withLock({ $0 }) { found["items"] = [["task": TypedJSON.id("task", 16)]] }
+            return (200, TypedJSON.data(found))
         }
-        if method == "GET", path.contains("/threads/thr_160") { return (200, Data(head.utf8)) }
+        if method == "GET", path.contains("/threads/thr_160") { return (200, head) }
         if method == "GET", path.contains("/items/item_16/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
         if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
         if method == "GET", path.contains("/items/AGC-16") || path.contains("/items/item_16") { return (200, Data(task.utf8)) }
         if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
         if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(task)]}"#.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         if method == "POST" { return (204, Data()) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
@@ -65,7 +74,7 @@ import SwiftUI
         guard let editor = window.firstResponder as? NSTextView else { return false }
         return editor.isFieldEditor && editor.delegate is NSSearchField
     }
-    func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("/search") && $0.contains("q=AGC-16") } }
+    func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.contains("/posts:search") && $0.contains(#""query":"AGC-16""#) } }
     func card() -> Bool { nav.detailPath.last == .item("AGC-16") }
     func said() -> String {
         let responder = String(describing: window.firstResponder.map { type(of: $0) })
@@ -204,7 +213,7 @@ import SwiftUI
     check("⌘K's order for words: what the Mac has, then the tasks in core's order, then the threads",
           words == ["channel-3", "task-item_16", "task-item_17", "thread-160"], "\(words)")
 
-    func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("/search") && $0.contains("q=AGC-16") } }
+    func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.contains("/posts:search") && $0.contains(#""query":"AGC-16""#) } }
     func card() -> Bool { nav.detailPath.last == .item("AGC-16") }
     func said() -> String {
         "path \(nav.detailPath), thread \(nav.thread.map(String.init) ?? "none"), search \(nav.search.debugDescription), sheet \(window.attachedSheet != nil), searched \(searched())"

@@ -2946,12 +2946,15 @@ struct TaskSmokeStub: ClientTransport {
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         let path = baseURL.path + (request.path ?? "")
-        sent.withLock { $0.append("\(request.method.rawValue) \(path)") }
-        if request.method == .patch, let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
+        var said = ""
+        if let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
            let value = try? JSONSerialization.jsonObject(with: data),
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
-            bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
+            said = String(decoding: sorted, as: UTF8.self)
         }
+        // a search's words are in its body (SearchPosts, TYPES-11): kept with its request
+        sent.withLock { $0.append("\(request.method.rawValue) \(path)" + (operationID == "searchPosts" ? " \(said)" : "")) }
+        if request.method == .patch, !said.isEmpty { bodies.withLock { $0.append(said) } }
         let (status, data) = answer(request.method.rawValue, path)
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
