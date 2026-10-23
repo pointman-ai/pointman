@@ -466,11 +466,21 @@ struct Out {
     send: LiveOut,
     seq: Arc<AtomicU64>,
     leaving: Arc<Mutex<Option<String>>>,
+    /// When the node last interrupted it, until a turn ends: an interrupt while it's idle ends none.
+    interrupted: Arc<Mutex<Option<std::time::Instant>>>,
 }
+
+/// How long the node's interrupt waits for the turn it stops to end (Claude Code ends it at once).
+const INTERRUPT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Out {
     fn new(send: LiveOut) -> Out {
-        Out { send, seq: Arc::default(), leaving: Arc::default() }
+        Out { send, seq: Arc::default(), leaving: Arc::default(), interrupted: Arc::default() }
+    }
+
+    /// A turn ended: whether the node had just interrupted it.
+    fn took_interrupt(&self) -> bool {
+        self.interrupted.lock().unwrap().take().is_some_and(|at| at.elapsed() < INTERRUPT_ENDS_WITHIN)
     }
 
     /// The next event, numbered: false once nothing takes them.
@@ -1018,9 +1028,29 @@ impl Runs {
             while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = pending.drain(..=i).collect();
                 let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
+                // a turn the node's own interrupt ended is said as an error (Claude Code's `error_during_execution`,
+                // with no words and a cost of 0): it isn't the run's, whose last whole turn stands (voicelab, 17032
+                // [19048]). Every leave interrupts, so else a call that ended mid-turn left its run failed
+                let whole = out.and_then(|_| seen.result.clone());
                 stepped |= seen.take(&line);
+                let said = out.map(|_| spec.live_events(&line)).unwrap_or_default();
+                let mut interrupted = false;
+                if let Some(out) = out {
+                    for e in &said {
+                        if let LiveEvent::Turn { error, .. } = e {
+                            interrupted = out.took_interrupt() && *error;
+                        }
+                    }
+                    if interrupted {
+                        let session = seen.result.as_ref().and_then(|r| r.session.clone());
+                        seen.result = Some(match whole {
+                            Some(w) => Outcome { error: false, ..w },
+                            None => Outcome { error: false, text: String::new(), cost: None, session },
+                        });
+                    }
+                }
                 if let Some(out) = out.filter(|_| heard) {
-                    heard = self.live_said(run_id, out, spec.live_events(&line), &mut tools);
+                    heard = self.live_said(run_id, out, said, &mut tools, interrupted);
                     if !heard {
                         // nothing takes what it says: it leaves
                         warn!("run {run_id}: its live session's extension is gone: it leaves");
@@ -1400,8 +1430,9 @@ impl Runs {
     /// A live session's turn stopped now (a barge-in): the session goes on, and its turn's `agents.turn` comes with
     /// what it had said.
     pub async fn interrupt(&self, run_id: i64) -> Result<(), String> {
-        let (open, input, _, spec) = self.live_input(run_id)?;
+        let (open, input, out, spec) = self.live_input(run_id)?;
         let line = spec.interrupt_line().ok_or("its client can't be interrupted")?;
+        *out.interrupted.lock().unwrap() = Some(std::time::Instant::now());
         self.write_line(run_id, line, open, input).await
     }
 
@@ -1416,6 +1447,9 @@ impl Runs {
         let fifo = file(&self.logs, run_id, "in");
         let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
         let stop = spec.interrupt_line();
+        if stop.is_some() {
+            *out.interrupted.lock().unwrap() = Some(std::time::Instant::now());
+        }
         tokio::task::spawn_blocking(move || {
             let _one = input.writing.lock().unwrap();
             open.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1435,7 +1469,14 @@ impl Runs {
     }
 
     /// What a live session said in one line, on to the extension as events: false once nothing takes them.
-    fn live_said(&self, run_id: i64, out: &Out, said: Vec<LiveEvent>, tools: &mut HashMap<String, String>) -> bool {
+    fn live_said(
+        &self,
+        run_id: i64,
+        out: &Out,
+        said: Vec<LiveEvent>,
+        tools: &mut HashMap<String, String>,
+        interrupted: bool,
+    ) -> bool {
         if out.leaving.lock().unwrap().is_some() {
             return true; // it's leaving: what it says on its way out isn't the call's
         }
@@ -1450,7 +1491,7 @@ impl Runs {
                     let name = tools.remove(&id).unwrap_or_default();
                     ("agents.tool", json!({"name": name, "state": "end"}))
                 }
-                LiveEvent::Turn(text) => ("agents.turn", json!({"text": text})),
+                LiveEvent::Turn { text, .. } => ("agents.turn", json!({"text": text, "interrupted": interrupted})),
             };
             if !out.emit(run_id, method, params) {
                 return false;

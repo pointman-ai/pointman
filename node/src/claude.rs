@@ -215,7 +215,7 @@ impl ClientSpec for Claude {
                     .map(|b| LiveEvent::ToolEnd { id: text(&b["tool_use_id"]) })
                     .collect()
             }
-            Some("result") => vec![LiveEvent::Turn(text(&v["result"]))],
+            Some("result") => vec![LiveEvent::Turn { text: text(&v["result"]), error: v["is_error"] == true }],
             _ => Vec::new(),
         }
     }
@@ -335,7 +335,7 @@ mod tests {
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a subagent's"}},"parent_tool_use_id":"toolu_09"}"#,
             r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01","type":"tool_result","content":"done"}]},"parent_tool_use_id":null}"#,
             r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there! Done.","stop_reason":"end_turn"}"#,
-            r#"{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":null}"#,
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"stop_reason":null,"total_cost_usd":0}"#,
         ];
         let said: Vec<LiveEvent> = lines.iter().flat_map(|l| Claude.live_events(l)).collect();
         assert_eq!(
@@ -344,8 +344,8 @@ mod tests {
                 LiveEvent::Text("Hi there!".into()),
                 LiveEvent::ToolStart { id: "toolu_01".into(), name: "Bash".into() },
                 LiveEvent::ToolEnd { id: "toolu_01".into() },
-                LiveEvent::Turn("Hi there! Done.".into()),
-                LiveEvent::Turn("".into()),
+                LiveEvent::Turn { text: "Hi there! Done.".into(), error: false },
+                LiveEvent::Turn { text: "".into(), error: true },
             ],
             "its words and tools, never its thinking, a subagent's words, or the whole message again"
         );

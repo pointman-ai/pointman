@@ -40,7 +40,7 @@ opens = ["menu", "command"]
 
 /// The stand-in voice extension. At its call's open it answers the call, then (in its target's order) has the agent
 /// join (`join`), says hello and waits for its turn, interrupts a long one, and leaves (`leave`), or not (the call's
-/// close takes it out). What it hears, and what each call answered, goes to log.txt in its state folder.
+/// close takes it out); or it leaves partway through the long one (`leave_mid`). What it hears, and what each call answered, goes to log.txt in its state folder.
 const SCRIPT: &str = r#"
 import json, os, sys, threading, time
 
@@ -84,6 +84,9 @@ def call(pid, t):
     heard("agents.turn ")
     ask("agents.say", live=live, text="James: count to a thousand")
     heard('agents.text {"live": %d, "seq": 5' % live)
+    if t.get("leave_mid"):
+        ask("agents.leave", live=live)
+        return
     ask("agents.interrupt", live=live)
     heard('agents.turn {"live": %d, "seq": 6' % live)
     if t.get("leave"):
@@ -119,7 +122,8 @@ for line in sys.stdin:
 
 /// The agent's session: notes its arguments and what it's given. Spoken to, it streams two pieces of words, a tool
 /// call and its result, and its turn's end; asked to count, it streams a piece and goes on until it's interrupted
-/// (a `control_request`), then ends that turn with nothing. It ends when its input closes.
+/// (a `control_request`), then ends that turn as Claude Code 2.1.306 does, in an error with nothing said
+/// (`error_during_execution`, a cost of 0). Interrupted while idle, it only answers. It ends when its input closes.
 const STANDIN: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 printf '%s\n' "$@" > "$here/args"
@@ -130,8 +134,10 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "$here/input"
   case "$line" in
     *control_request*)
-      echo '{"type":"control_response","response":{"subtype":"success","request_id":"x","response":{}}}'
-      echo '{"type":"result","is_error":false,"result":"","total_cost_usd":0.03}'
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"x","response":{"still_queued":[]}}}'
+      if [ -n "$counting" ]; then
+        echo '{"type":"result","subtype":"error_during_execution","is_error":true,"stop_reason":null,"total_cost_usd":0}'
+      fi
       counting="" ;;
     *count*)
       words "One, " ; counting=1 ;;
@@ -402,6 +408,7 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     assert_eq!(seqs[..3], [0, 1, 2]);
     assert!(said.iter().all(|(_, p)| p["live"] == 77));
     assert_eq!((said[2].1["state"].as_str(), said[3].1["state"].as_str()), (Some("start"), Some("end")));
+    assert_eq!((said[4].1["interrupted"].as_bool(), said[6].1["interrupted"].as_bool()), (Some(false), Some(true)));
     // what went into its input: no first message, then the says and the interrupt
     let input = std::fs::read_to_string(bin.join("input")).unwrap();
     let lines: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -411,9 +418,14 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
         (lines[2]["type"].as_str(), lines[2]["request"]["subtype"].as_str()),
         (Some("control_request"), Some("interrupt"))
     );
-    // the leave ends the run: done, as any run's end
+    // the leave ends the run: done, its last whole turn its summary, whatever its interrupted turn said
     let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/77" && f["body"]["status"].is_string()).await;
-    assert_eq!(end.expect("the run's end")["body"]["status"], "done");
+    let end = end.expect("the run's end");
+    assert_eq!(
+        (end["body"]["status"].as_str(), end["body"]["summary"].as_str()),
+        (Some("done"), Some("Hi James.")),
+        "{end}"
+    );
     // and a session that isn't its own is refused
     let refused = heard(&dir, "agents.say ", 3).await;
     assert_eq!(
@@ -426,13 +438,16 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
 
 /// A call that ends takes its agents with it, whoever ends it: here the app closes the pane, and the agent's
 /// session leaves without the extension asking. A join core refuses fails with core's reason, and nothing starts.
+/// An agent taken out partway through a turn (its turn interrupted, as every leave does) ends its run done, not
+/// failed (voicelab, thread 17032 [19048]).
 #[tokio::test]
 async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
     let dir = Scratch::new("livecall");
     let phone = Phone::new(7);
     let folder = dir.path("scene");
     let busy = (409, json!({"error": {"code": "conflict", "message": "@scene has run 76 going in #board-eng"}}));
-    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![busy, live_answer(78, &folder)]).await;
+    let answers = vec![busy, live_answer(78, &folder), live_answer(79, &folder)];
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, answers).await;
 
     ctl.send(Ctl::Send(open_call(&dir, &phone, 1111, "pane_81", 81, json!({"agent": "scene"})))).unwrap();
     let refused = heard(&dir, "agents.join ", 1).await;
@@ -448,4 +463,17 @@ async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
     let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/78" && f["body"]["status"].is_string()).await;
     assert_eq!(end.expect("the run's end")["body"]["status"], "done");
     assert!(node.log_text().contains("run 78: its live session leaves: its call ended"), "{}", node.log_text());
+
+    ctl.send(Ctl::Send(open_call(&dir, &phone, 1113, "pane_83", 83, json!({"agent": "scene", "leave_mid": true}))))
+        .unwrap();
+    let left = heard(&dir, "agents.left ", 2).await;
+    let left: Value = serde_json::from_str(left[1].split_once(' ').unwrap().1).unwrap();
+    assert_eq!((left["live"].as_i64(), left["reason"].as_str()), (Some(79), Some("left")), "{left}");
+    let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/79" && f["body"]["status"].is_string()).await;
+    let end = end.expect("the run's end");
+    assert_eq!(
+        (end["body"]["status"].as_str(), end["body"]["summary"].as_str()),
+        (Some("done"), Some("Hi James.")),
+        "{end}"
+    );
 }

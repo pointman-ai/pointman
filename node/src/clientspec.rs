@@ -141,8 +141,12 @@ pub enum LiveEvent {
     ToolEnd {
         id: String,
     },
-    /// A turn ended, with what it said in it: none when it was interrupted.
-    Turn(String),
+    /// A turn ended, with what it said in it, and whether it ended in an error. One a node's interrupt stopped ends
+    /// in one in Claude Code's words (`error_during_execution`), saying nothing.
+    Turn {
+        text: String,
+        error: bool,
+    },
 }
 
 /// A run's end, as its stream says it.

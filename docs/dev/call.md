@@ -240,10 +240,17 @@ put them in order whatever runs its handlers:
 |---|---|
 | `agents.text` | `{live, seq, text}`: its words as they stream, never its thinking or a subagent's words |
 | `agents.tool` | `{live, seq, name, state: "start" \| "end"}`: a tool call begins, or its result comes back |
-| `agents.turn` | `{live, seq, text}`: a turn ended, with what it said (empty when interrupted) |
+| `agents.turn` | `{live, seq, text, interrupted}`: a turn ended, with what it said; `interrupted` when the node's interrupt (or a leave's) stopped it, saying nothing |
 | `agents.left` | `{live, seq, reason, error}`: it's gone, last; `reason` is `left`, `stopped` (Stop in the apps), `limit`, `error` or `ended` |
 
 The node reads a live session's output every 20 ms (150 ms for a run), so its words go on to be spoken.
+
+- **An interrupted turn isn't the run's error.** Claude Code ends a turn it was told to stop in an error
+  (`"subtype": "error_during_execution", "is_error": true`, no words, a cost of 0; 2.1.306, measured). Ending a turn
+  the node had just interrupted, that's `interrupted: true`, and the run keeps its last whole turn's words and cost:
+  every leave interrupts first, so else a call left mid-turn would show its run failed (voicelab, [19048]).
+- **An interrupt while it's idle** only answers (`control_response`, `still_queued: []`): no turn ends, so no
+  `agents.turn` comes.
 
 ## Between the extension and the node
 
