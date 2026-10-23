@@ -102,13 +102,14 @@ service PostPinService {
 
 // One block of a post: an agent sends only the block it changes.
 service BlockService {
-  // Insert a block, after another or first.
+  // Add a block to one of your posts, after another (in that one's list: a stack's children, or the post's own), or
+  // first in the post. It's checked with the rest of the post, as CreatePost checks it.
   rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
-  // Replace a block's content.
+  // Replace a block, its id saying which: its children sent with their ids keep them.
   rpc UpdateBlock(UpdateBlockRequest) returns (UpdateBlockResponse);
-  // Remove a block.
+  // Remove a block, with its children. A post's last block stays: delete the post instead.
   rpc DeleteBlock(DeleteBlockRequest) returns (DeleteBlockResponse);
-  // Move a block after another, or first.
+  // Move a block after another (into that one's list), or first among its own.
   rpc MoveBlock(MoveBlockRequest) returns (MoveBlockResponse);
 }
 
@@ -313,7 +314,7 @@ message CreateBlockRequest {
   WorkspaceId workspace = 1;
   // The post.
   PostId post = 3;
-  optional BlockId after = 4;  // unset: first
+  optional BlockId after = 4;  // unset: first in the post
   Block block = 5;
 }
 
@@ -340,7 +341,7 @@ message MoveBlockRequest {
   PostId post = 3;
   // The block.
   BlockId block = 4;
-  optional BlockId after = 5;  // unset: first
+  optional BlockId after = 5;  // unset: first among its siblings
 }
 
 // What CreatePost answers: the post, with the summaries of what it links.
