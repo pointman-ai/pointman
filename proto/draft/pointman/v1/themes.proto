@@ -1,0 +1,46 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: themes.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service ThemesService {
+  // Get Themes
+  // was: GET /v1/me/themes
+  rpc GetThemes(GetThemesRequest) returns (GetThemesResponse);
+  // Put Theme
+  // was: PUT /v1/me/themes/{theme_id}
+  rpc PutTheme(PutThemeRequest) returns (PutThemeResponse);
+  // Delete Theme
+  // was: DELETE /v1/me/themes/{theme_id}
+  rpc DeleteTheme(DeleteThemeRequest) returns (DeleteThemeResponse);
+}
+
+message GetThemesRequest {
+}
+
+message GetThemesResponse {
+  ThemesOut result = 1;
+}
+
+message PutThemeRequest {
+  string theme_id = 1;
+  // the body
+  ThemeIn body = 2;
+}
+
+message PutThemeResponse {
+  ThemesOut result = 1;
+}
+
+message DeleteThemeRequest {
+  string theme_id = 1;
+  // the body
+  ThemeDeleteIn body = 2;
+}
+
+message DeleteThemeResponse {
+  ThemesOut result = 1;
+}

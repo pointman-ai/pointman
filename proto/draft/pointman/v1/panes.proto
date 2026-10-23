@@ -1,0 +1,94 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: panes.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service PanesService {
+  // Open Pane
+  // was: POST /v1/workspaces/{ws}/panes
+  rpc OpenPane(OpenPaneRequest) returns (OpenPaneResponse);
+  // List Panes
+  // was: GET /v1/workspaces/{ws}/panes
+  rpc ListPanes(ListPanesRequest) returns (ListPanesResponse);
+  // Get Pane
+  // was: GET /v1/workspaces/{ws}/panes/{pane}
+  rpc GetPane(GetPaneRequest) returns (GetPaneResponse);
+  // Close Pane
+  // was: DELETE /v1/workspaces/{ws}/panes/{pane}
+  rpc ClosePane(ClosePaneRequest) returns (ClosePaneResponse);
+  // Control Pane
+  // was: POST /v1/workspaces/{ws}/panes/{pane}/control
+  rpc ControlPane(ControlPaneRequest) returns (ControlPaneResponse);
+  // Get Layout
+  // was: GET /v1/workspaces/{ws}/layout
+  rpc GetLayout(GetLayoutRequest) returns (GetLayoutResponse);
+  // Put Layout
+  // was: PUT /v1/workspaces/{ws}/layout
+  rpc PutLayout(PutLayoutRequest) returns (PutLayoutResponse);
+}
+
+message OpenPaneRequest {
+  string ws = 1;
+  // the body
+  NewPane body = 2;
+}
+
+message OpenPaneResponse {
+  PaneOut result = 1;
+}
+
+message ListPanesRequest {
+  string ws = 1;
+}
+
+message ListPanesResponse {
+  repeated PaneOut result = 1;
+}
+
+message GetPaneRequest {
+  string pane = 1;
+  string ws = 2;
+}
+
+message GetPaneResponse {
+  PaneOut result = 1;
+}
+
+message ClosePaneRequest {
+  string pane = 1;
+  string ws = 2;
+}
+
+message ClosePaneResponse {
+}
+
+message ControlPaneRequest {
+  string pane = 1;
+  string ws = 2;
+  // the body
+  PaneControlIn body = 3;
+}
+
+message ControlPaneResponse {
+}
+
+message GetLayoutRequest {
+  string ws = 1;
+}
+
+message GetLayoutResponse {
+  LayoutOut result = 1;
+}
+
+message PutLayoutRequest {
+  string ws = 1;
+  // the body
+  LayoutIn body = 2;
+}
+
+message PutLayoutResponse {
+  LayoutOut result = 1;
+}

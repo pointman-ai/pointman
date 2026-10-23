@@ -1,0 +1,358 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: conversations.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service ConversationsService {
+  // List Channels
+  // was: GET /v1/workspaces/{ws}/channels
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // New Channel
+  // was: POST /v1/workspaces/{ws}/channels
+  rpc NewChannel(NewChannelRequest) returns (NewChannelResponse);
+  // Edit Channel
+  // was: PATCH /v1/workspaces/{ws}/channels/{ch}
+  rpc EditChannel(EditChannelRequest) returns (EditChannelResponse);
+  // Delete Channel
+  // was: DELETE /v1/workspaces/{ws}/channels/{ch}
+  rpc DeleteChannel(DeleteChannelRequest) returns (DeleteChannelResponse);
+  // Restore Channel
+  // was: POST /v1/workspaces/{ws}/channels/{ch}/restore
+  rpc RestoreChannel(RestoreChannelRequest) returns (RestoreChannelResponse);
+  // Open Dm
+  // was: POST /v1/workspaces/{ws}/dms
+  rpc OpenDm(OpenDmRequest) returns (OpenDmResponse);
+  // List Threads
+  // was: GET /v1/workspaces/{ws}/channels/{ch}/threads
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
+  // New Thread
+  // was: POST /v1/workspaces/{ws}/channels/{ch}/threads
+  rpc NewThread(NewThreadRequest) returns (NewThreadResponse);
+  // Get Thread
+  // was: GET /v1/workspaces/{ws}/threads/{thr}
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
+  // Rename Thread
+  // was: PATCH /v1/workspaces/{ws}/threads/{thr}
+  rpc RenameThread(RenameThreadRequest) returns (RenameThreadResponse);
+  // List Pins
+  // was: GET /v1/workspaces/{ws}/threads/{thr}/pins
+  rpc ListPins(ListPinsRequest) returns (ListPinsResponse);
+  // List Thread Files
+  // was: GET /v1/workspaces/{ws}/threads/{thr}/files
+  rpc ListThreadFiles(ListThreadFilesRequest) returns (ListThreadFilesResponse);
+  // List Posts
+  // was: GET /v1/workspaces/{ws}/threads/{thr}/posts
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+  // Reply
+  // was: POST /v1/workspaces/{ws}/threads/{thr}/posts
+  rpc Reply(ReplyRequest) returns (ReplyResponse);
+  // Search
+  // was: GET /v1/workspaces/{ws}/search
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Search Ranked
+  // was: GET /v1/workspaces/{ws}/search/ranked
+  rpc SearchRanked(SearchRankedRequest) returns (SearchRankedResponse);
+  // Get Post
+  // was: GET /v1/workspaces/{ws}/posts/{post}
+  rpc GetPost(GetPostRequest) returns (GetPostResponse);
+  // Edit Post
+  // was: PATCH /v1/workspaces/{ws}/posts/{post}
+  rpc EditPost(EditPostRequest) returns (EditPostResponse);
+  // Delete Post
+  // was: DELETE /v1/workspaces/{ws}/posts/{post}
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse);
+  // Tap Action
+  // was: POST /v1/workspaces/{ws}/posts/{post}/actions/{n}
+  rpc TapAction(TapActionRequest) returns (TapActionResponse);
+  // Add Reaction
+  // was: PUT /v1/workspaces/{ws}/posts/{post}/reactions/{emoji}
+  rpc AddReaction(AddReactionRequest) returns (AddReactionResponse);
+  // Remove Reaction
+  // was: DELETE /v1/workspaces/{ws}/posts/{post}/reactions/{emoji}
+  rpc RemoveReaction(RemoveReactionRequest) returns (RemoveReactionResponse);
+  // Settle Decision
+  // was: POST /v1/workspaces/{ws}/posts/{post}/settle
+  rpc SettleDecision(SettleDecisionRequest) returns (SettleDecisionResponse);
+  // Answer Decision
+  // was: POST /v1/workspaces/{ws}/posts/{post}/answer
+  rpc AnswerDecision(AnswerDecisionRequest) returns (AnswerDecisionResponse);
+  // List Commands
+  // was: GET /v1/workspaces/{ws}/commands
+  rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse);
+  // Run Command
+  // was: POST /v1/workspaces/{ws}/commands/run
+  rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
+}
+
+enum ListPostsRequestOrder {
+  LIST_POSTS_REQUEST_ORDER_UNSPECIFIED = 0;
+  LIST_POSTS_REQUEST_ORDER_OLDEST = 1;
+  LIST_POSTS_REQUEST_ORDER_NEWEST = 2;
+}
+
+message ListChannelsRequest {
+  string ws = 1;
+}
+
+message ListChannelsResponse {
+  repeated ChannelOut result = 1;
+}
+
+message NewChannelRequest {
+  string ws = 1;
+  // the body
+  NewChannel body = 2;
+}
+
+message NewChannelResponse {
+  ChannelOut result = 1;
+}
+
+message EditChannelRequest {
+  string ch = 1;
+  string ws = 2;
+  // the body
+  ChannelChanges body = 3;
+}
+
+message EditChannelResponse {
+  ChannelOut result = 1;
+}
+
+message DeleteChannelRequest {
+  string ch = 1;
+  string ws = 2;
+}
+
+message DeleteChannelResponse {
+}
+
+message RestoreChannelRequest {
+  string ch = 1;
+  string ws = 2;
+}
+
+message RestoreChannelResponse {
+  ChannelOut result = 1;
+}
+
+message OpenDmRequest {
+  string ws = 1;
+  // the body
+  NewDM body = 2;
+}
+
+message OpenDmResponse {
+  ChannelOut result = 1;
+}
+
+message ListThreadsRequest {
+  string ch = 1;
+  string ws = 2;
+  optional string after = 3;
+  int32 limit = 4;
+}
+
+message ListThreadsResponse {
+  PageThreadOut result = 1;
+}
+
+message NewThreadRequest {
+  string ch = 1;
+  string ws = 2;
+  // the body
+  NewThread body = 3;
+}
+
+message NewThreadResponse {
+  ThreadOut result = 1;
+}
+
+message GetThreadRequest {
+  string thr = 1;
+  string ws = 2;
+  // what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it), available (whom the reply box suggests for @)
+  optional string include = 3;
+  // include=posts: how many
+  int32 limit = 4;
+}
+
+message GetThreadResponse {
+  ThreadOut result = 1;
+}
+
+message RenameThreadRequest {
+  string thr = 1;
+  string ws = 2;
+  // the body
+  ThreadChanges body = 3;
+}
+
+message RenameThreadResponse {
+  ThreadOut result = 1;
+}
+
+message ListPinsRequest {
+  string thr = 1;
+  string ws = 2;
+}
+
+message ListPinsResponse {
+  repeated PinOut result = 1;
+}
+
+message ListThreadFilesRequest {
+  string thr = 1;
+  string ws = 2;
+}
+
+message ListThreadFilesResponse {
+  repeated ThreadFileOut result = 1;
+}
+
+message ListPostsRequest {
+  string thr = 1;
+  string ws = 2;
+  optional string after = 3;
+  int32 limit = 4;
+  // newest: the latest first, so a long thread opens on its newest posts; `next` pages back
+  ListPostsRequestOrder order = 5;
+  // a main-stream post: its side thread (the post first, then the replies in it) instead of the main stream
+  optional string side_of = 6;
+}
+
+message ListPostsResponse {
+  PagePostOut result = 1;
+}
+
+message ReplyRequest {
+  string thr = 1;
+  string ws = 2;
+  // the body
+  NewPost body = 3;
+}
+
+message ReplyResponse {
+  PostOut result = 1;
+}
+
+message SearchRequest {
+  string ws = 1;
+  string q = 2;
+  int32 limit = 3;
+}
+
+message SearchResponse {
+  SearchOut result = 1;
+}
+
+message SearchRankedRequest {
+  string ws = 1;
+  string q = 2;
+  int32 limit = 3;
+  // thread, item, or both, comma-separated
+  string kinds = 4;
+}
+
+message SearchRankedResponse {
+  RankedOut result = 1;
+}
+
+message GetPostRequest {
+  string post = 1;
+  string ws = 2;
+}
+
+message GetPostResponse {
+  PostInThread result = 1;
+}
+
+message EditPostRequest {
+  string post = 1;
+  string ws = 2;
+  // the body
+  EditPost body = 3;
+}
+
+message EditPostResponse {
+  PostOut result = 1;
+}
+
+message DeletePostRequest {
+  string post = 1;
+  string ws = 2;
+}
+
+message DeletePostResponse {
+}
+
+message TapActionRequest {
+  string post = 1;
+  int32 n = 2;
+  string ws = 3;
+}
+
+message TapActionResponse {
+  PostOut result = 1;
+}
+
+message AddReactionRequest {
+  string post = 1;
+  string emoji = 2;
+  string ws = 3;
+}
+
+message AddReactionResponse {
+}
+
+message RemoveReactionRequest {
+  string post = 1;
+  string emoji = 2;
+  string ws = 3;
+}
+
+message RemoveReactionResponse {
+}
+
+message SettleDecisionRequest {
+  string post = 1;
+  string ws = 2;
+  // the body
+  Settle body = 3;
+}
+
+message SettleDecisionResponse {
+  DecisionOut result = 1;
+}
+
+message AnswerDecisionRequest {
+  string post = 1;
+  string ws = 2;
+  // the body
+  Answer body = 3;
+}
+
+message AnswerDecisionResponse {
+  AnswerResult result = 1;
+}
+
+message ListCommandsRequest {
+  string ws = 1;
+}
+
+message ListCommandsResponse {
+  repeated CommandOut result = 1;
+}
+
+message RunCommandRequest {
+  string ws = 1;
+  // the body
+  CommandRun body = 2;
+}
+
+message RunCommandResponse {
+  CommandResult result = 1;
+}

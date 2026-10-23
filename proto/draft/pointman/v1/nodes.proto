@@ -1,0 +1,57 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: nodes.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service NodesService {
+  // List Nodes
+  // was: GET /v1/workspaces/{ws}/nodes
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+  // List Machines
+  // was: GET /v1/workspaces/{ws}/machines
+  rpc ListMachines(ListMachinesRequest) returns (ListMachinesResponse);
+  // Approve Machine
+  // was: POST /v1/workspaces/{ws}/machines/{machine}/approve
+  rpc ApproveMachine(ApproveMachineRequest) returns (ApproveMachineResponse);
+  // Reject Machine
+  // was: POST /v1/workspaces/{ws}/machines/{machine}/reject
+  rpc RejectMachine(RejectMachineRequest) returns (RejectMachineResponse);
+}
+
+message ListNodesRequest {
+  string ws = 1;
+}
+
+message ListNodesResponse {
+  repeated NodeOut result = 1;
+}
+
+message ListMachinesRequest {
+  string ws = 1;
+}
+
+message ListMachinesResponse {
+  repeated MachineKeyOut result = 1;
+}
+
+message ApproveMachineRequest {
+  string machine = 1;
+  string ws = 2;
+  // the body
+  MachineDecision body = 3;
+}
+
+message ApproveMachineResponse {
+  MachineKeyOut result = 1;
+}
+
+message RejectMachineRequest {
+  string machine = 1;
+  string ws = 2;
+}
+
+message RejectMachineResponse {
+}

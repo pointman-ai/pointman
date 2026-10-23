@@ -1,0 +1,213 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: attention.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service AttentionService {
+  // List Inbox
+  // was: GET /v1/workspaces/{ws}/inbox
+  rpc ListInbox(ListInboxRequest) returns (ListInboxResponse);
+  // List Needs You
+  // was: GET /v1/workspaces/{ws}/needs-you
+  rpc ListNeedsYou(ListNeedsYouRequest) returns (ListNeedsYouResponse);
+  // Done Needs You
+  // was: POST /v1/workspaces/{ws}/needs-you/{post}/done
+  rpc DoneNeedsYou(DoneNeedsYouRequest) returns (DoneNeedsYouResponse);
+  // Read Thread
+  // was: POST /v1/workspaces/{ws}/threads/{thr}/read
+  rpc ReadThread(ReadThreadRequest) returns (ReadThreadResponse);
+  // Channel Mentions
+  // was: GET /v1/workspaces/{ws}/channels/{ch}/mentions
+  rpc ChannelMentions(ChannelMentionsRequest) returns (ChannelMentionsResponse);
+  // Read Channel
+  // was: POST /v1/workspaces/{ws}/channels/{ch}/read
+  rpc ReadChannel(ReadChannelRequest) returns (ReadChannelResponse);
+  // Inbox Seen
+  // was: POST /v1/workspaces/{ws}/inbox/seen
+  rpc InboxSeen(InboxSeenRequest) returns (InboxSeenResponse);
+  // List Side Follows
+  // was: GET /v1/workspaces/{ws}/follows
+  rpc ListSideFollows(ListSideFollowsRequest) returns (ListSideFollowsResponse);
+  // Follow Post
+  // was: PUT /v1/workspaces/{ws}/posts/{post}/follow
+  rpc FollowPost(FollowPostRequest) returns (FollowPostResponse);
+  // Unfollow Post
+  // was: DELETE /v1/workspaces/{ws}/posts/{post}/follow
+  rpc UnfollowPost(UnfollowPostRequest) returns (UnfollowPostResponse);
+  // Follow Done
+  // was: POST /v1/workspaces/{ws}/posts/{post}/follow/done
+  rpc FollowDone(FollowDoneRequest) returns (FollowDoneResponse);
+  // My Records
+  // was: GET /v1/workspaces/{ws}/needs-you/records
+  rpc MyRecords(MyRecordsRequest) returns (MyRecordsResponse);
+  // Record Seen
+  // was: POST /v1/workspaces/{ws}/needs-you/records/{rid}/seen
+  rpc RecordSeen(RecordSeenRequest) returns (RecordSeenResponse);
+  // Record Dismiss
+  // was: POST /v1/workspaces/{ws}/needs-you/records/{rid}/dismiss
+  rpc RecordDismiss(RecordDismissRequest) returns (RecordDismissResponse);
+  // Open Engagement
+  // was: POST /v1/workspaces/{ws}/engagements
+  rpc OpenEngagement(OpenEngagementRequest) returns (OpenEngagementResponse);
+  // Close Engagement
+  // was: POST /v1/workspaces/{ws}/engagements/{eng}/close
+  rpc CloseEngagement(CloseEngagementRequest) returns (CloseEngagementResponse);
+}
+
+message ListInboxRequest {
+  string ws = 1;
+  optional string after = 2;
+  int32 limit = 3;
+  // ISO 8601: only what arrived since then (Today's results since midnight)
+  optional string since = 4;
+}
+
+message ListInboxResponse {
+  InboxPage result = 1;
+}
+
+message ListNeedsYouRequest {
+  string ws = 1;
+}
+
+message ListNeedsYouResponse {
+  repeated NeedsYouItem result = 1;
+}
+
+message DoneNeedsYouRequest {
+  string post = 1;
+  string ws = 2;
+  // the body
+  NeedDone body = 3;
+}
+
+message DoneNeedsYouResponse {
+}
+
+message ReadThreadRequest {
+  string thr = 1;
+  string ws = 2;
+  // the body
+  ReadThrough body = 3;
+}
+
+message ReadThreadResponse {
+}
+
+message ChannelMentionsRequest {
+  string ch = 1;
+  string ws = 2;
+  optional string thread = 3;
+  optional string after = 4;
+  int32 limit = 5;
+}
+
+message ChannelMentionsResponse {
+  PageMentionOut result = 1;
+}
+
+message ReadChannelRequest {
+  string ch = 1;
+  string ws = 2;
+  // the body
+  ChannelRead body = 3;
+}
+
+message ReadChannelResponse {
+}
+
+message InboxSeenRequest {
+  string ws = 1;
+  // the body
+  InboxSeen body = 2;
+}
+
+message InboxSeenResponse {
+  InboxCount result = 1;
+}
+
+message ListSideFollowsRequest {
+  string ws = 1;
+  // only those with replies you haven't read
+  bool unread = 2;
+}
+
+message ListSideFollowsResponse {
+  repeated SideFollowOut result = 1;
+}
+
+message FollowPostRequest {
+  string post = 1;
+  string ws = 2;
+}
+
+message FollowPostResponse {
+  SideFollowOut result = 1;
+}
+
+message UnfollowPostRequest {
+  string post = 1;
+  string ws = 2;
+}
+
+message UnfollowPostResponse {
+}
+
+message FollowDoneRequest {
+  string post = 1;
+  string ws = 2;
+}
+
+message FollowDoneResponse {
+}
+
+message MyRecordsRequest {
+  string ws = 1;
+}
+
+message MyRecordsResponse {
+  repeated NeedRecordOut result = 1;
+}
+
+message RecordSeenRequest {
+  string rid = 1;
+  string ws = 2;
+  // the body
+  NeedSeen body = 3;
+}
+
+message RecordSeenResponse {
+}
+
+message RecordDismissRequest {
+  string rid = 1;
+  string ws = 2;
+  // the body
+  NeedSeen body = 3;
+}
+
+message RecordDismissResponse {
+}
+
+message OpenEngagementRequest {
+  string ws = 1;
+  // the body
+  EngagementOpen body = 2;
+}
+
+message OpenEngagementResponse {
+  EngagementOpened result = 1;
+}
+
+message CloseEngagementRequest {
+  string eng = 1;
+  string ws = 2;
+  // the body
+  EngagementClose body = 3;
+}
+
+message CloseEngagementResponse {
+}

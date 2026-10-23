@@ -1,0 +1,73 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: permissions.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service PermissionsService {
+  // Request Permission
+  // was: POST /v1/workspaces/{ws}/permissions
+  rpc RequestPermission(RequestPermissionRequest) returns (RequestPermissionResponse);
+  // Get Permission
+  // was: GET /v1/workspaces/{ws}/permissions/{perm}
+  rpc GetPermission(GetPermissionRequest) returns (GetPermissionResponse);
+  // Approve Permission
+  // was: POST /v1/workspaces/{ws}/permissions/{perm}/approve
+  rpc ApprovePermission(ApprovePermissionRequest) returns (ApprovePermissionResponse);
+  // Decline Permission
+  // was: POST /v1/workspaces/{ws}/permissions/{perm}/decline
+  rpc DeclinePermission(DeclinePermissionRequest) returns (DeclinePermissionResponse);
+  // List Permissions
+  // was: GET /v1/workspaces/{ws}/machines/{machine}/permissions
+  rpc ListPermissions(ListPermissionsRequest) returns (ListPermissionsResponse);
+}
+
+message RequestPermissionRequest {
+  string ws = 1;
+  // the body
+  NewPermission body = 2;
+}
+
+message RequestPermissionResponse {
+  Permission result = 1;
+}
+
+message GetPermissionRequest {
+  string perm = 1;
+  string ws = 2;
+}
+
+message GetPermissionResponse {
+  Permission result = 1;
+}
+
+message ApprovePermissionRequest {
+  string perm = 1;
+  string ws = 2;
+  // the body
+  PermissionApproval body = 3;
+}
+
+message ApprovePermissionResponse {
+  Permission result = 1;
+}
+
+message DeclinePermissionRequest {
+  string perm = 1;
+  string ws = 2;
+}
+
+message DeclinePermissionResponse {
+  Permission result = 1;
+}
+
+message ListPermissionsRequest {
+  string machine = 1;
+  string ws = 2;
+}
+
+message ListPermissionsResponse {
+  PermissionLists result = 1;
+}

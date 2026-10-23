@@ -1,0 +1,63 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: jobs.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service JobsService {
+  // List Jobs
+  // was: GET /v1/workspaces/{ws}/jobs
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse);
+  // New Job
+  // was: POST /v1/workspaces/{ws}/jobs
+  rpc NewJob(NewJobRequest) returns (NewJobResponse);
+  // Get Job
+  // was: GET /v1/workspaces/{ws}/jobs/{job}
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+  // Cancel Job
+  // was: POST /v1/workspaces/{ws}/jobs/{job}/cancel
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+}
+
+message ListJobsRequest {
+  string ws = 1;
+  // open (queued or running), or one status
+  optional string status = 2;
+  optional string kind = 3;
+  optional string after = 4;
+  int32 limit = 5;
+}
+
+message ListJobsResponse {
+  PageJobOut result = 1;
+}
+
+message NewJobRequest {
+  string ws = 1;
+  // the body
+  NewJob body = 2;
+}
+
+message NewJobResponse {
+  JobOut result = 1;
+}
+
+message GetJobRequest {
+  string job = 1;
+  string ws = 2;
+}
+
+message GetJobResponse {
+  JobOut result = 1;
+}
+
+message CancelJobRequest {
+  string job = 1;
+  string ws = 2;
+}
+
+message CancelJobResponse {
+  JobOut result = 1;
+}

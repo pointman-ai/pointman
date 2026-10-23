@@ -1,0 +1,349 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: projects.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service ProjectsService {
+  // List Items
+  // was: GET /v1/workspaces/{ws}/items
+  rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  // New Item
+  // was: POST /v1/workspaces/{ws}/items
+  rpc NewItem(NewItemRequest) returns (NewItemResponse);
+  // Get Item
+  // was: GET /v1/workspaces/{ws}/items/{item}
+  rpc GetItem(GetItemRequest) returns (GetItemResponse);
+  // Edit Item
+  // was: PATCH /v1/workspaces/{ws}/items/{item}
+  rpc EditItem(EditItemRequest) returns (EditItemResponse);
+  // Delete Item
+  // was: DELETE /v1/workspaces/{ws}/items/{item}
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
+  // Move Item
+  // was: POST /v1/workspaces/{ws}/items/{item}/moves
+  rpc MoveItem(MoveItemRequest) returns (MoveItemResponse);
+  // Undo Move
+  // was: POST /v1/workspaces/{ws}/moves/{move}/undo
+  rpc UndoMove(UndoMoveRequest) returns (UndoMoveResponse);
+  // Item Thread
+  // was: POST /v1/workspaces/{ws}/items/{item}/thread
+  rpc ItemThread(ItemThreadRequest) returns (ItemThreadResponse);
+  // Item Posts
+  // was: GET /v1/workspaces/{ws}/items/{item}/posts
+  rpc ItemPosts(ItemPostsRequest) returns (ItemPostsResponse);
+  // Evidence
+  // was: GET /v1/workspaces/{ws}/items/{item}/evidence
+  rpc Evidence(EvidenceRequest) returns (EvidenceResponse);
+  // Rank Item
+  // was: POST /v1/workspaces/{ws}/items/{item}/rank
+  rpc RankItem(RankItemRequest) returns (RankItemResponse);
+  // List Sprints
+  // was: GET /v1/workspaces/{ws}/sprints
+  rpc ListSprints(ListSprintsRequest) returns (ListSprintsResponse);
+  // New Sprint
+  // was: POST /v1/workspaces/{ws}/sprints
+  rpc NewSprint(NewSprintRequest) returns (NewSprintResponse);
+  // List Milestones
+  // was: GET /v1/workspaces/{ws}/milestones
+  rpc ListMilestones(ListMilestonesRequest) returns (ListMilestonesResponse);
+  // New Milestone
+  // was: POST /v1/workspaces/{ws}/milestones
+  rpc NewMilestone(NewMilestoneRequest) returns (NewMilestoneResponse);
+  // Get Project File
+  // was: GET /v1/workspaces/{ws}/projects/{key}/toml
+  rpc GetProjectFile(GetProjectFileRequest) returns (GetProjectFileResponse);
+  // Put Project File
+  // was: PUT /v1/workspaces/{ws}/projects/{key}/toml
+  rpc PutProjectFile(PutProjectFileRequest) returns (PutProjectFileResponse);
+  // Get Workspace File
+  // was: GET /v1/workspaces/{ws}/projects.toml
+  rpc GetWorkspaceFile(GetWorkspaceFileRequest) returns (GetWorkspaceFileResponse);
+  // Put Workspace File
+  // was: PUT /v1/workspaces/{ws}/projects.toml
+  rpc PutWorkspaceFile(PutWorkspaceFileRequest) returns (PutWorkspaceFileResponse);
+  // List Projects
+  // was: GET /v1/workspaces/{ws}/projects
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // Connect Project
+  // was: POST /v1/workspaces/{ws}/projects
+  rpc ConnectProject(ConnectProjectRequest) returns (ConnectProjectResponse);
+  // Project Threads
+  // was: GET /v1/workspaces/{ws}/projects/{key}/threads
+  rpc ProjectThreads(ProjectThreadsRequest) returns (ProjectThreadsResponse);
+  // Archive Project
+  // was: POST /v1/workspaces/{ws}/projects/{key}/archive
+  rpc ArchiveProject(ArchiveProjectRequest) returns (ArchiveProjectResponse);
+  // Restore Project
+  // was: POST /v1/workspaces/{ws}/projects/{key}/restore
+  rpc RestoreProject(RestoreProjectRequest) returns (RestoreProjectResponse);
+  // Disconnect Project
+  // was: DELETE /v1/workspaces/{ws}/projects/{key}
+  rpc DisconnectProject(DisconnectProjectRequest) returns (DisconnectProjectResponse);
+}
+
+message ListItemsRequest {
+  string ws = 1;
+  optional string project = 2;
+  optional string level = 3;
+  optional string kind = 4;
+  optional string category = 5;
+  optional string owner = 6;
+  optional string doer = 7;
+  optional string sprint = 8;
+  optional string milestone = 9;
+  optional string parent = 10;
+  // only open items that aren't held or blocked
+  optional bool ready = 11;
+  // only items you own or do
+  bool mine = 12;
+  // only open items (not done or cancelled)
+  bool open = 13;
+  // search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page
+  optional string q = 14;
+  // ISO 8601: only items closed (done or dropped) since then
+  optional string closed_since = 15;
+  optional string after = 16;
+  int32 limit = 17;
+}
+
+message ListItemsResponse {
+  PageItemOut result = 1;
+}
+
+message NewItemRequest {
+  string ws = 1;
+  // the body
+  NewItem body = 2;
+}
+
+message NewItemResponse {
+  ItemOut result = 1;
+}
+
+message GetItemRequest {
+  string item = 1;
+  string ws = 2;
+}
+
+message GetItemResponse {
+  ItemOut result = 1;
+}
+
+message EditItemRequest {
+  string item = 1;
+  string ws = 2;
+  // the body
+  ItemChanges body = 3;
+}
+
+message EditItemResponse {
+  ItemOut result = 1;
+}
+
+message DeleteItemRequest {
+  string item = 1;
+  string ws = 2;
+}
+
+message DeleteItemResponse {
+}
+
+message MoveItemRequest {
+  string item = 1;
+  string ws = 2;
+  // the body
+  NewMove body = 3;
+}
+
+message MoveItemResponse {
+  MoveOut result = 1;
+}
+
+message UndoMoveRequest {
+  string move = 1;
+  string ws = 2;
+}
+
+message UndoMoveResponse {
+  MoveOut result = 1;
+}
+
+message ItemThreadRequest {
+  string item = 1;
+  string ws = 2;
+}
+
+message ItemThreadResponse {
+  ItemThreadOut result = 1;
+}
+
+message ItemPostsRequest {
+  string item = 1;
+  string ws = 2;
+  optional string after = 3;
+  int32 limit = 4;
+  // only posts outside the item's own thread (its card shows that thread already): post_count counts these
+  bool elsewhere = 5;
+}
+
+message ItemPostsResponse {
+  PagePostInThread result = 1;
+}
+
+message EvidenceRequest {
+  string item = 1;
+  string ws = 2;
+}
+
+message EvidenceResponse {
+  repeated MoveOut result = 1;
+}
+
+message RankItemRequest {
+  string item = 1;
+  string ws = 2;
+  // the body
+  RankChange body = 3;
+}
+
+message RankItemResponse {
+  ItemOut result = 1;
+}
+
+message ListSprintsRequest {
+  string ws = 1;
+  optional string team = 2;
+}
+
+message ListSprintsResponse {
+  repeated SprintOut result = 1;
+}
+
+message NewSprintRequest {
+  string ws = 1;
+  // the body
+  NewSprint body = 2;
+}
+
+message NewSprintResponse {
+  SprintOut result = 1;
+}
+
+message ListMilestonesRequest {
+  string ws = 1;
+  optional string project = 2;
+}
+
+message ListMilestonesResponse {
+  repeated MilestoneOut result = 1;
+}
+
+message NewMilestoneRequest {
+  string ws = 1;
+  // the body
+  NewMilestone body = 2;
+}
+
+message NewMilestoneResponse {
+  MilestoneOut result = 1;
+}
+
+message GetProjectFileRequest {
+  string key = 1;
+  string ws = 2;
+}
+
+message GetProjectFileResponse {
+  ProjectFileOut result = 1;
+}
+
+message PutProjectFileRequest {
+  string key = 1;
+  string ws = 2;
+  // check it: the same answer, nothing saved
+  bool dry_run = 3;
+  // the body
+  ProjectFileIn body = 4;
+}
+
+message PutProjectFileResponse {
+  ProjectFileApplied result = 1;
+}
+
+message GetWorkspaceFileRequest {
+  string ws = 1;
+}
+
+message GetWorkspaceFileResponse {
+  ProjectFileOut result = 1;
+}
+
+message PutWorkspaceFileRequest {
+  string ws = 1;
+  // check it: the same answer, nothing saved
+  bool dry_run = 2;
+  // the body
+  ProjectFileIn body = 3;
+}
+
+message PutWorkspaceFileResponse {
+  ProjectFileApplied result = 1;
+}
+
+message ListProjectsRequest {
+  string ws = 1;
+  // the archived ones instead (MB-537)
+  bool archived = 2;
+}
+
+message ListProjectsResponse {
+  repeated ConnectedProject result = 1;
+}
+
+message ConnectProjectRequest {
+  string ws = 1;
+  // the body
+  ConnectProject body = 2;
+}
+
+message ConnectProjectResponse {
+  ConnectedProject result = 1;
+}
+
+message ProjectThreadsRequest {
+  string key = 1;
+  string ws = 2;
+}
+
+message ProjectThreadsResponse {
+  ProjectThreadsOut result = 1;
+}
+
+message ArchiveProjectRequest {
+  string key = 1;
+  string ws = 2;
+}
+
+message ArchiveProjectResponse {
+  ConnectedProject result = 1;
+}
+
+message RestoreProjectRequest {
+  string key = 1;
+  string ws = 2;
+}
+
+message RestoreProjectResponse {
+  ConnectedProject result = 1;
+}
+
+message DisconnectProjectRequest {
+  string key = 1;
+  string ws = 2;
+}
+
+message DisconnectProjectResponse {
+}

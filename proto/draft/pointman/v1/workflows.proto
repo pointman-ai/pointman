@@ -1,0 +1,155 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: workflows.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+import "google/protobuf/struct.proto";
+
+service WorkflowsService {
+  // List Workflows
+  // was: GET /v1/workspaces/{ws}/workflows
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  // Workflow Schema
+  // was: GET /v1/workspaces/{ws}/workflows/schema
+  rpc WorkflowSchema(WorkflowSchemaRequest) returns (WorkflowSchemaResponse);
+  // Get Workflow File
+  // was: GET /v1/workspaces/{ws}/workflows/{name}/toml
+  rpc GetWorkflowFile(GetWorkflowFileRequest) returns (GetWorkflowFileResponse);
+  // Put Workflow File
+  // was: PUT /v1/workspaces/{ws}/workflows/{name}/toml
+  rpc PutWorkflowFile(PutWorkflowFileRequest) returns (PutWorkflowFileResponse);
+  // Delete Workflow
+  // was: DELETE /v1/workspaces/{ws}/workflows/{name}
+  rpc DeleteWorkflow(DeleteWorkflowRequest) returns (DeleteWorkflowResponse);
+  // New Workflow Secret
+  // was: POST /v1/workspaces/{ws}/workflows/{name}/secret
+  rpc NewWorkflowSecret(NewWorkflowSecretRequest) returns (NewWorkflowSecretResponse);
+  // Ask On
+  // was: POST /v1/workspaces/{ws}/workflows/{name}/ask-on
+  rpc AskOn(AskOnRequest) returns (AskOnResponse);
+  // Put Sender Key
+  // was: PUT /v1/workspaces/{ws}/workflows/{name}/sender-key
+  rpc PutSenderKey(PutSenderKeyRequest) returns (PutSenderKeyResponse);
+  // Test Workflow
+  // was: POST /v1/workspaces/{ws}/workflows/{name}/test
+  rpc TestWorkflow(TestWorkflowRequest) returns (TestWorkflowResponse);
+  // Workflow Events
+  // was: GET /v1/workspaces/{ws}/workflows/{name}/events
+  rpc WorkflowEvents(WorkflowEventsRequest) returns (WorkflowEventsResponse);
+  // Workflow Runs
+  // was: GET /v1/workspaces/{ws}/workflows/{name}/runs
+  rpc WorkflowRuns(WorkflowRunsRequest) returns (WorkflowRunsResponse);
+}
+
+message ListWorkflowsRequest {
+  string ws = 1;
+}
+
+message ListWorkflowsResponse {
+  repeated WorkflowOut result = 1;
+}
+
+message WorkflowSchemaRequest {
+  string ws = 1;
+}
+
+message WorkflowSchemaResponse {
+  // TODO(types): a free object
+  google.protobuf.Struct result = 1;
+}
+
+message GetWorkflowFileRequest {
+  string name = 1;
+  string ws = 2;
+  // a kept revision: the newest when left out
+  optional int32 revision = 3;
+}
+
+message GetWorkflowFileResponse {
+  WorkflowFileOut result = 1;
+}
+
+message PutWorkflowFileRequest {
+  string name = 1;
+  string ws = 2;
+  // check it: the same answer, nothing saved
+  bool dry_run = 3;
+  // the body
+  WorkflowFileIn body = 4;
+}
+
+message PutWorkflowFileResponse {
+  WorkflowSaved result = 1;
+}
+
+message DeleteWorkflowRequest {
+  string name = 1;
+  string ws = 2;
+}
+
+message DeleteWorkflowResponse {
+}
+
+message NewWorkflowSecretRequest {
+  string name = 1;
+  string ws = 2;
+}
+
+message NewWorkflowSecretResponse {
+  WorkflowSecret result = 1;
+}
+
+message AskOnRequest {
+  string name = 1;
+  string ws = 2;
+  // the body
+  WorkflowAskOnIn body = 3;
+}
+
+message AskOnResponse {
+  // TODO(types): a free object
+  google.protobuf.Struct result = 1;
+}
+
+message PutSenderKeyRequest {
+  string name = 1;
+  string ws = 2;
+  // the body
+  WorkflowSenderKeyIn body = 3;
+}
+
+message PutSenderKeyResponse {
+}
+
+message TestWorkflowRequest {
+  string name = 1;
+  string ws = 2;
+  // the body
+  WorkflowTestIn body = 3;
+}
+
+message TestWorkflowResponse {
+  // TODO(types): a free object
+  google.protobuf.Struct result = 1;
+}
+
+message WorkflowEventsRequest {
+  string name = 1;
+  string ws = 2;
+}
+
+message WorkflowEventsResponse {
+  repeated WorkflowEventOut result = 1;
+}
+
+message WorkflowRunsRequest {
+  string name = 1;
+  string ws = 2;
+  int32 limit = 3;
+}
+
+message WorkflowRunsResponse {
+  repeated WorkflowRunOut result = 1;
+}

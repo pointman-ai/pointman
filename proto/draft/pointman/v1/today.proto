@@ -1,0 +1,106 @@
+// DRAFT, converted from today's /v1 OpenAPI by proto/tools/from_openapi.py (TYPES-5): type it by hand, then
+// move it into proto/pointman/v1 (docs/dev/types.md). Area: today.
+syntax = "proto3";
+
+package pointman.draft;
+
+import "draft/pointman/v1/models.proto";
+
+service TodayService {
+  // List Todos
+  // was: GET /v1/me/todos
+  rpc ListTodos(ListTodosRequest) returns (ListTodosResponse);
+  // New Todo
+  // was: POST /v1/me/todos
+  rpc NewTodo(NewTodoRequest) returns (NewTodoResponse);
+  // List Todo Days
+  // was: GET /v1/me/todos/days
+  rpc ListTodoDays(ListTodoDaysRequest) returns (ListTodoDaysResponse);
+  // Edit Todo
+  // was: PATCH /v1/me/todos/{todo}
+  rpc EditTodo(EditTodoRequest) returns (EditTodoResponse);
+  // Delete Todo
+  // was: DELETE /v1/me/todos/{todo}
+  rpc DeleteTodo(DeleteTodoRequest) returns (DeleteTodoResponse);
+  // Get Today
+  // was: GET /v1/workspaces/{ws}/today
+  rpc GetToday(GetTodayRequest) returns (GetTodayResponse);
+  // Today Input
+  // was: POST /v1/workspaces/{ws}/today/input
+  rpc TodayInput(TodayInputRequest) returns (TodayInputResponse);
+}
+
+message ListTodosRequest {
+  // your time zone, an IANA one (Europe/London)
+  string tz = 1;
+  // YYYY-MM-DD (default: today where you are)
+  optional string day = 2;
+}
+
+message ListTodosResponse {
+  TodoDayOut result = 1;
+}
+
+message NewTodoRequest {
+  // the body
+  NewTodo body = 1;
+}
+
+message NewTodoResponse {
+  TodoOut result = 1;
+}
+
+message ListTodoDaysRequest {
+  // your time zone, an IANA one (Europe/London)
+  string tz = 1;
+  // YYYY-MM-DD: the days before it (default: up to today)
+  optional string before = 2;
+  int32 limit = 3;
+}
+
+message ListTodoDaysResponse {
+  repeated TodoDayCount result = 1;
+}
+
+message EditTodoRequest {
+  string todo = 1;
+  // the body
+  TodoChanges body = 2;
+}
+
+message EditTodoResponse {
+  TodoOut result = 1;
+}
+
+message DeleteTodoRequest {
+  string todo = 1;
+}
+
+message DeleteTodoResponse {
+}
+
+message GetTodayRequest {
+  string ws = 1;
+  // your time zone, an IANA one (Europe/London): where today starts
+  string tz = 2;
+  // just these, comma-separated (those a today.updated named); the rest are left out
+  optional string sections = 3;
+  // also every section you could add
+  bool available = 4;
+}
+
+message GetTodayResponse {
+  TodayOut result = 1;
+}
+
+message TodayInputRequest {
+  string ws = 1;
+  // your time zone (where today starts)
+  string tz = 2;
+  // the body
+  TodayInput body = 3;
+}
+
+message TodayInputResponse {
+  TodaySection result = 1;
+}

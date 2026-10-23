@@ -3,6 +3,8 @@
 version: v2
 modules:
   - path: .
+    excludes:
+      - draft   # step 2's converted drafts (proto/tools/from_openapi.py), typed by hand before they join
 lint:
   use:
     - STANDARD
