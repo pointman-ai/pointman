@@ -3,12 +3,14 @@ its doors give it (doors.py), taking and answering protobuf's standard JSON, che
 Until the switch (TYPES-12) they're served under /next, beside today's /v1, so nothing changes for anyone.
 
 A route builds the method's request from the body (POST, PATCH) or the query (GET, DELETE) and its path's variables
-(an id's path variable fills that id's `value`), refuses one that doesn't parse (400) or doesn't validate (422, each
-violation's field and words), checks the method's callers (people, agents, nodes: options.proto), and hands the
-request to its implementation, whose answer is the method's response message."""
+(each given as text: an id's fills its `value`, a ref's the member of its oneof the text is, as from_text says),
+refuses one that doesn't parse (400) or doesn't validate (422, each violation's field and words), checks the method's
+callers (people, agents, nodes: options.proto), and hands the request to its implementation, whose answer is the
+method's response message. A request with no `workspace` is the caller's own (your todos), with no workspace check."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Callable
@@ -17,6 +19,9 @@ import protovalidate
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.protobuf import json_format, symbol_database
+
+from buf.validate import validate_pb2
+from pointman.v1 import options_pb2
 
 from ..server import node_binding
 from ..server.v1.common import ApiError, Workspace, bounded, caller, conn, install_errors, workspace
@@ -30,7 +35,7 @@ class Call:
     """What an implementation gets beside its request: the HTTP request, the connection, the workspace and its caller."""
     request: Request
     c: sqlite3.Connection
-    w: Workspace
+    w: Workspace | None   # None for a request with no workspace (your own todos: /me)
     p: object
 
     @property
@@ -49,10 +54,39 @@ def message(full_name: str):
     return symbol_database.Default().GetSymbol(full_name.lstrip("."))
 
 
-def is_id(field) -> bool:
-    """An id's field: a message that's only its text `value` (ids.proto), given in a path or query as that text."""
+def from_text(field, text: str):
+    """A path or query value, given as text, as its field's JSON: an id as {"value"}; a ref (TaskRef, ProjectRef,
+    MemberRef, ItemRef: a oneof) as the member the text is, an id by its prefix (task_412) before a ref, key or handle
+    by its pattern (MB-12, MB, @cairn); true or false, numbers and enums (done or CATEGORY_DONE) as themselves.
+    Anything else is left as text, for the parse or the check to refuse."""
     m = field.message_type
-    return m is not None and [f.name for f in m.fields] == ["value"]
+    if m is None:
+        if field.type == field.TYPE_BOOL:
+            return {"true": True, "false": False, "1": True, "0": False}.get(text.lower(), text)
+        if field.enum_type is not None:
+            prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", field.enum_type.name).upper() + "_"
+            names = {v.name for v in field.enum_type.values}
+            return text if text in names else prefix + text.upper() if prefix + text.upper() in names else text
+        if field.cpp_type in (field.CPPTYPE_INT32, field.CPPTYPE_UINT32, field.CPPTYPE_DOUBLE, field.CPPTYPE_FLOAT):
+            try:
+                return float(text) if field.cpp_type in (field.CPPTYPE_DOUBLE, field.CPPTYPE_FLOAT) else int(text)
+            except ValueError:
+                return text
+        return text
+    if [f.name for f in m.fields] == ["value"]:
+        return {"value": text}
+    members = [f for o in m.oneofs for f in o.fields]
+    for f in members:   # an id first: its prefix says which (mem_7 would match a handle's pattern too)
+        prefix = f.message_type.GetOptions().Extensions[options_pb2.id_prefix] if f.message_type else ""
+        if prefix and text.startswith(prefix + "_"):
+            return {f.json_name: {"value": text}}
+    for f in members:
+        if f.message_type is None:
+            rules = f.GetOptions().Extensions[validate_pb2.field]
+            if not rules.string.pattern or re.match(rules.string.pattern, text):
+                return {f.json_name: text}
+    strings = [f for f in members if f.message_type is None]
+    return {(strings or members)[0].json_name: text if strings else {"value": text}}
 
 
 def violations(e: protovalidate.ValidationError) -> list[dict]:
@@ -125,13 +159,14 @@ def endpoint(desc, door: dict, fn: Callable):
                 given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
             for name, value in list(given.items()):
                 f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)
-                if f is not None and is_id(f):
-                    given[f.json_name] = {"value": value}
+                if f is not None and not f.is_repeated and isinstance(value, str):
+                    given.pop(name)
+                    given[f.json_name] = from_text(f, value)
         for var, value in request.path_params.items():
             f = fields.get(var)
             if f is None:
                 raise ApiError(500, "internal", f"{door['path']} names {var}, which the request hasn't")
-            given[f.json_name] = {"value": value} if f.message_type is not None else value
+            given[f.json_name] = from_text(f, value)
         try:
             req = json_format.ParseDict(given, req_cls())
         except json_format.ParseError as e:
@@ -141,7 +176,7 @@ def endpoint(desc, door: dict, fn: Callable):
         except protovalidate.ValidationError as e:
             raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                            more={"violations": violations(e)}) from None
-        w = workspace(req.workspace.value, p=p, c=c)
+        w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
         out = fn(req, Call(request, c, w, p))
         return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
 
