@@ -161,6 +161,7 @@ final class SignInCore: @unchecked Sendable {
             item: "github.{label}", value: "(gh[pousr]_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,255})",
             placeholder: "github_pat_…", needed: 0, signIn: true)]),
     ])]
+    model.extensions = (try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(#"[{"id": "github", "name": "GitHub", "version": "0.7.0", "settings": {}}]"#.utf8)))
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")
     let thread = decode(ForumThread.self, ["id": 120, "channel_id": 3, "title": "pointman-tuis", "author": james,
