@@ -197,8 +197,3 @@ extension TodoDayCount {
         self.init(day: day, done: Int(d.done ?? 0), open: Int(d.open ?? 0))
     }
 }
-
-// The days Today's answers carry (google.type.Date), each its own type in core's spec.
-extension Components.Schemas.Today.DayPayload: TypedDay {}
-extension Components.Schemas.TodoDay.DayPayload: TypedDay {}
-extension Components.Schemas.ListTodosResponse.DayPayload: TypedDay {}

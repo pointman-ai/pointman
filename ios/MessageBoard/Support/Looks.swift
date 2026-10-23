@@ -101,7 +101,7 @@ struct ThemeProgress: Equatable {
 extension BoardV1 {
     /// Your days on the board, your streak (in this device's time zone) and decisions answered.
     func progress() async throws -> ThemeProgress {
-        switch try await client.getMyProgress(query: .init(utcOffsetMinutes: String(TimeZone.current.secondsFromGMT() / 60))) {
+        switch try await client.getMyProgress(query: .init(utcOffsetMinutes: Int32(TimeZone.current.secondsFromGMT() / 60))) {
         case .ok(let ok):
             let p = try ok.body.json.myProgress
             return ThemeProgress(daysOnBoard: Int(p?.daysOnBoard ?? 0), daysInARow: Int(p?.daysInARow ?? 0),

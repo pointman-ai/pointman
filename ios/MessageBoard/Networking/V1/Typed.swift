@@ -55,27 +55,19 @@ extension BoardV1 {
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
     static func number(_ id: (any TypedId)?) -> Int? { id?.number }
 
-    /// A day as the apps' models keep it, `2026-10-24`; nil for none, or an unset one (zeros).
-    static func day(_ d: (any TypedDay)?) -> String? {
+    /// A day (google.type.Date, `{"year", "month", "day"}`) as the apps' models keep it, `2026-10-24`; nil for none, or
+    /// an unset one (zeros).
+    static func day(_ d: Components.Schemas.Date?) -> String? {
         guard let d, let year = d.year, let month = d.month, let day = d.day, year > 0, month > 0, day > 0 else { return nil }
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
-    /// The other way: `2026-10-24` as the field's own day type; nil for nil, or text that isn't a day.
-    static func day<T: TypedDay>(_ text: String?) -> T? {
+    /// The other way: `2026-10-24` as a typed day; nil for nil, or text that isn't a day.
+    static func day(_ text: String?) -> Components.Schemas.Date? {
         let parts = (text ?? "").prefix(10).split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        return T(day: parts[2], month: parts[1], year: parts[0])
+        return Components.Schemas.Date(day: parts[2], month: parts[1], year: parts[0])
     }
-}
-
-/// A day (google.type.Date, `{"year", "month", "day"}`). Core's spec writes it inline in each field, so each field has
-/// its own type; each conforms where its area reads it (`extension Components.Schemas.Work.StartPayload: TypedDay {}`).
-protocol TypedDay {
-    var year: Int? { get }
-    var month: Int? { get }
-    var day: Int? { get }
-    init(day: Int?, month: Int?, year: Int?)
 }
 
 /// A response's `Linked`: the summaries of what its messages name, once each, found by id. The members also go to

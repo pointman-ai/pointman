@@ -951,12 +951,10 @@ struct API {
     // MARK: Today and your todos (docs/dev/today.md)
 
     /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
-    /// `available` adds what you could add (Edit Today). TYPES-11: /next's spec takes one `sections` value, so several
-    /// are asked as all of them, which the page merges the same way.
+    /// `available` adds what you could add (Edit Today).
     func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
-        let one = sections.flatMap { $0.count == 1 ? $0.first : nil }
         switch try await v1.client.getToday(path: .init(workspace: try await ws()), query: .init(
-            tz: TimeZone.current.identifier, sections: one, available: available ? "true" : nil)) {
+            tz: TimeZone.current.identifier, sections: sections, available: available ? true : nil)) {
         case .ok(let ok): return TodayPage(try ok.body.json)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -993,7 +991,7 @@ struct API {
 
     /// The days you had todos, newest first, before `before` (a day), with how many were done and left open.
     func todoDays(before: String? = nil, limit: Int = 30) async throws -> [TodoDayCount] {
-        switch try await v1.client.listTodoDays(query: .init(tz: TimeZone.current.identifier, after: before, limit: String(limit))) {
+        switch try await v1.client.listTodoDays(query: .init(tz: TimeZone.current.identifier, after: before, limit: Int32(limit))) {
         case .ok(let ok): return (try ok.body.json.todoDays ?? []).compactMap { TodoDayCount($0) }
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }

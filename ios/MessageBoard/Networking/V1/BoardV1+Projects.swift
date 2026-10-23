@@ -216,7 +216,7 @@ extension BoardV1 {
         if filter.level == "initiative" {
             all = try await paged { after in
                 switch try await client.listInitiatives(path: .init(workspace: ws), query: .init(
-                    member: member, category: category, closed: "true", after: after, limit: "200")) {
+                    member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
                     let linked = Linked(page.linked)
@@ -228,7 +228,7 @@ extension BoardV1 {
         if filter.level == nil || filter.level == "epic" {
             all += try await paged { after in
                 switch try await client.listEpics(path: .init(workspace: ws), query: .init(
-                    project: filter.project, member: member, category: category, closed: "true", after: after, limit: "200")) {
+                    project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
                     let epics = page.epics ?? []
@@ -241,7 +241,7 @@ extension BoardV1 {
         if filter.level == nil || filter.level == "task" {
             all += try await paged { after in
                 switch try await client.listTasks(path: .init(workspace: ws), query: .init(
-                    project: filter.project, member: member, category: category, closed: "true", after: after, limit: "200")) {
+                    project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
                     let tasks = page.tasks ?? []
@@ -274,7 +274,7 @@ extension BoardV1 {
     /// The projects as /next answers them (their sources too: ConnectedProject reads those), and as items.
     func typedProjects(archived: Bool = false, in ws: String) async throws
         -> (projects: [Components.Schemas.Project], items: [Item]) {
-        switch try await client.listProjects(path: .init(workspace: ws), query: .init(archived: archived ? "true" : nil)) {
+        switch try await client.listProjects(path: .init(workspace: ws), query: .init(archived: archived ? true : nil)) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
@@ -387,8 +387,8 @@ extension BoardV1 {
     /// ListPosts takes a task.)
     func posts(of item: String, in ws: String, elsewhere: Bool = true, after: String? = nil,
                limit: Int = 20) async throws -> (posts: [TaskPosts.Entry], next: String?) {
-        let query = Operations.ListPosts.Input.Query(task: Self.named(item, "task"), after: after, limit: String(limit),
-                                                     elsewhere: elsewhere ? "true" : nil)
+        let query = Operations.ListPosts.Input.Query(task: Self.named(item, "task"), after: after, limit: Int32(limit),
+                                                     elsewhere: elsewhere ? true : nil)
         switch try await client.listPosts(path: .init(workspace: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -825,12 +825,3 @@ extension BoardV1.Milestone {
                   body: m.body)
     }
 }
-
-// The days a projects answer carries (google.type.Date), each its own type in core's spec.
-extension Components.Schemas.Work.StartPayload: TypedDay {}
-extension Components.Schemas.Work.TargetPayload: TypedDay {}
-extension Components.Schemas.Work.DeadlinePayload: TypedDay {}
-extension Components.Schemas.Sprint.StartPayload: TypedDay {}
-extension Components.Schemas.Sprint.FinishPayload: TypedDay {}
-extension Components.Schemas.Milestone.TargetPayload: TypedDay {}
-extension Components.Schemas.Milestone.DeadlinePayload: TypedDay {}
