@@ -1,0 +1,108 @@
+// A workspace's own records: core's status and the workspace's counts, someone's profile in it, who still calls
+// /api, and the audit. Its members are in people.proto, the Workspace itself in conversations.proto. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+import "pointman/v1/ids.proto";
+
+// What kind of token made a call: what it was through.
+enum TokenKind {
+  TOKEN_KIND_UNSPECIFIED = 0;  // none, or one core no longer has
+  TOKEN_KIND_APP = 1;          // a person's app
+  TOKEN_KIND_NODE = 2;         // a machine's node
+  TOKEN_KIND_AGENT = 3;        // an agent's
+  TOKEN_KIND_READ = 4;         // a read card's: it reads as its person, and nothing else
+}
+
+// Core and this workspace: core's version, where it keeps files and its database, and the workspace's counts.
+message WorkspaceStatus {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkspaceStatus"
+    pattern: "workspaces/{workspace}/status"
+    singular: "workspaceStatus"
+    plural: "workspaceStatus"
+  };
+  // Core's version.
+  string version = 1;
+  // Its API's version.
+  string api = 2;
+  Storage storage = 3;
+  Database database = 4;
+  // Core's time, now.
+  google.protobuf.Timestamp time = 5;
+  Counts counts = 6;
+
+  // Where core keeps files.
+  enum Storage {
+    STORAGE_UNSPECIFIED = 0;
+    STORAGE_LOCAL = 1;  // on its own disk
+    STORAGE_S3 = 2;     // in a bucket
+  }
+  enum Database {
+    DATABASE_UNSPECIFIED = 0;
+    DATABASE_SQLITE = 1;
+    DATABASE_POSTGRES = 2;
+  }
+  // The workspace's.
+  message Counts {
+    int32 files = 1;
+    int32 versions = 2;
+    int32 open_notes = 3;
+    int32 open_jobs = 4;
+    // The bytes its files use.
+    int64 bytes_stored = 5;
+  }
+}
+
+// Someone's profile in a workspace: what they've done that you can see. Their posts come beside it.
+message Profile {
+  option (google.api.resource) = { type: "pointman.ai/Profile" pattern: "workspaces/{workspace}/members/{member}/profile" };
+  MemberId member = 1;
+  int32 posts = 2;
+  int32 threads = 3;
+  optional google.protobuf.Timestamp first_post_at = 4;
+  optional google.protobuf.Timestamp last_post_at = 5;
+  // Where they post most, most first.
+  repeated ChannelPosts channels = 6;
+
+  message ChannelPosts {
+    ChannelId channel = 1;
+    int32 posts = 2;
+  }
+}
+
+// Calls to /api, the old API, by day, route and caller: /api goes once a day passes with none.
+message ApiCall {
+  option (google.api.resource) = { type: "pointman.ai/ApiCall" pattern: "workspaces/{workspace}/apiCalls/{api_call}" };
+  google.type.Date day = 1;
+  string method = 2;
+  string route = 3;
+  // The token's name: "none" for no token, "unknown" for one core doesn't have.
+  string caller = 4;
+  TokenKind kind = 5;
+  int32 count = 6;
+  google.protobuf.Timestamp last_at = 7;
+}
+
+// Who did what: edits and deletes, apps signed out, tokens, machines approved, secrets revoked, agents spawned.
+message AuditEvent {
+  option (google.api.resource) = { type: "pointman.ai/AuditEvent" pattern: "workspaces/{workspace}/auditEvents/{audit_event}" };
+  google.protobuf.Timestamp at = 1;
+  // Who did it.
+  optional MemberId by = 2;
+  // Through what.
+  TokenKind by_kind = 3;
+  // The app, when it was one.
+  optional AppId app = 4;
+  // What was done, as `post.edit` or `device.joined`.
+  string action = 5;
+  // What it was done to, by its id (post_1803, dev_3, app_12), or a machine's name.
+  string target = 6;
+  // What else each action keeps (what a post said, a device's fingerprint): its own fields, so free-form here.
+  google.protobuf.Struct detail = 7;
+}

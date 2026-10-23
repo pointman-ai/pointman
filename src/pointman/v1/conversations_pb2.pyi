@@ -1,11 +1,13 @@
 import datetime
 
+from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import people_pb2 as _people_pb2
 from pointman.v1 import text_pb2 as _text_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -17,14 +19,16 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Workspace(_message.Message):
-    __slots__ = ("id", "slug", "name")
+    __slots__ = ("id", "slug", "name", "role")
     ID_FIELD_NUMBER: _ClassVar[int]
     SLUG_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkspaceId
     slug: str
     name: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+    role: _people_pb2.Member.Role
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[_Union[_people_pb2.Member.Role, str]] = ...) -> None: ...
 
 class Channel(_message.Message):
     __slots__ = ("id", "workspace", "kind", "name", "topic", "members", "last_post_at", "archived_at", "unread", "mentions", "thread_count", "latest_thread", "last_post")
