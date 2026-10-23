@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
@@ -13,6 +14,7 @@ import "pointman/v1/options.proto";
 // A post or a panel is a list of these. Its id is core's (an extension names its own panel's blocks), kept
 // through edits, so an agent replaces, inserts, removes or moves one block by its id.
 message Block {
+  option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}/blocks/{block}" };
   BlockId id = 1;
   oneof family {
     Text text = 10;

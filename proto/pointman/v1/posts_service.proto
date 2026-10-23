@@ -6,9 +6,14 @@
 //   ListPosts   GET    /v1/workspaces/{workspace}/threads/{thread}/posts    list_posts    pointman posts list
 //   GetPost     GET    /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              get_post
 //   DeletePost  DELETE /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              delete_post
-//   EditBlock   POST   /v1/workspaces/{workspace}/threads/{thread}/posts/{post}:editBlock    edit_block
 //
-// (CLI: pointman posts get | delete | edit-block, and the same as /posts slash commands.)
+// Blocks are a resource inside a post (James, [19446]), so editing one takes the standard methods:
+//   CreateBlock POST   …/posts/{post}/blocks                 create_block   pointman blocks create (with after)
+//   UpdateBlock PATCH  …/posts/{post}/blocks/{block}         update_block   pointman blocks update
+//   DeleteBlock DELETE …/posts/{post}/blocks/{block}         delete_block   pointman blocks delete
+//   MoveBlock   POST   …/posts/{post}/blocks/{block}:move    move_block     pointman blocks move   (the one custom verb)
+//
+// (CLI: pointman posts get | delete, and the same as /posts and /blocks slash commands.)
 syntax = "proto3";
 
 package pointman.v1;
@@ -34,8 +39,18 @@ service Posts {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 
-  // Replace, insert, remove or move one block of a post: an agent sends only the block it changes.
-  rpc EditBlock(EditBlockRequest) returns (PostResponse);
+}
+
+// One block of a post: an agent sends only the block it changes.
+service Blocks {
+  // Insert a block, after another or first.
+  rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
+  // Replace a block's content.
+  rpc UpdateBlock(UpdateBlockRequest) returns (PostResponse);
+  // Remove a block.
+  rpc DeleteBlock(DeleteBlockRequest) returns (PostResponse);
+  // Move a block after another, or first.
+  rpc MoveBlock(MoveBlockRequest) returns (PostResponse);
 }
 
 message CreatePostRequest {
@@ -83,26 +98,31 @@ message DeletePostRequest {
 
 message DeletePostResponse {}
 
-message EditBlockRequest {
+message BlockAddress {
   WorkspaceId workspace = 1;
-  ThreadId thread = 3;
-  PostId post = 2;
-  oneof edit {
-    Replace replace = 10;
-    Insert insert = 11;
-    BlockId remove = 12;
-    MoveBlock move = 13;
-  }
-  message Replace {
-    BlockId block = 1;
-    Block with = 2;
-  }
-  message Insert {
-    optional BlockId after = 1;  // unset: first
-    Block block = 2;
-  }
-  message MoveBlock {
-    BlockId block = 1;
-    optional BlockId after = 2;
-  }
+  ThreadId thread = 2;
+  PostId post = 3;
+}
+
+message CreateBlockRequest {
+  BlockAddress at = 1;
+  optional BlockId after = 2;  // unset: first
+  Block block = 3;
+}
+
+message UpdateBlockRequest {
+  BlockAddress at = 1;
+  BlockId block = 2;
+  Block with = 3;
+}
+
+message DeleteBlockRequest {
+  BlockAddress at = 1;
+  BlockId block = 2;
+}
+
+message MoveBlockRequest {
+  BlockAddress at = 1;
+  BlockId block = 2;
+  optional BlockId after = 3;  // unset: first
 }
