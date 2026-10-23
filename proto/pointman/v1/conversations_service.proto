@@ -1,38 +1,112 @@
-// Channels and threads. Routes, tools and commands are derived from the methods (types.md). DRAFT for review.
+// Channels, threads, search and commands. Routes, tools and commands are derived from the methods (types.md).
+// Reads are for nodes too, as /v1's are: a node reads as its machine's own member, and never writes (MB-549).
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/projects.proto";
 
 service ChannelService {
-  // Every channel you can read, and your DMs.
-  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One channel.
-  rpc GetChannel(GetChannelRequest) returns (GetChannelResponse);
-  // A new channel, open to the workspace.
+  rpc GetChannel(GetChannelRequest) returns (GetChannelResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A new channel, open to the workspace (not for guests).
   rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
+  // Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until
+  // another channel takes it.
+  rpc UpdateChannel(UpdateChannelRequest) returns (UpdateChannelResponse);
+  // Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list
+  // until an owner or admin restores it. A project's channel stays while the project names it.
+  rpc DeleteChannel(DeleteChannelRequest) returns (DeleteChannelResponse);
+  // Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
+  rpc RestoreChannel(RestoreChannelRequest) returns (RestoreChannelResponse);
+}
+
+service DmService {
+  // The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
+  rpc OpenDm(OpenDmRequest) returns (OpenDmResponse);
 }
 
 service ThreadService {
-  // A channel's threads, the latest activity first.
-  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
-  // One thread: its title, and who's in it.
-  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
-  // Start a thread: a title, and the first post's words.
+  // A channel's threads, or a project's, the latest activity first, each with what's unread for you.
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked,
+  // so a thread's screen is one request.
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Start a thread: a title, and the first post's blocks.
   rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse);
+  // Rename a thread: whoever started it, or the workspace's owners and admins.
+  rpc UpdateThread(UpdateThreadRequest) returns (UpdateThreadResponse);
+  // Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often
+  // people found what they wanted in it and by recent activity. The same filters as SearchPosts.
+  rpc SearchThreads(SearchThreadsRequest) returns (SearchThreadsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ThreadPinService {
+  // Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
+  rpc ListThreadPins(ListThreadPinsRequest) returns (ListThreadPinsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ThreadFileService {
+  // Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
+  rpc ListThreadFiles(ListThreadFilesRequest) returns (ListThreadFilesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service CommandService {
+  // What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
+  rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb)
+  // needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
+  rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
 }
 
 message ListChannelsRequest {
   WorkspaceId workspace = 1;
-  PageRequest page = 2;
+  PageRequest page = 2;   // (every channel comes in one page today)
 }
 message ListChannelsResponse {
   repeated Channel channels = 1;
+  Linked linked = 3;   // the threads, posts and members they name
   PageInfo page = 2;
 }
 message GetChannelRequest {
@@ -42,15 +116,44 @@ message GetChannelRequest {
 }
 message CreateChannelRequest {
   WorkspaceId workspace = 1;
-  // Its name, without the #.
-  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9-]{0,63}$"];
+  // Its name, without the #: lower case, dashes for spaces.
+  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // What it's for, in a line.
-  optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
+}
+message UpdateChannelRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+  // Its new name, without the #: lower case, dashes for spaces.
+  string name = 3 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+}
+message DeleteChannelRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+}
+message DeleteChannelResponse {}
+message RestoreChannelRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+}
+message OpenDmRequest {
+  WorkspaceId workspace = 1;
+  // Who it's with, besides you: ids or handles, 1 to 8.
+  repeated MemberRef members = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
 }
 message ListThreadsRequest {
   WorkspaceId workspace = 1;
-  // The channel whose threads to list.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  // Where: a channel's threads, or a project's (its channel's, and its tasks' own).
+  oneof where {
+    option (buf.validate.oneof).required = true;
+    // The channel whose threads to list.
+    ChannelId channel = 2;
+    // The project whose threads to list: its id or key (MB).
+    ProjectRef project = 4;
+  }
   PageRequest page = 3;
 }
 message ListThreadsResponse {
@@ -62,15 +165,104 @@ message GetThreadRequest {
   WorkspaceId workspace = 1;
   // The thread.
   ThreadId thread = 2 [(buf.validate.field).required = true];
+  // Its newest posts too (`limit` of them), oldest first.
+  bool include_posts = 3;
+  // Its pinned links too.
+  bool include_pins = 4;
+  // With include_posts: how many, 1 to 200 (50 when unset).
+  optional int32 limit = 5 [(buf.validate.field).int32 = {gte: 1, lte: 200}];
 }
 message CreateThreadRequest {
   WorkspaceId workspace = 1;
   // The channel to start it in.
   ChannelId channel = 2 [(buf.validate.field).required = true];
   // A short title.
-  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.min_len = 1];
-  // The first post's words.
-  string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // The first post's blocks: its words are a text block. A title alone starts a thread too.
+  repeated Block blocks = 5;
+  // The task it's about: its id or ref (MB-12).
+  optional TaskRef task = 6;
+  // The same id on a retry answers with the thread it made the first time, never a second one.
+  optional string request_id = 7 [(buf.validate.field).string.max_len = 200];
+  reserved 4;
+  reserved "text";
+}
+message UpdateThreadRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // Its new title.
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message SearchThreadsRequest {
+  WorkspaceId workspace = 1;
+  // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+  string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
+  // How many at most, 1 to 100 (20 when unset).
+  optional int32 limit = 3 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
+  // What to find: threads, items (tasks, projects…), or both when unset.
+  repeated Kind kinds = 4 [(buf.validate.field).repeated.unique = true];
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_THREAD = 1;
+    KIND_ITEM = 2;
+  }
+}
+message SearchThreadsResponse {
+  repeated Hit hits = 1;   // best first
+  Linked linked = 2;       // the tasks, epics and projects found, and what the threads name
+  message Hit {
+    double score = 1;
+    oneof found {
+      Thread thread = 2;
+      ItemRef item = 3;
+    }
+  }
+}
+message ListThreadPinsRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+message ListThreadPinsResponse {
+  repeated ThreadPin thread_pins = 1;
+  Linked linked = 2;   // who pinned them
+}
+message ListThreadFilesRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+message ListThreadFilesResponse {
+  repeated ThreadFile thread_files = 1;
+  Linked linked = 2;   // each file's name, kind and picture
+}
+message ListCommandsRequest {
+  WorkspaceId workspace = 1;
+}
+message ListCommandsResponse {
+  repeated Command commands = 1;
+}
+message RunCommandRequest {
+  WorkspaceId workspace = 1;
+  // The command's name, without the / (pin, github, an extension's own).
+  string command = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // The rest of the line, as typed after it.
+  string args = 3 [(buf.validate.field).string.max_len = 2000];
+  // The thread it's run in: needed by one that acts in a thread.
+  optional ThreadId thread = 4;
+}
+message RunCommandResponse {
+  // For whoever ran it only: it can hold a new token or a pairing link, so show it once.
+  string reply = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // The post it made in the thread, if it did.
+  optional PostId post = 2;
+  // A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
+  optional Setup setup = 3;
+  message Setup {
+    ApprovalId approval = 1;
+    repeated MemberId decides = 2;
+  }
 }
 
 // What GetChannel answers: the channel, with the summaries of what it links.
@@ -85,14 +277,44 @@ message CreateChannelResponse {
   Linked linked = 2;
 }
 
-// What GetThread answers: the thread, with the summaries of what it links.
+// What UpdateChannel answers: the channel, with the summaries of what it links.
+message UpdateChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+
+// What RestoreChannel answers: the channel, with the summaries of what it links.
+message RestoreChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+
+// What OpenDm answers: the DM's channel, with the summaries of who's in it.
+message OpenDmResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+
+// What GetThread answers: the thread, who's in it and what's going on, and what it was asked to include.
 message GetThreadResponse {
   Thread thread = 1;
   Linked linked = 2;
+  repeated Presence present = 3;      // who's in it now
+  repeated StatusLine status = 4;     // what's going on in it; empty when nothing is
+  repeated Post posts = 5;            // include_posts: the newest, oldest first
+  repeated PostActivity activity = 6;
+  optional string earlier = 7;        // include_posts: ListPosts' `after` for the posts before those, with order newest
+  repeated ThreadPin pins = 8;        // include_pins: links pinned to it, first first
 }
 
 // What CreateThread answers: the thread, with the summaries of what it links.
 message CreateThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
+}
+
+// What UpdateThread answers: the thread, with the summaries of what it links.
+message UpdateThreadResponse {
   Thread thread = 1;
   Linked linked = 2;
 }

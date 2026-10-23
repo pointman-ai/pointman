@@ -1,0 +1,37 @@
+// The developer docs as pages (docs.py): each doc's source on GitHub and its published page, and publishing them
+// again. Routes, tools and commands are derived from the methods (types.md).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+service DocService {
+  // The docs and their pages: a link to a doc on GitHub (#anchors too) opens its page in the app.
+  rpc ListDocs(ListDocsRequest) returns (ListDocsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Build the docs from main and publish the pages that changed, through the Spacesheep integration, as every push
+  // to main that changes them does (not for guests).
+  rpc PublishDocs(PublishDocsRequest) returns (PublishDocsResponse);
+}
+
+message ListDocsRequest {
+  WorkspaceId workspace = 1;
+}
+
+message ListDocsResponse {
+  repeated Doc docs = 1;
+}
+
+message PublishDocsRequest {
+  WorkspaceId workspace = 1;
+}
+
+message PublishDocsResponse {
+  JobId job = 1;   // the build, queued for a machine
+}

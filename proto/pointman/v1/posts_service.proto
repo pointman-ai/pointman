@@ -6,6 +6,10 @@
 //   ListPosts   GET    /v1/workspaces/{workspace}/posts?thread=…                list_posts
 //   GetPost     GET    /v1/workspaces/{workspace}/posts/{post}                  get_post
 //   DeletePost  DELETE /v1/workspaces/{workspace}/posts/{post}                  delete_post
+//   UpdatePost  PATCH  /v1/workspaces/{workspace}/posts/{post}                  update_post
+//   SearchPosts POST   /v1/workspaces/{workspace}/posts:search                  search_posts
+//
+// Reads are for nodes too, as /v1's are: a node reads as its machine's own member, and never writes (MB-549).
 //
 // Blocks are a resource inside a post (James, [19446]): create, update, delete, and :move.
 // Post paths are flat, since a post's id is unique (cairn, [19459]).
@@ -25,17 +29,75 @@ service PostService {
   // Post in a thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (CreatePostResponse);
 
-  // A thread's posts, newest last, with what they link.
-  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+  // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
+  // what they link and what's around them.
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
-  // One post, with what it links.
-  rpc GetPost(GetPostRequest) returns (GetPostResponse);
+  // One post, with what it links and what's around it.
+  rpc GetPost(GetPostRequest) returns (GetPostResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+
+  // Edit your own post: its blocks, replaced whole. Mentions follow the new words.
+  rpc UpdatePost(UpdatePostRequest) returns (UpdatePostResponse);
 
   // Delete a post. Only a person: an agent edits its own posts instead.
   rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 
+  // Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose
+  // name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the
+  // query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+  rpc SearchPosts(SearchPostsRequest) returns (SearchPostsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+
+  // Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+  rpc PinPost(PinPostRequest) returns (PinPostResponse);
+
+  // Unpin a post you pinned.
+  rpc UnpinPost(UnpinPostRequest) returns (UnpinPostResponse);
+}
+
+// Reactions: one emoji at a time, yours.
+service ReactionService {
+  // Add your reaction to a post. Adding it twice is the same as once.
+  rpc CreateReaction(CreateReactionRequest) returns (CreateReactionResponse);
+  // Take your reaction off a post.
+  rpc DeleteReaction(DeleteReactionRequest) returns (DeleteReactionResponse);
+}
+
+// A post's decision: the choice an agent put to people.
+service DecisionService {
+  // Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only
+  // the agent that asked. Only someone it's for may answer, and only once.
+  rpc AnswerDecision(AnswerDecisionRequest) returns (AnswerDecisionResponse);
+  // Mark a decision as already made in the conversation, with no reply posted: by the agent that asked, or someone
+  // it's for. An option's number, or what was decided in words.
+  rpc SettleDecision(SettleDecisionRequest) returns (SettleDecisionResponse);
+}
+
+// The buttons of an extension's answer (MB-276).
+service ActionService {
+  // Tap a button of an extension's answer, counting its buttons in order: its command runs as you on the post's
+  // machine, and its answer replaces the post's blocks. The post comes back while it runs.
+  rpc TapAction(TapActionRequest) returns (TapActionResponse);
+}
+
+// The posts you pinned, like bookmarks (docs/dev/pins.md, MB-624).
+service PostPinService {
+  // Your pinned posts here, the newest pin first. One whose post was deleted since stays, marked missing; one in a
+  // channel you can no longer see is left out until you can.
+  rpc ListPostPins(ListPostPinsRequest) returns (ListPostPinsResponse);
 }
 
 // One block of a post: an agent sends only the block it changes.
@@ -60,20 +122,176 @@ message CreatePostRequest {
   optional PostId reply_to = 4;
   // The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
   optional TaskRef task = 5;
+  // The main-stream post whose side thread it goes in.
+  optional PostId side_of = 6;
+  // In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
+  bool side = 7;
+  // With a side thread: shown in the main stream too.
+  bool also_in_thread = 8;
+  // The same id on a retry answers with the post it made the first time, never a second one.
+  optional string request_id = 9 [(buf.validate.field).string.max_len = 200];
 }
 
 message ListPostsRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // Whose posts: a thread's, or a task's.
+  oneof where {
+    option (buf.validate.oneof).required = true;
+    // The thread.
+    ThreadId thread = 2;
+    // The posts about a task, newest first: carried or named in their words. Its id or ref (MB-12).
+    TaskRef task = 4;
+  }
   PageRequest page = 3;
+  // A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
+  optional Order order = 5;
+  // A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
+  optional PostId side_of = 6;
+  // A task's: only those outside its own thread.
+  bool elsewhere = 7;
+
+  enum Order {
+    ORDER_UNSPECIFIED = 0;
+    ORDER_OLDEST = 1;
+    ORDER_NEWEST = 2;
+  }
 }
 
 message ListPostsResponse {
   repeated Post posts = 1;
-  repeated PostActivity activity = 2;  // reactions and side threads, beside the posts
+  repeated PostActivity activity = 2;  // reactions, side threads, your pins and what their words name, beside them
   Linked linked = 3;                   // the summaries of everything they link, once each
   PageInfo page = 4;
+}
+
+message UpdatePostRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // What it says now, in order, at least one block.
+  repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
+}
+
+message SearchPostsRequest {
+  WorkspaceId workspace = 1;
+  // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+  string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
+  // How many posts at most, 1 to 100 (20 when unset).
+  optional int32 limit = 3 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
+}
+
+message SearchPostsResponse {
+  repeated Post posts = 1;             // best first
+  repeated PostActivity activity = 2;
+  repeated Thread threads = 3;         // the threads they're in, once each
+  repeated FileId files = 4;           // files whose name or path has the words (Linked has their summaries)
+  repeated ItemRef items = 5;          // tasks (and epics) that match by words, at most 5 (Linked has their summaries)
+  Linked linked = 6;
+}
+
+message PinPostRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // With its side thread: the pin opens there.
+  bool side = 3;
+}
+
+message PinPostResponse {
+  PostPin pin = 1;
+  Linked linked = 2;
+}
+
+message UnpinPostRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+}
+
+message UnpinPostResponse {}
+
+message ListPostPinsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+
+message ListPostPinsResponse {
+  repeated PostPin post_pins = 1;
+  Linked linked = 2;   // their posts, threads, channels and authors
+  PageInfo page = 3;
+}
+
+message CreateReactionRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // One emoji.
+  string emoji = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
+}
+
+message CreateReactionResponse {
+  Reaction reaction = 1;   // the emoji on the post now, and everyone who put it there
+  Linked linked = 2;
+}
+
+message DeleteReactionRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // The emoji.
+  string emoji = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
+}
+
+message DeleteReactionResponse {}
+
+message AnswerDecisionRequest {
+  WorkspaceId workspace = 1;
+  // The decision: the post that asks it.
+  PostId decision = 2 [(buf.validate.field).required = true];
+  oneof answer {
+    option (buf.validate.oneof).required = true;
+    // The option you choose, from 1.
+    int32 choice = 3 [(buf.validate.field).int32 = {gte: 1, lte: 4}];
+    // Or your answer in your own words.
+    string text = 4 [(buf.validate.field).string.max_len = 2000];
+  }
+}
+
+message AnswerDecisionResponse {
+  Post reply = 1;   // your answer, posted in the thread
+  Ask ask = 2;      // the decision now, answered
+  Linked linked = 3;
+}
+
+message SettleDecisionRequest {
+  WorkspaceId workspace = 1;
+  // The decision: the post that asks it.
+  PostId decision = 2 [(buf.validate.field).required = true];
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    // The option it came to, from 1.
+    int32 choice = 3 [(buf.validate.field).int32 = {gte: 1, lte: 4}];
+    // Or what was decided, in words.
+    string text = 4 [(buf.validate.field).string.max_len = 2000];
+  }
+}
+
+message SettleDecisionResponse {
+  Ask ask = 1;      // the decision now, settled
+  Linked linked = 2;
+}
+
+message TapActionRequest {
+  WorkspaceId workspace = 1;
+  // The post: an extension's answer.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // The button, by its number among the post's buttons, from 0.
+  int32 action = 3 [(buf.validate.field).int32.gte = 0];
+}
+
+message TapActionResponse {
+  Post post = 1;
+  Linked linked = 2;
 }
 
 message GetPostRequest {
@@ -133,6 +351,13 @@ message CreatePostResponse {
 
 // What GetPost answers: the post, with the summaries of what it links.
 message GetPostResponse {
+  Post post = 1;
+  Linked linked = 2;
+  PostActivity activity = 3;   // reactions, its side thread, your pin and what its words name
+}
+
+// What UpdatePost answers: the post, with the summaries of what it links.
+message UpdatePostResponse {
   Post post = 1;
   Linked linked = 2;
 }
