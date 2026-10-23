@@ -288,6 +288,10 @@ final class Navigator {
             withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(link.page) }
             return true
         }
+        if PinnedLink.matches(url) {                     // pointman://pinned: your pins, in their panel (MB-624)
+            openList(.pinned)
+            return true
+        }
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true
@@ -357,7 +361,7 @@ extension Navigator {
             if let t = content.thread, thread != t { showFocused(thread: t) }     // its views take the keys for nav.thread
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
-        case .inbox where [.inbox, .needsYou].contains(content.shownList): panelListFocus = true   // the lists with keys
+        case .inbox where [.inbox, .needsYou, .pinned].contains(content.shownList): panelListFocus = true   // the lists with keys
         case .project: boardFocus = true                            // its board's cards
         default: break
         }

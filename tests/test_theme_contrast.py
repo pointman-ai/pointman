@@ -1,6 +1,7 @@
 """Every theme file reads (MB-381, thread 5827): the scheme's text, the accent and the highlight on each of
 the sky's stops and on a card (the surface over each stop), code on a card, a terminal's colours on its
-background and a badge's text on the accent, at WCAG's 4.5:1 (comments 3:1). Each check takes its worst
+background and a badge's text on the accent, at WCAG's 4.5:1 (comments 3:1); a pinned post's pin and edge on the
+sky, a card and its own tint at 3:1, and text on that tint at 4.5:1 (MB-624). Each check takes its worst
 stop. Today's themes that fall short are listed in KNOWN with their ratios and kept as they are."""
 
 import tomllib
@@ -13,6 +14,10 @@ FILES = sorted(p for p in THEMES.glob("*.toml") if p.name != "schema.toml")
 
 AA = 4.5
 COMMENT = 3.0
+# a pinned post's pin and edge (MB-624): marks, not text, so WCAG's 3:1 for parts of the interface; over its tint,
+# the theme's pinned at Tokens.swift's Fill.pinned
+MARK = 3.0
+PINNED_TINT = 0.12
 
 # Apple's system colours, (light, dark), for files that use "system.<name>" (docs/dev/themes.md)
 SYSTEM = {
@@ -124,6 +129,12 @@ def checks(theme: dict) -> list[tuple[str, float, float]]:
             if i in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14):
                 worst(f"terminal palette {i}", value, ground)
     worst("ink on accent", hues.get("ink", "#FFFFFF"), [over(col(hues["accent"]), s) for s in stops])
+    pinned = hues.get("pinned", hues.get("warm", "system.orange"))
+    tinted = [over(col(pinned)[:3] + (PINNED_TINT,), g) for g in stops + cards]
+    worst("pinned on sky", pinned, stops, MARK)
+    worst("pinned on surface", pinned, cards, MARK)
+    worst("pinned on its tint", pinned, tinted, MARK)
+    worst("text on the pinned tint", text, tinted)
     return out
 
 

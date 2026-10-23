@@ -74,6 +74,7 @@ enum TodayText {
         case "snooze": "clock"
         case "delete": "trash"
         case "dismiss", "hide": "xmark"
+        case "unpin": "pin.slash"
         default: "hand.tap"
         }
     }

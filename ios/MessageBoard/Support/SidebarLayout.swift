@@ -21,10 +21,11 @@ struct SidebarLayout: Equatable {
     enum Item: String, CaseIterable {
         case today
         case needsYou = "needs_you"
-        case inbox, extensions, board, projects, usage, machines
+        case inbox, extensions, board, projects, usage, machines, pinned
     }
 
-    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .board]
+    /// Pinned before Board (MB-624: James asked for a Pinned panel, so it's there without a trip to Settings)
+    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .pinned, .board]
 
     /// The sections that fold.
     enum Section: String, CaseIterable {

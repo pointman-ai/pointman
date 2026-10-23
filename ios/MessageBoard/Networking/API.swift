@@ -351,6 +351,27 @@ struct API {
         try await v1.recordDismiss(id, version: version, in: try await ws())
     }
 
+    /// Your pins, newest first (MB-624): up to `most` of them, and whether that's all.
+    func pins(most: Int = 800) async throws -> (pins: [PostPin], all: Bool) {
+        let ws = try await ws()
+        var all: [PostPin] = [], after: String?
+        repeat {
+            let page = try await v1.pins(in: ws, after: after, limit: 200)
+            all += page.items.compactMap { PostPin($0) }
+            after = page.next
+        } while after != nil && all.count < most
+        return (all, after == nil)
+    }
+
+    /// Pins a post, alone or with its side thread; the pin as core has it now.
+    func pin(_ post: Int, side: Bool) async throws -> PostPin? {
+        PostPin(try await v1.pin("post_\(post)", side: side, in: try await ws()))
+    }
+
+    func unpin(_ post: Int) async throws {
+        try await v1.unpin("post_\(post)", in: try await ws())
+    }
+
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
         V1Models.search(try await v1.search(q, in: try await ws(), limit: limit))
     }

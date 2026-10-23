@@ -48,6 +48,7 @@ highlight = "#00E5FF"
 alert = "system.red"               # optional, default system.red
 warm = "system.orange"             # optional, default system.orange
 done = "system.green"              # optional, default system.green
+pinned = "#FFD60A"                 # optional, default the warm: a pinned post's tint and its pin
 ink = "#FFFFFF"                    # optional, default #FFFFFF: text on a filled badge
 alert_ink = "#FFFFFF"              # optional, default #FFFFFF
 series = ["#FF2E97", "#00E5FF", "#FFB000", "#9D7BFF", "#2EE6D6", "#FF6B6B"]   # chart series, 3 to 12

@@ -498,6 +498,7 @@ private struct PanelBody: View {
             case .needsYou: NeedsYouListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
             case .machines: MachinesListView().paneBackdrop(.sky)
             case .usage: TelemetryView().paneBackdrop(.sky)
+            case .pinned: PinnedListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
             }
         case .extensions?:
             // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`; ⇧⌘X types in its search

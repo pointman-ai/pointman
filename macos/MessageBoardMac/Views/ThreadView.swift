@@ -754,6 +754,7 @@ struct ThreadView: View {
             if case .hold = outcome { return .handled }                  // d of dd: waiting for the next
             return plain ? cardKey(press, m) : .ignored
         }
+        if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
         switch id {
         case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))

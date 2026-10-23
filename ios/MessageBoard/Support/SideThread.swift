@@ -518,12 +518,13 @@ struct SideThreadView: View {
             MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
                        onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
                        onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
-                       threadTask: task)
+                       threadTask: task, sideRoot: m.id == root)
                 .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
             #else
             MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task)
+                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task,
+                       sideRoot: m.id == root)
                 .landedMark(on, pulse: pulse && on)
             #endif
         }
@@ -738,6 +739,7 @@ struct SideThreadView: View {
             if case .hold = outcome { return .handled }
             return .ignored
         }
+        if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
         switch id {
         case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))

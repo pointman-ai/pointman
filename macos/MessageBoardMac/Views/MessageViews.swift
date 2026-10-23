@@ -150,6 +150,8 @@ struct MessageRow: View {
     var onDelete: () -> Void = {}
     /// the task its thread is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
     var threadTask: String? = nil
+    /// the root on top of its own side thread: its menu offers Pin with Side Thread (MB-624)
+    var sideRoot = false
     @State private var hovering = false
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
@@ -183,6 +185,7 @@ struct MessageRow: View {
     }
 
     var body: some View {
+        let pin = message.deleted ? nil : model.pins.kind(of: message)       // yours, pinned (MB-624)
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author, size: 34) }
@@ -192,6 +195,7 @@ struct MessageRow: View {
                     .opacity(hovering ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 5) {
+                if let pin { PinMark(kind: pin) }
                 if showHeader, let chip {
                     // its task beside the name and time where they fit (a narrow panel: under them)
                     ViewThatFits(in: .horizontal) {
@@ -262,6 +266,7 @@ struct MessageRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, showHeader ? 8 : 2)
+        .pinTint(pin)
         .background(selected ? Tone.new.opacity(0.12) : highlighted ? Tone.highlight.opacity(0.10)
                     : hovering ? Color.primary.opacity(0.04) : .clear)
         .overlay(alignment: .leading) {
@@ -279,6 +284,7 @@ struct MessageRow: View {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             replyItems
             openTask
+            PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
             if let needs = model.needsItem(post: message.id) {          // it's in your Needs you (MB-616)
                 Section("Needs You") { NeedsMenuItems(target: needs) }
             }

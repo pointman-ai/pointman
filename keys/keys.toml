@@ -17,8 +17,8 @@
 #   - anywhere (most actions): its first key takes ctrl, opt or cmd, or is f1 to f12, so it never takes
 #     what you type. Later keys of a sequence can be any.
 #   - in one place: list.* (the thread list), needs.* (Needs you's selected row), post.* (a selected post),
-#     sidebar.* (the sidebar) and files.* (a file open full size) are taken only while that place has the
-#     focus, never while you type, so they can be a key on its own: "j", "shift+/" (?).
+#     pinned.* (Pinned's selected row), sidebar.* (the sidebar) and files.* (a file open full size) are taken only
+#     while that place has the focus, never while you type, so they can be a key on its own: "j", "shift+/" (?).
 #   - not in a terminal: a terminal keeps every key without cmd (ctrl+w, ctrl+c, ctrl+h are the shell's
 #     and Neovim's there), as in Ghostty; ⌘ keys still work, and so do keys you set yourself, as Ghostty's
 #     keybinds do (James, thread 1018 [7106]).
@@ -730,6 +730,20 @@ doc = "Open the selected post's task card, when it's about one (its chip says wh
 on = ["mac"]
 
 [[action]]
+id = "post.pin"
+name = "Pin"
+keys = ["shift+p"]
+doc = "Pin the selected post, or unpin it: it keeps a tint in the thread and shows in Pinned. It goes at once, with Undo for 5 seconds"
+on = ["mac"]
+
+[[action]]
+id = "post.pin_side"
+name = "Pin with Side Thread"
+keys = ["opt+shift+p"]
+doc = "Pin the selected side thread's first post with its side thread, so it opens there from Pinned; again, unpin it"
+on = ["mac"]
+
+[[action]]
 id = "post.show_in_finder"
 name = "Show Its File in Finder"
 keys = ["shift+f"]
@@ -762,6 +776,50 @@ id = "post.shortcuts"
 name = "Keyboard Shortcuts"
 keys = ["shift+/"]
 doc = "Show every key and what it does"
+on = ["mac"]
+
+# In Pinned (pinned.*), your pinned posts and side threads (MB-624)
+
+[[action]]
+id = "pinned.next"
+name = "Next Pin"
+keys = ["j", "down"]
+doc = "In Pinned: select the pin below"
+on = ["mac"]
+
+[[action]]
+id = "pinned.previous"
+name = "Previous Pin"
+keys = ["k", "up"]
+doc = "In Pinned: select the pin above"
+on = ["mac"]
+
+[[action]]
+id = "pinned.first"
+name = "Newest Pin"
+keys = ["g>g", "home"]
+doc = "In Pinned: select the newest pin"
+on = ["mac"]
+
+[[action]]
+id = "pinned.last"
+name = "Oldest Pin"
+keys = ["shift+g", "end"]
+doc = "In Pinned: select the oldest pin"
+on = ["mac"]
+
+[[action]]
+id = "pinned.open"
+name = "Open"
+keys = ["enter", "l"]
+doc = "In Pinned: open the selected pin's post in its thread, or its side thread for one pinned with it"
+on = ["mac"]
+
+[[action]]
+id = "pinned.unpin"
+name = "Unpin"
+keys = ["delete", "shift+p"]
+doc = "In Pinned: unpin the selected one. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 # A file open full size (files.*)

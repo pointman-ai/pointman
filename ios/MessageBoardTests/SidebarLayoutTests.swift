@@ -59,13 +59,13 @@ final class SidebarLayoutTests: XCTestCase {
     }
 
     /// The items in your order, each once, the ones it doesn't know left out; none: Today alone; unset: Today,
-    /// Needs you, Extensions and Board (James, thread 9921 [12920], [12928]).
+    /// Needs you, Extensions, Pinned and Board (James, thread 9921 [12920], [12928]; Pinned: MB-624).
     func testItemsInYourOrder() {
         func items(_ list: JSONValue?) -> [Layout.Item] {
             Layout(AppConfig(values: list.map { [Layout.itemsKey: $0] } ?? [:])).items
         }
-        XCTAssertEqual(items(nil), [.today, .needsYou, .extensions, .board])
-        XCTAssertEqual(Layout.defaultItems, [.today, .needsYou, .extensions, .board])
+        XCTAssertEqual(items(nil), [.today, .needsYou, .extensions, .pinned, .board])
+        XCTAssertEqual(Layout.defaultItems, [.today, .needsYou, .extensions, .pinned, .board])
         XCTAssertEqual(items(.array(["board", "needs_you", "channels", "board", "machines"].map(JSONValue.string))),
                        [.board, .needsYou, .machines], "channels isn't an item now: Board is")
         XCTAssertEqual(items(.array([])), [], "none set reads as none")
@@ -77,7 +77,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(l.shows(.board))
         XCTAssertFalse(l.shows(.extensions))
         XCTAssertEqual(Layout.Item.allCases.map(\.rawValue),
-                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines"],
+                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "pinned"],
                        "settings/app.toml's values, in its order")
     }
 
@@ -180,8 +180,9 @@ final class TouchSidebarTests: XCTestCase {
     }
 
     func testTheDefault() {
-        check(nil, rows: [[.today, .needsYou, .extensions], [.board]], tabs: [.today, .needsYou, .extensions, .board],
-              "nothing set: Today, Needs you, Extensions and the Board")
+        check(nil, rows: [[.today, .needsYou, .extensions, .pinned], [.board]],
+              tabs: [.today, .needsYou, .extensions, .pinned, .board],
+              "nothing set: Today, Needs you, Extensions, Pinned and the Board: five tabs, none in More")
         XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
     }
 
@@ -199,8 +200,8 @@ final class TouchSidebarTests: XCTestCase {
         check(["today", "usage", "board"], rows: [[.today], [.board]], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
         check(["usage"], rows: [[.today]], tabs: [.today], "Telemetry alone: nothing left, so Today")
         let every = SidebarLayout.Item.allCases.map(\.rawValue)
-        XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac],
-                       "every one: seven tabs, iOS's More holding those past five")
+        XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .pinned],
+                       "every one: eight tabs, iOS's More holding those past five")
     }
 
     func testRowsAndTabsMatch() {
@@ -210,7 +211,7 @@ final class TouchSidebarTests: XCTestCase {
                 XCTAssertEqual(pick.tab, tab, "\(item)'s row is its tab")
                 XCTAssertEqual(BoardSidebar.item(for: pick), item)
             } else {
-                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac].contains(tab), "\(item): the Board's channels, or a tile")
+                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac, .pinned].contains(tab), "\(item): the Board's channels, or a tile")
             }
         }
         XCTAssertEqual(SidebarPick.channel(3).tab, .board)
@@ -300,13 +301,13 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.sidebarPick, .channel(3))
     }
 
-    /// "What goes here?", Show Here and the + menu offer Needs you and Machines beside the Inbox (James, thread 5179
-    /// [12954]), not Telemetry, which is the Mac's.
+    /// "What goes here?", Show Here and the + menu offer Needs you, Machines and Pinned beside the Inbox (James, thread
+    /// 5179 [12954]; MB-624), not Telemetry, which is the Mac's.
     func testThePickersOfferTheLists() {
         let lists = TileChooser.contents.compactMap(\.shownList)
-        XCTAssertEqual(lists, [.inbox, .needsYou, .machines], "after one another, where the Inbox was")
+        XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned], "after one another, where the Inbox was")
         XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
-        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Terminal",
+        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Terminal",
                                                          PanelKind.accounts.title, "Extensions"])
     }
 

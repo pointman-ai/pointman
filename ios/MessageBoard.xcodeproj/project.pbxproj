@@ -119,6 +119,7 @@
 		671162EF5361BC2CC1BB9B31 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = C3F48BB47078D95B9CE4939C /* GhosttyTerminal */; };
 		675729AA4373A1E668AF2168 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79169704F4ADB75BC292434E /* TodayPage.swift */; };
 		683FB3BF7DE3CBA612508955 /* SettingStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE123DB6F1C62DF95586721A /* SettingStop.swift */; };
+		696F40AF1A70E3A473B30156 /* PostPins.swift in Sources */ = {isa = PBXBuildFile; fileRef = E83841C8BBAD2028405A19D7 /* PostPins.swift */; };
 		69D770AD22E954DAE1B35A9E /* SecretChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32E940FAF1CFAE103C6DD6DA /* SecretChips.swift */; };
 		6A5019EA669C2E82F1AD7544 /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1767922FC5DFFC86B48803 /* PairingTests.swift */; };
 		6ACCA4C1FC6340F6BFBACF55 /* ProjectViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A68F71CFB84D9F68B18F6AE3 /* ProjectViews.swift */; };
@@ -139,6 +140,7 @@
 		790FC61FA324D6CEDD4FDCF8 /* ApprovalsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B826B19FF86826C40C48448 /* ApprovalsTests.swift */; };
 		79540D4921A718A7944822C4 /* SignedInApps.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E5FF2FA7805DFB97A7487A /* SignedInApps.swift */; };
 		79627DA40503235C590D5957 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E6BA61E793CF40619D8939 /* PostEntry.swift */; };
+		79A461F199FE34CB12E76D08 /* PostPinsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1BD0A32D598498B8AABE2D /* PostPinsTests.swift */; };
 		7A1D47487F1B1A0265750699 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4068AD7812B7BDC77A6F20D7 /* Assets.xcassets */; };
 		7B2E58B4C79555D35FED5586 /* PaneSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 652B8FFBE29E59FF5C59EF1B /* PaneSound.swift */; };
 		7BDB28133D5073BFF968C2CD /* ProjectItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE064E7983C3CAB13B05E6E1 /* ProjectItem.swift */; };
@@ -425,6 +427,7 @@
 		79169704F4ADB75BC292434E /* TodayPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPage.swift; sourceTree = "<group>"; };
 		798F5C46BCDEBC0ABB5D50E8 /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModel.swift; sourceTree = "<group>"; };
 		7A01A7EB265DD5E7E2E4AFCE /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpawnCard.swift; sourceTree = "<group>"; };
+		7A1BD0A32D598498B8AABE2D /* PostPinsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostPinsTests.swift; sourceTree = "<group>"; };
 		7AA2FD0DF9A8ACEDC1407F53 /* TerminalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSheet.swift; sourceTree = "<group>"; };
 		7BA16C6AB489E08AF5FC7C3C /* RenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTests.swift; sourceTree = "<group>"; };
 		7BF0C7151D6D00949C32AFB9 /* TodayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayTests.swift; sourceTree = "<group>"; };
@@ -552,6 +555,7 @@
 		E6FD27371FC7ED12C3607A8E /* TilesLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TilesLayoutTests.swift; sourceTree = "<group>"; };
 		E7A332D40CC250143AC50E58 /* PanePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePage.swift; sourceTree = "<group>"; };
 		E7EAB54B0522D8BD8C60ADE9 /* MessageBoardTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MessageBoardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E83841C8BBAD2028405A19D7 /* PostPins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostPins.swift; sourceTree = "<group>"; };
 		E8F85C64530B0E3C8139B107 /* themes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = themes; path = ../themes; sourceTree = SOURCE_ROOT; };
 		E90A24F386AE89003D9FDEFA /* TerminalGhostty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalGhostty.swift; sourceTree = "<group>"; };
 		E94CA4243A9E0D2DE3F62EDA /* MarketplaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketplaceTests.swift; sourceTree = "<group>"; };
@@ -882,6 +886,7 @@
 				544FCDF8A298E6E40F087C3B /* Pins.swift */,
 				5759D9666B3278AAEA310711 /* PostActions.swift */,
 				CC80235939E948CD416818EB /* PostBody.swift */,
+				E83841C8BBAD2028405A19D7 /* PostPins.swift */,
 				B43F2D6EA7D4770930FBF175 /* PostTables.swift */,
 				105C76E3AF1155BA3219C741 /* Presence.swift */,
 				877CEC98D5673CA9B6F89BB7 /* ProfilePicture.swift */,
@@ -1017,6 +1022,7 @@
 				1B8AB5E410206801BD449969 /* NotificationTests.swift */,
 				1A1767922FC5DFFC86B48803 /* PairingTests.swift */,
 				4BB5175C6050C3D050CE0DF6 /* PermissionCardTests.swift */,
+				7A1BD0A32D598498B8AABE2D /* PostPinsTests.swift */,
 				7BA16C6AB489E08AF5FC7C3C /* RenderTests.swift */,
 				FB232543D746B80EECFA1023 /* RepliesTests.swift */,
 				8E776A7F9E8D1F144040A7A4 /* ReplyRenderTests.swift */,
@@ -1329,6 +1335,7 @@
 				7600B0C99BADD5F954DBD79F /* PostActions.swift in Sources */,
 				AF61330C687AD7050405188D /* PostBody.swift in Sources */,
 				79627DA40503235C590D5957 /* PostEntry.swift in Sources */,
+				696F40AF1A70E3A473B30156 /* PostPins.swift in Sources */,
 				55DEC676D59A91BD499CF2F4 /* PostTables.swift in Sources */,
 				C917A7DFC9786A524A986737 /* Presence.swift in Sources */,
 				EFFD7E20B08638E3E2E045CF /* ProfilePicture.swift in Sources */,
@@ -1450,6 +1457,7 @@
 				368B549936B73934D71BEC68 /* PaneTraceTests.swift in Sources */,
 				A1D36FA282A527AACA6B2E14 /* PanelRoomTests.swift in Sources */,
 				44DF540E42336F0CC6C8C73D /* PermissionCardTests.swift in Sources */,
+				79A461F199FE34CB12E76D08 /* PostPinsTests.swift in Sources */,
 				425080CA7A5035891C445D70 /* ProjectPaneTests.swift in Sources */,
 				E1E325EC2461D7F8E3214972 /* RenderTests.swift in Sources */,
 				929744C68E8EA6FF964EA086 /* RepliesTests.swift in Sources */,

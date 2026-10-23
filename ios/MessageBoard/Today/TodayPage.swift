@@ -14,8 +14,8 @@ struct TodayPage: Codable, Equatable {
 
     /// `app.today.sections` when it isn't set
     static let defaultOrder = ["rings", "needs_you", "todos", "done"]
-    /// core's own sections, which come with their blocks
-    static let coreSections: Set<String> = Set(defaultOrder)
+    /// core's own sections, which come with their blocks: the default ones, and Pinned (MB-624), which core offers to add
+    static let coreSections: Set<String> = Set(defaultOrder + ["pinned"])
 
     /// These sections as core sent them again (`?sections=`, an input's answer), each in its place; the
     /// rest as they were.

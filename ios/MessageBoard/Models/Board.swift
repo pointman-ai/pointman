@@ -406,6 +406,8 @@ struct Message: Codable, Hashable, Identifiable {
     var side: SideInfo? = nil
     /// the task it's about (its task_id, or the task whose own thread it's in; MB-526): its chip opens the task
     var task: PostTask? = nil
+    /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
+    var pinned: PinKind? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

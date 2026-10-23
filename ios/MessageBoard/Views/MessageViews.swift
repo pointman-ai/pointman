@@ -197,6 +197,8 @@ struct MessageRow: View {
     var onDelete: () -> Void = {}
     /// the task its thread is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
     var threadTask: String? = nil
+    /// the root on top of its own side thread: its menu offers Pin with side thread (MB-624)
+    var sideRoot = false
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
@@ -239,6 +241,7 @@ struct MessageRow: View {
     }
 
     var body: some View {
+        let pin = inThread && !message.deleted ? model.pins.kind(of: message) : nil     // yours, pinned (MB-624)
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author) }
@@ -246,6 +249,7 @@ struct MessageRow: View {
                 Color.clear.frame(width: 36, height: 1)
             }
             VStack(alignment: .leading, spacing: Space.xs) {
+                if let pin { PinMark(kind: pin) }
                 if showHeader, let chip {
                     // its task beside the name and time where they fit, else under them: squeezed, the time broke
                     // a letter to a line
@@ -328,6 +332,7 @@ struct MessageRow: View {
         .padding(.horizontal, 12)
         .padding(.top, showHeader ? Space.m : Space.xs)   // 8 between one person's posts, 16 between people
         .padding(.bottom, Space.xs)
+        .pinTint(pin)
         .background(highlighted ? Tone.highlight.opacity(0.08) : Color.clear)
         .offset(x: swipe)
         .background(alignment: .leading) {             // revealed as you swipe right: reply
@@ -354,6 +359,9 @@ struct MessageRow: View {
         .accessibilityAction(named: "Thumbs up") { onReact("👍") }
         .accessibilityAction(named: "Reply") { onReply() }
         .accessibilityAction(named: "Copy link") { copy(PostActions.link(message), "Copied the post's link") }
+        .accessibilityAction(named: pin == nil ? "Pin" : "Unpin") {
+            if inThread && !message.deleted { model.pin(message, pin == nil ? .post : nil) }
+        }
         // the lifted post is this row, clipped to it: a folded post's text never spills over the next
         // one (James, 1018 [2911])
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -388,6 +396,9 @@ struct MessageRow: View {
         }
         if let task = message.task, let link = task.link, !message.deleted {
             Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
+        }
+        if inThread {                                   // Pin, Unpin, Pin with side thread (MB-624)
+            PinMenuItems(message: message, sideRoot: sideRoot)
         }
         if inThread, let needs = model.needsItem(post: message.id) {     // it's in your Needs you (MB-616)
             Section("Needs you") { NeedsMenuItems(target: needs) }
