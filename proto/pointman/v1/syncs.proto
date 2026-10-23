@@ -1,0 +1,54 @@
+// Auto-sync: a folder or file on a machine, published into a thread whenever it changes; and the machine's watched
+// folder, to pick one from (TYPES-5).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+message Sync {
+  option (google.api.resource) = { type: "pointman.ai/Sync" pattern: "workspaces/{workspace}/syncs/{sync}" };
+  SyncId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // The folder or file, inside the machine's watched folder.
+  string path = 2 [(buf.validate.field).string.max_len = 1000];
+  ChannelId channel = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The thread it posts into.
+  ThreadId thread = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberId created_by = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What was there when it started was published too, not only changes.
+  bool include_existing = 7;
+  bool paused = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp last_synced_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A folder of the machine's watched tree, from the file list its node last sent.
+message Folder {
+  option (google.api.resource) = { type: "pointman.ai/Folder" pattern: "workspaces/{workspace}/folder" singular: "folder" };
+  // The machine's watched folder.
+  optional string root = 1;
+  // This folder, inside it.
+  string path = 2;
+  // When the machine last sent its file list.
+  optional google.protobuf.Timestamp updated_at = 3;
+  // Folders first, then files, newest first.
+  repeated Entry entries = 4;
+
+  message Entry {
+    string name = 1;
+    string path = 2;
+    bool dir = 3;
+    int64 size = 4;
+    optional google.protobuf.Timestamp modified_at = 5;
+    // How many files are inside: a folder's.
+    optional int32 count = 6;
+    // A file's kind: image, video, …
+    optional string kind = 7;
+    // The board file it published, when it's on the board.
+    optional FileId file = 8;
+  }
+}

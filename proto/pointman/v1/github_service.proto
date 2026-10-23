@@ -1,0 +1,199 @@
+// GitHub's calls (TYPES-5).
+//
+//   GetGithub                   GET    /v1/github
+//   ListGithubFollows           GET    /v1/workspaces/{workspace}/github/follows
+//   CreateGithubFollow          POST   /v1/workspaces/{workspace}/github/follows
+//   DeleteGithubFollow          DELETE /v1/workspaces/{workspace}/github/follows/{github_follow}
+//   ListGithubRepos             GET    /v1/workspaces/{workspace}/github/repos
+//   RenameGithubRepo            POST   /v1/workspaces/{workspace}/github/repos:rename
+//   OfferGithubApp              POST   /v1/workspaces/{workspace}/github/apps:offer
+//   ConnectGithubInstallations  POST   /v1/workspaces/{workspace}/github/installations:connect
+//   ListGithubInstallations     GET    /v1/workspaces/{workspace}/github/installations
+//   DeleteGithubInstallation    DELETE /v1/workspaces/{workspace}/github/installations/{github_installation}
+//   GetGithubLink               GET    /v1/workspaces/{workspace}/github/link?url=…
+//   CreateGithubIssue           POST   /v1/workspaces/{workspace}/tasks/{task}/github-issues
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/github.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/projects.proto";
+
+service GithubService {
+  // Whether GitHub is connected, and what to give GitHub to connect a repo.
+  rpc GetGithub(GetGithubRequest) returns (GetGithubResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
+  rpc OfferGithubApp(OfferGithubAppRequest) returns (OfferGithubAppResponse);
+  // What a GitHub link is now, for its pill. Only for repos the workspace's installations cover.
+  rpc GetGithubLink(GetGithubLinkRequest) returns (GetGithubLinkResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Open a task's issue on GitHub, in its project's repo, linked to it. Needs the App on the repo's owner.
+  rpc CreateGithubIssue(CreateGithubIssueRequest) returns (CreateGithubIssueResponse);
+}
+
+service GithubFollowService {
+  // The repos this workspace's channels follow.
+  rpc ListGithubFollows(ListGithubFollowsRequest) returns (ListGithubFollowsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there. Not for guests.
+  rpc CreateGithubFollow(CreateGithubFollowRequest) returns (CreateGithubFollowResponse);
+  // Stop following. Not for guests.
+  rpc DeleteGithubFollow(DeleteGithubFollowRequest) returns (DeleteGithubFollowResponse);
+}
+
+service GithubRepoService {
+  // The repos the workspace's installations cover, and which channels follow each.
+  rpc ListGithubRepos(ListGithubReposRequest) returns (ListGithubReposResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new one, so its
+  // webhooks keep matching. Owners and admins.
+  rpc RenameGithubRepo(RenameGithubRepoRequest) returns (RenameGithubRepoResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service GithubInstallationService {
+  // Links to connect GitHub to this workspace: install the App, or connect an installation made before.
+  rpc ConnectGithubInstallations(ConnectGithubInstallationsRequest) returns (ConnectGithubInstallationsResponse);
+  // The GitHub accounts and organisations connected to this workspace through the App.
+  rpc ListGithubInstallations(ListGithubInstallationsRequest) returns (ListGithubInstallationsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Disconnect an installation from this workspace (uninstalling it is on GitHub): owners and admins.
+  rpc DeleteGithubInstallation(DeleteGithubInstallationRequest) returns (DeleteGithubInstallationResponse);
+}
+
+message GetGithubRequest {}
+message GetGithubResponse {
+  Github github = 1;
+  Linked linked = 2;
+}
+
+message OfferGithubAppRequest {
+  WorkspaceId workspace = 1;
+  // The organisation that owns the App; unset: the owner's own account.
+  optional string org = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}$"];
+  // Its name on GitHub, unique there; unset: Pointman.
+  optional string name = 3 [(buf.validate.field).string = {min_len: 3, max_len: 34}];
+}
+message OfferGithubAppResponse {
+  // Who got the one-time link: the board's owner.
+  MemberId sent_to = 1;
+  // The DM thread it's in.
+  ThreadId thread = 2;
+  Linked linked = 3;
+}
+
+message GetGithubLinkRequest {
+  WorkspaceId workspace = 1;
+  // The link: a PR, issue or commit on github.com.
+  string url = 2 [(buf.validate.field).string = {min_len: 1, max_len: 2000, prefix: "https://github.com/"}];
+}
+message GetGithubLinkResponse {
+  GithubLink link = 1;
+  Linked linked = 2;
+}
+
+message CreateGithubIssueRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // The repo, owner/name; unset: the project's.
+  optional string repo = 3 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
+}
+message CreateGithubIssueResponse {
+  GithubIssue issue = 1;
+  Linked linked = 2;
+}
+
+message ListGithubFollowsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListGithubFollowsResponse {
+  repeated GithubFollow follows = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message CreateGithubFollowRequest {
+  WorkspaceId workspace = 1;
+  // The repo and the channel that follows it.
+  GithubFollow follow = 2 [(buf.validate.field).required = true];
+}
+message CreateGithubFollowResponse {
+  GithubFollow follow = 1;
+  Linked linked = 2;
+}
+
+message DeleteGithubFollowRequest {
+  WorkspaceId workspace = 1;
+  // The follow.
+  GithubFollowId github_follow = 2 [(buf.validate.field).required = true];
+}
+message DeleteGithubFollowResponse {}
+
+message ListGithubReposRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListGithubReposResponse {
+  repeated GithubRepo repos = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message RenameGithubRepoRequest {
+  WorkspaceId workspace = 1;
+  // Its old name: owner/name.
+  string from_repo = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
+  // Its new name.
+  string to_repo = 3 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
+}
+message RenameGithubRepoResponse {
+  // How many rows moved, by table.
+  map<string, int32> moved = 1;
+}
+
+message ConnectGithubInstallationsRequest {
+  WorkspaceId workspace = 1;
+}
+message ConnectGithubInstallationsResponse {
+  GithubConnectLinks links = 1;
+}
+
+message ListGithubInstallationsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListGithubInstallationsResponse {
+  repeated GithubInstallation installations = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message DeleteGithubInstallationRequest {
+  WorkspaceId workspace = 1;
+  // The installation.
+  GithubInstallationId github_installation = 2 [(buf.validate.field).required = true];
+}
+message DeleteGithubInstallationResponse {}

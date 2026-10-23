@@ -1,0 +1,62 @@
+"""Jobs' calls from jobs_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes: asked for
+by people and agents, cancelled by whoever asked or a person, read by a node only when it asked."""
+
+from tests.test_board import env  # noqa: F401  (a fixture)
+
+NEXT = "/next/v1/workspaces/ws_1"
+
+
+def ask(c, who, **more):
+    return c.post(f"{NEXT}/jobs", headers=who, json={"job": {"kind": "node_ping", "params": {"n": 1},
+                                                             "machine": {"value": "studio"}}, **more})
+
+
+def test_a_job_through_the_typed_routes(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    r = ask(c, scene)
+    assert r.status_code == 201, r.text
+    job = r.json()["job"]
+    assert job["id"]["value"].startswith("job_") and job["kind"] == "node_ping" and job["state"] == "STATE_QUEUED"
+    assert job["params"] == {"n": 1.0} and job["machine"] == {"value": "studio"}
+    assert job["requestedBy"]["value"].startswith("mem_") and job["createdAt"].endswith("Z")
+    assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"], "scene")]
+    assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james).json()["kind"] == "node_ping"
+    assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=james).json()["job"] == job
+    # the same request_id makes the job once
+    once = ask(c, james, requestId="retry-1").json()["job"]
+    assert ask(c, james, requestId="retry-1").json()["job"]["id"] == once["id"]
+
+    listed = c.get(f"{NEXT}/jobs", headers=james, params={"open": "true"}).json()["jobs"]
+    assert [j["id"] for j in listed] == [once["id"], job["id"]]          # the newest first
+    assert c.get(f"{NEXT}/jobs", headers=james, params={"state": "done"}).json() == {"linked": {}}
+    assert len(c.get(f"{NEXT}/jobs", headers=james, params={"kind": "node_ping"}).json()["jobs"]) == 2
+    first = c.get(f"{NEXT}/jobs", headers=james, params={"limit": 1}).json()
+    assert [j["id"] for j in first["jobs"]] == [once["id"]] and first["page"]["next"]
+    rest = c.get(f"{NEXT}/jobs", headers=james, params={"after": first["page"]["next"]}).json()
+    assert [j["id"] for j in rest["jobs"]] == [job["id"]] and "page" not in rest
+
+    # a node sees only what it asked for, and asks for nothing here
+    assert c.get(f"{NEXT}/jobs", headers=env["mac"]).json() == {"linked": {}}
+    assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=env["mac"]).status_code == 404
+    assert ask(c, env["mac"]).status_code == 403
+
+    # whoever asked, or a person, cancels
+    r = c.post(f"{NEXT}/jobs/{once['id']['value']}:cancel", headers=scene)
+    assert r.status_code == 403 and "whoever asked" in r.text
+    r = c.post(f"{NEXT}/jobs/{job['id']['value']}:cancel", headers=scene)
+    assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_CANCELLED", r.text
+    assert c.post(f"{NEXT}/jobs/{once['id']['value']}:cancel", headers=james).json()["job"]["state"] == "STATE_CANCELLED"
+
+
+def test_what_the_job_routes_refuse(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "Not A Kind"}})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "job.kind"
+    r = c.post(f"{NEXT}/jobs", headers=james, json={})
+    assert r.status_code == 422 and "job" in r.text
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "nothing.here"}})
+    assert r.status_code == 400 and "unknown kind" in r.text           # /v1's own check, through
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "node_ping", "status": "done"}})
+    assert r.status_code == 400                                         # an unknown field
+    assert c.get(f"{NEXT}/jobs/job_99999", headers=james).status_code == 404
+    assert c.get(f"{NEXT}/jobs/99", headers=james).status_code == 422

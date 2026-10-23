@@ -1,0 +1,232 @@
+// Agents: their settings in the registry, their runs, who's at work now and who you could @mention (TYPES-5).
+// An agent is a member (James, 5918 [19334]): its id is a MemberId, and a call names it by id or handle.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/projects.proto";
+
+// The coding client an agent runs on.
+enum Client {
+  CLIENT_UNSPECIFIED = 0;
+  CLIENT_CLAUDE = 1;  // Claude Code
+  CLIENT_CODEX = 2;   // Codex CLI
+}
+
+// An agent and its settings: where its node runs it, on what, and what it may do.
+message Agent {
+  option (google.api.resource) = { type: "pointman.ai/Agent" pattern: "workspaces/{workspace}/agents/{agent}" };
+  MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its handle, without the @.
+  string handle = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string description = 4 [(google.api.field_behavior) = OUTPUT_ONLY, (pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // The machine whose node runs it.
+  optional MachineId machine = 5;
+  // Its project folder there: an absolute path, or ~/….
+  optional string folder = 6 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // The client it runs on.
+  optional Client client = 7;
+  // The model it runs on; unset: its client's own default.
+  optional string model = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/-]{1,100}$"];
+  // Which tools its runs get: the board's only (faster), or every connector.
+  optional Tools tools = 9;
+  // It lives in an open session in its node, instead of a run per wake.
+  optional bool resident = 10;
+  // When its node stops a run.
+  Limits limits = 11;
+  // The behaviours it's been given (extensions' ids): its node adds them to each wake's prompt.
+  repeated ExtensionId behaviors = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The MCP servers and claude.ai connectors it's been given, by name.
+  repeated string mcp_servers = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Claude Code permission rules a person granted it, like Bash(gh pr merge:*): its runs do these without asking.
+  repeated string permissions = 14 [(buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}];
+  // The agent profile it's from (an extension's id): its node adds the profile's persona to each run.
+  optional ExtensionId profile = 15;
+  // The workspace's notes for it, added after its persona; empty clears them.
+  optional string notes = 16 [(pointman.v1.text) = TEXT_KIND_MARKDOWN, (buf.validate.field).string.max_len = 4000];
+  // Its voice in calls: the voice engine's id (af_heart). No two agents in a workspace share one.
+  optional string voice = 17 [(buf.validate.field).string.pattern = "^[a-z0-9_]{1,32}$"];
+  // How fast it speaks in calls, 0.5 to 2 (1: as the engine speaks).
+  optional double voice_speed = 18 [(buf.validate.field).double = {gte: 0.5, lte: 2}];
+  // Where its settings come from.
+  Source source = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A node wakes it when it's mentioned.
+  bool wakes = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp updated_at = 21 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who last changed its settings; unset when they were imported.
+  optional MemberId updated_by = 22 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Tools {
+    TOOLS_UNSPECIFIED = 0;
+    TOOLS_BOARD = 1;  // the board's tools only
+    TOOLS_ALL = 2;    // every connector
+  }
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;  // not set up
+    SOURCE_NODE = 1;         // as its machine's wake.toml says
+    SOURCE_CORE = 2;         // changed here
+  }
+  // A run's limits; 0 or unset is no limit.
+  message Limits {
+    // Stop a run after this long.
+    optional google.protobuf.Duration max_duration = 1 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 604800}}];
+    // Stop a run once it has cost this much, in US dollars.
+    optional double max_budget_usd = 2 [(buf.validate.field).double = {gte: 0, lte: 10000}];
+    // At most this many runs an hour.
+    optional int32 max_runs_per_hour = 3 [(buf.validate.field).int32 = {gte: 0, lte: 3600}];
+  }
+}
+
+// An agent that posts under its name but that nothing wakes: no machine and folder in the registry.
+message UnregisteredAgent {
+  option (google.api.resource) = { type: "pointman.ai/UnregisteredAgent" pattern: "workspaces/{workspace}/unregistered-agents/{agent}" };
+  MemberId id = 1;
+  string handle = 2;
+  // A Claude Code session's member that chose a name, not an agent with a token of its own.
+  bool session = 3;
+  // Its session is open now.
+  bool open = 4;
+  // Where it seems to run: its session's machine, as reported.
+  optional MachineId machine = 5;
+  // And its folder there.
+  optional string folder = 6;
+  optional google.protobuf.Timestamp last_post_at = 7;
+  optional google.protobuf.Timestamp renamed_at = 8;
+}
+
+// An agent's run: a session woken for a post, from start to finish.
+message Run {
+  option (google.api.resource) = { type: "pointman.ai/Run" pattern: "workspaces/{workspace}/runs/{run}" };
+  RunId id = 1;
+  MemberId agent = 2;
+  State state = 3;
+  // Where it was woken.
+  ChannelId channel = 4;
+  optional ThreadId thread = 5;
+  // The post that woke it.
+  optional PostId trigger = 6;
+  google.protobuf.Timestamp started_at = 7;
+  optional google.protobuf.Timestamp finished_at = 8;
+  // What it's doing now, while it runs.
+  optional string activity = 9;
+  // Its tool calls so far.
+  optional int32 steps = 10;
+  optional string summary = 11;
+  optional string error = 12;
+  optional double cost_usd = 13;
+  // The project item it's working on, when there's one.
+  optional RunItem item = 14;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_CANCELLING = 2;  // stopping
+    STATE_DONE = 3;
+    STATE_FAILED = 4;
+    STATE_CANCELLED = 5;
+  }
+}
+
+// The project item a run or session is on, and how core knows (its summary is in the answer's linked).
+message RunItem {
+  ItemRef item = 1;
+  How how = 2;
+
+  enum How {
+    HOW_UNSPECIFIED = 0;
+    HOW_THREAD = 1;     // it's in the item's own thread
+    HOW_CHANGED = 2;    // it changed the item
+    HOW_MENTIONED = 3;  // the post that woke it names it
+  }
+}
+
+// One change in a run's activity, with when.
+message RunActivity {
+  option (google.api.resource) = { type: "pointman.ai/RunActivity" pattern: "workspaces/{workspace}/runs/{run}/activity/{activity}" };
+  google.protobuf.Timestamp at = 1;
+  string activity = 2;
+  // Its tool calls so far, then.
+  optional int32 steps = 3;
+}
+
+// An agent at work now: a run, or an open session nobody woke (a terminal's, a resident pane's).
+message AtWork {
+  option (google.api.resource) = { type: "pointman.ai/AtWork" pattern: "workspaces/{workspace}/at-work/{agent}" plural: "atWork" };
+  MemberId agent = 1;
+  optional MachineId machine = 2;
+  How how = 3;
+  State state = 4;
+  // A run's: GetRun has the rest.
+  optional RunId run = 5;
+  optional ChannelId channel = 6;
+  optional ThreadId thread = 7;
+  // What it's doing now: a run's activity, else its newest doing in that thread.
+  optional string activity = 8;
+  // When this run or session started.
+  optional google.protobuf.Timestamp since = 9;
+  // Its last sign of life.
+  optional google.protobuf.Timestamp active_at = 10;
+  // The project item it's on, when there's one.
+  optional RunItem item = 11;
+  // Up to 3 things it did before `activity`, the latest first.
+  repeated Recent recent = 12;
+
+  enum How {
+    HOW_UNSPECIFIED = 0;
+    HOW_RUN = 1;      // woken for a post
+    HOW_SESSION = 2;  // open, and nobody woke it
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WORKING = 1;  // on something now
+    STATE_WAITING = 2;  // blocked on a person: a question
+    STATE_IDLE = 3;     // open, between things
+  }
+  message Recent {
+    string text = 1;
+    google.protobuf.Timestamp at = 2;
+  }
+}
+
+// Someone you could @mention, and whether they'd answer now.
+message Available {
+  option (google.api.resource) = { type: "pointman.ai/Available" pattern: "workspaces/{workspace}/available/{member}" plural: "available" };
+  MemberId member = 1;
+  Status status = 2;
+  // An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
+  optional bool registered = 3;
+  // Working: what on.
+  optional string activity = 4;
+  optional string description = 5;
+  // An agent session's machine.
+  optional MachineId machine = 6;
+  optional google.protobuf.Timestamp last_active_at = 7;
+  // When they last posted in the thread you asked about.
+  optional google.protobuf.Timestamp in_thread_at = 8;
+  // When they last posted in the channel you asked about.
+  optional google.protobuf.Timestamp in_channel_at = 9;
+  // Where they last posted in a channel.
+  optional LastPost last_post = 10;
+  // How good a suggestion they are here; the list is best first.
+  double score = 11;
+
+  enum Status {
+    STATUS_UNSPECIFIED = 0;  // away
+    STATUS_WORKING = 1;      // on something now
+    STATUS_LIVE = 2;         // using the board
+    STATUS_WAKES = 3;        // core wakes it when it's mentioned
+  }
+  message LastPost {
+    ChannelId channel = 1;
+    ThreadId thread = 2;
+    google.protobuf.Timestamp at = 3;
+  }
+}

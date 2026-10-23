@@ -1,0 +1,68 @@
+"""jobs_service.proto's calls in core (TYPES-5), each over today's /v1 route functions (server/v1/jobs.py). A job's
+params and result stay free-form until each kind's own message is typed (TYPES-6)."""
+
+from __future__ import annotations
+
+from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
+
+from ..server.v1 import jobs as v1_jobs
+from ..server.v1.models import JobOut, NewJob
+from .agents import body, enum, member_id, paged, plain, put, struct, word
+from .convert import linked, stamp
+from .routes import Call
+
+
+def node_id(c, name: str | None) -> ids_pb2.NodeId | None:
+    """The node that took a job, by its token's name (requests.claimed_by), as its id: node_<token>."""
+    if not name:
+        return None
+    row = c.execute("SELECT id FROM tokens WHERE name = ? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
+    return ids_pb2.NodeId(value=f"node_{row['id']}") if row else None
+
+
+def job_pb(c, j) -> jobs_pb2.Job:
+    """Today's JobOut (or its dict) as a Job."""
+    j = JobOut.model_validate(j) if isinstance(j, dict) else j
+    out = jobs_pb2.Job(id=ids_pb2.JobId(value=j.id), kind=j.kind, state=enum(jobs_pb2.Job.State, j.status),
+                       params=struct(j.params), result=struct(j.result), created_at=stamp(j.created_at),
+                       updated_at=stamp(j.updated_at))
+    put(out, "progress", j.progress)
+    put(out, "message", j.message)
+    if j.file:
+        out.file.value = j.file
+    if j.machine:
+        out.machine.value = j.machine
+    put(out, "requested_by", member_id(c, j.requested_by))
+    put(out, "taken_by", node_id(c, j.taken_by))
+    return out
+
+
+def ListJobs(req: svc.ListJobsRequest, x: Call) -> svc.ListJobsResponse:
+    limit = min(max(req.page.limit if req.page.HasField("limit") else 30, 1), 200)
+    got = v1_jobs.list_jobs(status="open" if req.open else word(jobs_pb2.Job.State, req.state),
+                            kind=req.kind if req.HasField("kind") else None,
+                            after=req.page.after if req.page.HasField("after") else None, limit=limit,
+                            w=x.w, p=x.p, c=x.c)
+    jobs = [job_pb(x.c, j) for j in got.items]
+    return paged(svc.ListJobsResponse(jobs=jobs, linked=linked(x, *jobs)), got.next)
+
+
+def GetJob(req: svc.GetJobRequest, x: Call) -> svc.GetJobResponse:
+    j = job_pb(x.c, v1_jobs.get_job(req.job.value, w=x.w, p=x.p, c=x.c))
+    return svc.GetJobResponse(job=j, linked=linked(x, j))
+
+
+def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
+    b = body(NewJob, kind=req.job.kind, params=plain(req.job.params),
+             machine=req.job.machine.value if req.job.HasField("machine") else None)
+    j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
+                                    w=x.w, p=x.p, c=x.c))
+    return svc.CreateJobResponse(job=j, linked=linked(x, j))
+
+
+def CancelJob(req: svc.CancelJobRequest, x: Call) -> svc.CancelJobResponse:
+    j = job_pb(x.c, v1_jobs.cancel_job(req.job.value, x.request, w=x.w, p=x.p, c=x.c))
+    return svc.CancelJobResponse(job=j, linked=linked(x, j))
+
+
+IMPLS = {f"JobService.{fn.__name__}": fn for fn in (ListJobs, GetJob, CreateJob, CancelJob)}

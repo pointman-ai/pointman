@@ -1,0 +1,298 @@
+// Extensions' calls (TYPES-5). Owners and admins, and the workspace's own nodes (`pm add`, `pm remove`, `pm upgrade`),
+// add, install and remove extensions; agents install and uninstall what the catalogue has. A package's download
+// (GET /v1/extensions/{ext}/package) is gzip bytes, not a call of ours, and stays as it is.
+//
+//   ListPackages             GET    /v1/packages
+//   ListPackageVersions      GET    /v1/packages/{package}/versions
+//   ListExtensions           GET    /v1/workspaces/{workspace}/extensions
+//   CreateExtension          POST   /v1/workspaces/{workspace}/extensions
+//   DeleteExtension          DELETE /v1/workspaces/{workspace}/extensions/{extension}
+//   InstallExtension         POST   /v1/workspaces/{workspace}/extensions/{extension}:install
+//   UninstallExtension       POST   /v1/workspaces/{workspace}/extensions/{extension}:uninstall
+//   ApproveExtension         POST   /v1/workspaces/{workspace}/extensions/{extension}:approve
+//   CreateMcpServer          POST   /v1/workspaces/{workspace}/mcp-servers
+//   UpdateMcpServer          PATCH  /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
+//   DeleteMcpServer          DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
+//   CreateSignIn             POST   /v1/workspaces/{workspace}/signIns
+//   GrantAgentExtension      POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:grant
+//   RevokeAgentExtension     POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/extensions.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/secrets.proto";
+
+service PackageService {
+  // Every extension you can install, from the catalogues of the workspaces you're in: what it adds, its settings.
+  rpc ListPackages(ListPackagesRequest) returns (ListPackagesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A package's approved versions, newest first, and the newer ones that wait for an owner's OK.
+  rpc ListPackageVersions(ListPackageVersionsRequest) returns (ListPackageVersionsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ExtensionService {
+  // Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
+  rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Add an extension from its own repo to the workspace's catalogue. Later releases come in by themselves.
+  rpc CreateExtension(CreateExtensionRequest) returns (CreateExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Take an extension out of the workspace's catalogue, every version. Nodes that have it keep it until it's removed
+  // there.
+  rpc DeleteExtension(DeleteExtensionRequest) returns (DeleteExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Add an extension to nodes: every node unless `nodes` names some. Each node there now gets a job; one that's off,
+  // or joins later, gets one when it connects. Its required dependencies are installed with it, before it.
+  rpc InstallExtension(InstallExtensionRequest) returns (InstallExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Stop an extension on nodes and turn it off there: every node unless `nodes` names some. It stays in the catalogue.
+  rpc UninstallExtension(UninstallExtensionRequest) returns (UninstallExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next
+  // upgrade. Owners and admins.
+  rpc ApproveExtension(ApproveExtensionRequest) returns (ApproveExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service McpServerService {
+  // A new MCP server for the workspace's agents. It's for no agent until one is given it, unless its name was
+  // granted before.
+  rpc CreateMcpServer(CreateMcpServerRequest) returns (CreateMcpServerResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Change an MCP server. It keeps its agents; each node with one writes its config again and restarts its session
+  // when it's next idle.
+  rpc UpdateMcpServer(UpdateMcpServerRequest) returns (UpdateMcpServerResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Remove an MCP server: its agents restart without it when each is next idle. Its secrets stay in the vault.
+  rpc DeleteMcpServer(DeleteMcpServerRequest) returns (DeleteMcpServerResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ExtensionSignInService {
+  // Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without,
+  // the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
+  rpc CreateSignIn(CreateSignInRequest) returns (CreateSignInResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service AgentExtensionService {
+  // Give an agent a behaviour, one of the workspace's MCP servers, or a claude.ai connector: owners and admins.
+  rpc GrantAgentExtension(GrantAgentExtensionRequest) returns (GrantAgentExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Take one away from an agent, as granting gives it.
+  rpc RevokeAgentExtension(RevokeAgentExtensionRequest) returns (RevokeAgentExtensionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message ListPackagesRequest {
+  PageRequest page = 1;
+}
+message ListPackagesResponse {
+  repeated Package packages = 1;
+  PageInfo page = 2;
+}
+
+message ListPackageVersionsRequest {
+  // The package.
+  ExtensionId package = 1 [(buf.validate.field).required = true];
+  PageRequest page = 2;
+}
+message ListPackageVersionsResponse {
+  repeated PackageVersion versions = 1;
+  PageInfo page = 2;
+}
+
+message ListExtensionsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListExtensionsResponse {
+  repeated Extension extensions = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message CreateExtensionRequest {
+  WorkspaceId workspace = 1;
+  // Its repo: owner/pointman-<id>, on an account the workspace installed the GitHub App on; or only the id.
+  string repo = 2 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // A release's tag; unset: its newest release.
+  optional string tag = 3 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+  // An owner or admin confirmed the marketplace's warning for a community publisher's extension.
+  bool allow_unverified = 4;
+}
+message CreateExtensionResponse {
+  Extension extension = 1;
+  Linked linked = 2;
+}
+
+message DeleteExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The extension.
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+}
+message DeleteExtensionResponse {
+  // How many versions went.
+  int32 versions = 1;
+}
+
+message InstallExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The extension.
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  // The machines whose nodes get it; unset: every node, ones that join later too.
+  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+  // The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
+  optional string want = 4 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+  // An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
+  bool allow_unverified = 5;
+}
+message InstallExtensionResponse {
+  ExtensionId extension = 1;
+  // Where it's meant to be now.
+  Extension.Scope scope = 2;
+  // One per node asked now.
+  repeated ExtensionJob jobs = 3;
+  // Its dependencies, once per state: the required ones are added and installed with it.
+  repeated Dependency needs = 4;
+}
+
+message UninstallExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The extension.
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  // The machines whose nodes stop it; unset: every node.
+  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+}
+message UninstallExtensionResponse {
+  ExtensionId extension = 1;
+  // Where it's meant to be now.
+  Extension.Scope scope = 2;
+  // One per node asked now.
+  repeated ExtensionJob jobs = 3;
+}
+
+message ApproveExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The extension: an agent profile.
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  // The version that waits.
+  string version = 3 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+}
+message ApproveExtensionResponse {
+  ExtensionId extension = 1;
+  string version = 2;
+  // How it was held: pending or refused; unset when it wasn't held, and nothing changed.
+  optional string was = 3;
+}
+
+message CreateMcpServerRequest {
+  WorkspaceId workspace = 1;
+  // Its name: a-z, 0-9, - and _.
+  string name = 2 [(buf.validate.field).string = {min_len: 1, pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"}];
+  // The server.
+  McpServer mcp_server = 3 [(buf.validate.field).required = true];
+}
+message CreateMcpServerResponse {
+  McpServer mcp_server = 1;
+  Linked linked = 2;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateMcpServerRequest {
+  WorkspaceId workspace = 1;
+  // The server.
+  ExtensionId mcp_server = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  McpServer changes = 3;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 4;
+}
+message UpdateMcpServerResponse {
+  McpServer mcp_server = 1;
+  Linked linked = 2;
+}
+
+message DeleteMcpServerRequest {
+  WorkspaceId workspace = 1;
+  // The server.
+  ExtensionId mcp_server = 2 [(buf.validate.field).required = true];
+}
+message DeleteMcpServerResponse {}
+
+message CreateSignInRequest {
+  WorkspaceId workspace = 1;
+  // The extension to sign in to.
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  // The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
+  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+  // One of its accounts: the credential form's id.
+  optional string form = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // For a form whose item has {label}: which account.
+  optional string label = 5 [(buf.validate.field).string.max_len = 64];
+}
+message CreateSignInResponse {
+  SignIn sign_in = 1;
+  Linked linked = 2;
+}
+
+message GrantAgentExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+  // What to give it: a behaviour's or an MCP server's id, or a claude.ai connector's name (claude.ai Gmail).
+  string name = 3 [(buf.validate.field).string.pattern = "^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$"];
+}
+message GrantAgentExtensionResponse {
+  AgentExtension extension = 1;
+  Linked linked = 2;
+}
+
+message RevokeAgentExtensionRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+  // What to take away, as granted.
+  string name = 3 [(buf.validate.field).string.pattern = "^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$"];
+}
+message RevokeAgentExtensionResponse {
+  AgentExtension extension = 1;
+  Linked linked = 2;
+}
