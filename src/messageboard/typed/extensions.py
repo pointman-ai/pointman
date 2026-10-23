@@ -1,0 +1,364 @@
+"""extensions_service.proto's calls in core (TYPES-5): the catalogue's packages, the workspace's extensions, its MCP
+servers, sign-ins and agents' grants, each over today's /v1 route functions (server/v1/extensions.py). /v1 keeps an
+MCP server at …/extensions/{name}, beside the extensions; here it's its own resource, so a call for one refuses the
+other. An extension's settings and its nodes' events stay free-form: they're the extension's own."""
+
+from __future__ import annotations
+
+from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, ids_pb2
+
+from ..server import agent_extensions
+from ..server.v1 import extensions as v1_ext
+from ..server.v1.common import ApiError, not_found
+from ..server.v1.extensions import ReleaseIn
+from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSignInStart, McpExtensionIn
+from .agents import body, enum, handle_of, member_ids, page, paged, put, stamp, struct
+from .routes import Call
+
+E, P = extensions_pb2.Extension, extensions_pb2.Package
+
+
+# ---------------------------------------------------------------- the catalogue
+
+def command_pb(cmd) -> P.Command:
+    return P.Command(kind=cmd.kind, title=cmd.title, outputs=cmd.outputs, cancellable=cmd.cancellable)
+
+
+def pane_pb(p) -> P.Pane:
+    out = P.Pane(id=p.id, title=p.title, format=enum(P.Pane.Format, p.format),
+                 opens=[enum(P.Pane.Opens, o) for o in p.opens])
+    put(out, "targets", p.targets)
+    return out
+
+
+def source_pb(s: dict | None) -> P.Source | None:
+    if not s:
+        return None
+    out = P.Source(repo=s.get("repo") or "", tag=s.get("tag") or "", builds=s.get("builds") or {})
+    put(out, "commit", s.get("commit"))
+    put(out, "sha256", s.get("sha256"))
+    put(out, "added_at", stamp(s.get("added_at")))
+    return out
+
+
+def package_pb(e, detect: dict | None = None) -> extensions_pb2.Package:
+    """Today's ExtensionOut as a Package, with its detect paths."""
+    out = P(id=ids_pb2.ExtensionId(value=e.id), name=e.name, version=e.version, platforms=e.platforms,
+            commands=[command_pb(cmd) for cmd in e.commands], tools=e.tools, settings=struct(e.settings),
+            panes=[pane_pb(p) for p in e.panes], detect=P.Detect(**(detect or {})))
+    put(out, "summary", e.summary)
+    put(out, "source", source_pb(e.source))
+    return out
+
+
+def ListPackages(req: svc.ListPackagesRequest, x: Call) -> svc.ListPackagesResponse:
+    detect = v1_ext.extensions_detect(x.request, p=x.p, c=x.c)
+    got, nxt = page(v1_ext.list_extensions(x.request, p=x.p, c=x.c), req.page, key=lambda e: e.id)
+    return paged(svc.ListPackagesResponse(packages=[package_pb(e, detect.get(e.id)) for e in got]), nxt)
+
+
+def ListPackageVersions(req: svc.ListPackageVersionsRequest, x: Call) -> svc.ListPackageVersionsResponse:
+    got = v1_ext.extension_versions(req.package.value, x.request, p=x.p, c=x.c)
+    V = extensions_pb2.PackageVersion
+    versions = [V(version=v["version"], state=V.STATE_PENDING, persona_changed=bool(v.get("persona_changed")),
+                  added=V.Added(**{k: [str(i) for i in (v.get("added") or {}).get(k) or []]
+                                   for k in ("dependencies", "rules", "capabilities")}))
+                for v in got["pending"]]       # newer than every approved one
+    versions += [V(version=v, state=V.STATE_APPROVED) for v in got["versions"]]
+    versions, nxt = page(versions, req.page, key=lambda v: v.version)
+    return paged(svc.ListPackageVersionsResponse(versions=versions), nxt)
+
+
+# ---------------------------------------------------------------- the workspace's extensions
+
+def scope_pb(scope) -> E.Scope:
+    """/v1's scope ("all", or machines' names) as a Scope."""
+    if scope == "all" or scope is None:
+        return E.Scope(all=True)
+    return E.Scope(machines=[ids_pb2.MachineId(value=m) for m in scope])
+
+
+def nodes_of(req) -> list[str] | None:
+    """A request's `nodes` as /v1's: None (every node) when it names none."""
+    return [m.value for m in req.nodes] or None
+
+
+def on_node_pb(n) -> E.OnNode:
+    out = E.OnNode(node=ids_pb2.NodeId(value=n.node), via=enum(E.OnNode.Via, n.via), status=struct(n.status))
+    if n.machine:
+        out.machine.value = n.machine
+    put(out, "version", n.version)
+    put(out, "state", n.state)
+    if n.state == "installed" and (n.status or {}).get("how"):
+        out.how = n.status["how"]
+    for kind, event in (n.events or {}).items():
+        out.events[kind].update(event)
+    return out
+
+
+def mcp_server_pb(c, e) -> extensions_pb2.McpServer:
+    """An MCP server, as /v1's list has it (WorkspaceExtensionOut of kind mcp)."""
+    out = extensions_pb2.McpServer(name=ids_pb2.ExtensionId(value=e.id),
+                                   transport=extensions_pb2.McpServer.TRANSPORT_HTTP if e.url
+                                   else extensions_pb2.McpServer.TRANSPORT_STDIO,
+                                   args=e.args, oauth=e.oauth, headers=e.headers or {}, env=e.env or {},
+                                   signed_in=[ids_pb2.MachineId(value=m) for m in e.signed_in])
+    put(out, "url", e.url)
+    put(out, "command", e.command)
+    if e.scope != "all":
+        out.nodes.extend(ids_pb2.MachineId(value=m) for m in e.scope)
+    handles = member_ids(c, e.agents)
+    out.agents.extend(ids_pb2.MemberId(value=handles[h]) for h in e.agents if h in handles)
+    return out
+
+
+def extension_pb(c, e) -> extensions_pb2.Extension:
+    """Today's WorkspaceExtensionOut as an Extension: its `detail` as typed fields (GitHub's, an MCP server's, a
+    profile's, a client's npm package, its links)."""
+    out = E(id=ids_pb2.ExtensionId(value=e.id), name=e.name, version=e.version, platforms=e.platforms,
+            commands=[command_pb(cmd) for cmd in e.commands], tools=e.tools, settings=struct(e.settings),
+            panes=[pane_pb(p) for p in e.panes], kind=enum(E.Kind, e.kind), scope=scope_pb(e.scope),
+            runs_in=enum(E.RunsIn, e.runs_in), adds=[enum(E.Adds, a) for a in e.adds], state=enum(E.State, e.state),
+            nodes=[on_node_pb(n) for n in e.nodes], could_add=[ids_pb2.MachineId(value=m) for m in e.could_add],
+            outputs=e.outputs, files=[E.Files(extensions=f.extensions, open_with=f.open_with, preview=f.preview)
+                                      for f in e.files])
+    put(out, "summary", e.summary)
+    put(out, "source", source_pb(e.source))
+    if e.sign_in is not None:
+        out.sign_in.CopyFrom(E.SignInState(per=enum(E.SignInState.Per, e.sign_in.per), signed_in=e.sign_in.signed_in,
+                                           machines=[ids_pb2.MachineId(value=m) for m in e.sign_in.machines]))
+    handles = member_ids(c, e.agents)
+    out.agents.extend(ids_pb2.MemberId(value=handles[h]) for h in e.agents if h in handles)
+    d = e.detail or {}
+    for link in d.get("links") or []:
+        out.links.add(kind=link["kind"], match=link["match"], show=[enum(github_pb2.GithubLink.Part, s)
+                                                                    for s in link.get("show") or []])
+    if e.id == "github" and "connected" in d:
+        g = out.github
+        g.connected, g.hook_url = bool(d["connected"]), d.get("hook_url") or ""
+        for f in d.get("follows") or []:
+            follow = g.follows.add(repo=f["repo"], channel=ids_pb2.ChannelId(value=f["channel"]))
+            put(follow, "created_at", stamp(f.get("since")))
+        for i in d.get("installations") or []:
+            G = github_pb2.GithubInstallation
+            g.installations.add(id=ids_pb2.GithubInstallationId(value=i["id"]), account=i["account"],
+                                repos=enum(G.Repos, i.get("repos")), suspended=bool(i.get("suspended")))
+        if d.get("app"):
+            g.app.slug = d["app"]["slug"]
+            put(g.app, "owner", d["app"].get("owner"))
+            put(g.app, "url", d["app"].get("url"))
+    if e.kind == "mcp":
+        out.mcp_server.CopyFrom(mcp_server_pb(c, e))
+    if d.get("agent"):
+        a = d["agent"]
+        out.profile.description = a.get("description") or ""
+        out.profile.clients.extend(ids_pb2.ExtensionId(value=cl) for cl in a.get("clients") or [])
+        if a.get("client"):
+            out.profile.client.value = a["client"]
+        put(out.profile, "model", a.get("model"))
+    put(out, "npm", d.get("npm"))
+    return out
+
+
+def workspace_extension(x: Call, ext: str):
+    """One of the workspace's extensions, as /v1's list has it."""
+    got = next((e for e in v1_ext.list_workspace_extensions(x.request, w=x.w, p=x.p, c=x.c) if e.id == ext), None)
+    if got is None:
+        raise not_found("extension")
+    return got
+
+
+def is_mcp_server(x: Call, name: str) -> bool:
+    return x.c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (x.w.id, name)).fetchone() \
+        is not None
+
+
+def not_mcp(x: Call, ext: str) -> None:
+    if is_mcp_server(x, ext):
+        raise ApiError(400, "invalid_request", f"{ext} is an MCP server: change it with its own calls (mcp-servers)")
+
+
+def ListExtensions(req: svc.ListExtensionsRequest, x: Call) -> svc.ListExtensionsResponse:
+    got, nxt = page(v1_ext.list_workspace_extensions(x.request, w=x.w, p=x.p, c=x.c), req.page, key=lambda e: e.id)
+    return paged(svc.ListExtensionsResponse(extensions=[extension_pb(x.c, e) for e in got]), nxt)
+
+
+def CreateExtension(req: svc.CreateExtensionRequest, x: Call) -> svc.CreateExtensionResponse:
+    b = body(ReleaseIn, repo=req.repo, tag=req.tag if req.HasField("tag") else None,
+             allow_unverified=req.allow_unverified)
+    made = v1_ext.add_to_catalogue(b, x.request, w=x.w, p=x.p, c=x.c)
+    return svc.CreateExtensionResponse(extension=extension_pb(x.c, workspace_extension(x, made.id)))
+
+
+def DeleteExtension(req: svc.DeleteExtensionRequest, x: Call) -> svc.DeleteExtensionResponse:
+    not_mcp(x, req.extension.value)
+    got = v1_ext.remove_extension(req.extension.value, x.request, w=x.w, p=x.p, c=x.c)
+    return svc.DeleteExtensionResponse(versions=got["versions"])
+
+
+def jobs_out(out, got) -> None:
+    out.extension.value = got.extension
+    out.scope.CopyFrom(scope_pb(got.scope))
+    for j in got.jobs:
+        out.jobs.add(machine=ids_pb2.MachineId(value=j.machine), job=ids_pb2.JobId(value=j.job))
+
+
+def dependency_pb(n: dict) -> extensions_pb2.Dependency:
+    D = extensions_pb2.Dependency
+    out = D(id=ids_pb2.ExtensionId(value=n["id"]), kind=n.get("kind") or "", required=bool(n.get("required")),
+            state=enum(D.State, n.get("state")), machines=[ids_pb2.MachineId(value=m) for m in n.get("machines") or []],
+            added=bool(n.get("added")), jobs=[extensions_pb2.ExtensionJob(machine=ids_pb2.MachineId(value=j["machine"]),
+                                                                          job=ids_pb2.JobId(value=j["job"]))
+                                              for j in n.get("jobs") or []])
+    for f in ("why", "version", "tier", "name", "error"):
+        put(out, f, n.get(f))
+    if n.get("action"):
+        out.action = enum(D.Action, n["action"])
+    return out
+
+
+def InstallExtension(req: svc.InstallExtensionRequest, x: Call) -> svc.InstallExtensionResponse:
+    b = body(ExtensionInstallIn, nodes=nodes_of(req), want=req.want if req.HasField("want") else None,
+             allow_unverified=req.allow_unverified)
+    got = v1_ext.install_extension(req.extension.value, b, x.request, w=x.w, p=x.p, c=x.c)
+    out = svc.InstallExtensionResponse(needs=[dependency_pb(n) for n in got.needs])
+    jobs_out(out, got)
+    return out
+
+
+def UninstallExtension(req: svc.UninstallExtensionRequest, x: Call) -> svc.UninstallExtensionResponse:
+    got = v1_ext.uninstall_extension(req.extension.value, body(ExtensionNodesIn, nodes=nodes_of(req)), x.request,
+                                     w=x.w, p=x.p, c=x.c)
+    out = svc.UninstallExtensionResponse()
+    jobs_out(out, got)
+    return out
+
+
+def ApproveExtension(req: svc.ApproveExtensionRequest, x: Call) -> svc.ApproveExtensionResponse:
+    got = v1_ext.approve_version(req.extension.value, req.version, w=x.w, p=x.p, c=x.c)
+    out = svc.ApproveExtensionResponse(extension=ids_pb2.ExtensionId(value=got["id"]), version=got["version"])
+    put(out, "was", got["was"])
+    return out
+
+
+# ---------------------------------------------------------------- MCP servers
+
+def mcp_in(name: str, s: extensions_pb2.McpServer, nodes: list[str] | None) -> McpExtensionIn:
+    return body(McpExtensionIn, kind="mcp", url=s.url if s.HasField("url") else None,
+                command=s.command if s.HasField("command") else None, args=list(s.args) or None, oauth=s.oauth,
+                headers=dict(s.headers) or None, env=dict(s.env) or None, nodes=nodes)
+
+
+def put_server(x: Call, name: str, b: McpExtensionIn) -> extensions_pb2.McpServer:
+    v1_ext.put_mcp_server(name, b, x.request, w=x.w, p=x.p, c=x.c)
+    return mcp_server_pb(x.c, workspace_extension(x, name))
+
+
+def CreateMcpServer(req: svc.CreateMcpServerRequest, x: Call) -> svc.CreateMcpServerResponse:
+    if is_mcp_server(x, req.name):
+        raise ApiError(409, "conflict", f"there's an MCP server {req.name} already: change it with UpdateMcpServer")
+    s = req.mcp_server
+    return svc.CreateMcpServerResponse(mcp_server=put_server(x, req.name, mcp_in(req.name, s, nodes_of(s))))
+
+
+# what an update may change, by the .proto's name, and what goes with each transport
+SERVER_FIELDS = ("transport", "url", "command", "args", "oauth", "headers", "env", "nodes")
+OWN = {extensions_pb2.McpServer.TRANSPORT_HTTP: ("url", "headers"),
+       extensions_pb2.McpServer.TRANSPORT_STDIO: ("command", "args", "env")}
+
+
+def given_fields(m: extensions_pb2.McpServer) -> list[str]:
+    """The fields an update without a mask gave: those with a value (a list or map, when it isn't empty)."""
+    out = []
+    for f in SERVER_FIELDS:
+        d = m.DESCRIPTOR.fields_by_name[f]
+        if d.is_repeated:
+            if len(getattr(m, f)):
+                out.append(f)
+        elif d.has_presence:
+            if m.HasField(f):
+                out.append(f)
+        elif getattr(m, f):
+            out.append(f)
+    return out
+
+
+def UpdateMcpServer(req: svc.UpdateMcpServerRequest, x: Call) -> svc.UpdateMcpServerResponse:
+    name = req.mcp_server.value
+    if not is_mcp_server(x, name):
+        raise not_found("MCP server")
+    now = mcp_server_pb(x.c, workspace_extension(x, name))   # as it is, then each change on top: /v1 takes it whole
+    m = req.changes
+    paths = list(req.update_mask.paths) if req.HasField("update_mask") else given_fields(m)
+    if bad := [p for p in paths if p not in SERVER_FIELDS]:
+        raise ApiError(400, "invalid_request", f"update_mask: {', '.join(bad)} isn't a field an update changes")
+    if "transport" in paths and m.transport != now.transport:   # the other transport's fields go with it
+        for f in OWN.get(now.transport, ()):
+            now.ClearField(f)
+    for path in paths:
+        now.ClearField(path)
+        d = m.DESCRIPTOR.fields_by_name[path]
+        if d.message_type is not None and d.message_type.GetOptions().map_entry:
+            getattr(now, path).update(getattr(m, path))
+        elif d.is_repeated:
+            getattr(now, path).extend(getattr(m, path))
+        elif not d.has_presence or m.HasField(path):
+            setattr(now, path, getattr(m, path))
+    return svc.UpdateMcpServerResponse(mcp_server=put_server(x, name, mcp_in(name, now, nodes_of(now))))
+
+
+def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpServerResponse:
+    if not is_mcp_server(x, req.mcp_server.value):
+        raise not_found("MCP server")
+    v1_ext.remove_extension(req.mcp_server.value, x.request, w=x.w, p=x.p, c=x.c)
+    return svc.DeleteMcpServerResponse()
+
+
+# ---------------------------------------------------------------- sign-ins and grants
+
+def sign_in_pb(s) -> extensions_pb2.SignIn:
+    out = extensions_pb2.SignIn(state=enum(extensions_pb2.SignIn.State, s.state), waits=s.waits)
+    if s.id:
+        out.id.value = s.id
+    if s.job:
+        out.job.value = s.job
+    for f in ("url", "prompt", "code", "item", "version", "error"):
+        put(out, f, getattr(s, f))
+    return out
+
+
+async def CreateSignIn(req: svc.CreateSignInRequest, x: Call) -> svc.CreateSignInResponse:
+    given = {"form": req.form if req.HasField("form") else None, "label": req.label if req.HasField("label") else "",
+             **({"nodes": nodes_of(req)} if req.nodes else {})}
+    s = await v1_ext.start_sign_in(req.extension.value, body(ExtensionSignInStart, **given), x.request, w=x.w, p=x.p)
+    return svc.CreateSignInResponse(sign_in=sign_in_pb(s))
+
+
+KINDS = {"behaviour": extensions_pb2.AgentExtension.KIND_BEHAVIOUR,
+         "mcp": extensions_pb2.AgentExtension.KIND_MCP_SERVER,
+         "connector": extensions_pb2.AgentExtension.KIND_CONNECTOR}
+
+
+def grant(req, x: Call, on: bool) -> extensions_pb2.AgentExtension:
+    handle = handle_of(x.c, req.agent)
+    (v1_ext.grant_extension if on else v1_ext.revoke_extension)(req.name, handle, x.request, w=x.w, p=x.p, c=x.c)
+    kind = agent_extensions.kind_of(getattr(x.ctx, "registry", None), x.c, x.w.id, req.name)
+    return extensions_pb2.AgentExtension(name=req.name, kind=KINDS.get(kind, 0))
+
+
+def GrantAgentExtension(req: svc.GrantAgentExtensionRequest, x: Call) -> svc.GrantAgentExtensionResponse:
+    return svc.GrantAgentExtensionResponse(extension=grant(req, x, True))
+
+
+def RevokeAgentExtension(req: svc.RevokeAgentExtensionRequest, x: Call) -> svc.RevokeAgentExtensionResponse:
+    return svc.RevokeAgentExtensionResponse(extension=grant(req, x, False))
+
+
+IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
+    ("PackageService", (ListPackages, ListPackageVersions)),
+    ("ExtensionService", (ListExtensions, CreateExtension, DeleteExtension, InstallExtension, UninstallExtension,
+                          ApproveExtension)),
+    ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer)),
+    ("SignInService", (CreateSignIn,)),
+    ("AgentExtensionService", (GrantAgentExtension, RevokeAgentExtension))) for fn in fns}
+

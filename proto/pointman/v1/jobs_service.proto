@@ -40,7 +40,7 @@ message ListJobsRequest {
   // Only those in this state.
   optional Job.State state = 3;
   // Only this kind.
-  optional string kind = 4 [(buf.validate.field).string.max_len = 100];
+  optional string kind = 4 [(buf.validate.field).string.max_len = 80];
   PageRequest page = 5;
 }
 message ListJobsResponse {

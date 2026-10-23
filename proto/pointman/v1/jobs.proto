@@ -15,7 +15,7 @@ message Job {
   option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
   JobId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   // What to do: a built-in kind (render), or an extension's command (rota.status).
-  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
+  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
   // What it's given. Free-form until each kind's own message is typed with the job kinds (TYPES-6, step 3).
   google.protobuf.Struct params = 3;
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
