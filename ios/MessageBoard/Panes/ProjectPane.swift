@@ -56,8 +56,9 @@ struct ConnectedProject: Hashable, Identifiable {
         archivedAt = BoardV1.seconds(o["archived_at"]?.string).map(Date.init(timeIntervalSince1970:))
     }
 
-    /// A project as the typed API answers it: its key and title, where its board comes from, and when it was archived
-    /// (every core with the typed API archives).
+    /// A project as the typed API answers it: its key and title, where its board comes from, and when it was archived.
+    /// Standard JSON leaves an unset time out, so `archives` is whether it has one: in the archived list, one without is
+    /// a core that listed the live ones instead.
     init?(_ p: Components.Schemas.Project) {
         guard let key = p.key else { return nil }
         self.key = key
@@ -68,7 +69,7 @@ struct ConnectedProject: Hashable, Identifiable {
             source = .native
         }
         archivedAt = p.archivedAt
-        archives = true
+        archives = p.archivedAt != nil
     }
 
     /// the extension that serves it; nil for core's own
@@ -204,7 +205,9 @@ enum ProjectArchive {
     /// Whether a failure says core hasn't the routes: an older core answers an unknown route 404 "Not Found" (or, past a
     /// proxy, with no words). Core's own 404s for these say which project ("no project ZZ …").
     static func missing(_ error: Error) -> Bool {
-        if let f = error as? BoardV1.Failure { return f.status == 405 || (f.status == 404 && f.code == "http_404") }
+        if let f = error as? BoardV1.Failure {
+            return f.status == 405 || (f.status == 404 && (f.code == "http_404" || f.message == "Not Found"))
+        }
         guard case APIError.http(let status, let said) = error else { return false }
         return status == 405 || (status == 404 && (said.isEmpty || said == "Not Found"))
     }

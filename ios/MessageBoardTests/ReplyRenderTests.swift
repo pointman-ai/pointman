@@ -485,14 +485,31 @@ final class TaskRenderTests: XCTestCase {
                         Typed.thread(850, title: "Terminals away from home", replies: 12)],
             "items": [12, 13, 15].map { ["task": Typed.id("task", $0)] },
             "linked": Typed.linked(members: people, threads: threads, tasks: summaries)]
+        // PFE-12's card, its posts in other threads, and the projects, as the typed calls answer them
+        let pfe = Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")
+        let typedCard: [String: Any] = [
+            "task": Typed.task(12, "Ship the Singapore relay", "In progress", "active", ref: "PFE-12", kind: "feature", revision: 4,
+                               work: ["body": "An iroh relay in Singapore, for the editors in Bali and Manila.", "owner": Typed.id("mem", 8),
+                                      "doers": [Typed.id("mem", 8)], "postCount": 3, "createdAt": "2026-10-19T14:00:00Z",
+                                      "updatedAt": "2026-10-19T14:20:00Z"]),
+            "linked": Typed.linkedItems(members: people, projects: [pfe])]
+        let typedElsewhere: [String: Any] = [
+            "posts": [typedPost(881, 8, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: 12),
+                      typedPost(860, 2, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1,
+                                task: 12, thread: 850),
+                      typedPost(842, 8, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: 12, thread: 840)],
+            "linked": Typed.linked(members: people, threads: threads + [Typed.threadSummary(840, title: "Relay registry")], tasks: summaries)]
+        let typedProjects: [String: Any] = ["projects": [Typed.project(1, key: "PFE", title: "Pointman for Editors",
+                                                                       extra: auto == true ? ["auto": true] : [:])]]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "POST", path.hasSuffix("/posts:search") { return (200, Typed.json(found)) }
             if method == "GET", path.contains("/threads/thr_880") { return (200, Typed.json(typedThread)) }
-            if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": [\#(elsewhere.joined(separator: ", "))]}"#.utf8)) }
-            if method == "GET", path.contains("/items/PFE-12/evidence") || path.contains("/items/item_12/evidence") { return (200, Data("[]".utf8)) }
-            if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
-            if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
+            if method == "GET", path.hasPrefix(Typed.path("/posts") + "?"), path.contains("task=task_12") { return (200, Typed.json(typedElsewhere)) }
+            if method == "GET", path.hasPrefix(Typed.path("/moves") + "?") { return (200, Data("{}".utf8)) }
+            if method == "GET", path == Typed.path("/tasks/PFE-12") || path == Typed.path("/tasks/task_12") { return (200, Typed.json(typedCard)) }
+            if method == "GET", path == Typed.path("/projects") { return (200, Typed.json(typedProjects)) }
+            if method == "GET", path.hasPrefix(Typed.path("/tasks") + "?") || path.hasPrefix(Typed.path("/epics") + "?") { return (200, Data("{}".utf8)) }
             if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
             if method == "POST" { return (204, Data()) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -582,17 +599,19 @@ final class TaskRenderTests: XCTestCase {
 /// PROJECT_RENDER_DIR (TEST_RUNNER_PROJECT_RENDER_DIR); without it, skipped.
 @MainActor
 final class ProjectTileRenderTests: XCTestCase {
-    /// A day `offset` days from today, so the Roadmap has bars to draw.
-    nonisolated private static func day(_ offset: Int) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
+    /// A card on PFE's board as /next answers it: a task (under epic `parent`), or an epic, from `from` days to `to`.
+    nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String,
+                                         level: String = "task", parent: Int? = nil, from: Int = 0, to: Int = 14) -> [String: Any] {
+        let work: [String: Any] = ["start": ymd(from), "target": ymd(to), "ready": true]
+        if level == "epic" { return Typed.epic(n, title, state, category, ref: "PFE-\(n)", rank: rank, work: work) }
+        return Typed.task(n, title, state, category, ref: "PFE-\(n)", rank: rank, kind: "feature", work: work,
+                          extra: parent.map { ["epic": Typed.id("epic", $0)] } ?? [:])
     }
 
-    nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String,
-                                         level: String = "task", parent: Int? = nil, from: Int = 0, to: Int = 14) -> String {
-        let under = parent.map { #""parent": "item_\#($0)", "# } ?? ""
-        return #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "\#(level)", "kind": "feature", "project": "PFE", \#(under)"start": "\#(day(from))", "target": "\#(day(to))", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    /// A day `offset` days from today, so the Roadmap has bars to draw (google.type.Date)
+    nonisolated private static func ymd(_ offset: Int) -> [String: Any] {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
+        return ["year": c.year ?? 0, "month": c.month ?? 0, "day": c.day ?? 0]
     }
 
     /// A model on a stand-in core: one project and its cards, the board held back while `hold` says so.
@@ -600,7 +619,7 @@ final class ProjectTileRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://project-tiles-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+        let project = Typed.json(["projects": [Typed.project(1, key: "PFE", title: "Pointman for Editors")]])
         let cards = [Self.item(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
                      Self.item(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b", parent: 21, from: 4, to: 18),
                      Self.item(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c", parent: 22, from: 12, to: 30),
@@ -608,12 +627,19 @@ final class ProjectTileRenderTests: XCTestCase {
                      Self.item(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9),
                      Self.item(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
                      Self.item(22, "Costs we can see", "Todo", "todo", rank: "g", level: "epic", from: -24, to: 40)]
+        let linked = Typed.linkedItems(projects: [Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")],
+                                       epics: [Typed.epicSummary(21, "Relays near every editor", "In progress", "active", ref: "PFE-21"),
+                                               Typed.epicSummary(22, "Costs we can see", ref: "PFE-22")])
+        let epic = { (card: [String: Any]) in ((card["id"] as? [String: Any])?["value"] as? String)?.hasPrefix("epic_") == true }
+        let tasks = Typed.json(["tasks": cards.filter { !epic($0) }, "linked": linked])
+        let epics = Typed.json(["epics": cards.filter(epic), "linked": linked])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
-            if method == "GET", path.contains("/items"), path.contains("project=PFE") {
+            if method == "GET", path == Typed.path("/projects") { return (200, project) }
+            for (list, answer) in [("/tasks", tasks), ("/epics", epics)] where method == "GET" && path.hasPrefix(Typed.path(list) + "?")
+                && path.contains("project=PFE") {
                 while hold.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
-                return (200, Data(#"{"items": [\#(cards.joined(separator: ", "))]}"#.utf8))
+                return (200, answer)
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
