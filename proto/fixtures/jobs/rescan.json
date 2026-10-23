@@ -1,0 +1,23 @@
+{
+  "kind": "rescan",
+  "params": {
+    "request_id": 9100,
+    "by": "james"
+  },
+  "typed": {
+    "rescan": {
+      "requestId": {
+        "value": "job_9100"
+      },
+      "by": "james"
+    }
+  },
+  "result": {
+    "message": "Rescanning"
+  },
+  "typedResult": {
+    "rescan": {
+      "message": "Rescanning"
+    }
+  }
+}

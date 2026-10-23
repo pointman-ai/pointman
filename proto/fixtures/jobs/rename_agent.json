@@ -1,0 +1,13 @@
+{
+  "kind": "rename_agent",
+  "params": {
+    "old": "typesjob",
+    "new": "typesjobs"
+  },
+  "typed": {
+    "renameAgent": {
+      "old": "typesjob",
+      "new": "typesjobs"
+    }
+  }
+}

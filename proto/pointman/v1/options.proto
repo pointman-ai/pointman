@@ -31,8 +31,19 @@ enum Caller {
   CALLER_ANYONE = 4;  // no token at all: a new device signing in (pairing, a grant). Served only once reviewed (typespeople, 5918 [19706])
 }
 
+// How a field goes in today's JSON where its type doesn't say (TYPES-6: a job's params and result, until the switch,
+// TYPES-12, which removes this). Without it: an id is its text (term_5), a Timestamp RFC 3339, a Duration seconds,
+// an enum its word in lower case (KIND_SHELL is shell).
+enum V1Form {
+  V1_FORM_UNSPECIFIED = 0;
+  V1_FORM_NUMBER = 1;        // an id as core's number: 12, not thr_12
+  V1_FORM_UNIX_SECONDS = 2;  // a Timestamp as unix seconds: 1792750260, or 1792750260.5
+  V1_FORM_MILLISECONDS = 3;  // a Duration as whole milliseconds
+}
+
 extend google.protobuf.FieldOptions {
   TextKind text = 51002;
+  V1Form v1_form = 51006;
 }
 
 extend google.protobuf.MessageOptions {

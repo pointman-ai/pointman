@@ -1,0 +1,97 @@
+"""Each built-in job kind's params and result typed (TYPES-6, jobs.proto), against proto/fixtures/jobs/: one job of
+each kind in today's JSON and in its message's standard JSON. node/src/jobparams.rs reads the same files, so core and
+the node agree on both."""
+
+import json
+from pathlib import Path
+
+import protovalidate
+import pytest
+from google.protobuf import json_format
+
+from messageboard.typed import jobparams
+from pointman.v1 import jobs_pb2
+
+FIXTURES = Path(__file__).parent.parent / "proto" / "fixtures" / "jobs"
+JOBS = {p.stem: json.loads(p.read_text()) for p in sorted(FIXTURES.glob("*.json"))}
+KINDS = sorted(JOBS)
+
+
+def test_one_fixture_for_every_built_in_kind():
+    members = {f.name for f in jobparams.PARAMS.fields} - {jobparams.EXTENSION}
+    assert len(members) == 36
+    assert {jobparams.member(k) for k in KINDS} == members                       # one each, none left over
+    assert all(JOBS[k]["kind"] == k for k in KINDS)
+    results = {f.name for f in jobparams.RESULTS.fields} - {jobparams.EXTENSION}
+    assert {jobparams.member(k) for k in KINDS if "result" in JOBS[k]} == results
+    assert results <= members and all(jobparams.RESULTS.containing_type.fields_by_name[m].number
+                                      == jobparams.PARAMS.containing_type.fields_by_name[m].number for m in results)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_params_both_ways(kind):
+    job = JOBS[kind]
+    typed = jobparams.params_pb(kind, job["params"])
+    assert json_format.MessageToDict(typed) == job["typed"]
+    protovalidate.validate(typed)
+    back = json_format.ParseDict(job["typed"], jobs_pb2.JobParams())
+    assert jobparams.bare(jobparams.params_dict(back)) == jobparams.bare(job["params"])
+    # what core builds is today's JSON as it was
+    assert jobparams.params(kind, job["params"]) is job["params"]
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if "result" in JOBS[k]])
+def test_results_both_ways(kind):
+    job = JOBS[kind]
+    typed = jobparams.result_pb(kind, job["result"])
+    assert json_format.MessageToDict(typed) == job["typedResult"]
+    protovalidate.validate(typed)
+    back = json_format.ParseDict(job["typedResult"], jobs_pb2.JobResult())
+    assert jobparams.bare(jobparams.result_dict(back)) == jobparams.bare(job["result"])
+
+
+def test_kinds_without_a_result():
+    for kind in ("despawn", "rename_agent", "extension.install", "extension.remove"):
+        assert jobparams.result_pb(kind, {"anything": 1}) is None
+    assert jobparams.result_pb("node_ping", None) is None
+
+
+def test_today_has_what_the_types_dont_say():
+    wake = jobparams.params_pb("agent.wake", JOBS["agent.wake"]["params"]).agent_wake
+    assert (wake.run_id.value, wake.thread.value) == ("run_3301", "thr_18120")         # core's numbers, as ids
+    assert wake.mcp_records[0].secrets["docs_token"].secret_id.value == "sec_77"
+    assert not wake.mcp_records[0].secrets["spare"].ListFields()                      # null: no seal here
+    term = jobparams.params_pb("terminal.open", JOBS["terminal.open"]["params"]).terminal_open
+    assert term.terminal.value == "term_88" and term.driver_until.seconds == 1792753860  # unix seconds, a Timestamp
+    assert jobparams.params_dict(jobparams.params_pb("terminal.open", JOBS["terminal.open"]["params"]))[
+        "driver_until"] == 1792753860
+    ping = jobparams.params_pb("node_ping", {"delay_ms": 1500}).node_ping
+    assert ping.delay_ms.ToMilliseconds() == 1500
+    part = jobparams.result_pb("health.check", JOBS["health.check"]["result"]).health_check.parts[1]
+    assert part.person == "james" and json_format.MessageToDict(part)["for"] == "james"
+    # the node takes a secret's text too (secret.reveal), and the apps' ids come as doubles
+    assert jobparams.params_pb("secret.reveal", {"secret": "sec_9"}).secret_reveal.secret.value == "sec_9"
+    assert jobparams.params_pb("publish", {"path": "a", "channel_id": 61.0}).publish.channel_id.value == "ch_61"
+
+
+def test_open_lists_skip_the_unknown():
+    # an extension's own kind is kept whole, never refused
+    got = jobparams.params_pb("rota.status", {"week": 43, "who": ["scene"]})
+    assert got.WhichOneof("kind") == "extension"
+    assert jobparams.params_dict(got) == {"week": 43, "who": ["scene"]}
+    assert not jobparams.built_in("rota.status") and not jobparams.built_in("extension")
+    # a field or a word a later core may send is skipped by a reader
+    got = jobparams.params_pb("terminal.drive", {"terminal": "term_1", "op": "scroll", "lines": 5, "colour": "red"})
+    assert jobparams.params_dict(got) == {"terminal": "term_1", "lines": 5}
+
+
+def test_core_builds_only_what_fits():
+    with pytest.raises(jobparams.Unfit, match="agent_stop"):
+        jobparams.params("agent.stop", {"handle": "scene", "reason": "renewed"})       # a field it hasn't got
+    with pytest.raises(jobparams.Unfit, match="spawn"):
+        jobparams.params("spawn", {"handle": "scene", "dir": "~/a", "thread_id": "five"})  # a wrong type
+    with pytest.raises(jobparams.Unfit, match="built-in"):
+        jobparams.params("rota.status", {})
+    # nulls and empties are as good as left out, and come back as they were
+    p = {"secret_id": 7, "path": "a", "cwd": None, "keys": [], "machines": ["m"]}
+    assert jobparams.params("secret_read", p) is p

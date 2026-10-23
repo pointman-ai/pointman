@@ -7,24 +7,31 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
+import "pointman/v1/agents.proto";
+import "pointman/v1/extensions.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/nodes.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/signed.proto";
+import "pointman/v1/terminals.proto";
 
 message Job {
   option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
   JobId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   // What to do: a built-in kind (render), or an extension's command (rota.status).
   string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
-  // What it's given. Free-form until each kind's own message is typed with the job kinds (TYPES-6, step 3).
-  google.protobuf.Struct params = 3;
+  // What it's given: the kind's own message (a terminal's open, an agent's wake), or an extension's command's own.
+  JobParams params = 3;
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // How far it's got, 0 to 100.
   optional double progress = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What it says now: frames done, time left, the device.
   optional string message = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // What it gave back. Free-form until the job kinds are typed (TYPES-6, step 3).
-  google.protobuf.Struct result = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it gave back, for a kind that gives something.
+  JobResult result = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The file it published, when it did.
   optional FileId file = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The machine it's for; unset: any that can.
@@ -44,4 +51,931 @@ message Job {
     STATE_FAILED = 4;
     STATE_CANCELLED = 5;
   }
+}
+
+// What a job is given, by its kind (TYPES-6): each built-in kind's own message, its name the kind's with dots as
+// underscores (secret.reveal is secret_reveal). Until the switch (TYPES-12) the stream and /v1 carry today's JSON:
+// the same fields under the same names, with ids, times and enums as `v1_form` and its defaults say.
+message JobParams {
+  oneof kind {
+    NodePingParams node_ping = 1;
+    SecretReadParams secret_read = 2;
+    SecretSaveParams secret_save = 3;
+    SecretResealParams secret_reseal = 4;
+    SecretRevealParams secret_reveal = 5;
+    AgentWakeParams agent_wake = 6;
+    AgentPromptParams agent_prompt = 7;
+    AgentStopParams agent_stop = 8;
+    TerminalOpenParams terminal_open = 9;
+    TerminalDriveParams terminal_drive = 10;
+    SessionAnswerParams session_answer = 11;
+    PermissionAddParams permission_add = 12;
+    PermissionListParams permission_list = 13;
+    SpawnParams spawn = 14;
+    DespawnParams despawn = 15;
+    RenameAgentParams rename_agent = 16;
+    HealthCheckParams health_check = 17;
+    HealthFixParams health_fix = 18;
+    ExtensionInstallParams extension_install = 19;
+    ExtensionRemoveParams extension_remove = 20;
+    AgentsRegisterParams agents_register = 21;
+    AgentsMoveParams agents_move = 22;
+    McpChangedParams mcp_changed = 23;
+    FileOfferParams file_offer = 24;
+    FileFetchParams file_fetch = 25;
+    FileUploadParams file_upload = 26;
+    PaneOpenParams pane_open = 27;
+    OauthStartParams oauth_start = 28;
+    OauthCodeParams oauth_code = 29;
+    CredentialSignInParams credential_sign_in = 30;
+    CredentialCodeParams credential_code = 31;
+    CredentialWaitParams credential_wait = 32;
+    PublishParams publish = 33;
+    RescanParams rescan = 34;
+    DocsPublishParams docs_publish = 35;
+    RenderJoinParams render_join = 36;
+    // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
+    google.protobuf.Struct extension = 100;
+  }
+}
+
+// What a job gave back, by its kind, as JobParams: the kinds that give something.
+message JobResult {
+  oneof kind {
+    NodePingResult node_ping = 1;
+    SecretReadResult secret_read = 2;
+    SecretSaveResult secret_save = 3;
+    SecretResealResult secret_reseal = 4;
+    SecretRevealResult secret_reveal = 5;
+    AgentWakeResult agent_wake = 6;
+    AgentPromptResult agent_prompt = 7;
+    AgentStopResult agent_stop = 8;
+    TerminalOpenResult terminal_open = 9;
+    TerminalDriveResult terminal_drive = 10;
+    SessionAnswerResult session_answer = 11;
+    PermissionAddResult permission_add = 12;
+    PermissionListResult permission_list = 13;
+    SpawnResult spawn = 14;
+    HealthCheckResult health_check = 17;
+    HealthFixResult health_fix = 18;
+    AgentsRegisterResult agents_register = 21;
+    AgentsMoveResult agents_move = 22;
+    McpChangedResult mcp_changed = 23;
+    FileOfferResult file_offer = 24;
+    FileFetchResult file_fetch = 25;
+    FileUploadResult file_upload = 26;
+    PaneOpenResult pane_open = 27;
+    OauthStartResult oauth_start = 28;
+    OauthCodeResult oauth_code = 29;
+    CredentialSignInResult credential_sign_in = 30;
+    CredentialCodeResult credential_code = 31;
+    CredentialWaitResult credential_wait = 32;
+    PublishResult publish = 33;
+    RescanResult rescan = 34;
+    DocsPublishResult docs_publish = 35;
+    RenderJoinResult render_join = 36;
+    // An extension's own command's answer.
+    google.protobuf.Struct extension = 100;
+  }
+}
+
+// ---------------------------------------------------------------- the node itself
+
+// node_ping: the node answers with its name and version, after a wait when asked (so a job can be seen running).
+message NodePingParams {
+  // How long to wait first: at most ten minutes.
+  optional google.protobuf.Duration delay_ms = 1 [(pointman.v1.v1_form) = V1_FORM_MILLISECONDS];
+}
+message NodePingResult {
+  string node = 1;
+  string version = 2;
+}
+
+// ---------------------------------------------------------------- the vault (pointman-vault's jobs)
+
+// secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
+message SecretReadParams {
+  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The file: absolute, ~, or relative to `cwd`.
+  string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  // The asking agent's folder, for a relative path.
+  optional string cwd = 3 [(buf.validate.field).string.max_len = 4096];
+  // Only these .env keys; none: the whole file.
+  repeated string keys = 4 [(buf.validate.field).repeated.items.string.pattern = "^[A-Za-z_][A-Za-z0-9_]*$"];
+  // Every machine that may hold it, this one too.
+  repeated MachineId machines = 5;
+}
+message SecretReadResult {
+  // The post announcing it, when there is one.
+  optional PostId message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+
+// secret_save: the machine writes a secret it holds into a file.
+message SecretSaveParams {
+  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  optional string cwd = 3 [(buf.validate.field).string.max_len = 4096];
+  // Replace a file that's there.
+  optional bool overwrite = 4;
+}
+message SecretSaveResult {
+  // Where it went, absolute.
+  string path = 1;
+}
+
+// secret_reseal: a machine holding a secret seals it for others now approved.
+message SecretResealParams {
+  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  repeated MachineId machines = 2 [(buf.validate.field).repeated.min_items = 1];
+}
+// An empty object.
+message SecretResealResult {}
+
+// secret.reveal: a vault item's value, sealed again for the app that asked, on a person's signed request.
+message SecretRevealParams {
+  // The vault item.
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Its current version's secret: core sends its number; the node takes its text too.
+  SecretId secret = 2 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional int64 version = 3;
+  // This machine's seal of it (sensitive).
+  optional string sealed = 4;
+  optional Signed signed = 5;
+}
+message SecretRevealResult {
+  // Sealed for the app's one-time key.
+  string sealed = 1;
+  // The signing device's fingerprint.
+  string device = 2;
+}
+
+// ---------------------------------------------------------------- agents
+
+// One of the workspace's MCP servers, as an agent's node runs it (mcp_servers.for_node; node mcp_records.rs).
+message McpRecord {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  optional McpServer.Transport transport = 2;
+  optional string url = 3;
+  optional string command = 4;
+  repeated string args = 5;
+  // Header and environment values, each `secret:NAME`.
+  map<string, string> headers = 6;
+  map<string, string> env = 7;
+  optional Auth auth = 8;
+  // Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
+  map<string, Seal> secrets = 9;
+  // On the node's GET of its servers: the agents given it.
+  repeated string agents = 10;
+
+  enum Auth {
+    AUTH_UNSPECIFIED = 0;
+    AUTH_NONE = 1;
+    AUTH_HEADER = 2;
+    AUTH_OAUTH = 3;
+  }
+  message Seal {
+    optional SecretId secret_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional string sealed = 2;
+  }
+}
+
+// An extension an agent's profile needs that isn't on its machine.
+message MissingDependency {
+  string id = 1;
+  optional string why = 2;
+  optional string how = 3;
+}
+
+// agent.wake: start (or resume) an agent's session for posts that need it.
+message AgentWakeParams {
+  RunId run_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  // The thread the posts are in: its first post.
+  ThreadId thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional string folder = 4 [(buf.validate.field).string.max_len = 500];
+  optional Client client = 5;
+  optional string model = 6 [(buf.validate.field).string.max_len = 100];
+  optional Agent.Tools mcp = 7;
+  Session session = 8;
+  // Its behaviours (extension ids).
+  repeated string behaviors = 9;
+  // claude.ai connectors it may use.
+  repeated string mcp_servers = 10;
+  repeated McpRecord mcp_records = 11;
+  // Claude Code permission rules granted it.
+  repeated string permissions = 12;
+  optional string profile = 13;
+  optional string notes = 14 [(buf.validate.field).string.max_len = 4000];
+  repeated MissingDependency missing = 15;
+  string prompt = 16;
+  // A resident session kept between wakes; false: one `claude -p` run.
+  optional bool resident = 17;
+  // Set by the node's own allowlist, never by core.
+  optional string permission_mode = 18 [(buf.validate.field).string = {in: ["auto", "default", "acceptEdits", "plan"]}];
+  repeated string allowed_tools = 19;
+  // After it ends, core keeps the post it put 👀 on.
+  optional PostId eyes = 20 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+
+  message Session {
+    // A UUID.
+    string id = 1;
+    optional How how = 2;
+    enum How {
+      HOW_UNSPECIFIED = 0;
+      HOW_NEW = 1;
+      HOW_RESUME = 2;
+    }
+  }
+}
+message AgentWakeResult {
+  // The session's state: working, idle, blocked.
+  optional string state = 1;
+  // The tmux pane of a resident session.
+  optional string pane = 2;
+  // A `claude -p` run's process.
+  optional int64 pid = 3;
+  // The run already going that took the posts.
+  optional RunId into_run = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+
+// agent.prompt: new posts typed into an agent's session that's already going.
+message AgentPromptParams {
+  optional RunId run_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  string text = 3 [(buf.validate.field).string.max_len = 20000];
+  // After it ends (as agent.wake's).
+  optional ThreadId thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostId eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+message AgentPromptResult {
+  optional string state = 1;
+  // run_ended: the run it was for had ended, so core wakes the agent again.
+  optional string reason = 2;
+}
+
+// agent.stop: end an agent's run or session.
+message AgentStopParams {
+  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+}
+// An empty object.
+message AgentStopResult {}
+
+// spawn: make an agent on this machine (its folder, its token), from a /spawn card.
+message SpawnParams {
+  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  optional Client type = 2;
+  // Its folder: ~ or absolute.
+  string dir = 3 [(buf.validate.field).string.min_len = 1];
+  optional ThreadId thread_id = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ChannelId channel_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional MemberId spawned_by = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The spawn card.
+  optional PostId card_id = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional string model = 8;
+  // The agent profile it's made from, and the version core picked.
+  optional string profile = 9;
+  optional string profile_version = 10;
+  optional bool resident = 11;
+  // Its first task: the card's lines after /spawn.
+  optional string task = 12;
+  // Approvals it waits on before it's sent.
+  optional Setup setup = 13;
+
+  message Setup {
+    repeated ApprovalId approvals = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional bool ran = 2;
+  }
+}
+message SpawnResult {
+  // Core's, once the agent is ready: its welcome post.
+  optional PostId message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The node's, failing: the profile this machine doesn't have.
+  optional string profile_missing = 2;
+}
+
+// despawn: put an agent away on this machine.
+message DespawnParams {
+  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+}
+
+// rename_agent: an agent's handle changed: its folder's files follow.
+message RenameAgentParams {
+  string old = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  string new = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+}
+
+// agents.register: agents running here, registered where they run (a person's tap).
+message AgentsRegisterParams {
+  repeated string handles = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 50}];
+  // Each one's folder, by handle.
+  map<string, string> folders = 2;
+}
+message AgentsRegisterResult {
+  repeated string registered = 1;
+  // Why each other one wasn't, by handle.
+  map<string, string> refused = 2;
+}
+
+// agents.move: an agent's session moved into this machine's node, or out to another machine (three jobs: out on the
+// source, in on the destination, back to the source when that fails).
+message AgentsMoveParams {
+  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  optional string session_id = 2;
+  optional string folder = 3;
+  optional bool dry_run = 4;
+  optional string model = 5;
+  optional Agent.Tools mcp = 6;
+  repeated string mcp_servers = 7;
+  repeated McpRecord mcp_records = 8;
+  repeated string permissions = 9;
+  optional Signed signed = 10;
+  // Out: the machine it goes to, its approved key, and the folder there.
+  optional MachineId to = 11;
+  optional string to_key = 12;
+  optional string to_folder = 13;
+  // In: the machine it comes from, its conversation offered there, and its folder and home there.
+  optional MachineId from_machine = 14 [json_name = "from"];
+  optional Conversation conversation = 15;
+  optional string from_folder = 16;
+  optional string from_home = 17;
+  // Back: the job that failed to take it in.
+  optional JobId back_from = 18 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+// A conversation file offered node to node (moveoffer.rs).
+message Conversation {
+  string sha256 = 1 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  uint64 size = 2;
+  string iroh = 3;
+  optional string relay = 4;
+  repeated string addrs = 5;
+}
+message AgentsMoveResult {
+  // new, suspended, closed, or in_node.
+  optional string state = 1;
+  optional MachineId machine = 2;
+  // Its session goes on in the node.
+  optional bool lives = 3;
+  optional int64 pid = 4;
+  optional string new_pane = 5;
+  optional string folder = 6;
+  optional string home = 7;
+  optional string session_id = 8;
+  // Out: the sealed conversation and where to fetch it.
+  optional string sealed = 9;
+  optional uint64 size = 10;
+  optional Offer offer = 11;
+  // Core's: the job that takes it in.
+  optional JobId next = 12;
+
+  message Offer {
+    string iroh = 1;
+    optional string relay = 2;
+    repeated string addrs = 3;
+  }
+}
+
+// session.answer: a person's answer to an agent's question, typed into its session.
+message SessionAnswerParams {
+  QuestionId question = 1 [(buf.validate.field).required = true];
+  string handle = 2;
+  // The option's key.
+  string key = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
+  optional Signed signed = 4;
+  // The tmux pane, when the app names it.
+  optional string pane = 5;
+}
+message SessionAnswerResult {
+  QuestionId question = 1;
+  string key = 2;
+  string label = 3;
+}
+
+// mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
+message McpChangedParams {
+  repeated string agents = 1 [(buf.validate.field).repeated.min_items = 1];
+}
+// An empty object.
+message McpChangedResult {}
+
+// ---------------------------------------------------------------- terminals and panes
+
+// terminal.open: an app's terminal on this machine: an agent's session, or a shell.
+message TerminalOpenParams {
+  TerminalId terminal = 1 [(buf.validate.field).required = true];
+  Terminal.Kind kind = 2;
+  // A session's agent.
+  optional string handle = 3;
+  // A shell's folder.
+  optional string folder = 4 [(buf.validate.field).string.max_len = 1024];
+  optional uint32 cols = 5 [(buf.validate.field).uint32 = {gte: 1, lte: 1000}];
+  optional uint32 rows = 6 [(buf.validate.field).uint32 = {gte: 1, lte: 1000}];
+  // The app's key, sealed for this machine.
+  string sealed_key = 7 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // The app may type (a shell).
+  optional bool keys = 8;
+  optional string open_id = 9 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{16,64}$"];
+  optional Signed signed = 10;
+  // An agent let into the shell, until when, and what it may do.
+  optional string driver = 11;
+  optional google.protobuf.Timestamp driver_until = 12 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
+  optional Terminal.DriverMode driver_mode = 13;
+  // A shell's command, run at once.
+  optional string command = 14 [(buf.validate.field).string.max_len = 1024];
+}
+message TerminalOpenResult {
+  TerminalId terminal = 1;
+  Terminal.Kind kind = 2;
+  optional string handle = 3;
+  optional string pane = 4;
+  optional string folder = 5;
+  optional uint32 cols = 6;
+  optional uint32 rows = 7;
+  optional google.protobuf.Duration seconds = 8;
+  optional uint64 bytes_in = 9;
+  optional uint64 bytes_out = 10;
+}
+
+// terminal.drive: an agent let into a shell sends to it, reads it, or waits for words on it.
+message TerminalDriveParams {
+  TerminalId terminal = 1 [(buf.validate.field).required = true];
+  // The agent driving.
+  string handle = 2;
+  Op op = 3;
+  // send: text, then keys (C-c, Enter, F5).
+  optional string text = 4 [(buf.validate.field).string.max_len = 4096];
+  repeated string keys = 5 [(buf.validate.field).repeated.max_items = 64];
+  // read: how many lines.
+  optional uint32 lines = 6;
+  // wait: a regular expression, and how long.
+  optional string pattern = 7 [(buf.validate.field).string.max_len = 1000];
+  optional google.protobuf.Duration timeout = 8;
+
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    OP_SEND = 1;
+    OP_READ = 2;
+    OP_WAIT = 3;
+  }
+}
+message TerminalDriveResult {
+  // The screen.
+  string text = 1;
+  // send: bytes sent.
+  optional uint64 sent = 2;
+  // wait: seen in time.
+  optional bool matched = 3;
+}
+
+// pane.open: an extension's pane opened for a person, beside a thread.
+message PaneOpenParams {
+  PaneId pane = 1 [(buf.validate.field).required = true];
+  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  // The manifest's pane.
+  string open = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // What to open: the extension's own (free-form).
+  google.protobuf.Struct target = 4;
+  Context context = 5;
+  Viewer viewer = 6;
+  // Video and call panes: the app's key sealed for this machine, and its signed open.
+  optional string sealed_key = 7;
+  optional string open_id = 8;
+  optional Signed signed = 9;
+
+  // Where it was opened from, as the caller named it.
+  message Context {
+    optional string thread = 1;
+    optional string item = 2;
+    optional string agent = 3;
+    optional string post = 4;
+    optional string file = 5;
+    optional string path = 6 [(buf.validate.field).string.max_len = 1024];
+    optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+    optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+  }
+  message Viewer {
+    // A handle.
+    string person = 1;
+    optional string device = 2;
+  }
+}
+message PaneOpenResult {
+  optional google.protobuf.Duration seconds = 1;
+  optional uint64 inputs = 2;
+  optional uint64 sent = 3;
+  optional uint64 dropped = 4;
+  optional uint64 bytes_down = 5;
+  optional uint64 bytes_up = 6;
+  optional uint64 sound_dropped = 7;
+}
+
+// ---------------------------------------------------------------- permissions
+
+// permission.add: a rule a person approved, written into the machine's Claude Code settings.
+message PermissionAddParams {
+  PermissionId request = 1 [(buf.validate.field).required = true];
+  string rule = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
+  string list = 3 [(buf.validate.field).string = {in: ["permissions.allow", "permissions.ask", "permissions.deny", "autoMode.allow", "autoMode.environment"]}];
+  string file = 4 [(buf.validate.field).string.const = "~/.claude/settings.json"];
+  ThreadId thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // Who asked for it.
+  string handle = 6;
+  optional Signed signed = 7;
+}
+message PermissionAddResult {
+  PermissionId request = 1;
+  string rule = 2;
+  string list = 3;
+  string file = 4;
+  // False: it was there already.
+  optional bool added = 5;
+  optional string device = 6;
+  // Added before: this job came again.
+  optional bool again = 7;
+}
+
+// permission.list: the machine's five lists, read.
+message PermissionListParams {}
+message PermissionListResult {
+  MachineId machine = 1;
+  string file = 2;
+  // Each list as its file holds it.
+  map<string, google.protobuf.ListValue> lists = 3;
+}
+
+// ---------------------------------------------------------------- health
+
+// health.check: the node checks its parts again now.
+message HealthCheckParams {}
+message HealthCheckResult {
+  repeated Part parts = 1;
+
+  // A part of the node, as /v1/node/health has it.
+  message Part {
+    string id = 1;
+    string kind = 2;
+    optional string name = 3;
+    optional string parent = 4;
+    optional string version = 5;
+    optional string latest = 6;
+    State state = 7;
+    repeated Health.Action needs = 8;
+    optional string why = 9;
+    // Whose sign-in it is: a handle.
+    optional string person = 10 [json_name = "for"];
+    optional string want = 11;
+    optional string platform = 12;
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OK = 1;
+    STATE_FAILING = 2;
+    STATE_STOPPED = 3;
+    STATE_UNKNOWN = 4;
+  }
+}
+
+// health.fix: update, sign in again or restart one part.
+message HealthFixParams {
+  string part = 1 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+  Health.Action action = 2;
+  string kind = 3 [(buf.validate.field).string.max_len = 32];
+  optional string parent = 4 [(buf.validate.field).string.max_len = 200];
+  // auth: whose sign-in (else whoever asked).
+  optional string person = 5;
+  optional bool force = 6;
+}
+message HealthFixResult {
+  // A sign-in form to fill (ext/form), a page to open, or done already.
+  optional string form = 1;
+  optional string url = 2;
+  optional bool signed_in = 3;
+  optional string on_machine = 4;
+  optional string version = 5;
+}
+
+// ---------------------------------------------------------------- extensions
+
+// extension.install: install or update an extension (or a client) on the machine.
+message ExtensionInstallParams {
+  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  // The version core approved.
+  optional string version = 2;
+  // The range to keep it to: "" for the newest; unset: as before.
+  optional string want = 3 [(buf.validate.field).string.max_len = 64];
+}
+
+// extension.remove: take an extension (or a client) off the machine.
+message ExtensionRemoveParams {
+  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+}
+
+// oauth_start: a person signs in to an MCP server's OAuth: the node starts it.
+message OauthStartParams {
+  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  // Whose sign-in, and who started it: handles.
+  string person = 2;
+  optional string started_by = 3;
+}
+message OauthStartResult {
+  // The page to open, or signed in already.
+  optional string url = 1;
+  optional bool signed_in = 2;
+}
+
+// oauth_code: the provider sent the person back: the node finishes the sign-in.
+message OauthCodeParams {
+  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  string state = 2 [(buf.validate.field).string.min_len = 16];
+  string person = 3;
+}
+message OauthCodeResult {
+  // As the extension says them.
+  google.protobuf.Value person = 1;
+  google.protobuf.Value tools = 2;
+}
+
+// credential.sign_in: an extension's account signed in from the apps: its page, then a code or a wait.
+message CredentialSignInParams {
+  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  optional string label = 3 [(buf.validate.field).string.max_len = 32];
+  string person = 4;
+  SignInId sign_in = 5 [(buf.validate.field).required = true];
+}
+message CredentialSignInResult {
+  string url = 1;
+  string prompt = 2;
+  // The vault item it fills.
+  string item = 3;
+  // A code to show while it waits.
+  optional string code = 4;
+  optional bool waits = 5;
+}
+
+// credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
+message CredentialCodeParams {
+  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  optional string label = 3 [(buf.validate.field).string.max_len = 32];
+  SignInId sign_in = 4 [(buf.validate.field).required = true];
+}
+message CredentialCodeResult {
+  string item = 1;
+  optional int64 version = 2;
+}
+
+// credential.wait: wait for the extension's page to say yes, then finish the sign-in.
+message CredentialWaitParams {
+  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  optional string label = 3 [(buf.validate.field).string.max_len = 32];
+  SignInId sign_in = 4 [(buf.validate.field).required = true];
+}
+message CredentialWaitResult {
+  string item = 1;
+  optional int64 version = 2;
+}
+
+// What core's /v1/node/publish answers: the file it made or found.
+message Published {
+  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // Its version's number.
+  optional int64 number = 3;
+  // The same bytes were there already.
+  optional bool deduped = 4;
+  // The post it's in.
+  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+
+// publish: share_file's: the extension watching the folder (dailies) posts a file. The node adds request_id and by
+// as it hands the job on.
+message PublishParams {
+  // The file or folder, relative to the watched folder (or absolute).
+  string path = 1 [(buf.validate.field).string.min_len = 1];
+  optional ChannelId channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadId thread_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional string text = 4;
+  // A new thread's title.
+  optional string title = 5;
+  optional string caption = 6;
+  // Posted as it is, not converted.
+  optional bool as_is = 7;
+  // What the card's button opens.
+  optional Link link = 8;
+  optional JobId request_id = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional string by = 10;
+
+  message Link {
+    string url = 1 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
+    optional string label = 2;
+  }
+}
+message PublishResult {
+  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional int64 number = 3;
+  optional bool deduped = 4;
+  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The extension's words: Queued 3 files.
+  optional string message = 6;
+}
+
+// rescan: the extension watching the dailies folder looks through it again.
+message RescanParams {
+  optional JobId request_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional string by = 2;
+}
+message RescanResult {
+  optional string message = 1;
+}
+
+// docs.publish: the repo's docs built and published as pages, those changed since last time.
+message DocsPublishParams {
+  // owner/name.
+  string repo = 1;
+  // main, or a commit's sha.
+  string commit = 2;
+  // Who publishes them: a handle.
+  string person = 3;
+  // The pages there now, by name.
+  map<string, Page> pages = 4;
+
+  message Page {
+    string url = 1;
+    optional string space = 2;
+    optional string sha = 3;
+  }
+}
+message DocsPublishResult {
+  // The commit built.
+  string commit = 1;
+  repeated Page pages = 2;
+  // The names of those changed.
+  repeated string changed = 3;
+
+  message Page {
+    string name = 1;
+    google.protobuf.Value title = 2;
+    google.protobuf.Value source = 3;
+    optional string url = 4;
+    optional string space = 5;
+    string sha = 6;
+  }
+}
+
+// render.join: a render split across machines: its parts joined into one file and published.
+message RenderJoinParams {
+  // The render that was split.
+  JobId render = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // Its kind (blender.render).
+  string kind = 2;
+  // Its file: an asset link.
+  optional string file = 3;
+  optional string name = 4;
+  optional ThreadId thread_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  repeated Part parts = 6 [(buf.validate.field).repeated.min_items = 1];
+
+  message Part {
+    // Its frames: 1-20.
+    optional string frames = 1;
+    // The node that rendered it.
+    optional string machine = 2;
+    google.protobuf.Value folder = 3;
+    // Where to fetch it: a signed path on core.
+    optional string url = 4;
+  }
+}
+message RenderJoinResult {
+  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional int64 number = 3;
+  optional bool deduped = 4;
+  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+}
+
+// ---------------------------------------------------------------- deliveries: files node to node
+
+// A delivery as core keeps it in each of its jobs: the node doesn't read it.
+message Delivery {
+  // @handle or a machine.
+  string to = 1;
+  MachineId to_machine = 2;
+  // A folder in the inbox.
+  optional string into = 3;
+  optional Post post = 4;
+  optional string caption = 5;
+  optional string by = 6;
+  string path = 7;
+  // The first job's, from the second on.
+  optional JobId id = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional OfferedFile file = 9;
+
+  // Where it's posted once it lands: a thread, or a new one in a channel.
+  message Post {
+    optional ThreadId thread_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional ChannelId channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional string title = 3;
+  }
+}
+// A file a node offered: what it is and where it was.
+message OfferedFile {
+  string sha256 = 1 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  uint64 size = 2;
+  string name = 3;
+  optional string mime = 4;
+  optional google.protobuf.Timestamp mtime = 5 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
+  // Relative to the folder it's sent from.
+  optional string rel = 6;
+  optional string path = 7;
+}
+// How to fetch a file from the node that has it, over iroh.
+message FileOffer {
+  string iroh = 1;
+  optional string relay = 2;
+  repeated string addrs = 3;
+  // Its one-time key (64 hex): only the receiving node is shown it.
+  optional string key = 4;
+}
+
+// file.offer: the sending machine hashes a file and offers it.
+message FileOfferParams {
+  string path = 1 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  Delivery delivery = 2;
+  // Its sender follows it until then (share_file waits); 0: not followed.
+  optional google.protobuf.Timestamp followed_until = 3 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
+}
+message FileOfferResult {
+  optional string sha256 = 1;
+  optional uint64 size = 2;
+  optional string name = 3;
+  optional string mime = 4;
+  optional string rel = 5;
+  optional string path = 6;
+  optional google.protobuf.Timestamp mtime = 7 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
+  optional FileOffer offer = 8;
+  // Failing: false when the file can't go by core either.
+  optional bool relay = 9;
+  // Core's: the job that fetches it.
+  optional JobId next = 10;
+}
+
+// file.fetch: the receiving machine fetches it, from the sender's node or through core.
+message FileFetchParams {
+  string sha256 = 1 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  uint64 size = 2;
+  string name = 3 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
+  optional string into = 4;
+  // Direct: the sending machine and its offer.
+  optional MachineId from_machine = 5 [json_name = "from"];
+  optional FileOffer offer = 6;
+  // Through core: a signed path.
+  optional string url = 7;
+  Delivery delivery = 8;
+}
+message FileFetchResult {
+  optional string path = 1;
+  optional uint64 size = 2;
+  optional string sha256 = 3;
+  optional Via via = 4;
+  optional google.protobuf.Duration seconds = 5;
+  optional double mb_s = 6;
+  optional uint64 fetched = 7;
+  optional uint64 ranges = 8;
+  optional uint32 drops = 9;
+  optional string way = 10;
+  // Failing: false when this machine can't take it at all.
+  optional bool relay = 11;
+  // Core's, once it's posted.
+  optional Delivered delivered = 12;
+  optional JobId next = 13;
+
+  enum Via {
+    VIA_UNSPECIFIED = 0;
+    VIA_DIRECT = 1;
+    VIA_LOCAL = 2;
+    VIA_RELAY = 3;
+    VIA_ALREADY = 4;
+  }
+  message Delivered {
+    optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional PostId message_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional string path = 4;
+    optional Via via = 5;
+  }
+}
+
+// file.upload: the sending machine uploads it to core, for a receiver that can't reach it.
+message FileUploadParams {
+  string path = 1 [(buf.validate.field).string.min_len = 1];
+  optional string sha256 = 2;
+  Delivery delivery = 3;
+}
+message FileUploadResult {
+  optional string sha256 = 1;
+  optional uint64 size = 2;
+  optional google.protobuf.Duration seconds = 3;
+  optional bool relay = 4;
 }

@@ -1,0 +1,54 @@
+{
+  "kind": "publish",
+  "params": {
+    "path": "renders/cut-v2.mp4",
+    "channel_id": 61,
+    "thread_id": null,
+    "text": "",
+    "title": "Cut v2",
+    "as_is": true,
+    "link": {
+      "url": "https://spacesheep.dev/@james/cut",
+      "label": "Open the page"
+    }
+  },
+  "typed": {
+    "publish": {
+      "path": "renders/cut-v2.mp4",
+      "channelId": {
+        "value": "ch_61"
+      },
+      "text": "",
+      "title": "Cut v2",
+      "asIs": true,
+      "link": {
+        "url": "https://spacesheep.dev/@james/cut",
+        "label": "Open the page"
+      }
+    }
+  },
+  "result": {
+    "asset_id": 5120,
+    "version_id": 7311,
+    "number": 2,
+    "deduped": false,
+    "message_id": 19870,
+    "message": "Posted cut-v2.mp4"
+  },
+  "typedResult": {
+    "publish": {
+      "assetId": {
+        "value": "file_5120"
+      },
+      "versionId": {
+        "value": "ver_7311"
+      },
+      "number": "2",
+      "deduped": false,
+      "messageId": {
+        "value": "post_19870"
+      },
+      "message": "Posted cut-v2.mp4"
+    }
+  }
+}

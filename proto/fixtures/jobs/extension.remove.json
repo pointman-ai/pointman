@@ -1,0 +1,11 @@
+{
+  "kind": "extension.remove",
+  "params": {
+    "id": "elevenlabs"
+  },
+  "typed": {
+    "extensionRemove": {
+      "id": "elevenlabs"
+    }
+  }
+}

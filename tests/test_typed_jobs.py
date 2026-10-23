@@ -7,7 +7,8 @@ NEXT = "/next/v1/workspaces/ws_1"
 
 
 def ask(c, who, **more):
-    return c.post(f"{NEXT}/jobs", headers=who, json={"job": {"kind": "node_ping", "params": {"n": 1},
+    return c.post(f"{NEXT}/jobs", headers=who, json={"job": {"kind": "node_ping",
+                                                             "params": {"nodePing": {"delayMs": "1.500s"}},
                                                              "machine": {"value": "studio"}}, **more})
 
 
@@ -17,10 +18,11 @@ def test_a_job_through_the_typed_routes(env):  # noqa: F811
     assert r.status_code == 201, r.text
     job = r.json()["job"]
     assert job["id"]["value"].startswith("job_") and job["kind"] == "node_ping" and job["state"] == "STATE_QUEUED"
-    assert job["params"] == {"n": 1.0} and job["machine"] == {"value": "studio"}
+    assert job["params"] == {"nodePing": {"delayMs": "1.500s"}} and job["machine"] == {"value": "studio"}
     assert job["requestedBy"]["value"].startswith("mem_") and job["createdAt"].endswith("Z")
     assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"], "scene")]
-    assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james).json()["kind"] == "node_ping"
+    v1 = c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james).json()
+    assert v1["kind"] == "node_ping" and v1["params"] == {"delay_ms": 1500}          # today's JSON, until the switch
     assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=james).json()["job"] == job
     # the same request_id makes the job once
     once = ask(c, james, requestId="retry-1").json()["job"]
@@ -58,5 +60,7 @@ def test_what_the_job_routes_refuse(env):  # noqa: F811
     assert r.status_code == 400 and "unknown kind" in r.text           # /v1's own check, through
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "node_ping", "status": "done"}})
     assert r.status_code == 400                                         # an unknown field
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "node_ping", "params": {"rescan": {}}}})
+    assert r.status_code == 422 and "node_ping takes node_ping, not rescan" in r.text
     assert c.get(f"{NEXT}/jobs/job_99999", headers=james).status_code == 404
     assert c.get(f"{NEXT}/jobs/99", headers=james).status_code == 422

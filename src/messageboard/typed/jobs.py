@@ -1,13 +1,15 @@
 """jobs_service.proto's calls in core (TYPES-5), each over today's /v1 route functions (server/v1/jobs.py). A job's
-params and result stay free-form until each kind's own message is typed (TYPES-6)."""
+params and result are its kind's messages (TYPES-6), from and to today's JSON through jobparams.py."""
 
 from __future__ import annotations
 
 from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
 from ..server.v1 import jobs as v1_jobs
+from ..server.v1.common import ApiError
 from ..server.v1.models import JobOut, NewJob
-from .agents import body, enum, member_id, paged, plain, put, struct, word
+from . import jobparams
+from .agents import body, enum, member_id, paged, put, word
 from .convert import linked, stamp
 from .routes import Call
 
@@ -24,8 +26,8 @@ def job_pb(c, j) -> jobs_pb2.Job:
     """Today's JobOut (or its dict) as a Job."""
     j = JobOut.model_validate(j) if isinstance(j, dict) else j
     out = jobs_pb2.Job(id=ids_pb2.JobId(value=j.id), kind=j.kind, state=enum(jobs_pb2.Job.State, j.status),
-                       params=struct(j.params), result=struct(j.result), created_at=stamp(j.created_at),
-                       updated_at=stamp(j.updated_at))
+                       params=jobparams.params_pb(j.kind, j.params), result=jobparams.result_pb(j.kind, j.result),
+                       created_at=stamp(j.created_at), updated_at=stamp(j.updated_at))
     put(out, "progress", j.progress)
     put(out, "message", j.message)
     if j.file:
@@ -53,7 +55,11 @@ def GetJob(req: svc.GetJobRequest, x: Call) -> svc.GetJobResponse:
 
 
 def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
-    b = body(NewJob, kind=req.job.kind, params=plain(req.job.params),
+    given = req.job.params.WhichOneof("kind")
+    want = jobparams.member(req.job.kind) if jobparams.built_in(req.job.kind) else jobparams.EXTENSION
+    if given not in (None, want):
+        raise ApiError(422, "invalid_request", f"job.params: {req.job.kind} takes {want}, not {given}")
+    b = body(NewJob, kind=req.job.kind, params=jobparams.params_dict(req.job.params),
              machine=req.job.machine.value if req.job.HasField("machine") else None)
     j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
                                     w=x.w, p=x.p, c=x.c))

@@ -1,0 +1,73 @@
+{
+  "kind": "file.upload",
+  "params": {
+    "path": "/Users/james/Documents/youtube/cut-v2.mp4",
+    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "delivery": {
+      "to": "@scene",
+      "to_machine": "studio",
+      "into": "renders",
+      "post": {
+        "thread_id": 5918
+      },
+      "caption": "The second cut",
+      "by": "james",
+      "path": "~/Documents/youtube/cut-v2.mp4",
+      "id": 9001,
+      "file": {
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "size": 73400320,
+        "name": "cut-v2.mp4",
+        "mime": "video/mp4",
+        "mtime": 1792749000.5,
+        "rel": "youtube/cut-v2.mp4",
+        "path": "/Users/james/Documents/youtube/cut-v2.mp4"
+      }
+    }
+  },
+  "typed": {
+    "fileUpload": {
+      "path": "/Users/james/Documents/youtube/cut-v2.mp4",
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "delivery": {
+        "to": "@scene",
+        "toMachine": {
+          "value": "studio"
+        },
+        "into": "renders",
+        "post": {
+          "threadId": {
+            "value": "thr_5918"
+          }
+        },
+        "caption": "The second cut",
+        "by": "james",
+        "path": "~/Documents/youtube/cut-v2.mp4",
+        "id": {
+          "value": "job_9001"
+        },
+        "file": {
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "size": "73400320",
+          "name": "cut-v2.mp4",
+          "mime": "video/mp4",
+          "mtime": "2026-10-23T09:50:00.500Z",
+          "rel": "youtube/cut-v2.mp4",
+          "path": "/Users/james/Documents/youtube/cut-v2.mp4"
+        }
+      }
+    }
+  },
+  "result": {
+    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "size": 73400320,
+    "seconds": 12.25
+  },
+  "typedResult": {
+    "fileUpload": {
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "size": "73400320",
+      "seconds": "12.250s"
+    }
+  }
+}

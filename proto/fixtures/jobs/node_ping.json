@@ -1,0 +1,21 @@
+{
+  "kind": "node_ping",
+  "params": {
+    "delay_ms": 1500
+  },
+  "typed": {
+    "nodePing": {
+      "delayMs": "1.500s"
+    }
+  },
+  "result": {
+    "node": "studio",
+    "version": "0.48.0"
+  },
+  "typedResult": {
+    "nodePing": {
+      "node": "studio",
+      "version": "0.48.0"
+    }
+  }
+}

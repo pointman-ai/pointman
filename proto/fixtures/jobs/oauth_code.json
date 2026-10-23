@@ -1,0 +1,39 @@
+{
+  "kind": "oauth_code",
+  "params": {
+    "extension": "linear",
+    "state": "s7Hq2LmN9pRt4VwX",
+    "person": "james"
+  },
+  "typed": {
+    "oauthCode": {
+      "extension": "linear",
+      "state": "s7Hq2LmN9pRt4VwX",
+      "person": "james"
+    }
+  },
+  "result": {
+    "person": "james@example.com",
+    "tools": [
+      {
+        "name": "list_issues"
+      },
+      {
+        "name": "create_issue"
+      }
+    ]
+  },
+  "typedResult": {
+    "oauthCode": {
+      "person": "james@example.com",
+      "tools": [
+        {
+          "name": "list_issues"
+        },
+        {
+          "name": "create_issue"
+        }
+      ]
+    }
+  }
+}
