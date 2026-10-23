@@ -315,13 +315,15 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
             asked: dict | None = None, *, registry=None, workspace_id: int | None = None, ctx=None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
     (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow`, a
-    sealed `/secrets add` and `/secrets get` (secret_access.py), `/agent` (agent_extensions.py), an extension's verb
+    sealed `/secrets add` and `/secrets share` (secret_access.py), `/agent` (agent_extensions.py), an extension's verb
     (ext_commands.py).
-    The commands the table marks private (/health, /member…) are run, not posted (v1/commands.py): one posted is
-    refused. Returns the post it makes, or None for an ordinary post. Inside the caller's transaction."""
-    first = (text or "").strip().split(maxsplit=1)[:1]
+    The commands the table marks private (/member, /tasks…) and the .proto's verbs (/github get: typed/slash.py) are
+    run, not posted (v1/commands.py): one posted is refused. Returns the post it makes, or None for an ordinary post.
+    Inside the caller's transaction."""
+    first = (text or "").strip().split(maxsplit=2)[:2]
     name = first[0][1:].lower() if first and first[0].startswith("/") else ""
-    if name != "secrets" and table.BY_NAME.get(name, {}).get("private"):
+    typed = name in table.TYPED and len(first) > 1 and first[1].lower() in table.TYPED[name]["verbs"]
+    if name != "secrets" and (table.BY_NAME.get(name, {}).get("private") or typed):
         raise ApiError(400, "invalid_request", f"/{name} is run, not posted: the apps run it from the \"/\" menu, "
                                                f"and `pointman {table.BY_NAME[name].get('cli', name)}` is the same")
     if spawning.parse_quietly(text) is not None:

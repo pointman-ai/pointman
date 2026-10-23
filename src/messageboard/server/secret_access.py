@@ -14,17 +14,17 @@ add`), and `/secrets add NAME pointman://secret/NAME` is what's sent in its plac
 to it in the thread. Any other value is refused, and never repeated back. `/secrets list` and `remove` are run, not
 posted (v1/commands.py).
 
-`/secrets get NAME` in a thread posts that pointer again, as `/secrets get NAME pointman://secret/NAME`, for one that's
-stored already (James, thread 649 [15747]): the apps draw it as the chip a tap reveals and copies, for whoever may use
-it. As with add, only if the poster may use it, and the value is never touched.
+`/secrets share NAME` in a thread posts that pointer again, as `/secrets share NAME pointman://secret/NAME`, for one
+that's stored already (James, thread 649 [15747]): the apps draw it as the chip a tap reveals and copies, for whoever
+may use it. As with add, only if the poster may use it, and the value is never touched. It was `/secrets get` until
+the typed get took that name (TYPES-8): a post of that still makes the chip, for the apps that post it.
 """
 
 from __future__ import annotations
 
 from . import audit, board, secret_requests, vault
 
-USAGE = ("/secrets list · /secrets add <name> pointman://secret/<name> · /secrets get <name> · "
-         "/secrets remove <name> · /secrets allow|disallow <name> @who…")
+USAGE = "/secrets add <name> pointman://secret/<name> · /secrets share <name>"
 POINTER = "pointman://secret/"
 # what a value typed into a /secrets add is told: nothing of what was typed is in it
 NOT_A_POST = ("a secret's value goes in the vault, not a post: the apps' form, or `pointman secrets add NAME` in a "
@@ -34,9 +34,9 @@ IN_A_THREAD = "/secrets goes in a thread: reply with it there, so whoever it's f
 
 def parse(text: str) -> tuple[str, str | None, list[str]] | None:
     """'/secrets allow DEER_API_KEY @spark-triage' -> ('allow', 'DEER_API_KEY', ['spark-triage']); '/secrets add
-    KEY pointman://secret/KEY' -> ('add', 'KEY', []); '/secrets get KEY' (or with its pointer after) -> ('get', 'KEY',
-    []); '/secrets list' -> ('list', None, []); None if the post isn't /secrets. A value where the pointer goes is
-    refused (NOT_A_POST)."""
+    KEY pointman://secret/KEY' -> ('add', 'KEY', []); '/secrets share KEY' (or with its pointer after; or get, as it
+    was) -> ('share', 'KEY', []); '/secrets list' -> ('list', None, []); None if the post isn't /secrets. A value
+    where the pointer goes is refused (NOT_A_POST)."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/secrets":
         return None
@@ -45,14 +45,14 @@ def parse(text: str) -> tuple[str, str | None, list[str]] | None:
         if len(parts) == 4 and parts[3] == POINTER + parts[2]:
             return "add", parts[2], []
         raise board.BoardError(NOT_A_POST)
-    if action == "get" and (len(parts) == 3 or (len(parts) == 4 and parts[3] == POINTER + parts[2])):
-        return "get", parts[2], []
+    if action in ("share", "get") and (len(parts) == 3 or (len(parts) == 4 and parts[3] == POINTER + parts[2])):
+        return "share", parts[2], []
     if action == "list" and len(parts) == 2:
         return "list", None, []
     if action == "remove" and len(parts) == 3:
         return "remove", parts[2], []
     if action not in ("allow", "disallow") or len(parts) < 4 or not all(h.startswith("@") for h in parts[3:]):
-        raise board.BoardError(f"usage: {USAGE}")
+        raise board.BoardError(f"usage: {USAGE} · /secrets allow|disallow <name> @who…")
     return action, parts[2], list(dict.fromkeys(h.lstrip("@").lower() for h in parts[3:]))
 
 
@@ -110,7 +110,7 @@ def disallow(conn, name: str, handle: str, p, how: str) -> None:
 
 def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
     """A post by principal `p` that's /secrets allow or disallow does that, and is posted as a note of it; /secrets
-    add with its pointer is posted as written, and /secrets get as `/secrets get NAME pointman://secret/NAME`, once NAME
+    add with its pointer is posted as written, and share as `/secrets share NAME pointman://secret/NAME`, once NAME
     is in the vault for them. Returns the post's id, or None if the text is an ordinary post. Inside the caller's
     transaction."""
     parsed = parse(text)
@@ -124,9 +124,9 @@ def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
         raise board.BoardError(IN_A_THREAD)
     root = board.message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
-    if action in ("add", "get"):
+    if action in ("add", "share"):
         cur = pointed(conn, root_workspace(conn, root), name, p.member_id)
-        body = text.strip() if action == "add" else f"/secrets get {name} {POINTER}{name}"
+        body = text.strip() if action == "add" else f"/secrets share {name} {POINTER}{name}"
         return board.post(conn, root["channel_id"], p.member_id, body, thread_id=root_id,
                           meta={"secret_pointer": {"name": name, "version": cur["version"]}})
     may_change(conn, name, p.member_id)
