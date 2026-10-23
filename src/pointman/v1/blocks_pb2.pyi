@@ -492,18 +492,34 @@ class Ask(_message.Message):
     STATE_DECLINED: Ask.State
     STATE_GONE: Ask.State
     class Answer(_message.Message):
-        __slots__ = ("by", "choice", "text", "at", "post")
+        __slots__ = ("by", "choice", "text", "at", "post", "how")
+        class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            HOW_UNSPECIFIED: _ClassVar[Ask.Answer.How]
+            HOW_ANSWER: _ClassVar[Ask.Answer.How]
+            HOW_ASKER: _ClassVar[Ask.Answer.How]
+            HOW_REPLY: _ClassVar[Ask.Answer.How]
+            HOW_ASKED_AGAIN: _ClassVar[Ask.Answer.How]
+            HOW_MARKED: _ClassVar[Ask.Answer.How]
+        HOW_UNSPECIFIED: Ask.Answer.How
+        HOW_ANSWER: Ask.Answer.How
+        HOW_ASKER: Ask.Answer.How
+        HOW_REPLY: Ask.Answer.How
+        HOW_ASKED_AGAIN: Ask.Answer.How
+        HOW_MARKED: Ask.Answer.How
         BY_FIELD_NUMBER: _ClassVar[int]
         CHOICE_FIELD_NUMBER: _ClassVar[int]
         TEXT_FIELD_NUMBER: _ClassVar[int]
         AT_FIELD_NUMBER: _ClassVar[int]
         POST_FIELD_NUMBER: _ClassVar[int]
+        HOW_FIELD_NUMBER: _ClassVar[int]
         by: _ids_pb2.MemberId
         choice: int
         text: str
         at: _timestamp_pb2.Timestamp
         post: _ids_pb2.PostId
-        def __init__(self, by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+        how: Ask.Answer.How
+        def __init__(self, by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., how: _Optional[_Union[Ask.Answer.How, str]] = ...) -> None: ...
     class Choice(_message.Message):
         __slots__ = ("options", "pick")
         OPTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -512,18 +528,24 @@ class Ask(_message.Message):
         pick: int
         def __init__(self, options: _Optional[_Iterable[str]] = ..., pick: _Optional[int] = ...) -> None: ...
     class Permission(_message.Message):
-        __slots__ = ("rule", "list", "machine", "why", "result")
+        __slots__ = ("rule", "list", "machine", "why", "result", "id", "file", "device")
         RULE_FIELD_NUMBER: _ClassVar[int]
         LIST_FIELD_NUMBER: _ClassVar[int]
         MACHINE_FIELD_NUMBER: _ClassVar[int]
         WHY_FIELD_NUMBER: _ClassVar[int]
         RESULT_FIELD_NUMBER: _ClassVar[int]
+        ID_FIELD_NUMBER: _ClassVar[int]
+        FILE_FIELD_NUMBER: _ClassVar[int]
+        DEVICE_FIELD_NUMBER: _ClassVar[int]
         rule: str
         list: str
         machine: _ids_pb2.MachineId
         why: str
         result: str
-        def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ...) -> None: ...
+        id: _ids_pb2.PermissionId
+        file: str
+        device: str
+        def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
     class Secret(_message.Message):
         __slots__ = ("name", "why")
         NAME_FIELD_NUMBER: _ClassVar[int]
@@ -532,7 +554,15 @@ class Ask(_message.Message):
         why: str
         def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ...) -> None: ...
     class Question(_message.Message):
-        __slots__ = ("text", "options")
+        __slots__ = ("text", "options", "id", "kind", "machine", "pane")
+        class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            KIND_UNSPECIFIED: _ClassVar[Ask.Question.Kind]
+            KIND_PERMISSION: _ClassVar[Ask.Question.Kind]
+            KIND_QUESTION: _ClassVar[Ask.Question.Kind]
+        KIND_UNSPECIFIED: Ask.Question.Kind
+        KIND_PERMISSION: Ask.Question.Kind
+        KIND_QUESTION: Ask.Question.Kind
         class Option(_message.Message):
             __slots__ = ("key", "label")
             KEY_FIELD_NUMBER: _ClassVar[int]
@@ -542,9 +572,17 @@ class Ask(_message.Message):
             def __init__(self, key: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
         TEXT_FIELD_NUMBER: _ClassVar[int]
         OPTIONS_FIELD_NUMBER: _ClassVar[int]
+        ID_FIELD_NUMBER: _ClassVar[int]
+        KIND_FIELD_NUMBER: _ClassVar[int]
+        MACHINE_FIELD_NUMBER: _ClassVar[int]
+        PANE_FIELD_NUMBER: _ClassVar[int]
         text: str
         options: _containers.RepeatedCompositeFieldContainer[Ask.Question.Option]
-        def __init__(self, text: _Optional[str] = ..., options: _Optional[_Iterable[_Union[Ask.Question.Option, _Mapping]]] = ...) -> None: ...
+        id: _ids_pb2.QuestionId
+        kind: Ask.Question.Kind
+        machine: _ids_pb2.MachineId
+        pane: str
+        def __init__(self, text: _Optional[str] = ..., options: _Optional[_Iterable[_Union[Ask.Question.Option, _Mapping]]] = ..., id: _Optional[_Union[_ids_pb2.QuestionId, _Mapping]] = ..., kind: _Optional[_Union[Ask.Question.Kind, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
     STATE_FIELD_NUMBER: _ClassVar[int]
     ASKER_FIELD_NUMBER: _ClassVar[int]
     DECIDES_FIELD_NUMBER: _ClassVar[int]
@@ -564,7 +602,7 @@ class Ask(_message.Message):
     def __init__(self, state: _Optional[_Union[Ask.State, str]] = ..., asker: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., decides: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., answer: _Optional[_Union[Ask.Answer, _Mapping]] = ..., choice: _Optional[_Union[Ask.Choice, _Mapping]] = ..., permission: _Optional[_Union[Ask.Permission, _Mapping]] = ..., secret: _Optional[_Union[Ask.Secret, _Mapping]] = ..., question: _Optional[_Union[Ask.Question, _Mapping]] = ...) -> None: ...
 
 class Spawn(_message.Message):
-    __slots__ = ("agent", "client", "machine", "folder", "state", "task", "note")
+    __slots__ = ("agent", "client", "machine", "folder", "state", "task", "note", "label")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Spawn.State]
@@ -572,11 +610,13 @@ class Spawn(_message.Message):
         STATE_READY: _ClassVar[Spawn.State]
         STATE_FAILED: _ClassVar[Spawn.State]
         STATE_DESPAWNED: _ClassVar[Spawn.State]
+        STATE_SETUP: _ClassVar[Spawn.State]
     STATE_UNSPECIFIED: Spawn.State
     STATE_SPAWNING: Spawn.State
     STATE_READY: Spawn.State
     STATE_FAILED: Spawn.State
     STATE_DESPAWNED: Spawn.State
+    STATE_SETUP: Spawn.State
     AGENT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
@@ -584,6 +624,7 @@ class Spawn(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
     agent: _ids_pb2.MemberId
     client: str
     machine: _ids_pb2.MachineId
@@ -591,7 +632,8 @@ class Spawn(_message.Message):
     state: Spawn.State
     task: str
     note: str
-    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., client: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
+    label: str
+    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., client: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class Input(_message.Message):
     __slots__ = ("checklist", "actions", "form", "credential")

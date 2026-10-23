@@ -326,6 +326,15 @@ message Ask {
     optional string text = 3;
     google.protobuf.Timestamp at = 4;
     optional PostId post = 5;
+    How how = 6;  // a decision's: how it was decided
+    enum How {
+      HOW_UNSPECIFIED = 0;
+      HOW_ANSWER = 1;       // a tap, or their own words
+      HOW_ASKER = 2;        // the agent that asked settled it
+      HOW_REPLY = 3;        // a reply named an option
+      HOW_ASKED_AGAIN = 4;  // a newer question replaced it
+      HOW_MARKED = 5;       // someone it's for marked it decided
+    }
   }
   // Options for people to pick from (today's decision).
   message Choice {
@@ -339,6 +348,9 @@ message Ask {
     MachineId machine = 3;
     string why = 4;
     optional string result = 5;  // what the node said: added, or why it couldn't
+    PermissionId id = 6;         // the request ApprovePermission and DeclinePermission name
+    string file = 7;             // whose settings file: ~/.claude/settings.json
+    optional string device = 8;  // the device that signed its approval (its fingerprint)
   }
   // A secret an agent needs; it never passes through the post.
   message Secret {
@@ -349,9 +361,18 @@ message Ask {
   message Question {
     string text = 1;
     repeated Option options = 2;
+    QuestionId id = 3;               // the question AnswerQuestion names
+    Kind kind = 4;
+    optional MachineId machine = 5;  // where the session is: a signed answer names it
+    optional string pane = 6;        // the session's pane, like w1:p2: a signed answer names it
     message Option {
       string key = 1;
       string label = 2;
+    }
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      KIND_PERMISSION = 1;  // a tool asking to run
+      KIND_QUESTION = 2;
     }
   }
 }
@@ -366,12 +387,14 @@ message Spawn {
   State state = 5;
   optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   optional string note = 7;
+  optional string label = 8;  // what its client reads as: Codex CLI, Claude Code
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_SPAWNING = 1;
     STATE_READY = 2;
     STATE_FAILED = 3;
     STATE_DESPAWNED = 4;
+    STATE_SETUP = 5;  // waiting for its setup to be approved first (its note says by whom)
   }
 }
 

@@ -383,6 +383,9 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **A drawn block is core's:** CreatePost and CreateBlock refuse one, UpdateBlock and DeleteBlock refuse to change or
   drop one (422: "a decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
   it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
+- **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
+  question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
+  answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
 - **At the switch:** every post moves in (`blockrows.move_in`, `move_all`), tested first on a copy of production's
   posts with `move_all(c)`, a dry run that counts. Then the meta's display blocks are dropped, and only those.
   - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their

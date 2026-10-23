@@ -333,8 +333,11 @@ QUESTION = {"open": B.Ask.STATE_OPEN, "answered": B.Ask.STATE_ANSWERED, "gone": 
 PERMISSION = {"open": B.Ask.STATE_OPEN, "approved": B.Ask.STATE_ANSWERED, "added": B.Ask.STATE_ANSWERED,
               "failed": B.Ask.STATE_ANSWERED, "declined": B.Ask.STATE_DECLINED}
 SECRET = {"open": B.Ask.STATE_OPEN, "stored": B.Ask.STATE_ANSWERED}
+HOW = {"answer": B.Ask.Answer.HOW_ANSWER, "asker": B.Ask.Answer.HOW_ASKER, "reply": B.Ask.Answer.HOW_REPLY,
+       "asked_again": B.Ask.Answer.HOW_ASKED_AGAIN, "marked": B.Ask.Answer.HOW_MARKED}
+QUESTION_KINDS = {"permission": B.Ask.Question.KIND_PERMISSION, "question": B.Ask.Question.KIND_QUESTION}
 SPAWN = {"spawning": B.Spawn.STATE_SPAWNING, "ready": B.Spawn.STATE_READY, "failed": B.Spawn.STATE_FAILED,
-         "despawned": B.Spawn.STATE_DESPAWNED}
+         "despawned": B.Spawn.STATE_DESPAWNED, "setup": B.Spawn.STATE_SETUP}
 
 
 def drawn(b: blocks_pb2.Block) -> str | None:
@@ -452,14 +455,20 @@ def decision_ask(d, by_handle) -> blocks_pb2.Ask:
             a.choice = d.answer.choice
         if d.answer.post:
             a.post.value = d.answer.post
+        a.how = HOW.get(d.answer.how, B.Ask.Answer.HOW_UNSPECIFIED)
     return out
 
 
 def question_ask(qq, author: ids_pb2.MemberId, by_handle) -> blocks_pb2.Ask:
-    """/v1's QuestionOut (a pane waiting on an answer) as an Ask: asked by the post's agent; its answer the option
-    chosen, from 1, with its label."""
+    """/v1's QuestionOut (a pane waiting on an answer) as an Ask: asked by the post's agent, with what answering it
+    names (its id, machine and pane); its answer the option chosen, from 1, with its label."""
     out = B.Ask(state=QUESTION.get(qq.state, B.Ask.STATE_UNSPECIFIED), asker=author, question=B.Ask.Question(
-        text=qq.text, options=[B.Ask.Question.Option(key=o.key, label=o.label) for o in qq.options]))
+        text=qq.text, options=[B.Ask.Question.Option(key=o.key, label=o.label) for o in qq.options],
+        id=ids_pb2.QuestionId(value=qq.id), kind=QUESTION_KINDS.get(qq.kind, B.Ask.Question.KIND_UNSPECIFIED)))
+    if qq.machine:
+        out.question.machine.value = qq.machine
+    if qq.pane:
+        out.question.pane = qq.pane
     if qq.answered_by or qq.answer is not None:
         a = answered(out, by_handle, qq.answered_by)
         keys = [o.key for o in qq.options]
@@ -473,11 +482,14 @@ def question_ask(qq, author: ids_pb2.MemberId, by_handle) -> blocks_pb2.Ask:
 
 
 def permission_ask(pp, by_handle) -> blocks_pb2.Ask:
-    """/v1's Permission as an Ask: approved, added or failed is answered (its result says which), declined declined."""
+    """/v1's Permission as an Ask, with what approving it names: approved, added or failed is answered (its result
+    says which, its device who signed), declined declined."""
     out = B.Ask(state=PERMISSION.get(pp.state, B.Ask.STATE_UNSPECIFIED), permission=B.Ask.Permission(
-        rule=pp.rule, list=pp.list, machine=ids_pb2.MachineId(value=pp.machine), why=pp.why))
-    if pp.result:
-        out.permission.result = pp.result
+        rule=pp.rule, list=pp.list, machine=ids_pb2.MachineId(value=pp.machine), why=pp.why,
+        id=ids_pb2.PermissionId(value=pp.id), file=pp.file))
+    for name in ("result", "device"):
+        if getattr(pp, name):
+            setattr(out.permission, name, getattr(pp, name))
     if (m := member_of(by_handle, pp.asked_by)) is not None:
         out.asker.CopyFrom(m)
     if pp.decided_by:
@@ -497,7 +509,7 @@ def secret_ask(sr: dict, by_handle) -> blocks_pb2.Ask:
 
 
 def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
-    """/v1's SpawnOut as a Spawn card."""
+    """/v1's SpawnOut as a Spawn card: one waiting on its setup is in STATE_SETUP, its note saying for whom."""
     if sp is None:
         return B.Spawn()
     out = B.Spawn(state=SPAWN.get(sp.status, B.Spawn.STATE_UNSPECIFIED))
@@ -505,7 +517,8 @@ def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
         out.agent.CopyFrom(m)
     if sp.machine:
         out.machine.value = sp.machine
-    for name, value in (("client", sp.type), ("folder", sp.dir), ("task", sp.task), ("note", sp.note)):
+    for name, value in (("client", sp.type), ("label", sp.label), ("folder", sp.dir), ("task", sp.task),
+                        ("note", sp.note)):
         if value is not None:
             setattr(out, name, value)
     return out

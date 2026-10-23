@@ -202,6 +202,7 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
     assert after["blocks"][1]["id"] == block and after["blocks"][1]["ask"]["state"] == "STATE_ANSWERED"
     answer = after["blocks"][1]["ask"]["answer"]
     assert answer["by"] == {"value": james_id} and answer["choice"] == 2 and answer["post"]["value"].startswith("post_")
+    assert answer["how"] == "HOW_ANSWER"
     linked = ok(c.get(f"{NEXT}/posts/{decision}", headers=james))["linked"]
     assert {m["id"]["value"] for m in linked["members"]} >= {scene_id, james_id}
 
@@ -289,15 +290,16 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
     q = got(c, james, made["post"])
     assert len(q["blocks"]) == 1 and len(rows(data, made["post"])) == 1
     assert q["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"value": scene}, "question": {
-        "text": "Which bucket?", "options": OPTIONS}}
+        "text": "Which bucket?", "options": OPTIONS, "id": {"value": made["id"]}, "kind": "KIND_QUESTION",
+        "machine": {"value": "studio"}, "pane": "w1:p2"}}
     p = got(c, james, perm)
     assert p["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"value": scene}, "permission": {
         "rule": asked["rule"], "list": "permissions.allow", "machine": {"value": "studio"},
-        "why": "the Mac's key stops asking"}}
+        "why": "the Mac's key stops asking", "id": asked["id"], "file": "~/.claude/settings.json"}}
     s = got(c, james, spawn)
     assert s["blocks"][0]["spawn"] == {"agent": {"value": f"mem_{_member(data, 'thumbs')}"}, "client": "claude",
-                                       "machine": {"value": "studio"}, "folder": before[spawn]["spawn"]["dir"],
-                                       "state": "STATE_SPAWNING"}
+                                       "label": "Claude Code", "machine": {"value": "studio"},
+                                       "folder": before[spawn]["spawn"]["dir"], "state": "STATE_SPAWNING"}
     assert all(v1(c, james, x) == before[x] for x in before)     # /v1 reads them as before: the words are the body
 
     # each follows its record, keeping its id
@@ -357,3 +359,20 @@ def test_move_all_counts_then_moves_every_post_in_batches(env):  # noqa: F811
 
 def _last_with(conn, body) -> int:
     return conn.execute("SELECT MAX(id) FROM messages WHERE body = ?", (body,)).fetchone()[0]
+
+
+def test_a_spawn_waiting_on_setup_and_a_tool_asking_to_run():
+    """What the apps need to draw and answer a card, from /v1's record: a spawn's client as it reads and whether it
+    waits on its setup; a pane's question, its kind, machine and pane."""
+    from messageboard.server.v1.models import QuestionOut, SpawnOut
+
+    s = blockrows.spawn_pb(SpawnOut(handle="thumbs", type="codex", label="Codex CLI", machine="studio", status="setup",
+                                    note="Waiting for @james to approve its setup: node 22"), {"thumbs": 9})
+    assert (s.state, s.label, s.agent.value, s.note) == (blocks_pb2.Spawn.STATE_SETUP, "Codex CLI", "mem_9",
+                                                        "Waiting for @james to approve its setup: node 22")
+    q = blockrows.question_ask(QuestionOut(id="q_4", text="Run rm?", kind="permission", options=OPTIONS,
+                                           state="answered", answered_by="james", answer="3",
+                                           answered_at="2026-10-24T09:00:00Z", machine="studio", pane="w1:p2"),
+                               blocks_pb2.Ask().asker, {"james": 2})
+    assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id.value == "q_4"
+    assert (q.answer.choice, q.answer.text, q.answer.by.value) == (3, "No", "mem_2")
