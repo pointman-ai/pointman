@@ -72,7 +72,7 @@ def plain(s: struct_pb2.Struct) -> dict:
     return json_format.MessageToDict(s)
 
 
-def body(model, **given):
+def body(model, /, **given):
     """Today's request model for /v1's function, from what the typed request gave: one /v1 refuses is a 422, never a
     500 (the .proto's rules catch most first)."""
     try:
@@ -140,8 +140,8 @@ def handle_of(c, ref: people_pb2.MemberRef, what: str = "agent") -> str:
 class Links:
     """What a response's messages link, gathered as they're made, then its Linked: each once."""
 
-    def __init__(self, c):
-        self.c = c
+    def __init__(self, c, workspace_id: int):
+        self.c, self.workspace_id = c, workspace_id
         self.members: dict[str, people_pb2.MemberSummary] = {}
         self.threads: dict[str, object] = {}
         self.items: set[int] = set()
@@ -177,8 +177,8 @@ class Links:
         out = common_pb2.Linked(members=list(self.members.values()), threads=list(self.threads.values()))
         if self.items:
             ids = sorted(self.items)
-            for r in self.c.execute(f"SELECT id, level, kind, ref, title, state, category FROM items WHERE id IN "
-                                    f"({','.join('?' * len(ids))})", ids):
+            for r in self.c.execute(f"SELECT id, level, kind, ref, title, state, category FROM items WHERE "
+                                    f"workspace_id = ? AND id IN ({','.join('?' * len(ids))})", [self.workspace_id, *ids]):
                 state = projects_pb2.State(kind=r["kind"], name=r["state"],
                                            category=enum(projects_pb2.Category, r["category"]))
                 if r["level"] == "task":
@@ -378,19 +378,19 @@ def ListRuns(req: svc.ListRunsRequest, x: Call) -> svc.ListRunsResponse:
                               after=req.page.after if req.page.HasField("after") else None, limit=limit,
                               since=req.since.ToJsonString() if req.HasField("since") else None,
                               w=x.w, p=x.p, c=x.c)
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     runs = [run_pb(links, r) for r in got.items]
     return paged(svc.ListRunsResponse(runs=runs, linked=links.linked()), got.next)
 
 
 def GetRun(req: svc.GetRunRequest, x: Call) -> svc.GetRunResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     run = run_pb(links, v1_agents.get_run(req.run.value, w=x.w, p=x.p, c=x.c))
     return svc.GetRunResponse(run=run, linked=links.linked())
 
 
 def StopRun(req: svc.StopRunRequest, x: Call) -> svc.StopRunResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     run = run_pb(links, v1_agents.stop_run(req.run.value, w=x.w, p=x.p, c=x.c))
     return svc.StopRunResponse(run=run, linked=links.linked())
 
@@ -428,19 +428,19 @@ def at_work_pb(links: Links, a) -> agents_pb2.AtWork:
 
 
 def ListAtWork(req: svc.ListAtWorkRequest, x: Call) -> svc.ListAtWorkResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     got, nxt = page(v1_agents.list_at_work(w=x.w, p=x.p, c=x.c), req.page)
     return paged(svc.ListAtWorkResponse(at_work=[at_work_pb(links, a) for a in got], linked=links.linked()), nxt)
 
 
 def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     a = v1_agents.get_at_work(handle_of(x.c, req.agent, "agent at work"), w=x.w, p=x.p, c=x.c)
     return svc.GetAtWorkResponse(at_work=at_work_pb(links, a), linked=links.linked())
 
 
 def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     got, nxt = page(v1_agents.list_available(thread=req.thread.value if req.HasField("thread") else None,
                                              channel=req.channel.value if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)

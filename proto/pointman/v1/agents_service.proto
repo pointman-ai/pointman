@@ -29,9 +29,17 @@ import "pointman/v1/people.proto";
 
 service AgentService {
   // The workspace's agents and their settings, by handle.
-  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse);
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One agent and its settings.
-  rpc GetAgent(GetAgentRequest) returns (GetAgentResponse);
+  rpc GetAgent(GetAgentRequest) returns (GetAgentResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Change an agent's settings: owners and admins. Its next wake has them.
   rpc UpdateAgent(UpdateAgentRequest) returns (UpdateAgentResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -49,33 +57,61 @@ service AgentService {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
   // Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
-  rpc ListUnregisteredAgents(ListUnregisteredAgentsRequest) returns (ListUnregisteredAgentsResponse);
+  rpc ListUnregisteredAgents(ListUnregisteredAgentsRequest) returns (ListUnregisteredAgentsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service RunService {
   // Agents' runs you can see, the newest first.
-  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One run.
-  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Stop a run: its node ends the session. A person, not a guest.
   rpc StopRun(StopRunRequest) returns (StopRunResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
   // What a run has been doing, oldest first: each change in its activity, with when.
-  rpc ListRunActivity(ListRunActivityRequest) returns (ListRunActivityResponse);
+  rpc ListRunActivity(ListRunActivityRequest) returns (ListRunActivityResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service AtWorkService {
   // Everyone at work now, busiest first: each running run, and each open session nobody woke.
-  rpc ListAtWork(ListAtWorkRequest) returns (ListAtWorkResponse);
+  rpc ListAtWork(ListAtWorkRequest) returns (ListAtWorkResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One agent at work: its busiest row. Not found once it's stopped.
-  rpc GetAtWork(GetAtWorkRequest) returns (GetAtWorkResponse);
+  rpc GetAtWork(GetAtWorkRequest) returns (GetAtWorkResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service AvailableService {
   // Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer,
   // who posted lately, and agents that would answer now.
-  rpc ListAvailable(ListAvailableRequest) returns (ListAvailableResponse);
+  rpc ListAvailable(ListAvailableRequest) returns (ListAvailableResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 message ListAgentsRequest {

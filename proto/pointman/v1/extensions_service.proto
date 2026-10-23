@@ -45,7 +45,11 @@ service PackageService {
 
 service ExtensionService {
   // Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
-  rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsResponse);
+  rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Add an extension from its own repo to the workspace's catalogue. Later releases come in by themselves.
   rpc CreateExtension(CreateExtensionRequest) returns (CreateExtensionResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;

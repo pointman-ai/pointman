@@ -25,18 +25,30 @@ import "pointman/v1/projects.proto";
 
 service GithubService {
   // Whether GitHub is connected, and what to give GitHub to connect a repo.
-  rpc GetGithub(GetGithubRequest) returns (GetGithubResponse);
+  rpc GetGithub(GetGithubRequest) returns (GetGithubResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
   rpc OfferGithubApp(OfferGithubAppRequest) returns (OfferGithubAppResponse);
   // What a GitHub link is now, for its pill. Only for repos the workspace's installations cover.
-  rpc GetGithubLink(GetGithubLinkRequest) returns (GetGithubLinkResponse);
+  rpc GetGithubLink(GetGithubLinkRequest) returns (GetGithubLinkResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Open a task's issue on GitHub, in its project's repo, linked to it. Needs the App on the repo's owner.
   rpc CreateGithubIssue(CreateGithubIssueRequest) returns (CreateGithubIssueResponse);
 }
 
 service GithubFollowService {
   // The repos this workspace's channels follow.
-  rpc ListGithubFollows(ListGithubFollowsRequest) returns (ListGithubFollowsResponse);
+  rpc ListGithubFollows(ListGithubFollowsRequest) returns (ListGithubFollowsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there. Not for guests.
   rpc CreateGithubFollow(CreateGithubFollowRequest) returns (CreateGithubFollowResponse);
   // Stop following. Not for guests.
@@ -45,7 +57,11 @@ service GithubFollowService {
 
 service GithubRepoService {
   // The repos the workspace's installations cover, and which channels follow each.
-  rpc ListGithubRepos(ListGithubReposRequest) returns (ListGithubReposResponse);
+  rpc ListGithubRepos(ListGithubReposRequest) returns (ListGithubReposResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new one, so its
   // webhooks keep matching. Owners and admins.
   rpc RenameGithubRepo(RenameGithubRepoRequest) returns (RenameGithubRepoResponse) {
@@ -57,7 +73,11 @@ service GithubInstallationService {
   // Links to connect GitHub to this workspace: install the App, or connect an installation made before.
   rpc ConnectGithubInstallations(ConnectGithubInstallationsRequest) returns (ConnectGithubInstallationsResponse);
   // The GitHub accounts and organisations connected to this workspace through the App.
-  rpc ListGithubInstallations(ListGithubInstallationsRequest) returns (ListGithubInstallationsResponse);
+  rpc ListGithubInstallations(ListGithubInstallationsRequest) returns (ListGithubInstallationsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Disconnect an installation from this workspace (uninstalling it is on GitHub): owners and admins.
   rpc DeleteGithubInstallation(DeleteGithubInstallationRequest) returns (DeleteGithubInstallationResponse);
 }

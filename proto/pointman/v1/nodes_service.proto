@@ -20,7 +20,11 @@ import "pointman/v1/options.proto";
 
 service NodeService {
   // The nodes that run this workspace's agents, online first.
-  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service MachineService {

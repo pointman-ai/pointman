@@ -45,7 +45,9 @@ def package_pb(e, detect: dict | None = None) -> extensions_pb2.Package:
     """Today's ExtensionOut as a Package, with its detect paths."""
     out = P(id=ids_pb2.ExtensionId(value=e.id), name=e.name, version=e.version, platforms=e.platforms,
             commands=[command_pb(cmd) for cmd in e.commands], tools=e.tools, settings=struct(e.settings),
-            panes=[pane_pb(p) for p in e.panes], detect=P.Detect(**(detect or {})))
+            panes=[pane_pb(p) for p in e.panes])
+    if detect and any(detect.values()):
+        out.detect.CopyFrom(P.Detect(**detect))
     put(out, "summary", e.summary)
     put(out, "source", source_pb(e.source))
     return out

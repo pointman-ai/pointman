@@ -16,7 +16,11 @@ import "pointman/v1/syncs.proto";
 
 service SyncService {
   // What's synced, into threads you can see.
-  rpc ListSyncs(ListSyncsRequest) returns (ListSyncsResponse);
+  rpc ListSyncs(ListSyncsRequest) returns (ListSyncsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
   rpc CreateSync(CreateSyncRequest) returns (CreateSyncResponse);
   // Stop syncing; what it published stays.
@@ -25,7 +29,11 @@ service SyncService {
 
 service FolderService {
   // A folder of the machine's watched tree, to pick one to sync.
-  rpc GetFolder(GetFolderRequest) returns (GetFolderResponse);
+  rpc GetFolder(GetFolderRequest) returns (GetFolderResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 message ListSyncsRequest {

@@ -1,0 +1,178 @@
+"""Extensions' calls from extensions_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes:
+the catalogue's packages, the workspace's extensions (installed on nodes, approved, taken out), its MCP servers as a
+resource of their own, sign-ins, and what agents are given. Owners and admins and the workspace's nodes change them;
+agents install and uninstall what the catalogue has."""
+
+import pytest
+
+from messageboard.server import db, github_app
+from tests.conftest import put_in_catalogue
+from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
+from tests.test_integrations import SHEEP
+from tests.test_mcp_servers import store
+
+NEXT = "/next/v1/workspaces/ws_1"
+TERSE = ('[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
+         'summary = "Short answers."\n\n[behavior]\n')
+
+
+@pytest.fixture
+def catalogue(env):  # noqa: F811
+    """Beside the workspace's defaults, an MCP server's extension (sheep) and a behaviour (terse)."""
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
+    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": TERSE})
+    return env
+
+
+def extensions(c, who) -> dict:
+    r = c.get(f"{NEXT}/extensions", headers=who)
+    assert r.status_code == 200, r.text
+    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+
+
+def test_the_catalogue_and_the_workspaces_list(catalogue):
+    c, james, scene, mac = catalogue["client"], catalogue["james"], catalogue["scene"], catalogue["mac"]
+    r = c.get("/next/v1/packages", headers=mac)                          # nodes read it too
+    assert r.status_code == 200, r.text
+    packages = {p["id"]["value"]: p for p in r.json()["packages"]}
+    sheep = packages["sheep"]
+    assert (sheep["name"], sheep["version"], sheep["platforms"]) == ("Sheep", "0.1.0", ["macos-arm64"])
+    assert sheep["source"]["repo"] == "pointman-ai/pointman-sheep" and sheep["source"]["tag"] == "v0.1.0"
+    assert len(sheep["source"]["sha256"]) == 64 and sheep["source"]["addedAt"].endswith("Z")
+    assert sheep["settings"]["type"] == "object"                       # its own JSON Schema, free-form
+    assert set(packages) >= {"sheep", "terse"} and "detect" not in packages["terse"]
+    assert c.get("/next/v1/packages", headers=james, params={"limit": 1}).json()["page"]["next"]
+
+    r = c.get("/next/v1/packages/terse/versions", headers=scene)
+    assert r.status_code == 200 and r.json()["versions"] == [{"version": "0.1.0", "state": "STATE_APPROVED"}], r.text
+    assert c.get("/next/v1/packages/nothere/versions", headers=james).status_code == 404
+    assert c.get("/next/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
+
+    listed = extensions(c, scene)
+    assert listed["terse"]["kind"] == "KIND_BEHAVIOUR" and listed["terse"]["state"] == "STATE_AVAILABLE"
+    assert listed["terse"]["adds"] == ["ADDS_GUIDANCE"] and listed["terse"]["runsIn"] == "RUNS_IN_NODE"
+    assert listed["sheep"]["kind"] == "KIND_EXTENSION" and "ADDS_MCP" in listed["sheep"]["adds"]
+    assert listed["sheep"]["scope"] == {}                                  # on no node yet
+    gh = listed["github"]
+    assert gh["runsIn"] == "RUNS_IN_CORE" and gh["github"]["hookUrl"].endswith("/v1/hooks/github")
+    assert gh["signIn"] == {"per": "PER_WORKSPACE"} and gh["links"][0]["show"][0].startswith("PART_")
+    assert c.get(f"{NEXT}/extensions", headers=mac).status_code == 200       # a node reads it, as /v1
+    # the same list through today's /v1
+    assert {e["id"] for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()} == set(listed)
+
+
+def test_installed_on_nodes_and_taken_out(catalogue):
+    c, james, scene = catalogue["client"], catalogue["james"], catalogue["scene"]
+    # an agent installs what the catalogue has: every node, ones that join later too (none is on now)
+    r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"want": ">=0.1,<1"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"extension": {"value": "sheep"}, "scope": {"all": True}}
+    r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"nodes": [{"value": "studio"}]})
+    assert r.status_code == 404 and "studio" in r.text                  # no node there
+    r = c.post(f"{NEXT}/extensions/sheep:install", headers=james, json={"want": "soon"})
+    assert r.status_code == 400 and "version range" in r.text
+    assert c.post(f"{NEXT}/extensions/nothere:install", headers=james, json={}).status_code == 404
+    r = c.post(f"{NEXT}/extensions/sheep:uninstall", headers=scene, json={})
+    assert r.status_code == 200 and r.json() == {"extension": {"value": "sheep"}, "scope": {}}, r.text
+    assert extensions(c, james)["sheep"]["scope"] == {}
+
+    # approving a version that waits is an owner's or admin's: there's none waiting here
+    assert c.post(f"{NEXT}/extensions/terse:approve", headers=scene, json={"version": "0.1.0"}).status_code == 403
+    assert c.post(f"{NEXT}/extensions/terse:approve", headers=james, json={"version": "9.9.9"}).status_code == 404
+    r = c.post(f"{NEXT}/extensions/terse:approve", headers=james, json={"version": "0.1.0"})
+    assert r.status_code == 200 and r.json() == {"extension": {"value": "terse"}, "version": "0.1.0"}, r.text
+
+    # bringing a repo in and taking one out are a person's (or a node's), not an agent's
+    r = c.post(f"{NEXT}/extensions", headers=scene, json={"repo": "pointman-ai/pointman-rota"})
+    assert r.status_code == 403 and "people and nodes" in r.text
+    assert c.post(f"{NEXT}/extensions", headers=james, json={"repo": ""}).status_code == 422
+    assert c.delete(f"{NEXT}/extensions/terse", headers=scene).status_code == 403
+    r = c.delete(f"{NEXT}/extensions/terse", headers=james)
+    assert r.status_code == 200 and r.json() == {"versions": 1}, r.text
+    assert "terse" not in extensions(c, james)
+    assert c.delete(f"{NEXT}/extensions/terse", headers=james).status_code == 404
+
+
+def test_mcp_servers_are_their_own(catalogue):
+    c, james, scene, mac = catalogue["client"], catalogue["james"], catalogue["scene"], catalogue["mac"]
+    made = {"name": "linear", "mcpServer": {"transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}
+    assert c.post(f"{NEXT}/mcp-servers", headers=scene, json=made).status_code == 403   # not an agent's
+    r = c.post(f"{NEXT}/mcp-servers", headers=james, json=made)
+    assert r.status_code == 201, r.text
+    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
+                                     "url": "https://mcp.linear.app/mcp"}
+    assert c.post(f"{NEXT}/mcp-servers", headers=james, json=made).status_code == 409
+    listed = extensions(c, james)["linear"]
+    assert listed["kind"] == "KIND_MCP" and listed["mcpServer"]["url"] == "https://mcp.linear.app/mcp"
+
+    # an update changes what it's given; the rest stays
+    store(db.connect(catalogue["data"] / "board.db"), "LINEAR_KEY", {"studio": "sealed-for-studio"})
+    r = c.patch(f"{NEXT}/mcp-servers/linear", headers=james,
+                json={"changes": {"headers": {"Authorization": "secret:LINEAR_KEY"}}})
+    assert r.status_code == 200, r.text
+    got = r.json()["mcpServer"]
+    assert got["headers"] == {"Authorization": "secret:LINEAR_KEY"} and got["url"] == "https://mcp.linear.app/mcp"
+    r = c.patch(f"{NEXT}/mcp-servers/linear", headers=james,
+                json={"changes": {"headers": {"Authorization": "Bearer abc"}}})
+    assert r.status_code == 422 and "changes.headers" in r.text          # a secret's name, never a value
+    # another transport: what went with the old one goes
+    r = c.patch(f"{NEXT}/mcp-servers/linear", headers=mac, json={
+        "updateMask": "transport,command,args", "changes": {"transport": "TRANSPORT_STDIO", "command": "npx",
+                                                            "args": ["-y", "linear-mcp"]}})
+    assert r.status_code == 200, r.text
+    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_STDIO", "command": "npx",
+                                     "args": ["-y", "linear-mcp"]}
+    assert c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"updateMask": "agents"}).status_code == 400
+    assert c.patch(f"{NEXT}/mcp-servers/nothere", headers=james, json={}).status_code == 404
+
+    # an MCP server and an extension don't stand in for each other
+    r = c.delete(f"{NEXT}/extensions/linear", headers=james)
+    assert r.status_code == 400 and "MCP server" in r.text
+    assert c.delete(f"{NEXT}/mcp-servers/terse", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/mcp-servers/linear", headers=james).status_code == 200
+    assert "linear" not in extensions(c, james)
+    assert c.delete(f"{NEXT}/mcp-servers/linear", headers=james).status_code == 404
+
+
+def test_what_agents_are_given(catalogue):
+    c, james, scene = catalogue["client"], catalogue["james"], catalogue["scene"]
+    r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=scene, json={"name": "terse"})
+    assert r.status_code == 403 and "people" in r.text
+    r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "terse"})
+    assert r.status_code == 200, r.text
+    assert r.json()["extension"] == {"name": "terse", "kind": "KIND_BEHAVIOUR"}
+    assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]["behaviors"] == [{"value": "terse"}]
+    assert extensions(c, james)["terse"]["agents"][0]["value"].startswith("mem_")
+    r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "claude.ai Gmail"})
+    assert r.status_code == 200 and r.json()["extension"]["kind"] == "KIND_CONNECTOR", r.text
+    assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]["mcpServers"] == ["claude.ai Gmail"]
+    r = c.post(f"{NEXT}/agents/scene/extensions:revoke", headers=james, json={"name": "terse"})
+    assert r.status_code == 200, r.text
+    assert "behaviors" not in c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]
+    assert c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "nothere"}).status_code == 404
+    assert c.post(f"{NEXT}/agents/nobody/extensions:grant", headers=james, json={"name": "terse"}).status_code == 404
+    r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "sheep"})
+    assert r.status_code == 400 and "pm add sheep" in r.text            # a whole node's, not one agent's
+    assert c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "a b"}).status_code == 422
+
+
+def test_signing_in(catalogue, fake):  # noqa: F811
+    c, james, scene = catalogue["client"], catalogue["james"], catalogue["scene"]
+    assert c.post(f"{NEXT}/sign-ins", headers=scene, json={"extension": {"value": "github"}}).status_code == 403
+    # GitHub's sign-in is the workspace's App install: none until the App is made
+    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "github"}})
+    assert r.status_code == 503 and "no GitHub App" in r.text
+    github_app.save(CONVERSION)
+    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "github"}})
+    assert r.status_code == 201, r.text
+    got = r.json()["signIn"]
+    assert got["state"] == "STATE_OPEN" and "id" not in got
+    assert got["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
+    # an MCP server's OAuth is signed in on a machine it's on: sheep is on none
+    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "sheep"}})
+    assert r.status_code == 409 and "no machine" in r.text, r.text
+    # one of an extension's accounts, on the one machine its nodes come down to
+    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "sheep"}, "form": "work"})
+    assert r.status_code == 400 and "one machine" in r.text, r.text
+    assert c.post(f"{NEXT}/sign-ins", headers=james, json={}).status_code == 422

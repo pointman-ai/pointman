@@ -22,7 +22,7 @@ def sync_pb(c, links: Links, s) -> syncs_pb2.Sync:
 
 
 def ListSyncs(req: svc.ListSyncsRequest, x: Call) -> svc.ListSyncsResponse:
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     got, nxt = page(v1_syncs.list_syncs(w=x.w, p=x.p, c=x.c), req.page, key=lambda s: s.id)
     out = svc.ListSyncsResponse(syncs=[sync_pb(x.c, links, s) for s in got])
     out.linked.CopyFrom(links.linked())
@@ -33,7 +33,7 @@ def CreateSync(req: svc.CreateSyncRequest, x: Call) -> svc.CreateSyncResponse:
     b = body(NewSync, path=req.path, thread=req.thread.value if req.HasField("thread") else None,
              channel=req.channel.value if req.HasField("channel") else None,
              title=req.title if req.HasField("title") else None, include_existing=req.include_existing)
-    links = Links(x.c)
+    links = Links(x.c, x.w.id)
     s = sync_pb(x.c, links, v1_syncs.new_sync(b, w=x.w, p=x.p, c=x.c))
     return svc.CreateSyncResponse(sync=s, linked=links.linked())
 
