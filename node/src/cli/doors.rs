@@ -440,7 +440,8 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
     let s = Schema::new(pool);
     let mut services = vec![];
     for (fi, f) in pool.files().iter().enumerate() {
-        if !f.package.as_deref().unwrap_or("").starts_with("pointman") {
+        // the web API's; other surfaces' calls (pointman.extension.v1, pointman.node.v1) aren't doors
+        if f.package.as_deref() != Some("pointman.v1") {
             continue;
         }
         let notes = &s.notes[fi];

@@ -815,7 +815,7 @@ def message(conn, message_id: int) -> sqlite3.Row:
 
 def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = False, blocks: bool = False) -> None:
     """A post's new words. One that keeps its blocks as rows (TYPES-13) changes only through them (`blocks`: the
-    caller is typed/postblocks.py, which rewrites them in the same transaction)."""
+    caller is typed/blockrows.py, which rewrites them in the same transaction)."""
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")

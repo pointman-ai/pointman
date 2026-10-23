@@ -258,16 +258,16 @@ struct BoardV1 {
         }
     }
 
-    /// A thread's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
-    /// first, as the apps' own models) with the cursor for the posts before those (`earlier`; nil when
-    /// they start at the thread's first post), its pins, the runs going on in it, and who to suggest after
-    /// "@" in its reply box (as …/available gives them for the thread).
+    /// A thread's screen (MB-313): its head, its newest posts (`newest` of them, oldest first, as the apps' own
+    /// models) with the cursor for the posts before those (`earlier`; nil when they start at the thread's first post),
+    /// its pins, the runs going on in it, and who to suggest after "@" in its reply box. TYPES-11: the typed
+    /// GetThread has no runs or available yet (typesconv's `include`), so those still come from /v1's, beside it.
     func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first)
         async throws -> (detail: ThreadDetail?, runs: [AgentRun], mentions: [MentionCandidate]) {
-        let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs,available", limit: newest)
-        var detail = V1Models.detail(head, posts: head.posts ?? [], pins: head.pins ?? [])
-        detail?.earlier = head.earlier
-        return (detail, (head.runs ?? []).compactMap(V1Models.run), (head.available ?? []).compactMap(V1Models.candidate))
+        async let extra = thread("thr_\(id)", in: ws, include: "runs,available")
+        let head = try await typedThread("thr_\(id)", in: ws, posts: newest)
+        let more = try? await extra
+        return (head, (more?.runs ?? []).compactMap(V1Models.run), (more?.available ?? []).compactMap(V1Models.candidate))
     }
 
     /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
@@ -275,17 +275,30 @@ struct BoardV1 {
     /// Its pins come in its head's answer: two requests, not three.
     func threadDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ThreadDetail?, more: Bool) {
         let thr = "thr_\(id)"
-        async let head = thread(thr, in: ws, include: "pins")
+        async let head = typedThread(thr, in: ws, posts: nil)
         let page = try await posts(thr, in: ws, after: "post_\(post)")
-        let h = try await head
-        return (V1Models.detail(h, posts: page.items, pins: h.pins ?? []), page.next != nil)
+        guard let h = try await head else { return (nil, page.next != nil) }
+        return (ThreadDetail(thread: h.thread, posts: page.items, present: h.present, status: h.status), page.next != nil)
     }
 
-    /// The runs going on in a thread, in its head's answer (MB-313).
+    /// A thread's head (GetThread) with its pins, and its newest `posts` of them when asked, as the thread screen
+    /// shows them.
+    func typedThread(_ thr: String, in ws: String, posts: Int?) async throws -> ThreadDetail? {
+        let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : true, includePins: true,
+                                                     limit: posts.map(Int32.init))
+        switch try await client.getThread(path: .init(workspace: ws, thread: thr), query: query) {
+        case .ok(let ok): return V1Models.detail(try ok.body.json)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The runs going on in a thread, in its head's answer (MB-313). TYPES-11: /v1's until the typed GetThread
+    /// includes runs.
     func threadRuns(_ id: Int, in ws: String) async throws -> [AgentRun] {
         (try await thread("thr_\(id)", in: ws, include: "runs").runs ?? []).compactMap(V1Models.run)
     }
 
+    /// /v1's thread head, for what the typed one hasn't yet (its runs, who's available).
     func thread(_ thr: String, in ws: String, include: String? = nil, limit: Int? = nil) async throws -> V1Models.Thread {
         switch try await old.getThread(path: .init(thr: thr, ws: ws), query: .init(include: include, limit: limit)) {
         case .ok(let ok): return try ok.body.json
@@ -299,18 +312,6 @@ struct BoardV1 {
         switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
         case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
-    func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200) async throws -> (items: [Post], next: String?) {
-        switch try await old.listPosts(path: .init(thr: thr, ws: ws),
-                                          query: .init(after: after, limit: limit, order: newest ? .newest : nil)) {
-        case .ok(let ok):
-            let page = try ok.body.json
-            return (page.items, page.next)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read the cursor.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

@@ -281,14 +281,30 @@ final class TaskLinkTests: XCTestCase {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
-    /// core's `item` on a post and on a thread becomes their task; a post without one has none
+    /// A typed post as /next sends it, with what it links: the task (PFE-12) and the thread it's in.
+    private func typed(_ p: [String: Any], tasks: [[String: Any]] = []) throws -> Message? {
+        let post = try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p))
+        let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
+            Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")], tasks: tasks)))
+        return V1Models.message(post, activity: nil, linked: Linked(l))
+    }
+
+    private func summary(_ n: Int, _ ref: String, _ title: String, _ state: String, _ category: String) -> [String: Any] {
+        ["id": Typed.id("task", n), "ref": ref, "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
+    }
+    private var taskSummary: [String: Any] { summary(12, "PFE-12", "Ship the relay", "In progress", "active") }
+    private var about: [String: Any] { ["about": [["task": Typed.id("task", 12)]]] }
+
+    /// A post's and a thread's task (what they're about, with its summary in Linked); a post without one has none
     func testAPostsItemIsItsTask() throws {
-        let linked = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(701, extra: #", "item": \#(task)"#))))
+        let linked = try XCTUnwrap(try typed(Typed.post(701, thread: 700, extra: about), tasks: [taskSummary]))
         XCTAssertEqual(linked.task, PostTask(id: "item_12", ref: "PFE-12", title: "Ship the relay", state: "In progress", category: "active"))
-        XCTAssertNil(V1Models.message(try decoded(BoardV1.Post.self, post(702)))?.task)
-        let thread = try decoded(BoardV1.Thread.self, #"{"id": "thr_700", "channel": "ch_3", "title": "PFE-12 · Ship the relay", "created_at": "2026-10-19T14:00:00Z", "replies": 2, "item": \#(task)}"#)
-        XCTAssertEqual(V1Models.thread(thread)?.task?.ref, "PFE-12")
-        // drawn from an event too (LivePosts), with the rest of what a post answers
+        XCTAssertNil(try typed(Typed.post(702, thread: 700))?.task)
+        let thread = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(Typed.thread(700, title: "PFE-12 · Ship the relay",
+                                                                                                      replies: 2, extra: ["item": ["task": Typed.id("task", 12)]])))
+        let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(tasks: [taskSummary])))
+        XCTAssertEqual(V1Models.thread(thread, linked: Linked(l))?.task?.ref, "PFE-12")
+        // drawn from an event too (LivePosts, /v1's until TYPES-6), with the rest of what a post answers
         var live = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(703))))
         V1Models.answers(try decoded(BoardV1.Post.self, post(703, extra: #", "item": \#(task)"#)), into: &live)
         XCTAssertEqual(live.task?.id, "item_12")
@@ -319,11 +335,11 @@ final class TaskLinkTests: XCTestCase {
     /// The chip: on any post about a task, and on a thread's first post, but not on a reply about the task the thread is
     /// about (its own thread's posts all carry it).
     func testTheChipLeavesRepliesAboutTheThreadsTaskAlone() throws {
-        let root = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(700, extra: #", "item": \#(task)"#))))
-        let reply = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(705, extra: #", "item": \#(task)"#))))
-        let other = #"{"id": "item_13", "ref": "PFE-13", "title": "Docs", "state": "Todo", "category": "todo"}"#
-        let elsewhere = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(706, extra: #", "item": \#(other)"#))))
-        let none = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(707))))
+        let other = summary(13, "PFE-13", "Docs", "Todo", "todo")
+        let root = try XCTUnwrap(try typed(Typed.post(700, thread: 700, extra: about), tasks: [taskSummary]))
+        let reply = try XCTUnwrap(try typed(Typed.post(705, thread: 700, extra: about), tasks: [taskSummary]))
+        let elsewhere = try XCTUnwrap(try typed(Typed.post(706, thread: 700, extra: ["about": [["task": Typed.id("task", 13)]]]), tasks: [other]))
+        let none = try XCTUnwrap(try typed(Typed.post(707, thread: 700)))
         XCTAssertNil(root.threadId)
         XCTAssertEqual(PostTask.chip(on: root, threadTask: "item_12")?.ref, "PFE-12", "a thread's first post says what it's about")
         XCTAssertNil(PostTask.chip(on: reply, threadTask: "item_12"), "a reply about the thread's own task")
@@ -592,17 +608,25 @@ final class TaskLinkTests: XCTestCase {
     }
 }
 
-/// Tasks in the board's search (James, thread 9495 [16508]: typing AGC-16 found the threads that talk about it, never the
-/// task): core's `items` become search's tasks in core's order; an older core sends none; a task found opens as its ref does.
-@MainActor
-final class SearchTaskTests: XCTestCase {
-    // core's own answers (recsys/ref-search 9c8b402a on a local core, 21 Oct: a project AGC with tasks AGC-1 to AGC-21, two
-    // threads whose posts name AGC-16): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first
-    private let exact = #"{"posts":[{"id":"post_2","thread":"thr_2","channel":"ch_1","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"AGC-16 is in release 18, with AGC-21","created_at":"2026-10-21T03:50:34.037Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":null},{"id":"post_1","thread":"thr_1","channel":"ch_1","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"AGC-8 waits on AGC-16's ClientSpec","created_at":"2026-10-21T03:50:34.023Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":null}],"threads":[{"id":"thr_2","channel":"ch_1","title":"Release 18","created_at":"2026-10-21T03:50:34.037Z","last_post_at":"2026-10-21T03:50:34.037Z","replies":0,"started_by":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"preview":"AGC-16 is in release 18, with AGC-21","unread":0,"mentions":0,"read_through":"post_2","last_post":null,"file_count":0,"first_file":null,"sync":null,"item":null,"present":null,"status":null,"posts":null,"earlier":null,"pins":null,"runs":null,"available":null},{"id":"thr_1","channel":"ch_1","title":"AGC-8 \u00b7 talk","created_at":"2026-10-21T03:50:34.023Z","last_post_at":"2026-10-21T03:50:34.023Z","replies":0,"started_by":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"preview":"AGC-8 waits on AGC-16's ClientSpec","unread":0,"mentions":0,"read_through":"post_1","last_post":null,"file_count":0,"first_file":null,"sync":null,"item":null,"present":null,"status":null,"posts":null,"earlier":null,"pins":null,"runs":null,"available":null}],"files":[],"items":[{"id":"item_17","ref":"AGC-16","slug":"node-one-clientspec-per-client","level":"task","kind":"task","title":"Node: one ClientSpec per client","body":null,"state":"Backlog","category":"backlog","outcome":null,"held":null,"owner":null,"lead":null,"team":null,"goal":null,"doers":[],"reviewers":[],"parent":"item_1","project":"AGC","sprint":null,"milestone":null,"needs":[],"relates":[],"duplicates":[],"links":[],"done_when":["pr.merged"],"priority":null,"estimate":null,"start":null,"target":null,"deadline":null,"why":null,"appetite":null,"hill":null,"labels":[],"rank":"zzy","x":{},"attention":[],"working":[],"progress":null,"thread":null,"channel":null,"ready":true,"auto":false,"post_count":0,"revision":1,"created_at":"2026-10-21T03:50:33.981Z","updated_at":"2026-10-21T03:50:33.981Z","started_at":null,"closed_at":null}]}"#
-    private let words = #"{"posts":[{"id":"post_1","thread":"thr_1","channel":"ch_1","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"AGC-8 waits on AGC-16's ClientSpec","created_at":"2026-10-21T03:50:34.023Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":null}],"threads":[{"id":"thr_1","channel":"ch_1","title":"AGC-8 \u00b7 talk","created_at":"2026-10-21T03:50:34.023Z","last_post_at":"2026-10-21T03:50:34.023Z","replies":0,"started_by":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"preview":"AGC-8 waits on AGC-16's ClientSpec","unread":0,"mentions":0,"read_through":"post_1","last_post":null,"file_count":0,"first_file":null,"sync":null,"item":null,"present":null,"status":null,"posts":null,"earlier":null,"pins":null,"runs":null,"available":null}],"files":[],"items":[{"id":"item_18","ref":"AGC-17","slug":"clientspec-manifest-v2-in-core","level":"task","kind":"task","title":"ClientSpec manifest v2 in core","body":null,"state":"Backlog","category":"backlog","outcome":null,"held":null,"owner":null,"lead":null,"team":null,"goal":null,"doers":[],"reviewers":[],"parent":"item_1","project":"AGC","sprint":null,"milestone":null,"needs":[],"relates":[],"duplicates":[],"links":[],"done_when":["pr.merged"],"priority":null,"estimate":null,"start":null,"target":null,"deadline":null,"why":null,"appetite":null,"hill":null,"labels":[],"rank":"zzz","x":{},"attention":[],"working":[],"progress":null,"thread":null,"channel":null,"ready":true,"auto":false,"post_count":0,"revision":1,"created_at":"2026-10-21T03:50:33.985Z","updated_at":"2026-10-21T03:50:33.985Z","started_at":null,"closed_at":null},{"id":"item_17","ref":"AGC-16","slug":"node-one-clientspec-per-client","level":"task","kind":"task","title":"Node: one ClientSpec per client","body":null,"state":"Backlog","category":"backlog","outcome":null,"held":null,"owner":null,"lead":null,"team":null,"goal":null,"doers":[],"reviewers":[],"parent":"item_1","project":"AGC","sprint":null,"milestone":null,"needs":[],"relates":[],"duplicates":[],"links":[],"done_when":["pr.merged"],"priority":null,"estimate":null,"start":null,"target":null,"deadline":null,"why":null,"appetite":null,"hill":null,"labels":[],"rank":"zzy","x":{},"attention":[],"working":[],"progress":null,"thread":null,"channel":null,"ready":true,"auto":false,"post_count":0,"revision":1,"created_at":"2026-10-21T03:50:33.981Z","updated_at":"2026-10-21T03:50:33.981Z","started_at":null,"closed_at":null}]}"#
+    /// SearchPosts' answers as core gives them for two searches of the same board (two threads in ch_1, posts naming
+    /// AGC-16 and AGC-8): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first.
+    private func found(posts: [Int], items: [(Int, String, String)]) -> [String: Any] {
+        let texts = [1: "AGC-8 waits on AGC-16's ClientSpec", 2: "AGC-16 is in release 18, with AGC-21"]
+        let titles = [1: "AGC-8 \u{00B7} talk", 2: "Release 18"]
+        return ["posts": posts.map { Typed.post($0, thread: $0, author: 1, text: texts[$0]) },
+                "threads": posts.map { Typed.thread($0, channel: 1, title: titles[$0] ?? "") },
+                "items": items.map { ["task": Typed.id("task", $0.0)] },
+                "linked": Typed.linked(threads: posts.map { Typed.threadSummary($0, channel: 1, title: titles[$0] ?? "") },
+                                       channels: [Typed.channelSummary(1, name: "agc")],
+                                       tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]
+    }
+    private var exact: [String: Any] { found(posts: [2, 1], items: [(17, "AGC-16", "Node: one ClientSpec per client")]) }
+    private var words: [String: Any] {
+        found(posts: [1], items: [(18, "AGC-17", "ClientSpec manifest v2 in core"), (17, "AGC-16", "Node: one ClientSpec per client")])
+    }
 
-    private func search(_ json: String) throws -> SearchResults {
-        V1Models.search(try JSONDecoder().decode(BoardV1.Found.self, from: Data(json.utf8)))
+    private func search(_ answer: [String: Any]) throws -> SearchResults {
+        V1Models.search(try BoardV1.decode(Components.Schemas.SearchPostsResponse.self, from: Typed.json(answer)))
     }
 
     func testARefTypedWholeIsItsTask() throws {
@@ -617,13 +641,13 @@ final class SearchTaskTests: XCTestCase {
         XCTAssertEqual(try search(words).tasks?.map(\.ref), ["AGC-17", "AGC-16"], "best first, as core sends them, not by ref")
     }
 
-    func testAnOlderCoreWithoutItemsHasNoTasks() throws {
-        var older = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(exact.utf8)) as? [String: Any])
-        older["items"] = nil
-        let results = try search(String(decoding: try JSONSerialization.data(withJSONObject: older), as: UTF8.self))
+    func testAnAnswerWithoutItemsHasNoTasks() throws {
+        var none = exact
+        none["items"] = nil
+        let results = try search(none)
         XCTAssertEqual(results.tasks, [])
         XCTAssertEqual(results.threads?.count, 2)
-        XCTAssertEqual(try search(#"{"posts": [], "threads": [], "files": [], "items": []}"#).tasks, [])
+        XCTAssertEqual(try search([:]).tasks, [], "an empty answer: protobuf's JSON leaves empty lists out")
     }
 
     /// A task row opens its card as a tapped ref does (`pointman://item/AGC-16`), by its id when it has no ref.

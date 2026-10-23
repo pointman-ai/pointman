@@ -368,7 +368,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/apps/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -376,7 +376,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -866,7 +866,7 @@ internal enum Operations {
                 /// Every layer as kept too, and your devices.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/config/GET/query/layers`.
-                internal var layers: Swift.String?
+                internal var layers: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -874,7 +874,7 @@ internal enum Operations {
                 ///   - layers: Every layer as kept too, and your devices.
                 internal init(
                     on: Swift.String? = nil,
-                    layers: Swift.String? = nil
+                    layers: Swift.Bool? = nil
                 ) {
                     self.on = on
                     self.layers = layers
@@ -1126,7 +1126,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/devices/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -1134,7 +1134,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -1925,7 +1925,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/machines/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -1933,7 +1933,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -2430,12 +2430,12 @@ internal enum Operations {
                 /// Your time zone, as minutes east of UTC: your streak counts your days.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/progress/GET/query/utc_offset_minutes`.
-                internal var utcOffsetMinutes: Swift.String?
+                internal var utcOffsetMinutes: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - utcOffsetMinutes: Your time zone, as minutes east of UTC: your streak counts your days.
-                internal init(utcOffsetMinutes: Swift.String? = nil) {
+                internal init(utcOffsetMinutes: Swift.Int32? = nil) {
                     self.utcOffsetMinutes = utcOffsetMinutes
                 }
             }
@@ -2685,7 +2685,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/themes/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -2693,7 +2693,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -2970,12 +2970,12 @@ internal enum Operations {
                 /// The version you read.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/themes/{theme}/DELETE/query/version`.
-                internal var version: Swift.String?
+                internal var version: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - version: The version you read.
-                internal init(version: Swift.String? = nil) {
+                internal init(version: Swift.Int32? = nil) {
                     self.version = version
                 }
             }
@@ -3111,7 +3111,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/todoDays/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -3121,7 +3121,7 @@ internal enum Operations {
                 internal init(
                     tz: Swift.String,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.tz = tz
                     self.after = after
@@ -3253,7 +3253,7 @@ internal enum Operations {
                 /// The day; unset, today where you are.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/todos/GET/query/day`.
-                internal var day: Swift.String?
+                internal var day: Components.Schemas.Date?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -3261,7 +3261,7 @@ internal enum Operations {
                 ///   - day: The day; unset, today where you are.
                 internal init(
                     tz: Swift.String,
-                    day: Swift.String? = nil
+                    day: Components.Schemas.Date? = nil
                 ) {
                     self.tz = tz
                     self.day = day
@@ -3778,7 +3778,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/packages/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -3786,7 +3786,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -3930,7 +3930,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/packages/{package}/versions/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -3938,7 +3938,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -4072,7 +4072,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -4080,7 +4080,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -4352,7 +4352,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/agents/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -4360,7 +4360,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -5493,7 +5493,7 @@ internal enum Operations {
                 /// How many days back, today being the first: 1 to 30.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/apiCalls/GET/query/days`.
-                internal var days: Swift.String?
+                internal var days: Swift.Int32?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/apiCalls/GET/query/after`.
@@ -5501,7 +5501,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/apiCalls/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -5509,9 +5509,9 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    days: Swift.String? = nil,
+                    days: Swift.Int32? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.days = days
                     self.after = after
@@ -5655,12 +5655,12 @@ internal enum Operations {
                 /// Only those in this state (pending: those waiting on you).
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/approvals/GET/query/state`.
-                internal var state: Swift.String?
+                internal var state: Components.Schemas.ApprovalState?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - state: Only those in this state (pending: those waiting on you).
-                internal init(state: Swift.String? = nil) {
+                internal init(state: Components.Schemas.ApprovalState? = nil) {
                     self.state = state
                 }
             }
@@ -6228,7 +6228,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/at-work/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -6236,7 +6236,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -6518,7 +6518,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/auditEvents/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -6526,7 +6526,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -6681,7 +6681,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/available/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -6693,7 +6693,7 @@ internal enum Operations {
                     thread: Swift.String? = nil,
                     channel: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.thread = thread
                     self.channel = channel
@@ -6842,7 +6842,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/channels/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -6850,7 +6850,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -7559,7 +7559,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/channels/{channel}/mentions/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -7569,7 +7569,7 @@ internal enum Operations {
                 internal init(
                     thread: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.thread = thread
                     self.after = after
@@ -9256,11 +9256,11 @@ internal enum Operations {
                 /// Only epics in this category.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/GET/query/category`.
-                internal var category: Swift.String?
+                internal var category: Components.Schemas.Category?
                 /// Closed ones too.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/GET/query/closed`.
-                internal var closed: Swift.String?
+                internal var closed: Swift.Bool?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/GET/query/after`.
@@ -9268,7 +9268,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Only the epics under this one: its id or ref.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/GET/query/parent_epic`.
@@ -9293,10 +9293,10 @@ internal enum Operations {
                     query: Swift.String? = nil,
                     project: Swift.String? = nil,
                     member: Swift.String? = nil,
-                    category: Swift.String? = nil,
-                    closed: Swift.String? = nil,
+                    category: Components.Schemas.Category? = nil,
+                    closed: Swift.Bool? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil,
+                    limit: Swift.Int32? = nil,
                     parentEpic: Swift.String? = nil,
                     milestone: Swift.String? = nil
                 ) {
@@ -10406,6 +10406,189 @@ internal enum Operations {
             }
         }
     }
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)`.
+    internal enum ListEvents {
+        internal static let id: Swift.String = "listEvents"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.ListEvents.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// The `next` you were given (or an event's id): what came after it.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/after`.
+                internal var after: Swift.String?
+                /// How long to wait for something new: at most 55 seconds.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/wait`.
+                internal var wait: Swift.String?
+                /// How many at most: 1 to 500, 100 unless given.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/limit`.
+                internal var limit: Swift.Int32?
+                /// Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A name core doesn't know is passed over.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/skip`.
+                internal var skip: [Swift.String]?
+                /// Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/batch`.
+                internal var batch: [Swift.String]?
+                /// How long `batch` kinds gather: at most 30 seconds, 5 unless given.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/query/batch_wait`.
+                internal var batchWait: Swift.String?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - after: The `next` you were given (or an event's id): what came after it.
+                ///   - wait: How long to wait for something new: at most 55 seconds.
+                ///   - limit: How many at most: 1 to 500, 100 unless given.
+                ///   - skip: Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A name core doesn't know is passed over.
+                ///   - batch: Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
+                ///   - batchWait: How long `batch` kinds gather: at most 30 seconds, 5 unless given.
+                internal init(
+                    after: Swift.String? = nil,
+                    wait: Swift.String? = nil,
+                    limit: Swift.Int32? = nil,
+                    skip: [Swift.String]? = nil,
+                    batch: [Swift.String]? = nil,
+                    batchWait: Swift.String? = nil
+                ) {
+                    self.after = after
+                    self.wait = wait
+                    self.limit = limit
+                    self.skip = skip
+                    self.batch = batch
+                    self.batchWait = batchWait
+                }
+            }
+            internal var query: Operations.ListEvents.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListEvents.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListEvents.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListEvents.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.ListEvents.Input.Path,
+                query: Operations.ListEvents.Input.Query = .init(),
+                headers: Operations.ListEvents.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/events/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListEventsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListEventsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListEvents.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListEvents.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListEventsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListEvents.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListEvents.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
@@ -10435,7 +10618,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/extensions/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -10443,7 +10626,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -11298,11 +11481,11 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/files/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Only this kind.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/files/GET/query/kind`.
-                internal var kind: Swift.String?
+                internal var kind: Components.Schemas.FileKind?
                 /// Words in the name or path.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/files/GET/query/query`.
@@ -11318,8 +11501,8 @@ internal enum Operations {
                 internal init(
                     project: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil,
-                    kind: Swift.String? = nil,
+                    limit: Swift.Int32? = nil,
+                    kind: Components.Schemas.FileKind? = nil,
                     query: Swift.String? = nil
                 ) {
                     self.project = project
@@ -11884,7 +12067,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/files/{file}/posts/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -11892,7 +12075,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -12325,12 +12508,12 @@ internal enum Operations {
                 /// Only those with replies you haven't read.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/follows/GET/query/unread`.
-                internal var unread: Swift.String?
+                internal var unread: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - unread: Only those with replies you haven't read.
-                internal init(unread: Swift.String? = nil) {
+                internal init(unread: Swift.Bool? = nil) {
                     self.unread = unread
                 }
             }
@@ -13021,7 +13204,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/github/follows/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -13029,7 +13212,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -13448,7 +13631,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/github/installations/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -13456,7 +13639,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -14021,7 +14204,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/github/repos/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -14029,7 +14212,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -14313,7 +14496,7 @@ internal enum Operations {
                 /// Every part, not only those that need something.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/health/GET/query/all`.
-                internal var all: Swift.String?
+                internal var all: Swift.Bool?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/health/GET/query/after`.
@@ -14321,7 +14504,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/health/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -14331,9 +14514,9 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     machine: Swift.String? = nil,
-                    all: Swift.String? = nil,
+                    all: Swift.Bool? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.machine = machine
                     self.all = all
@@ -14752,7 +14935,7 @@ internal enum Operations {
                 /// Only what arrived since then (Today's: since midnight).
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox/GET/query/since`.
-                internal var since: Swift.String?
+                internal var since: Foundation.Date?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox/GET/query/after`.
@@ -14760,7 +14943,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -14768,9 +14951,9 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    since: Swift.String? = nil,
+                    since: Foundation.Date? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.since = since
                     self.after = after
@@ -15059,11 +15242,11 @@ internal enum Operations {
                 /// Only initiatives in this category.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/initiatives/GET/query/category`.
-                internal var category: Swift.String?
+                internal var category: Components.Schemas.Category?
                 /// Closed ones too.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/initiatives/GET/query/closed`.
-                internal var closed: Swift.String?
+                internal var closed: Swift.Bool?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/initiatives/GET/query/after`.
@@ -15071,7 +15254,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/initiatives/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -15084,10 +15267,10 @@ internal enum Operations {
                 internal init(
                     query: Swift.String? = nil,
                     member: Swift.String? = nil,
-                    category: Swift.String? = nil,
-                    closed: Swift.String? = nil,
+                    category: Components.Schemas.Category? = nil,
+                    closed: Swift.Bool? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.query = query
                     self.member = member
@@ -16217,11 +16400,11 @@ internal enum Operations {
                 /// Only open ones: queued or running.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/jobs/GET/query/open`.
-                internal var open: Swift.String?
+                internal var open: Swift.Bool?
                 /// Only those in this state.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/jobs/GET/query/state`.
-                internal var state: Swift.String?
+                internal var state: Components.Schemas.JobState?
                 /// Only this kind.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/jobs/GET/query/kind`.
@@ -16233,7 +16416,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/jobs/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -16243,11 +16426,11 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    open: Swift.String? = nil,
-                    state: Swift.String? = nil,
+                    open: Swift.Bool? = nil,
+                    state: Components.Schemas.JobState? = nil,
                     kind: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.open = open
                     self.state = state
@@ -16784,6 +16967,168 @@ internal enum Operations {
             }
         }
     }
+    /// Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/launch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)`.
+    internal enum GetLaunch {
+        internal static let id: Swift.String = "getLaunch"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.GetLaunch.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// Just these parts; the rest are left out. Unset: every part.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/query/only`.
+                internal var only: [Components.Schemas.LaunchPart]?
+                /// The app's local midnight: the inbox, runs and closed tasks are what's happened since then.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/query/since`.
+                internal var since: Foundation.Date?
+                /// Your time zone, an IANA one (Europe/London): Today is Today there. Unset: no Today.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/query/tz`.
+                internal var tz: Swift.String?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - only: Just these parts; the rest are left out. Unset: every part.
+                ///   - since: The app's local midnight: the inbox, runs and closed tasks are what's happened since then.
+                ///   - tz: Your time zone, an IANA one (Europe/London): Today is Today there. Unset: no Today.
+                internal init(
+                    only: [Components.Schemas.LaunchPart]? = nil,
+                    since: Foundation.Date? = nil,
+                    tz: Swift.String? = nil
+                ) {
+                    self.only = only
+                    self.since = since
+                    self.tz = tz
+                }
+            }
+            internal var query: Operations.GetLaunch.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetLaunch.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetLaunch.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GetLaunch.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.GetLaunch.Input.Path,
+                query: Operations.GetLaunch.Input.Query = .init(),
+                headers: Operations.GetLaunch.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/launch/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GetLaunchResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.GetLaunchResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetLaunch.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetLaunch.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// GetLaunchResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetLaunch.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GetLaunch.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/layout`.
@@ -17078,7 +17423,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/machines/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -17086,7 +17431,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -18068,7 +18413,7 @@ internal enum Operations {
                 /// Only people, or only agents.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/members/GET/query/kind`.
-                internal var kind: Swift.String?
+                internal var kind: Components.Schemas.MemberKind?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/members/GET/query/after`.
@@ -18076,7 +18421,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/members/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -18084,9 +18429,9 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    kind: Swift.String? = nil,
+                    kind: Components.Schemas.MemberKind? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.kind = kind
                     self.after = after
@@ -18520,7 +18865,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/members/{member}/profile/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -18528,7 +18873,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -18671,7 +19016,7 @@ internal enum Operations {
                 /// Only this kind.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/memories/GET/query/kind`.
-                internal var kind: Swift.String?
+                internal var kind: Components.Schemas.MemoryKind?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/memories/GET/query/after`.
@@ -18679,7 +19024,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/memories/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -18687,9 +19032,9 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    kind: Swift.String? = nil,
+                    kind: Components.Schemas.MemoryKind? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.kind = kind
                     self.after = after
@@ -20653,7 +20998,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/nodes/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -20661,7 +21006,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -20812,7 +21157,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/notes/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -20822,7 +21167,7 @@ internal enum Operations {
                 internal init(
                     file: Swift.String,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.file = file
                     self.after = after
@@ -21386,7 +21731,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/panes/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -21394,7 +21739,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -22652,7 +22997,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/pins/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -22660,7 +23005,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -22815,11 +23160,11 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/posts/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/posts/GET/query/order`.
-                internal var order: Swift.String?
+                internal var order: Components.Schemas.ListPostsRequestOrder?
                 /// A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/posts/GET/query/side_of`.
@@ -22827,7 +23172,7 @@ internal enum Operations {
                 /// A task's: only those outside its own thread.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/posts/GET/query/elsewhere`.
-                internal var elsewhere: Swift.String?
+                internal var elsewhere: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -22842,10 +23187,10 @@ internal enum Operations {
                     thread: Swift.String? = nil,
                     task: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil,
-                    order: Swift.String? = nil,
+                    limit: Swift.Int32? = nil,
+                    order: Components.Schemas.ListPostsRequestOrder? = nil,
                     sideOf: Swift.String? = nil,
-                    elsewhere: Swift.String? = nil
+                    elsewhere: Swift.Bool? = nil
                 ) {
                     self.thread = thread
                     self.task = task
@@ -23812,7 +24157,7 @@ internal enum Operations {
             }
         }
     }
-    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    /// Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
@@ -24984,12 +25329,12 @@ internal enum Operations {
                 /// The archived ones instead.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/projects/GET/query/archived`.
-                internal var archived: Swift.String?
+                internal var archived: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - archived: The archived ones instead.
-                internal init(archived: Swift.String? = nil) {
+                internal init(archived: Swift.Bool? = nil) {
                     self.archived = archived
                 }
             }
@@ -27096,7 +27441,7 @@ internal enum Operations {
                 /// Only those running, or stopping.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/GET/query/active`.
-                internal var active: Swift.String?
+                internal var active: Swift.Bool?
                 /// Only those woken in this channel.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/GET/query/channel`.
@@ -27108,7 +27453,7 @@ internal enum Operations {
                 /// Only runs at work at any time since then.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/GET/query/since`.
-                internal var since: Swift.String?
+                internal var since: Foundation.Date?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/GET/query/after`.
@@ -27116,7 +27461,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -27127,12 +27472,12 @@ internal enum Operations {
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    active: Swift.String? = nil,
+                    active: Swift.Bool? = nil,
                     channel: Swift.String? = nil,
                     agent: Swift.String? = nil,
-                    since: Swift.String? = nil,
+                    since: Foundation.Date? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.active = active
                     self.channel = channel
@@ -27425,7 +27770,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/activity/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -27433,7 +27778,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -27724,7 +28069,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -27732,7 +28077,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -27882,12 +28227,12 @@ internal enum Operations {
                 /// How many of its uses: 200 unless you say.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}/GET/query/log_limit`.
-                internal var logLimit: Swift.String?
+                internal var logLimit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - logLimit: How many of its uses: 200 unless you say.
-                internal init(logLimit: Swift.String? = nil) {
+                internal init(logLimit: Swift.Int32? = nil) {
                     self.logLimit = logLimit
                 }
             }
@@ -29584,7 +29929,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/syncs/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -29592,7 +29937,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -30019,11 +30364,11 @@ internal enum Operations {
                 /// Only tasks in this category.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/category`.
-                internal var category: Swift.String?
+                internal var category: Components.Schemas.Category?
                 /// Closed ones too.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/closed`.
-                internal var closed: Swift.String?
+                internal var closed: Swift.Bool?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/after`.
@@ -30031,7 +30376,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Only those under this epic: its id or ref.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/epic`.
@@ -30055,11 +30400,11 @@ internal enum Operations {
                 /// Only open ones that aren't held or blocked.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/ready`.
-                internal var ready: Swift.String?
+                internal var ready: Swift.Bool?
                 /// Only those closed (done or dropped) since then.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/tasks/GET/query/closed_since`.
-                internal var closedSince: Swift.String?
+                internal var closedSince: Foundation.Date?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -30081,17 +30426,17 @@ internal enum Operations {
                     query: Swift.String? = nil,
                     project: Swift.String? = nil,
                     member: Swift.String? = nil,
-                    category: Swift.String? = nil,
-                    closed: Swift.String? = nil,
+                    category: Components.Schemas.Category? = nil,
+                    closed: Swift.Bool? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil,
+                    limit: Swift.Int32? = nil,
                     epic: Swift.String? = nil,
                     parentTask: Swift.String? = nil,
                     sprint: Swift.String? = nil,
                     milestone: Swift.String? = nil,
                     kind: Swift.String? = nil,
-                    ready: Swift.String? = nil,
-                    closedSince: Swift.String? = nil
+                    ready: Swift.Bool? = nil,
+                    closedSince: Foundation.Date? = nil
                 ) {
                     self.query = query
                     self.project = project
@@ -31517,19 +31862,19 @@ internal enum Operations {
                 /// How many days, today the last: 7 unless you say.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/GET/query/days`.
-                internal var days: Swift.String?
+                internal var days: Swift.Int32?
                 /// Your time zone: minutes east of UTC.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/GET/query/tz`.
-                internal var tz: Swift.String?
+                internal var tz: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - days: How many days, today the last: 7 unless you say.
                 ///   - tz: Your time zone: minutes east of UTC.
                 internal init(
-                    days: Swift.String? = nil,
-                    tz: Swift.String? = nil
+                    days: Swift.Int32? = nil,
+                    tz: Swift.Int32? = nil
                 ) {
                     self.days = days
                     self.tz = tz
@@ -31676,15 +32021,15 @@ internal enum Operations {
                 /// The first day.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/from_day`.
-                internal var fromDay: Swift.String
+                internal var fromDay: Components.Schemas.Date
                 /// The last day.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/to_day`.
-                internal var toDay: Swift.String
+                internal var toDay: Components.Schemas.Date
                 /// Your time zone: minutes east of UTC.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/tz`.
-                internal var tz: Swift.String?
+                internal var tz: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -31694,9 +32039,9 @@ internal enum Operations {
                 ///   - tz: Your time zone: minutes east of UTC.
                 internal init(
                     events: Swift.String,
-                    fromDay: Swift.String,
-                    toDay: Swift.String,
-                    tz: Swift.String? = nil
+                    fromDay: Components.Schemas.Date,
+                    toDay: Components.Schemas.Date,
+                    tz: Swift.Int32? = nil
                 ) {
                     self.events = events
                     self.fromDay = fromDay
@@ -31982,7 +32327,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/terminals/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -31990,7 +32335,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -32417,7 +32762,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -32429,7 +32774,7 @@ internal enum Operations {
                     channel: Swift.String? = nil,
                     project: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.channel = channel
                     self.project = project
@@ -32718,29 +33063,43 @@ internal enum Operations {
                 /// Its newest posts too (`limit` of them), oldest first.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/GET/query/include_posts`.
-                internal var includePosts: Swift.String?
+                internal var includePosts: Swift.Bool?
                 /// Its pinned links too.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/GET/query/include_pins`.
-                internal var includePins: Swift.String?
+                internal var includePins: Swift.Bool?
                 /// With include_posts: how many, 1 to 200 (50 when unset).
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
+                /// Agents' runs going on in it too, newest first.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/GET/query/include_runs`.
+                internal var includeRuns: Swift.Bool?
+                /// Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/GET/query/include_available`.
+                internal var includeAvailable: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - includePosts: Its newest posts too (`limit` of them), oldest first.
                 ///   - includePins: Its pinned links too.
                 ///   - limit: With include_posts: how many, 1 to 200 (50 when unset).
+                ///   - includeRuns: Agents' runs going on in it too, newest first.
+                ///   - includeAvailable: Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
                 internal init(
-                    includePosts: Swift.String? = nil,
-                    includePins: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    includePosts: Swift.Bool? = nil,
+                    includePins: Swift.Bool? = nil,
+                    limit: Swift.Int32? = nil,
+                    includeRuns: Swift.Bool? = nil,
+                    includeAvailable: Swift.Bool? = nil
                 ) {
                     self.includePosts = includePosts
                     self.includePins = includePins
                     self.limit = limit
+                    self.includeRuns = includeRuns
+                    self.includeAvailable = includeAvailable
                 }
             }
             internal var query: Operations.GetThread.Input.Query
@@ -33091,6 +33450,425 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.ListThreadFiles.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The PRs this thread is watching, first first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)`.
+    internal enum ListGithubWatches {
+        internal static let id: Swift.String = "listGithubWatches"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/path/thread`.
+                internal var thread: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - thread:
+                internal init(
+                    workspace: Swift.String,
+                    thread: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.thread = thread
+                }
+            }
+            internal var path: Operations.ListGithubWatches.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListGithubWatches.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListGithubWatches.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListGithubWatches.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.ListGithubWatches.Input.Path,
+                headers: Operations.ListGithubWatches.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListGithubWatchesResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListGithubWatchesResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListGithubWatches.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListGithubWatches.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListGithubWatchesResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListGithubWatches.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListGithubWatches.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)`.
+    internal enum CreateGithubWatch {
+        internal static let id: Swift.String = "createGithubWatch"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/path/thread`.
+                internal var thread: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - thread:
+                internal init(
+                    workspace: Swift.String,
+                    thread: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.thread = thread
+                }
+            }
+            internal var path: Operations.CreateGithubWatch.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateGithubWatch.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateGithubWatch.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CreateGithubWatch.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.CreateGithubWatchRequest)
+            }
+            internal var body: Operations.CreateGithubWatch.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.CreateGithubWatch.Input.Path,
+                headers: Operations.CreateGithubWatch.Input.Headers = .init(),
+                body: Operations.CreateGithubWatch.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.CreateGithubWatchResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.CreateGithubWatchResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CreateGithubWatch.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CreateGithubWatch.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// CreateGithubWatchResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.CreateGithubWatch.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.CreateGithubWatch.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)`.
+    internal enum DeleteGithubWatch {
+        internal static let id: Swift.String = "deleteGithubWatch"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/path/thread`.
+                internal var thread: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/path/github_watch`.
+                internal var githubWatch: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - thread:
+                ///   - githubWatch:
+                internal init(
+                    workspace: Swift.String,
+                    thread: Swift.String,
+                    githubWatch: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.thread = thread
+                    self.githubWatch = githubWatch
+                }
+            }
+            internal var path: Operations.DeleteGithubWatch.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteGithubWatch.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteGithubWatch.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.DeleteGithubWatch.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.DeleteGithubWatch.Input.Path,
+                headers: Operations.DeleteGithubWatch.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/DELETE/responses/200/content/application\/json`.
+                    case json(Components.Schemas.DeleteGithubWatchResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.DeleteGithubWatchResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.DeleteGithubWatch.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.DeleteGithubWatch.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// DeleteGithubWatchResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.DeleteGithubWatch.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.DeleteGithubWatch.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -33579,7 +34357,7 @@ internal enum Operations {
                 /// Only those timed at or after it.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/timings/GET/query/since`.
-                internal var since: Swift.String?
+                internal var since: Foundation.Date?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/timings/GET/query/after`.
@@ -33587,7 +34365,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/timings/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -33597,9 +34375,9 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     name: Swift.String? = nil,
-                    since: Swift.String? = nil,
+                    since: Foundation.Date? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.name = name
                     self.since = since
@@ -33885,11 +34663,11 @@ internal enum Operations {
                 /// Just these sections (those a today.updated named), the rest left out; unset, all of yours.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/today/GET/query/sections`.
-                internal var sections: Swift.String?
+                internal var sections: [Swift.String]?
                 /// Also every section you could add.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/today/GET/query/available`.
-                internal var available: Swift.String?
+                internal var available: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -33898,8 +34676,8 @@ internal enum Operations {
                 ///   - available: Also every section you could add.
                 internal init(
                     tz: Swift.String,
-                    sections: Swift.String? = nil,
-                    available: Swift.String? = nil
+                    sections: [Swift.String]? = nil,
+                    available: Swift.Bool? = nil
                 ) {
                     self.tz = tz
                     self.sections = sections
@@ -34191,7 +34969,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/unregistered-agents/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -34199,7 +34977,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -34623,19 +35401,19 @@ internal enum Operations {
                 /// How many days, today the last: 7 unless you say.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/usage/GET/query/days`.
-                internal var days: Swift.String?
+                internal var days: Swift.Int32?
                 /// Your time zone: minutes east of UTC.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/usage/GET/query/tz`.
-                internal var tz: Swift.String?
+                internal var tz: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - days: How many days, today the last: 7 unless you say.
                 ///   - tz: Your time zone: minutes east of UTC.
                 internal init(
-                    days: Swift.String? = nil,
-                    tz: Swift.String? = nil
+                    days: Swift.Int32? = nil,
+                    tz: Swift.Int32? = nil
                 ) {
                     self.days = days
                     self.tz = tz
@@ -35041,12 +35819,12 @@ internal enum Operations {
                 /// A kept revision of its file; the newest when left out.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}/GET/query/revision`.
-                internal var revision: Swift.String?
+                internal var revision: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - revision: A kept revision of its file; the newest when left out.
-                internal init(revision: Swift.String? = nil) {
+                internal init(revision: Swift.Int32? = nil) {
                     self.revision = revision
                 }
             }
@@ -35333,7 +36111,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}/events/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -35341,7 +36119,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit
@@ -35495,7 +36273,7 @@ internal enum Operations {
                 /// How many at most.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}/runs/GET/query/limit`.
-                internal var limit: Swift.String?
+                internal var limit: Swift.Int32?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -35503,7 +36281,7 @@ internal enum Operations {
                 ///   - limit: How many at most.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.String? = nil
+                    limit: Swift.Int32? = nil
                 ) {
                     self.after = after
                     self.limit = limit

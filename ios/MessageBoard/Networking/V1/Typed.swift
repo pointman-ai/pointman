@@ -44,6 +44,14 @@ extension BoardV1 {
     /// A time as the apps' models keep it: seconds since 1970.
     static func seconds(_ date: Date?) -> Double? { date?.timeIntervalSince1970 }
 
+    /// A typed message read from protobuf's JSON outside the client (an event, a stand-in's answer in a test), with
+    /// times as the client reads them (ProtoDates): a plain JSONDecoder takes a date only as a number.
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { d in try ProtoDates().decode(d.singleValueContainer().decode(String.self)) }
+        return try decoder.decode(type, from: data)
+    }
+
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
     static func number(_ id: (any TypedId)?) -> Int? { id?.number }
 
@@ -94,6 +102,14 @@ struct Linked {
         epics = byId(l?.epics) { $0.id?.value }
         projects = byId(l?.projects) { $0.id?.value }
         files = byId(l?.files) { $0.id?.value }
+    }
+
+    /// Several pages' summaries as one (a list read a page at a time).
+    init(merging pages: [Components.Schemas.Linked]) {
+        func all<T>(_ list: (Components.Schemas.Linked) -> [T]?) -> [T] { pages.flatMap { list($0) ?? [] } }
+        self.init(Components.Schemas.Linked(channels: all(\.channels), epics: all(\.epics), files: all(\.files),
+                                            members: all(\.members), posts: all(\.posts), projects: all(\.projects),
+                                            tasks: all(\.tasks), threads: all(\.threads)))
     }
 
     static let none = Linked(nil)

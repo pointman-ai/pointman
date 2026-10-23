@@ -105,7 +105,8 @@ service BlockService {
   // Add a block to one of your posts, after another (in that one's list: a stack's children, or the post's own), or
   // first in the post. It's checked with the rest of the post, as CreatePost checks it.
   rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
-  // Replace a block, its id saying which: its children sent with their ids keep them.
+  // Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no
+  // children keeps the ones it has.
   rpc UpdateBlock(UpdateBlockRequest) returns (UpdateBlockResponse);
   // Remove a block, with its children. A post's last block stays: delete the post instead.
   rpc DeleteBlock(DeleteBlockRequest) returns (DeleteBlockResponse);

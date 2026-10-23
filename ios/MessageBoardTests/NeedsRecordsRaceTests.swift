@@ -39,9 +39,9 @@ final class NeedsRecordsRaceTests: XCTestCase {
     func testFailedSeenAfterBoardSwitch() async throws {
         let (urlA, tokenA) = board(), (urlB, tokenB) = board()
         let apiA = API(baseURL: urlA, token: tokenA)
-        let coreA = ReviewCore(records: NeedsRecordsTests.core, seenDelay: 0.8, seenFails: true)
+        let coreA = ReviewCore(records: NeedsRecordsTests.typed, seenDelay: 0.8, seenFails: true)
         BoardV1.answer(apiA, with: coreA)
-        let coreB = ReviewCore(records: "[]")
+        let coreB = ReviewCore(records: "{}")
         coreB.recordsFail = true
         BoardV1.answer(API(baseURL: urlB, token: tokenB), with: coreB)
 
@@ -61,7 +61,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
         let kept = try await cached(model.api, has: doneID)
         print("REVIEW-RACE switch: on \(model.api?.baseURL.host ?? "-") shown \(shown) cached \(kept) notice \(model.notice ?? "-")")
         print("REVIEW-RACE switch: B was asked \(coreB.sent)")
-        XCTAssertFalse(coreB.sent.contains { $0.hasSuffix("/needs-you/records") }, "A's late failure asks nothing of B")
+        XCTAssertFalse(coreB.sent.contains { $0.hasSuffix("/needRecords") }, "A's late failure asks nothing of B")
         XCTAssertNil(model.notice, "nor says anything on B")
         XCTAssertFalse(shown.contains(doneID), "board A's record shows on board B")
         XCTAssertFalse(kept.contains(doneID), "board A's record is in board B's disk cache")
@@ -73,7 +73,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
     func testFailedSeenAfterAnEventClearedIt() async throws {
         let (url, token) = board()
         let api = API(baseURL: url, token: token)
-        let core = ReviewCore(records: NeedsRecordsTests.core, seenDelay: 0.8, seenFails: true)
+        let core = ReviewCore(records: NeedsRecordsTests.typed, seenDelay: 0.8, seenFails: true)
         BoardV1.answer(api, with: core)
         let model = AppModel(api: api)
         await model.loadNeedsRecords()
@@ -98,8 +98,8 @@ final class NeedsRecordsRaceTests: XCTestCase {
     func testControlSwitchWithWorkingGet() async throws {
         let (urlA, tokenA) = board(), (urlB, tokenB) = board()
         let apiA = API(baseURL: urlA, token: tokenA)
-        BoardV1.answer(apiA, with: ReviewCore(records: NeedsRecordsTests.core, seenDelay: 0.8, seenFails: true))
-        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: ReviewCore(records: "[]"))
+        BoardV1.answer(apiA, with: ReviewCore(records: NeedsRecordsTests.typed, seenDelay: 0.8, seenFails: true))
+        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: ReviewCore(records: "{}"))
         let model = AppModel(api: apiA)
         await model.loadNeedsRecords()
         let done = try XCTUnwrap(model.needsRecords.first { $0.id == doneID })
@@ -116,6 +116,8 @@ final class NeedsRecordsRaceTests: XCTestCase {
     // MARK: every way records come (ss-oai, [9388]): a page of events and the fallback refresh, across a sign-in
 
     private let otherList = #"[{"id": "nixos/health/disk", "state": "error", "title": "Disk nearly full", "version": 2, "updated_at": "2026-10-13T09:10:00Z"}]"#
+    /// the same, as the typed ListNeedRecords answers it (events keep /v1's until TYPES-6)
+    private let otherTyped = #"{"needRecords": [{"id": {"value": "nixos/health/disk"}, "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
 
     /// A page of needs_you.changed with these records, as GET …/events answers
     private func page(_ records: [Any], next: String) -> String {
@@ -145,8 +147,8 @@ final class NeedsRecordsRaceTests: XCTestCase {
         defer { cleanUp() }
         let (urlA, tokenA) = board(), (urlB, tokenB) = board()
         let a = API(baseURL: urlA, token: tokenA)
-        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.core, pages: [page(coreList, next: "a_2")], held: ["/events"])
-        let coreB = BoardCore(name: "b", records: otherList, held: ["/needs-you/records"])
+        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.typed, pages: [page(coreList, next: "a_2")], held: ["/events"])
+        let coreB = BoardCore(name: "b", records: otherTyped, held: ["/needRecords"])
         BoardV1.answer(a, with: coreA)
         BoardV1.answer(API(baseURL: urlB, token: tokenB), with: coreB)
         let model = AppModel(api: a)
@@ -157,10 +159,10 @@ final class NeedsRecordsRaceTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(model.needsRecords.contains { $0.id == doneID }, "A's records in B's list")
         XCTAssertEqual(model.needsYou, 0)
-        try await until("B's own launch and records asked for") { coreB.sent.contains { $0.hasSuffix("/needs-you/records") } }
+        try await until("B's own launch and records asked for") { coreB.sent.contains { $0.hasSuffix("/needRecords") } }
         let cachedEarly = DiskCache(api: model.api)?.needsRecords()?.map(\.id) ?? []
         XCTAssertFalse(cachedEarly.contains(doneID), "A's records in B's cache")
-        coreB.release("/needs-you/records")
+        coreB.release("/needRecords")
         try await until("B's records") { model.needsRecords.map(\.id) == ["nixos/health/disk"] }
         try await until("B's events") { coreB.sent.contains { $0.contains("/events?") } }
         let asked = coreB.sent.filter { $0.contains("/events?") }
@@ -178,16 +180,16 @@ final class NeedsRecordsRaceTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: "MBLiveEvents")
         let (urlA, tokenA) = board(), (urlB, tokenB) = board()
         let a = API(baseURL: urlA, token: tokenA)
-        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.core, held: ["/needs-you/records"])
+        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.typed, held: ["/needRecords"])
         BoardV1.answer(a, with: coreA)
-        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: BoardCore(name: "b", records: otherList))
+        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: BoardCore(name: "b", records: otherTyped))
         let model = AppModel(api: a)
         let refreshing = Task { await model.refreshBoard() }
-        try await until("A's records asked for") { coreA.sent.contains { $0.hasSuffix("/needs-you/records") } }
+        try await until("A's records asked for") { coreA.sent.contains { $0.hasSuffix("/needRecords") } }
         try await model.pair(url: urlB, token: tokenB, name: "race")
         await model.loadNeedsRecords()
         XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"])
-        coreA.release("/needs-you/records")
+        coreA.release("/needRecords")
         await refreshing.value
         XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"], "A's answer came after B's list")
         XCTAssertEqual(model.needsYou, 1)
@@ -202,20 +204,20 @@ final class NeedsRecordsRaceTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: "MBLiveEvents")
         let (urlA, tokenA) = board(), (urlB, tokenB) = board()
         let a = API(baseURL: urlA, token: tokenA)
-        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.core, held: ["/members"])
+        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.typed, held: ["/members"])
         BoardV1.answer(a, with: coreA)
-        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: BoardCore(name: "b", records: otherList))
+        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: BoardCore(name: "b", records: otherTyped))
         let model = AppModel(api: a)
         XCTAssertTrue(model.members.isEmpty, "the refresh waits for the members first")
         let refreshing = Task { await model.refreshBoard() }
         try await until("A's members asked for") { coreA.sent.contains { $0.hasSuffix("/members") } }
-        XCTAssertFalse(coreA.sent.contains { $0.hasSuffix("/needs-you/records") }, "A's records not asked for yet")
+        XCTAssertFalse(coreA.sent.contains { $0.hasSuffix("/needRecords") }, "A's records not asked for yet")
         try await model.pair(url: urlB, token: tokenB, name: "race")
         await model.loadNeedsRecords()
         XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"])
         coreA.release("/members")
         await refreshing.value
-        XCTAssertTrue(coreA.sent.contains { $0.hasSuffix("/needs-you/records") }, "A's refresh went on to ask for its records")
+        XCTAssertTrue(coreA.sent.contains { $0.hasSuffix("/needRecords") }, "A's refresh went on to ask for its records")
         XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"], "A's records, asked after B's list")
         XCTAssertEqual(model.needsYou, 1)
         let kept = try await cached(model.api, has: doneID)
@@ -229,13 +231,13 @@ final class NeedsRecordsRaceTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: "MBLiveEvents")
         let (url, token) = board()
         let api = API(baseURL: url, token: token)
-        let core = BoardCore(name: "a", records: NeedsRecordsTests.core, held: ["/needs-you/records"])
+        let core = BoardCore(name: "a", records: NeedsRecordsTests.typed, held: ["/needRecords"])
         BoardV1.answer(api, with: core)
         let model = AppModel(api: api)
         let refreshing = Task { await model.refreshBoard() }
-        try await until("the records asked for") { core.sent.contains { $0.hasSuffix("/needs-you/records") } }
+        try await until("the records asked for") { core.sent.contains { $0.hasSuffix("/needRecords") } }
         model.apply([try event(["type": "needs_you.changed", "cursor": "a_2", "needs_records": Array(coreList.prefix(1))])])
-        core.release("/needs-you/records")
+        core.release("/needRecords")
         await refreshing.value
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"], "the event's list, newer")
     }
@@ -277,10 +279,10 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         case "/v1/me":
             return ok(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
         case let p where p.hasSuffix("/launch"): return ok(#"{"cursor": "\#(name)_1"}"#)
-        case let p where p.hasSuffix("/needs-you/records"): return ok(records)
-        case let p where p.hasSuffix("/channels"): return ok("[]")
+        case let p where p.hasSuffix("/needRecords"): return ok(records)
+        case let p where p.hasSuffix("/channels"): return ok("{}")
         case let p where p.hasSuffix("/agents"): return ok("[]")       // beside the members, which a refresh may hold
-        case let p where p.hasSuffix("/inbox"): return ok(#"{"items": [], "unread": 0}"#)
+        case let p where p.hasSuffix("/inbox"): return ok("{}")
         case let p where p.hasSuffix("/events"):
             if let next = lock.withLock({ pages.isEmpty ? nil : pages.removeFirst() }) { return ok(next) }
             try await Task.sleep(for: .seconds(60))                          // nothing new: the long poll waits
@@ -318,12 +320,12 @@ private final class ReviewCore: ClientTransport, @unchecked Sendable {
         let ok = { (status: Int, json: String) in
             (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(Data(json.utf8)))
         }
-        if path.hasSuffix("/seen") {
+        if path.hasSuffix("/needRecords:acknowledge") {
             if seenDelay > 0 { try await Task.sleep(for: .seconds(seenDelay)) }
             if seenFails { throw URLError(.timedOut) }
-            return (HTTPResponse(status: .noContent), nil)
+            return ok(200, "{}")
         }
-        if path.hasSuffix("/needs-you/records") {
+        if path.hasSuffix("/needRecords") {
             if recordsFail { throw URLError(.notConnectedToInternet) }
             return ok(200, records)
         }
