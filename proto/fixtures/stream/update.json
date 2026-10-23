@@ -1,0 +1,56 @@
+{
+ "kind": "update",
+ "frames": [
+  {
+   "name": "update",
+   "from": "node",
+   "today": {
+    "t": "update",
+    "kinds": [
+     "node_ping",
+     "rescan"
+    ],
+    "extensions": [
+     {
+      "id": "resolve",
+      "version": "1.0.0",
+      "state": "failed"
+     }
+    ],
+    "clients": [
+     {
+      "id": "codex",
+      "version": "0.154.0",
+      "how": "pointman"
+     }
+    ]
+   },
+   "typed": {
+    "update": {
+     "offer": {
+      "kinds": [
+       "node_ping",
+       "rescan"
+      ],
+      "extensions": [
+       {
+        "id": {
+         "value": "resolve"
+        },
+        "version": "1.0.0",
+        "state": "failed"
+       }
+      ],
+      "clients": [
+       {
+        "id": "codex",
+        "version": "0.154.0",
+        "how": "pointman"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

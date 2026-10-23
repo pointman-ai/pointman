@@ -1,0 +1,20 @@
+{
+ "kind": "gap",
+ "frames": [
+  {
+   "name": "gap",
+   "from": "core",
+   "today": {
+    "t": "gap",
+    "cursor": "evt_90233"
+   },
+   "typed": {
+    "gap": {
+     "cursor": {
+      "value": "evt_90233"
+     }
+    }
+   }
+  }
+ ]
+}
