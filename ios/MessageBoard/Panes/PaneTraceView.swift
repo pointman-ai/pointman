@@ -867,7 +867,8 @@ extension TraceRowView.Tint {
 }
 
 /// A row's bar: the axis's grid and breaks, the bar (a folded row's calls marked along it), its time and cost after
-/// it (else before it, else inside its end), SLOWEST, and the playhead while it's live.
+/// it (else before it, else inside its end, clear of the playhead where it can be), SLOWEST, and the playhead while
+/// it's live.
 private struct TraceLane: View {
     let look: TraceRowView.Look
 
@@ -927,11 +928,21 @@ private struct TraceLane: View {
             let badge = context.resolve(Text("SLOWEST").font(.caption2.weight(.bold)).tracking(0.5).foregroundStyle(Tone.warm))
             let badgeSize = l.slowest ? badge.measure(in: size) : .zero
             let need = size0.width + 6 + (l.slowest ? badgeSize.width + 14 : 0)
+            // now, while it's live: under the labels, which keep clear of it where they can (loupe, 17979 [19322])
+            let now: CGFloat? = l.playhead.map { axis.x($0) * w }.flatMap { $0 >= 0 && $0 <= w ? $0 : nil }
+            if let now {
+                context.fill(Path(CGRect(x: now, y: 0, width: 1.5, height: size.height)), with: .color(Tone.working.opacity(0.75)))
+            }
+            func clear(_ a: CGFloat) -> Bool { now.map { a + need + 2 < $0 || a - 2 > $0 + 1.5 } ?? true }
+            let after = right + need + 4 <= w ? right + 6 : nil
+            let before = left - need - 4 >= 0 ? left - need - 2 : nil
+            let within = right - max(left, 0) >= need + 8 ? right - need - 4 : nil
             var at: CGFloat?
             var inside = false
-            if right + need + 4 <= w { at = right + 6 }
-            else if left - need - 4 >= 0 { at = left - need - 2 }
-            else if right - max(left, 0) >= need + 8 { at = right - need - 4; inside = true }
+            if let a = after, clear(a) { at = a }
+            else if let a = before, clear(a) { at = a }
+            else if let a = within { at = a; inside = true }
+            else if let a = after ?? before { at = a; inside = true }  // nowhere clear of now: on a backing, over it
             if let at {
                 if inside {                                              // over the bar's marks: on a backing, to read
                     let back = CGRect(x: at - 4, y: mid - size0.height / 2 - 1, width: size0.width + 8, height: size0.height + 2)
@@ -942,13 +953,6 @@ private struct TraceLane: View {
                     let r = CGRect(x: at + size0.width + 8, y: mid - badgeSize.height / 2 - 1, width: badgeSize.width + 10, height: badgeSize.height + 2)
                     context.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(Tone.warm.opacity(Fill.chip)))
                     context.draw(badge, at: CGPoint(x: r.midX, y: mid))
-                }
-            }
-            // now, while it's live
-            if let now = l.playhead {
-                let x = axis.x(now) * w
-                if x >= 0 && x <= w {
-                    context.fill(Path(CGRect(x: x, y: 0, width: 1.5, height: size.height)), with: .color(Tone.working.opacity(0.75)))
                 }
             }
         }

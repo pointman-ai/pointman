@@ -626,6 +626,16 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(TraceNavigator.thread("17979"), 17979)
     }
 
+    /// A running row counts and names the agents its bars draw (its live trace's), then any more the summary has
+    /// (loupe, 17979 [19322]: "2 agents" over 7 bars).
+    func testARunningRowsAgentsAreItsBars() throws {
+        let trace = try Self.trace(Self.fixture())
+        let item = PaneTraceSummaries.Item(id: "17856", thread: 17856, title: "Security fixes", state: .live, agents: ["cairn", "loupe"])
+        XCTAssertEqual(TraceNavigator.agents(item, drawn: trace),
+                       ["pm-cli", "cairn", "editor", "search", "routeman", "secfix-spark", "secfix-libs", "loupe"])
+        XCTAssertEqual(TraceNavigator.agents(item, drawn: nil), ["cairn", "loupe"], "no bars: the summary's")
+    }
+
     // MARK: words
 
     func testWords() {

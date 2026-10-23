@@ -122,7 +122,7 @@ enum TraceLinks {
     /// `pointman://thread/17979?post=18763` or `pointman://message/18763`: (thread, nil) or (nil, post).
     static func parse(_ text: String) -> (thread: Int?, post: Int?)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: t), let scheme = url.scheme, ["pointman", "messageboard"].contains(scheme),
+        guard let url = URL(string: t), let scheme = url.scheme, AppModel.schemes.contains(scheme),
               let host = url.host, let n = Int(url.pathComponents.dropFirst().first ?? "") else { return nil }
         switch host {
         case "thread": return (n, nil)
@@ -338,9 +338,11 @@ struct TraceNavigator: View {
     /// A trace's line: its title, agents and machines, how long and what it cost, and Live or when it ended; a live one's
     /// agents' bars under it, from its compact waterfall.
     private func row(_ item: PaneTraceSummaries.Item, picked: Bool) -> some View {
+        let bars = item.state == .live ? item.thread.flatMap { t in live.first { Self.thread($0.trace.thread) == t }?.trace } : nil
+        let agents = Self.agents(item, drawn: bars)
         let took = item.state == .live ? item.start.map { Date().timeIntervalSince($0) * 1000 } ?? 0     // running: until now
             : item.totals.ms ?? item.start.map { (item.end ?? Date()).timeIntervalSince($0) * 1000 } ?? 0
-        let meta = ["\(item.agents.count) agent\(item.agents.count == 1 ? "" : "s")" + (item.machines.count > 1 ? " on \(item.machines.count) machines" : ""),
+        let meta = ["\(agents.count) agent\(agents.count == 1 ? "" : "s")" + (item.machines.count > 1 ? " on \(item.machines.count) machines" : ""),
                     TraceText.duration(took), TraceText.money(item.totals.cost)].joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
@@ -355,18 +357,19 @@ struct TraceNavigator: View {
                 }
             }
             Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
-            if !item.agents.isEmpty {
-                Text(item.agents.map { "@\($0)" }.joined(separator: " ")).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+            if !agents.isEmpty {
+                Text(agents.map { "@\($0)" }.joined(separator: " ")).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
-            if item.state == .live, let thread = item.thread,
-               let bars = live.first(where: { Self.thread($0.trace.thread) == thread })?.trace {
+            if let bars {
                 TraceBars(trace: bars, width: wide && opened != nil ? 320 : max(width - Space.m * 2, 200)).padding(.top, 2)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(picked && PaneTraceList.ringed ? Tone.working.opacity(0.12)          // the keys' pick, on the Mac
-                    : opened == item.thread && item.thread != nil ? Color.primary.opacity(0.05) : .clear)
+        .background(picked && PaneTraceList.ringed ? Tone.working.opacity(0.12) : .clear)   // the keys' pick, on the Mac
+        .overlay(alignment: .leading) {                                 // the one open on the right: an accent bar of its own
+            if opened != nil && opened == item.thread { Rectangle().fill(Tone.working).frame(width: 3) }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("trace-item-\(item.id)")
     }
@@ -411,6 +414,15 @@ struct TraceNavigator: View {
         } else {
             MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// A running row's agents: those its bars draw (its live trace's), then any more the summary has, each once.
+    static func agents(_ item: PaneTraceSummaries.Item, drawn: PaneTrace?) -> [String] {
+        let drawing = drawn?.spans.filter { $0.kind == .agent && $0.parent == nil }
+            .map { $0.agent ?? ($0.name.hasPrefix("@") ? String($0.name.dropFirst()) : $0.name) } ?? []
+        var out: [String] = []
+        for a in drawing + item.agents where !out.contains(a) { out.append(a) }
+        return out
     }
 
     /// A trace's thread, as a number (`17979` or `thr_17979`).
