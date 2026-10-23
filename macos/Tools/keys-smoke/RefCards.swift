@@ -146,7 +146,14 @@ private struct RefCardsTransport: ClientTransport {
     for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
     check("typing loupe and Return opens loupe's profile", nav.detailPath == [.profile("loupe")], said())
 
-    // its card beside the board: ⌥⌘L there too (the board's selected card), and Return on the first opens PFE-13's card
+    // its card beside the board: ⌥⌘L there too (the board's selected card), and Return on the first opens PFE-13's card.
+    // The keys back on the board first, as at the start: the picker and the pages opened since took them, and a Return
+    // with them elsewhere opened nothing (⌥⌘L still acted on the selected card, from anywhere)
+    nav.detailPath = []
+    nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    projects.keyTask = nil                                          // so onTheBoard opens the board and selects again
+    await settle(0.8)
     await onTheBoard()
     await press("enter", window: window, gap: 1.4)                  // PFE-12's card beside the board, its references looked up
     for _ in 0..<12 where !projects.missing.contains("PFE-99") { await settle(0.25) }
