@@ -40,8 +40,10 @@ use tracing::{debug, info, warn};
 use super::host::{Host, Launch, NodeMethods};
 use super::manifest::Manifest;
 use super::{read_json, stop_and_wait, write_json, Extensions};
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
+use crate::types::pointman::v1::{OauthCodeParams, OauthCodeResult, OauthStartParams, OauthStartResult};
 
 /// Core's jobs for these: signing in.
 pub const KINDS: &[&str] = &["oauth_start", "oauth_code"];
@@ -163,6 +165,21 @@ fn done(message: String, result: Value) -> Outcome {
 
 fn failed(message: String) -> Outcome {
     Outcome { status: "failed", message, result: None }
+}
+
+/// One of [`KINDS`]' params, read through its message.
+enum OauthJob {
+    Start(OauthStartParams),
+    Code(OauthCodeParams),
+}
+
+/// `oauth_code`'s result: whom it signed in, and the tools they have, as the extension says them (null if it
+/// doesn't).
+fn signed_in(out: &Value) -> OauthCodeResult {
+    let free = |k: &str| -> Option<buffa_types::google::protobuf::Value> {
+        serde_json::from_value(out.get(k).cloned().unwrap_or(Value::Null)).ok()
+    };
+    OauthCodeResult { person: free("person").into(), tools: free("tools").into(), ..Default::default() }
 }
 
 impl Extensions {
@@ -327,35 +344,52 @@ impl Extensions {
 
     /// `oauth_start` and `oauth_code`.
     pub(super) async fn perform_mcp(&self, cmd: &Command) -> Outcome {
-        let ext = str_of(&cmd.params, "extension");
+        let job = if cmd.kind == "oauth_start" {
+            jobparams::params(&cmd.params).map(OauthJob::Start)
+        } else {
+            jobparams::params(&cmd.params).map(OauthJob::Code)
+        };
+        let job = match job {
+            Ok(job) => job,
+            Err(e) => return failed(e),
+        };
+        let ext = match &job {
+            OauthJob::Start(p) => p.extension.as_str(),
+            OauthJob::Code(p) => p.extension.as_str(),
+        };
         let Some(host) = self.mcp_host(ext) else {
             let what = if ext.is_empty() { "that extension" } else { ext };
             return failed(format!("{} doesn't have {what} on", self.opts.machine));
         };
         let name = name_of(&host);
-        let out = if cmd.kind == "oauth_start" {
-            self.oauth_start(&host, &name, &cmd.params).await
-        } else {
-            self.oauth_code(&host, &name, &cmd.params).await
+        let out = match &job {
+            OauthJob::Start(p) => self.oauth_start(&host, &name, p).await,
+            OauthJob::Code(p) => self.oauth_code(&host, &name, p).await,
         };
         // never the code: the errors say what failed, and the code isn't in them
         out.unwrap_or_else(|e| failed(format!("{name}: {e}")))
     }
 
-    async fn oauth_start(&self, host: &Arc<Host>, name: &str, p: &Value) -> Result<Outcome, String> {
-        let person = str_of(p, "person");
+    async fn oauth_start(&self, host: &Arc<Host>, name: &str, p: &OauthStartParams) -> Result<Outcome, String> {
+        let person = p.person.as_str();
         if person.is_empty() {
             return Err("who's signing in? (no person)".into());
         }
-        let out = self.start_sign_in(host, person, p.get("started_by").and_then(Value::as_str)).await?;
+        let out = self.start_sign_in(host, person, p.started_by.as_deref()).await?;
         Ok(match out.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-            Some(url) => done(format!("Open the link to sign in to {name}"), json!({"url": url})),
-            None => done(format!("Already signed in to {name}"), json!({"signed_in": true})),
+            Some(url) => {
+                let r = OauthStartResult { url: Some(url.into()), ..Default::default() };
+                done(format!("Open the link to sign in to {name}"), jobparams::value(&r))
+            }
+            None => {
+                let r = OauthStartResult { signed_in: Some(true), ..Default::default() };
+                done(format!("Already signed in to {name}"), jobparams::value(&r))
+            }
         })
     }
 
-    async fn oauth_code(&self, host: &Arc<Host>, name: &str, p: &Value) -> Result<Outcome, String> {
-        let state = str_of(p, "state");
+    async fn oauth_code(&self, host: &Arc<Host>, name: &str, p: &OauthCodeParams) -> Result<Outcome, String> {
+        let state = p.state.as_str();
         if state.is_empty() {
             return Err("which sign-in? (no state)".into());
         }
@@ -371,9 +405,8 @@ impl Extensions {
         let back = json!({"state": state, "code": code, "iss": got.get("iss").cloned().unwrap_or(Value::Null)});
         let out =
             host.call("oauth.callback", back, Duration::from_secs(120), START_WAIT).await.map_err(|e| e.message)?;
-        let person = out.get("person").cloned().unwrap_or(Value::Null);
-        let shown = person.as_str().unwrap_or("?");
-        Ok(done(format!("Signed in to {name} for @{shown}"), json!({"person": person, "tools": out.get("tools")})))
+        let shown = out.get("person").and_then(Value::as_str).unwrap_or("?");
+        Ok(done(format!("Signed in to {name} for @{shown}"), jobparams::value(&signed_in(&out))))
     }
 
     /// The extension's sign-in link for `person`, and core told its state (so the code comes back to
@@ -785,6 +818,33 @@ mod tests {
         }
         let no = x.fix_sign_in("spacesheep", "../james", Some("../james"), None).await;
         assert_eq!(no.unwrap_err(), "no part \"../james\" under spacesheep");
+
+        // core's jobs, as the fixtures have them: read through their messages to the extension they name
+        for kind in KINDS {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+            let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let cmd = Command {
+                id: 1,
+                kind: kind.to_string(),
+                params: job["params"].clone(),
+                machine: None,
+                created_by: None,
+            };
+            let out = x.perform_mcp(&cmd).await;
+            assert_eq!((out.status, out.message.as_str()), ("failed", "studio doesn't have linear on"), "{kind}");
+            let bad = Command { params: json!({"extension": "linear", "person": 7, "state": 7}), ..cmd };
+            let out = x.perform_mcp(&bad).await;
+            assert_eq!(out.message, "person: 7 isn't text", "{kind}");
+            if *kind == "oauth_code" {
+                let said = json!({"person": "james@example.com", "tools": [{"name": "list_issues"}, {"name": "create_issue"}]});
+                assert_eq!(jobparams::value(&signed_in(&said)), job["result"]);
+                assert_eq!(jobparams::value(&signed_in(&json!({"ok": true}))), json!({"person": null, "tools": null}));
+            } else {
+                let r =
+                    OauthStartResult { url: job["result"]["url"].as_str().map(str::to_string), ..Default::default() };
+                assert_eq!(jobparams::value(&r), job["result"]);
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2625,17 +2625,24 @@ impl Terminals {
     /// `extension`, `open`, `target`, `open_id` and the sealed key's SHA-256, as terminals-signing.md §4 says for a
     /// terminal's), sealed to this machine as a terminal's key of that kind, and never used before here, by a
     /// terminal or a pane. Without the signature a core could seal a key of its own and watch, or listen.
-    pub(crate) async fn pane_key(&self, params: &Value, kind: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-        let sealed = params["sealed_key"].as_str().filter(|k| !k.trim().is_empty());
+    pub(crate) async fn pane_key(
+        &self,
+        p: &crate::types::pointman::v1::PaneOpenParams,
+        kind: &str,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+        let sealed = p.sealed_key.as_deref().filter(|k| !k.trim().is_empty());
         let sealed = sealed.ok_or_else(|| format!("a {kind} pane opens only with a key of its own (sealed_key)"))?;
-        let Some(signed) = params.get("signed").filter(|v| !v.is_null()) else {
+        // the signature as the device wrote it ({device, payload, signature})
+        let Some(signed) = p.signed.as_option().map(crate::jobparams::value) else {
             return Err(format!("a {kind} pane opens only when one of your devices signs it"));
         };
         let allow = Allow::load(&self.opts.allow_file)?;
-        let devices = self.opts.joined.devices(signed, &allow).await;
+        let devices = self.opts.joined.devices(&signed, &allow).await;
         let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
-        let v = signed::verify(signed, "pane.open", &here, &self.opts.nonces)?;
+        let v = signed::verify(&signed, "pane.open", &here, &self.opts.nonces)?;
         let raw = B64.decode(sealed.trim()).map_err(|_| "the pane's key isn't base64".to_string())?;
+        // what was signed is the open's params, as today's JSON has them
+        let params = crate::jobparams::value(p);
         let field = |k: &str| params.get(k).cloned().unwrap_or(Value::Null);
         // the target as the app sent it: `{}` when there's none
         let target = Some(field("target")).filter(|t| !t.is_null()).unwrap_or_else(|| json!({}));
@@ -2652,7 +2659,7 @@ impl Terminals {
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err(format!("this pane's key has been used before: each {kind} pane needs a fresh one"));
         }
-        info!("{kind} pane {}: signed by {}", params["pane"].as_str().unwrap_or_default(), v.device.fingerprint);
+        info!("{kind} pane {}: signed by {}", p.pane.value, v.device.fingerprint);
         Ok(key)
     }
 
