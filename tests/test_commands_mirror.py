@@ -143,7 +143,7 @@ def test_who_may_run_what(core):  # noqa: F811
 
 def test_a_run_command_posted_is_refused_and_nothing_is_posted(core):  # noqa: F811
     before = rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"]
-    for text in ("/health", "/member list", "/ext list", "/secrets list", "/secrets remove X"):
+    for text in ("/health", "/member list", "/ext list", "/secrets list", "/secrets revoke X", "/github get"):
         r = reply(core, text)
         assert r.status_code == 400 and "run, not posted" in r.json()["error"]["message"], text
     assert "`pointman core ext`" in reply(core, "/ext list").json()["error"]["message"]
@@ -195,8 +195,7 @@ def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
 def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: F811
     """`/secrets share NAME` (James, thread 649 [15747]; `/secrets get` until the typed get took the name, TYPES-8):
     one that's stored already, its pointer posted as you in the thread, which the apps draw as the chip a tap reveals
-    and copies. Refused as add is; the value is never touched. A post of `/secrets get NAME`, as the apps still send,
-    is the chip too."""
+    and copies. Refused as add is; the value is never touched."""
     stored(core)
     chip = "/secrets share DEER_API_KEY pointman://secret/DEER_API_KEY"
     r = run(core, "/secrets share DEER_API_KEY", thread=core["thread"])       # the apps' "/" menu, and the CLI's
@@ -204,7 +203,7 @@ def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: 
     post = rows(core, "SELECT body, meta FROM messages WHERE id = ?", (int(r.json()["post"][5:]),))[0]
     assert post["body"] == chip
     assert json.loads(post["meta"])["secret_pointer"] == {"name": "DEER_API_KEY", "version": 1}
-    for text in ("/secrets share DEER_API_KEY", chip, "/secrets get DEER_API_KEY"):   # posted, as typed or as it posts
+    for text in ("/secrets share DEER_API_KEY", chip):                         # posted, as typed or as it posts
         r = reply(core, text)
         assert r.status_code == 201 and r.json()["text"] == chip and r.json()["author"]["handle"] == "james", r.text
     before = rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"]
@@ -219,7 +218,8 @@ def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: 
         message = refused(reply(core, text))
         assert message.startswith("usage: ") and "sk-live" not in message, text
     assert rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"] == before
-    # run, `/secrets get` is the typed get: the item and its log, nothing posted
+    # `/secrets get` is the typed get: the item and its log, run and never posted
+    assert "run, not posted" in refused(reply(core, "/secrets get DEER_API_KEY"))
     got = typed(run(core, "/secrets get DEER_API_KEY", thread=core["thread"]))
     assert got["secret"]["name"] == "DEER_API_KEY" and "pointman://" not in json.dumps(got)
     assert rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"] == before
