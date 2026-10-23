@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 186)
+        XCTAssertEqual(keys.actions.count, 194)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,7 +41,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "In Needs You", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "A Pane's Instructions", "Panels", "App"])
+                        "In Workflows", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -168,6 +168,11 @@ final class KeysTests: XCTestCase {
             // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
             // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
             "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
+            // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
+            // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
+            "profile.choose_voice": ["opt+cmd+v"],
+            "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
+            "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

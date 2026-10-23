@@ -75,6 +75,8 @@
 		41E0B1465C8B1B4D50F80B13 /* ProjectPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 724DD9A9FF9CF58518B49D29 /* ProjectPane.swift */; };
 		423E68DCB44FBEC056E77D32 /* TOML.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D72BDD7BC9AB1C77F8CD87D /* TOML.swift */; };
 		42D705BE8800B48970A01F89 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B312FDE124EFA1C941243E8 /* AgentSettings.swift */; };
+		FACA0AB416743F4CB0DBE8BB /* AgentVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDF1D9BF9D699BCBE4BF552C /* AgentVoice.swift */; };
+		ACCDDE42F1D6F170C814B481 /* VoicePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FE192A300B354912A48D49A /* VoicePicker.swift */; };
 		439958F0FE7211734C17ACF3 /* Types+Components+RequestBodies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B310B9B51D7CA99E3B1B6DC /* Types+Components+RequestBodies.swift */; };
 		4482106E8F79A20EA8C618C4 /* TerminalSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF806B8D804E8F4B02348414 /* TerminalSigning.swift */; };
 		451F31B7CB2A1F7EDF689CE8 /* PostTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6843BD3CDD7A18110BB7AEE2 /* PostTables.swift */; };
@@ -449,6 +451,8 @@
 		7A9B93F2F215AEBD9BD4C035 /* PaneControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneControl.swift; sourceTree = "<group>"; };
 		7AAAC57660239C49F2054917 /* PaneSpeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSpeedTests.swift; sourceTree = "<group>"; };
 		7B312FDE124EFA1C941243E8 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
+		EDF1D9BF9D699BCBE4BF552C /* AgentVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentVoice.swift; sourceTree = "<group>"; };
+		9FE192A300B354912A48D49A /* VoicePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePicker.swift; sourceTree = "<group>"; };
 		7C63D783D661431F5C7B65AB /* TrustedDevicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedDevicesTests.swift; sourceTree = "<group>"; };
 		7CE30A0543AC783A94F513DA /* ProjectItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProjectItem.swift; path = ../ios/MessageBoard/Support/ProjectItem.swift; sourceTree = "<group>"; };
 		7CEA1CA365F922611F65B751 /* PaneTraceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTraceView.swift; sourceTree = "<group>"; };
@@ -978,6 +982,8 @@
 			isa = PBXGroup;
 			children = (
 				7B312FDE124EFA1C941243E8 /* AgentSettings.swift */,
+				EDF1D9BF9D699BCBE4BF552C /* AgentVoice.swift */,
+				9FE192A300B354912A48D49A /* VoicePicker.swift */,
 				52E58BD71C59494FF0CA4FD5 /* ProfileView.swift */,
 			);
 			name = Profiles;
@@ -1306,6 +1312,8 @@
 			files = (
 				BEC18177CC8093C9F4B3F5CC /* API.swift in Sources */,
 				42D705BE8800B48970A01F89 /* AgentSettings.swift in Sources */,
+				FACA0AB416743F4CB0DBE8BB /* AgentVoice.swift in Sources */,
+				ACCDDE42F1D6F170C814B481 /* VoicePicker.swift in Sources */,
 				A77DF3B6865E6422051E4E33 /* AppConfig.swift in Sources */,
 				386F4B34FB3A8B390ACAB071 /* AppModel.swift in Sources */,
 				4A808E14B27D1EB8FF1BAE76 /* AppZoom.swift in Sources */,
