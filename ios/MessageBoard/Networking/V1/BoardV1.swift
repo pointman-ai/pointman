@@ -187,7 +187,7 @@ struct BoardV1 {
     /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
-    // TYPES-11: on /v1 until launch is typed (still a draft in proto/draft, waiting on every area it gathers)
+    // TYPES-11: on /v1 until the last: GetLaunch's parts are every area's typed answers, and its `me` waits on me()
     func launch(in ws: String, since: Date) async throws -> Launch {
         switch try await old.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
                                                                          tz: TimeZone.current.identifier)) {

@@ -576,7 +576,7 @@ extension BoardV1 {
     }
 
     /// The posts a file is on that you can see, newest first, each with its thread.
-    // TYPES-11: on /v1 until posts' conversion (V1Models.message) reads the typed Post
+    // TYPES-11: on /v1: ListFilePosts answers each post without `linked`, so its author and files would be missing
     func filePosts(_ file: String, in ws: String) async throws -> [PostInThread] {
         switch try await old.filePosts(path: .init(file: file, ws: ws)) {
         case .ok(let ok): return try ok.body.json
