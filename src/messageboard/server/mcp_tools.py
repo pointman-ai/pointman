@@ -260,6 +260,9 @@ def build(ctx) -> MCPServer:
             p = ctx.principal_for_token(conn, auth.split(" ", 1)[1].strip())
             if p is None:
                 raise ToolError("That Pointman token isn't recognised (revoked?).")
+            if p.token_kind == "read":   # a read card's (approvals.py, MB-549): it reads through /v1's GETs, never here
+                raise ToolError("A read-only approval only reads, through /v1's GET routes: MCP's tools aren't open "
+                                "to it.")
             p = await identify(conn, p, context)
             placed = time.monotonic()
             try:
