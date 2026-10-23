@@ -134,7 +134,8 @@ struct ProjectItemView: View {
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
-            if (item.postCount ?? 0) > 0 {               // posts about it in other threads (MB-526)
+            // posts about it in other threads (MB-526). TYPES-11: /next lists a task's (ListPosts' `task`), not an epic's
+            if (item.postCount ?? 0) > 0, item.level == "task" {
                 #if os(macOS)
                 TaskPostsSection(item: item, takesKeys: postsKeys)
                 #else
@@ -462,7 +463,7 @@ struct ProjectItemView: View {
         for m in moves { if let of = m.undoOf { undoneBy[of] = m.by ?? "someone" } }
         var out: [ThreadEvent] = []
         for (i, m) in moves.enumerated() where m.undoOf == nil {
-            guard let at = Self.date(m.at) else { continue }
+            guard let at = m.at else { continue }
             let row = moveRow(m, latest: i == 0, undoneBy: undoneBy[m.id])
             out.append(ThreadEvent(id: m.id, at: at, view: AnyView(row)))
         }
@@ -511,7 +512,7 @@ struct ProjectItemView: View {
     static func met(_ rule: String, item: BoardV1.Item, moves: [BoardV1.Move]) -> Bool {
         if item.category == "done" { return true }
         for m in moves where m.undoneAt == nil && m.undoOf == nil {
-            if m.evidence?.additionalProperties.value["event"] as? String == rule { return true }
+            if m.event == rule { return true }
         }
         return false
     }
@@ -545,10 +546,10 @@ struct ProjectItemView: View {
         if let from = m.fromState { parts.append("from \(from)") }
         if let reason = m.reason, !reason.isEmpty {
             parts.append(reason)
-        } else if let event = m.evidence?.additionalProperties.value["event"] as? String {
+        } else if let event = m.event {
             parts.append(words(event))
         }
-        if let at = date(m.at) { parts.append(at.formatted(.relative(presentation: .named))) }
+        if let at = m.at { parts.append(at.formatted(.relative(presentation: .named))) }
         if m.undoneAt != nil { parts.append(undoneBy.map { "undone by \($0)" } ?? "undone") }
         return parts.joined(separator: " · ")
     }
@@ -575,11 +576,16 @@ struct ProjectItemView: View {
         guard !model.projects.deleted.contains(key), let (api, ws) = await session() else { return }
         do {
             let v1 = BoardV1(api)
-            async let got = v1.item(id, in: ws)
-            async let log = v1.moves(of: id, in: ws)
-            let it = try await got
+            let it: BoardV1.Item, fresh: [BoardV1.Move]
+            if let level = item?.level {                // its level known: both at once
+                async let got = v1.item(id, level: level, in: ws)
+                async let log = v1.moves(of: id, level: level, in: ws)
+                (it, fresh) = (try await got, try await log)
+            } else {                                    // a link's ref: found first, at whichever level it is
+                it = try await v1.item(id, in: ws)
+                fresh = try await v1.moves(of: it.id, level: it.level, in: ws)
+            }
             model.projects.took(it)
-            let fresh = try await log
             if fresh != moves { moves = fresh }
             failed = nil
             notThere = false
@@ -638,7 +644,7 @@ struct ProjectItemView: View {
             defer { starting = false }
             guard let (api, ws) = await session() else { return }
             do {
-                guard let n = Self.number(try await BoardV1(api).thread(of: id, in: ws)) else { return }
+                guard let n = Self.number(try await BoardV1(api).thread(of: key, level: item?.level ?? "task", in: ws)) else { return }
                 _ = try await api.reply(in: n, body: body, attachments: files)
                 text = ""
                 pending = []
@@ -697,7 +703,7 @@ extension EnvironmentValues {
         defer { loading = false }
         do {
             let got = try await v1.posts(of: item, in: ws, after: more ? next : nil, limit: Self.page)
-            let fresh = got.posts.compactMap(Self.entry)
+            let fresh = got.posts
             if more {
                 let known = Set(entries.map(\.id))
                 entries += fresh.filter { !known.contains($0.id) }
@@ -715,11 +721,6 @@ extension EnvironmentValues {
         } catch {
             failed = LoadFailure(error).message
         }
-    }
-
-    static func entry(_ p: BoardV1.PostInThread) -> Entry? {
-        guard let m = V1Models.message(p), let thread = BoardV1.number(p.thread.id) else { return nil }
-        return Entry(message: m, thread: thread, threadTitle: p.thread.title ?? "Thread \(thread)")
     }
 
     /// "Posts · 12"

@@ -4,7 +4,7 @@ import SwiftUI
 
 // Projects in the apps (docs/dev/projects.md; design options: thread 2141): the projects you can see,
 // and each one's board, its items in the fixed categories every kind maps onto. A card moves by a
-// move (POST …/moves, logged and undoable), never by editing its state, and the board shows the
+// transition (logged and undoable), never by editing its state, and the board shows the
 // move at once and takes it back if core says no. Shared with the Mac.
 
 /// The fixed categories a board's columns are made of, in order. Dropped items aren't shown.
@@ -154,7 +154,7 @@ final class ProjectsModel {
         if let column = ProjectColumn(rawValue: target) { it.category = column.rawValue; it.state = column.title }
         items[id] = it
         do {
-            let m = try await BoardV1(api).move(id, to: target, in: ws)
+            let m = try await BoardV1(api).move(id, level: it.level, to: target, in: ws)
             it.state = m.toState
             it.category = m.toCategory
             items[id] = it
@@ -181,7 +181,7 @@ final class ProjectsModel {
 
     nonisolated static func closed(_ category: String) -> Bool { category == "done" || category == "dropped" }
 
-    /// Closes a task as done, not needed or a duplicate (`POST …/moves` to done, with the outcome and, for a duplicate,
+    /// Closes a task as done, not needed or a duplicate (a transition to done, with the outcome and, for a duplicate,
     /// `duplicate_of`). It shows closed at once; if core refuses, it goes back and core's sentence is thrown. Core's copy
     /// follows, with the duplicate's link to its original.
     func close(_ id: String, as close: TaskClose, api: API, ws: String) async throws {
@@ -190,11 +190,12 @@ final class ProjectsModel {
         it.category = ProjectColumn.done.rawValue
         it.state = ProjectColumn.done.title
         it.outcome = close.outcome
-        if let original = close.original { it.duplicates = .strings([original]) }
+        if let original = close.original { it.duplicateRefs = [ItemRef(original)] }
         items[id] = it
         let v1 = BoardV1(api)
         do {
-            let m = try await v1.move(id, to: ProjectColumn.done.rawValue, outcome: close.outcome, duplicateOf: close.original, in: ws)
+            let m = try await v1.move(id, level: it.level, to: ProjectColumn.done.rawValue, outcome: close.outcome,
+                                      duplicateOf: close.original, in: ws)
             it.state = m.toState
             it.category = m.toCategory
             items[id] = it
@@ -203,13 +204,13 @@ final class ProjectsModel {
             items[id] = before
             throw error
         }
-        if let fresh = try? await v1.item(id, in: ws) { took(fresh) }
+        if let fresh = try? await v1.item(id, level: it.level, in: ws) { took(fresh) }
     }
 
-    /// Deletes a task for good (`DELETE …/items/{item}`). It leaves the board once core says it's gone; if core refuses
-    /// (items under it, not an owner), it stays as it is and core's sentence is thrown.
+    /// Deletes a task for good (DeleteTask). It leaves the board once core says it's gone; if core refuses (items under
+    /// it, not an owner), it stays as it is and core's sentence is thrown.
     func delete(_ id: String, api: API, ws: String) async throws {
-        try await BoardV1(api).deleteItem(id, in: ws)
+        try await BoardV1(api).deleteItem(id, level: items[id]?.level ?? "task", in: ws)
         let gone = items[id]
         items[id] = nil
         if let project = gone?.projectKey { boards[project]?.removeAll { $0 == id } }
@@ -237,7 +238,7 @@ final class ProjectsModel {
         guard let item = items[id], let key = item.projectKey else { return [] }
         let tasks = (boards[key] ?? []).compactMap { items[$0] }.filter { $0.level == "task" && $0.id != id && $0.ref != nil }
         let open = ProjectColumn.allCases.filter { $0 != .done }.flatMap { c in tasks.filter { $0.category == c.rawValue }.sorted { $0.rank < $1.rank } }
-        let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? "") > ($1.closedAt ?? "") }
+        let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? .distantPast) > ($1.closedAt ?? .distantPast) }
         return (open + shut).map { t in
             KeyPick(id: t.ref ?? t.id, title: t.title, detail: "\(t.ref ?? "") · \(t.state)", also: t.ref ?? "")
         }
@@ -245,7 +246,7 @@ final class ProjectsModel {
 
     /// Puts a card just before another in its column's order.
     func place(_ id: String, before other: String, api: API, ws: String) async throws {
-        let placed = try await BoardV1(api).rank(id, before: other, in: ws)
+        let placed = try await BoardV1(api).rank(id, level: items[id]?.level ?? "task", before: other, in: ws)
         items[id] = placed
     }
 
@@ -308,7 +309,7 @@ final class ProjectsModel {
         if end == .start { it.start = day } else { it.target = day }
         items[id] = it
         do {
-            let saved = try await BoardV1.replan(id, [end.rawValue: day], revision: before.revision, api: api, in: ws)
+            let saved = try await BoardV1(api).replan(before, end.rawValue, to: day, in: ws)
             items[id] = saved
             lastReplan = undoing ? nil : ShownReplan(item: id, ref: saved.ref, end: end, from: from, to: day)
         } catch {
