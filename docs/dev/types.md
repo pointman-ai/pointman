@@ -343,6 +343,32 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
 
+## Job kinds' params (TYPES-6)
+
+Each built-in job kind's params, and its result where it gives one, is its own message in jobs.proto:
+`JobParams` and `JobResult` are oneofs with one member per kind, named for it with dots as underscores
+(`secret.reveal` is `secret_reveal`). An extension's own command (`rota.status`) keeps a `google.protobuf.Struct` in
+`extension`. `Job.params` and `Job.result` are these.
+
+| Part | Where |
+|---|---|
+| The 36 kinds | jobs.proto. agent.run, client.install and agent.profile are words a node lists, never jobs: no message |
+| Today's JSON both ways | core: typed/jobparams.py; the node: node/src/jobparams.rs (the same rules, over buffa's descriptors) |
+| One job of each kind | proto/fixtures/jobs/<kind>.json: today's JSON and the standard JSON, read by both sides' tests |
+| Core making a job | `jobparams.params(kind, today)` at every place: through the message and its rules, then sent unchanged |
+| The node reading one | `jobparams::params::<XParams>(&cmd.params)`, strict, naming a field of the wrong type; results through `value` |
+
+- **Until the switch the wire is today's JSON:** the same fields under the same names (`from` and `for` by their JSON
+  names). Where the type doesn't say how a field goes, `(pointman.v1.v1_form)` does: an id as core's number (12, not
+  thr_12), a Timestamp as unix seconds, a Duration in milliseconds. Otherwise an id is its text, a Timestamp RFC 3339,
+  a Duration seconds and an enum its word in lower case. At the switch both bridges and `v1_form` go.
+- **Null, an empty list and an empty map are the same as leaving a field out**, as every reader takes them. A map's
+  null value (an MCP record's secret with no seal here) is an empty message.
+- **Readers skip what they don't know:** an unknown kind goes to `extension`, an unknown field or word is skipped.
+  Reading a whole job (`params_pb`) also skips a value of the wrong type; one kind's reader refuses it.
+- **Core builds strictly under test:** params that don't come back the same, or break their rules, raise there and
+  are logged and sent as they are in production. Params rewritten after a job ends (a trimmed record) stay as they are.
+
 ## Posts' blocks in their own table (TYPES-13)
 
 A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py):
