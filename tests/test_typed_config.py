@@ -1,0 +1,60 @@
+"""Your settings' calls from config_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's /v1
+routes, outside any workspace (me/…) and a person's alone. A setting's value is JSON as it comes (the clients define
+each setting); a conflict's `current` is in the type's own JSON."""
+
+from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_server import make_token
+
+ON_EXIT = "app.panes.terminal.on_exit"
+
+
+def test_settings_through_the_typed_routes(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    first = c.get("/next/v1/me/config", headers=james)
+    assert first.status_code == 200, first.text
+    assert first.json()["config"] == {}                       # version 0, no values: the clients know the defaults
+    r = c.patch("/next/v1/me/config", headers=james, json={"version": 0, "values": {
+        ON_EXIT: "retry", "app.compose.vim": True, "app.vignette": 0.7, "app.font.size": 14,
+        "app.keys.new.thread": ["cmd+e"], "app.sidebar.groups": [{"name": "work", "open": True}]}})
+    assert r.status_code == 200, r.text
+    config = r.json()["config"]
+    assert config["version"] == 1 and config["values"] == {
+        ON_EXIT: "retry", "app.compose.vim": True, "app.vignette": 0.7, "app.font.size": 14,
+        "app.keys.new.thread": ["cmd+e"], "app.sidebar.groups": [{"name": "work", "open": True}]}
+    assert set(config["sources"].values()) == {"app.toml"} and config["updatedAt"].endswith("Z")
+    me = r.json()["linked"]["members"][0]
+    assert me["handle"] == "james" and config["updatedBy"] == me["id"]
+    # the same through today's /v1: a whole number stays whole
+    assert c.get("/v1/me/config", headers=james).json()["values"]["app.font.size"] == 14
+
+    # a layer, and every layer with your devices
+    r = c.patch("/next/v1/me/config", headers=james, json={"version": 1, "on": "mobile", "values": {ON_EXIT: "close"}})
+    assert r.status_code == 200, r.text
+    mobile = c.get("/next/v1/me/config", headers=james, params={"on": "mobile"}).json()["config"]
+    assert mobile["values"][ON_EXIT] == "close" and mobile["sources"][ON_EXIT] == "app.mobile.toml"
+    layers = c.get("/next/v1/me/config", headers=james, params={"layers": "true"}).json()["config"]["layers"]
+    assert {layer.get("on") for layer in layers} == {None, "mobile"}
+
+    # another device with the old version: refused, with what's there now as the type says it
+    stale = c.patch("/next/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "close"}})
+    assert stale.status_code == 409 and stale.json()["error"]["current"]["values"][ON_EXIT] == "retry"
+    assert stale.json()["error"]["current"]["version"] == 2
+    # null: back to the default
+    r = c.patch("/next/v1/me/config", headers=james, json={"version": 2, "values": {ON_EXIT: None}})
+    assert ON_EXIT not in r.json()["config"]["values"]
+    olive = make_token(env["data"], "olive", "member", "human")
+    assert c.get("/next/v1/me/config", headers=olive).json()["config"] == {}    # theirs are their own
+
+
+def test_what_the_typed_settings_routes_refuse(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    for who in (env["scene"], env["mac"]):                                     # a person's, not an agent's or a node's
+        assert c.get("/next/v1/me/config", headers=who).status_code == 403
+        assert c.patch("/next/v1/me/config", headers=who, json={"version": 0, "values": {ON_EXIT: "x"}}).status_code == 403
+    r = c.patch("/next/v1/me/config", headers=james, json={"version": 0, "values": {}})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "values"
+    assert c.patch("/next/v1/me/config", headers=james, json={"version": -1, "values": {ON_EXIT: "x"}}).status_code == 422
+    for bad in ({"panes.bar": "always"}, {"app.x": {"a": 1}}, {"app.x": "s" * 2001}):    # /v1's own checks
+        r = c.patch("/next/v1/me/config", headers=james, json={"version": 0, "values": bad})
+        assert r.status_code == 400, (bad, r.text)
+    assert c.get("/next/v1/me/config", headers=james, params={"on": "nowhere"}).status_code == 400

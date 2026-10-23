@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 
 import pydantic
-from google.protobuf import timestamp_pb2
+from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
 from pointman.v1 import ids_pb2, people_pb2
 
@@ -85,14 +85,32 @@ def handle_of(c: sqlite3.Connection, ref) -> str | None:
     return None
 
 
-def paged(items: list, id_of, req_page, default: int, most: int) -> tuple[list, str | None]:
-    """A page of a list /v1 answers whole, in id order: those after `after` (an id, the last page's `next`), at most
-    `limit`, and the next page's `after` when there's more."""
+def paged(items: list, id_of, req_page, default: int, most: int, order=None) -> tuple[list, str | None]:
+    """A page of a list /v1 answers whole, in id order (`order` of an id; its number unless given): those after
+    `after` (an id, the last page's `next`), at most `limit`, and the next page's `after` when there's more."""
     after, limit = page(req_page, default, most)
-    number = lambda i: int(i.rsplit("_", 1)[1])   # noqa: E731
+    order = order or (lambda i: int(i.rsplit("_", 1)[1]))
     if after is not None:
         try:
-            items = [x for x in items if number(id_of(x)) > number(after)]
+            items = [x for x in items if order(id_of(x)) > order(after)]
         except (ValueError, IndexError):
             raise ApiError(422, "invalid_request", "page.after: the `next` of the last page") from None
     return items[:limit], (id_of(items[limit - 1]) if len(items) > limit else None)
+
+
+def json_value(v) -> struct_pb2.Value:
+    """A JSON value as a google.protobuf.Value."""
+    return json_format.ParseDict(v, struct_pb2.Value())
+
+
+def plain(v: struct_pb2.Value):
+    """A google.protobuf.Value as plain JSON, a whole number as an int (Value keeps every number as a double)."""
+    def ints(x):
+        if isinstance(x, float) and x.is_integer() and abs(x) <= 2 ** 53:
+            return int(x)
+        if isinstance(x, list):
+            return [ints(y) for y in x]
+        if isinstance(x, dict):
+            return {k: ints(y) for k, y in x.items()}
+        return x
+    return ints(json_format.MessageToDict(v))

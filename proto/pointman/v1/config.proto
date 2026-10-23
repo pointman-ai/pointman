@@ -1,0 +1,67 @@
+// Your settings (MB-364; docs/dev/config.md): app settings as dotted keys, the same on every device of yours, with
+// layers per group of devices and per device. What each setting takes and its default ship with the clients
+// (settings/app.toml, keys/keys.toml), so core keeps a value as it comes, checking only its kind and size.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+// Your settings as one device ends up with them: app.toml, then the device's built-in group (mobile or desktop),
+// the groups that hold it, then its own file; a later one wins, key by key.
+message Config {
+  option (google.api.resource) = {
+    type: "pointman.ai/Config"
+    pattern: "me/config"
+    plural: "config"
+    singular: "config"
+  };
+  // 0: none set yet. Send it back with a change.
+  int32 version = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The device this is the view of, by its name (as in pane addresses); unset for a token with none (the CLI's, a
+  // node's): app.toml's view.
+  optional string device = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The keys set in this device's layers, like app.panes.bar; a key not here is at its default. Free-form on
+  // purpose: the clients define each setting (settings/app.toml), so a value is true or false, a number, a string,
+  // a list of strings or a list of tables, as the setting takes.
+  map<string, google.protobuf.Value> values = 3;
+  // Each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml.
+  map<string, string> sources = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // app.toml's [groups], in order: a later one wins.
+  repeated Group groups = 5;
+  google.protobuf.Timestamp updated_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who changed them last: you, or an agent of yours.
+  optional MemberId updated_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Every layer as kept (asked for with `layers`), for a node's files.
+  repeated Layer layers = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Your devices and their kinds (asked for with `layers`).
+  repeated Device devices = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // One of your own groups of devices: its file is app.<name>.toml.
+  message Group {
+    string name = 1;
+    // Device names, as in pane addresses.
+    repeated string devices = 2;
+  }
+  // One layer as core keeps it, one file: app.toml (no `on`), app.<group>.toml or app.<device>.toml.
+  message Layer {
+    // A group or a device; unset for every device (app.toml).
+    optional string on = 1;
+    map<string, google.protobuf.Value> values = 2;
+  }
+  message Device {
+    // As in pane addresses.
+    string name = 1;
+    // The built-in group it reads.
+    Kind kind = 2;
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      KIND_MOBILE = 1;
+      KIND_DESKTOP = 2;
+    }
+  }
+}
