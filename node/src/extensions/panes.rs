@@ -2678,6 +2678,7 @@ mod tests {
             kind: OPEN_KIND.into(),
             params: json!({"pane": "pane_1", "extension": "demo", "open": "counter"}),
             machine: None,
+            created_at: None,
             created_by: None,
         };
         let (live, _notes) = panes.register(Some(host), &cmd).unwrap();

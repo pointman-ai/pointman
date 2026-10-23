@@ -570,7 +570,14 @@ mod tests {
         let mut params = json!({"request": "perm_12", "rule": "Edit(//**/DeviceKey.swift)", "list": "permissions.allow",
                                 "file": FILE, "thread": 4841, "handle": "loupe", "signed": signed});
         change(&mut params);
-        Command { id, kind: KIND.into(), params, machine: Some("studio".into()), created_by: Some("james".into()) }
+        Command {
+            id,
+            kind: KIND.into(),
+            params,
+            machine: Some("studio".into()),
+            created_at: None,
+            created_by: Some("james".into()),
+        }
     }
 
     #[tokio::test]
@@ -709,6 +716,7 @@ mod tests {
             kind: LIST_KIND.into(),
             params: json!({}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: None,
         };
         let out = f.perms.perform(&cmd).await;
