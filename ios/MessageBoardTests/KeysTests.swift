@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 185)
+        XCTAssertEqual(keys.actions.count, 186)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -158,6 +158,8 @@ final class KeysTests: XCTestCase {
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
+            // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
+            "task.references": ["opt+cmd+l"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
             // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's

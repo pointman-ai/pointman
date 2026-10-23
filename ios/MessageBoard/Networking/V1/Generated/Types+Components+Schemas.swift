@@ -5358,7 +5358,56 @@ extension Components {
             /// a project's: where its items' threads go (else #projects)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/channel`.
-            internal var channel: Swift.String?
+            internal struct ChannelPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/channel/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/channel/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `ChannelPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// a project's: where its items' threads go (else #projects)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/channel`.
+            internal var channel: Components.Schemas.ItemOut.ChannelPayload?
             /// when it actually finished (done or dropped)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/closed_at`.
@@ -5368,13 +5417,107 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ItemOut/deadline`.
             internal var deadline: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/doers`.
-            internal var doers: [Swift.String]?
+            internal struct DoersPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/doers/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/doers/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `DoersPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/doers`.
+            internal var doers: Components.Schemas.ItemOut.DoersPayload?
             /// the evidence that closes it (its own, else its kind's)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/done_when`.
             internal var doneWhen: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ItemOut/duplicates`.
-            internal var duplicates: [Swift.String]?
+            internal struct DuplicatesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/duplicates/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/duplicates/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `DuplicatesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/duplicates`.
+            internal var duplicates: Components.Schemas.ItemOut.DuplicatesPayload?
             /// - Remark: Generated from `#/components/schemas/ItemOut/estimate`.
             internal var estimate: Swift.Double?
             /// what it's for, in a sentence (projects, initiatives)
@@ -5394,11 +5537,107 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ItemOut/kind`.
             internal var kind: Swift.String
             /// - Remark: Generated from `#/components/schemas/ItemOut/labels`.
-            internal var labels: [Swift.String]?
+            internal struct LabelsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/labels/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/labels/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `LabelsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/labels`.
+            internal var labels: Components.Schemas.ItemOut.LabelsPayload?
             /// a project's lead (handle)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/lead`.
-            internal var lead: Swift.String?
+            internal struct LeadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/lead/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/lead/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `LeadPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// a project's lead (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/lead`.
+            internal var lead: Components.Schemas.ItemOut.LeadPayload?
             /// initiative | project | epic | task
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/level`.
@@ -5406,13 +5645,158 @@ extension Components {
             /// PRs, threads, files, pages
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/links`.
-            internal var links: [Swift.String]?
+            internal struct LinksPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/links/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/links/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `LinksPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// PRs, threads, files, pages
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/links`.
+            internal var links: Components.Schemas.ItemOut.LinksPayload?
             /// - Remark: Generated from `#/components/schemas/ItemOut/milestone`.
-            internal var milestone: Swift.String?
+            internal struct MilestonePayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/milestone/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/milestone/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `MilestonePayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/milestone`.
+            internal var milestone: Components.Schemas.ItemOut.MilestonePayload?
             /// items that must finish first (refs, else ids)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/needs`.
-            internal var needs: [Swift.String]?
+            internal struct NeedsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/needs/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/needs/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `NeedsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// items that must finish first (refs, else ids)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/needs`.
+            internal var needs: Components.Schemas.ItemOut.NeedsPayload?
             /// once closed: completed | not_planned | duplicate
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/outcome`.
@@ -5420,11 +5804,109 @@ extension Components {
             /// who's accountable (handle): a person or an agent
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/owner`.
-            internal var owner: Swift.String?
+            internal struct OwnerPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/owner/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/owner/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `OwnerPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// who's accountable (handle): a person or an agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/owner`.
+            internal var owner: Components.Schemas.ItemOut.OwnerPayload?
             /// the item it's under (id)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/parent`.
-            internal var parent: Swift.String?
+            internal struct ParentPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/parent/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/parent/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `ParentPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// the item it's under (id)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/parent`.
+            internal var parent: Components.Schemas.ItemOut.ParentPayload?
             /// posts about it in channels outside its own thread: GET …/items/{item}/posts?elsewhere=true lists them
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/post_count`.
@@ -5458,7 +5940,56 @@ extension Components {
             /// the project it's in (its key)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/project`.
-            internal var project: Swift.String?
+            internal struct ProjectPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/project/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/project/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `ProjectPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// the project it's in (its key)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/project`.
+            internal var project: Components.Schemas.ItemOut.ProjectPayload?
             /// its place in the manual order: sort by it
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/rank`.
@@ -5472,9 +6003,103 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ItemOut/ref`.
             internal var ref: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/relates`.
-            internal var relates: [Swift.String]?
+            internal struct RelatesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/relates/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/relates/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `RelatesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/relates`.
+            internal var relates: Components.Schemas.ItemOut.RelatesPayload?
             /// - Remark: Generated from `#/components/schemas/ItemOut/reviewers`.
-            internal var reviewers: [Swift.String]?
+            internal struct ReviewersPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/reviewers/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/reviewers/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `ReviewersPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/reviewers`.
+            internal var reviewers: Components.Schemas.ItemOut.ReviewersPayload?
             /// send it back as If-Match when you change it
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/revision`.
@@ -5484,7 +6109,54 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ItemOut/slug`.
             internal var slug: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/sprint`.
-            internal var sprint: Swift.String?
+            internal struct SprintPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/sprint/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/sprint/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `SprintPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemOut/sprint`.
+            internal var sprint: Components.Schemas.ItemOut.SprintPayload?
             /// when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/start`.
@@ -5506,11 +6178,64 @@ extension Components {
             /// its own thread, once someone opens it (POST …/items/{item}/thread)
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/thread`.
-            internal var thread: Swift.String?
+            internal struct ThreadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/thread/value1`.
+                internal var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/thread/value2`.
+                internal var value2: Components.Schemas.Ref?
+                /// Creates a new `ThreadPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.String? = nil,
+                    value2: Components.Schemas.Ref? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1
+                    ])
+                    try self.value2?.encode(to: encoder)
+                }
+            }
+            /// its own thread, once someone opens it (POST …/items/{item}/thread)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/thread`.
+            internal var thread: Components.Schemas.ItemOut.ThreadPayload?
             /// - Remark: Generated from `#/components/schemas/ItemOut/title`.
             internal var title: Swift.String
             /// - Remark: Generated from `#/components/schemas/ItemOut/updated_at`.
             internal var updatedAt: Swift.String
+            /// what blocks it, or who it waits on (MB-611; empty until core sends Refs)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/waiting_on`.
+            internal var waitingOn: [Components.Schemas.Ref]?
             /// why the deadline is hard
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/why`.
@@ -5518,7 +6243,56 @@ extension Components {
             /// agents at work on it now (handles): a live run in its thread, or one that changed it
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/working`.
-            internal var working: [Swift.String]?
+            internal struct WorkingPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ItemOut/working/value1`.
+                internal var value1: [Swift.String]?
+                /// - Remark: Generated from `#/components/schemas/ItemOut/working/value2`.
+                internal var value2: [Components.Schemas.Ref]?
+                /// Creates a new `WorkingPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: [Swift.String]? = nil,
+                    value2: [Components.Schemas.Ref]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// agents at work on it now (handles): a live run in its thread, or one that changed it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/working`.
+            internal var working: Components.Schemas.ItemOut.WorkingPayload?
             /// other tools' fields we don't map (x.<tool>.*), kept intact
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/x`.
@@ -5594,6 +6368,7 @@ extension Components {
             ///   - thread: its own thread, once someone opens it (POST …/items/{item}/thread)
             ///   - title:
             ///   - updatedAt:
+            ///   - waitingOn: what blocks it, or who it waits on (MB-611; empty until core sends Refs)
             ///   - why: why the deadline is hard
             ///   - working: agents at work on it now (handles): a live run in its thread, or one that changed it
             ///   - x: other tools' fields we don't map (x.<tool>.*), kept intact
@@ -5604,50 +6379,51 @@ extension Components {
                 auto: Swift.Bool? = nil,
                 body: Swift.String? = nil,
                 category: Swift.String,
-                channel: Swift.String? = nil,
+                channel: Components.Schemas.ItemOut.ChannelPayload? = nil,
                 closedAt: Swift.String? = nil,
                 createdAt: Swift.String,
                 deadline: Swift.String? = nil,
-                doers: [Swift.String]? = nil,
+                doers: Components.Schemas.ItemOut.DoersPayload? = nil,
                 doneWhen: [Swift.String]? = nil,
-                duplicates: [Swift.String]? = nil,
+                duplicates: Components.Schemas.ItemOut.DuplicatesPayload? = nil,
                 estimate: Swift.Double? = nil,
                 goal: Swift.String? = nil,
                 held: Swift.String? = nil,
                 hill: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String,
-                labels: [Swift.String]? = nil,
-                lead: Swift.String? = nil,
+                labels: Components.Schemas.ItemOut.LabelsPayload? = nil,
+                lead: Components.Schemas.ItemOut.LeadPayload? = nil,
                 level: Swift.String,
-                links: [Swift.String]? = nil,
-                milestone: Swift.String? = nil,
-                needs: [Swift.String]? = nil,
+                links: Components.Schemas.ItemOut.LinksPayload? = nil,
+                milestone: Components.Schemas.ItemOut.MilestonePayload? = nil,
+                needs: Components.Schemas.ItemOut.NeedsPayload? = nil,
                 outcome: Swift.String? = nil,
-                owner: Swift.String? = nil,
-                parent: Swift.String? = nil,
+                owner: Components.Schemas.ItemOut.OwnerPayload? = nil,
+                parent: Components.Schemas.ItemOut.ParentPayload? = nil,
                 postCount: Swift.Int? = nil,
                 priority: Swift.String? = nil,
                 progress: Components.Schemas.ItemOut.ProgressPayload? = nil,
-                project: Swift.String? = nil,
+                project: Components.Schemas.ItemOut.ProjectPayload? = nil,
                 rank: Swift.String,
                 ready: Swift.Bool,
                 ref: Swift.String? = nil,
-                relates: [Swift.String]? = nil,
-                reviewers: [Swift.String]? = nil,
+                relates: Components.Schemas.ItemOut.RelatesPayload? = nil,
+                reviewers: Components.Schemas.ItemOut.ReviewersPayload? = nil,
                 revision: Swift.Int,
                 slug: Swift.String? = nil,
-                sprint: Swift.String? = nil,
+                sprint: Components.Schemas.ItemOut.SprintPayload? = nil,
                 start: Swift.String? = nil,
                 startedAt: Swift.String? = nil,
                 state: Swift.String,
                 target: Swift.String? = nil,
                 team: Swift.String? = nil,
-                thread: Swift.String? = nil,
+                thread: Components.Schemas.ItemOut.ThreadPayload? = nil,
                 title: Swift.String,
                 updatedAt: Swift.String,
+                waitingOn: [Components.Schemas.Ref]? = nil,
                 why: Swift.String? = nil,
-                working: [Swift.String]? = nil,
+                working: Components.Schemas.ItemOut.WorkingPayload? = nil,
                 x: Components.Schemas.ItemOut.XPayload? = nil
             ) {
                 self.appetite = appetite
@@ -5698,6 +6474,7 @@ extension Components {
                 self.thread = thread
                 self.title = title
                 self.updatedAt = updatedAt
+                self.waitingOn = waitingOn
                 self.why = why
                 self.working = working
                 self.x = x
@@ -5751,6 +6528,7 @@ extension Components {
                 case thread
                 case title
                 case updatedAt = "updated_at"
+                case waitingOn = "waiting_on"
                 case why
                 case working
                 case x
@@ -11229,6 +12007,68 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case at
                 case text
+            }
+        }
+        /// Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):
+        /// resolved for whoever reads it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Ref`.
+        internal struct Ref: Codable, Hashable, Sendable {
+            /// stable, while refs, handles and titles change
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/id`.
+            internal var id: Swift.String
+            /// a person's or agent's picture, signed
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/image`.
+            internal var image: Swift.String?
+            /// person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/kind`.
+            internal var kind: Swift.String
+            /// what to show, as it is now; for no_access, only what was written, never a title
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/label`.
+            internal var label: Swift.String
+            /// open | done (closed, ended, despawned, archived) | missing (deleted) | no_access
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/state`.
+            internal var state: Swift.String?
+            /// its address
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/url`.
+            internal var url: Swift.String
+            /// Creates a new `Ref`.
+            ///
+            /// - Parameters:
+            ///   - id: stable, while refs, handles and titles change
+            ///   - image: a person's or agent's picture, signed
+            ///   - kind: person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link
+            ///   - label: what to show, as it is now; for no_access, only what was written, never a title
+            ///   - state: open | done (closed, ended, despawned, archived) | missing (deleted) | no_access
+            ///   - url: its address
+            internal init(
+                id: Swift.String,
+                image: Swift.String? = nil,
+                kind: Swift.String,
+                label: Swift.String,
+                state: Swift.String? = nil,
+                url: Swift.String
+            ) {
+                self.id = id
+                self.image = image
+                self.kind = kind
+                self.label = label
+                self.state = state
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case image
+                case kind
+                case label
+                case state
+                case url
             }
         }
         /// An iroh endpoint registering for our relays: the app's own (`endpoint.id()`).

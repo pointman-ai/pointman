@@ -1,0 +1,172 @@
+import AppKit
+import HTTPTypes
+import OpenAPIRuntime
+import SwiftUI
+
+// What a task refers to, by keyboard on the Mac (MB-610; James, thread 2141 [18715]: every reference opens its object;
+// keyboard-only, 5179 [5994]): on a board's selected card, ⌥⌘L shows its references (what it needs, what it's under, the
+// refs in its words, its people and its links), Esc backs out opening nothing, typing narrows them and Return opens the
+// one picked as its link does: a task's card, one core hasn't for you too (which says so), or a profile. The same from
+// its card beside the board. `KEYS_SMOKE_ONLY=refcards` runs just these; with KEYS_SMOKE_SHOTS set, each step by day and
+// by night as refcards-*.png.
+
+/// The stand-in core's tasks for these checks: PFE-12 needs PFE-13 (open), PFE-11 (done) and PFE-99 (not there), is
+/// under the epic PFE-20, names PFE-14 in its words, is configurate's and reviewed by loupe, and links a PR.
+enum RefCardsCore {
+    struct Card { let n: Int; let title: String; let state: String; let category: String; let rank: String; var level = "task"
+        var extra = "" }
+
+    static let cards = [
+        Card(n: 12, title: "Relay costs on the dashboard", state: "Todo", category: "todo", rank: "a",
+             extra: #""needs": ["PFE-13", "PFE-11", "PFE-99"], "parent": "item_20", "reviewers": ["loupe"], "attention": ["blocked"], "body": "Its numbers come from PFE-14's meter.", "links": ["https://github.com/pointman-ai/pointman/pull/42"], "#),
+        Card(n: 13, title: "Cost guard for stuck streams", state: "Todo", category: "todo", rank: "b"),
+        Card(n: 14, title: "Meter each relay's bytes", state: "In progress", category: "active", rank: "c"),
+        Card(n: 11, title: "Relays for the editors' Macs", state: "Done", category: "done", rank: "d"),
+        Card(n: 20, title: "Relays near the editors", state: "In progress", category: "active", rank: "e", level: "epic"),
+    ]
+
+    static func json(_ c: Card) -> String {
+        #"{"id": "item_\#(c.n)", "ref": "PFE-\#(c.n)", "level": "\#(c.level)", "kind": "feature", "project": "PFE", "title": "\#(c.title)", "state": "\#(c.state)", "category": "\#(c.category)", "owner": "configurate", \#(c.extra)"rank": "\#(c.rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    }
+
+    static func answer(_ method: String, _ path: String) -> (Int, String) {
+        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
+        let bare = path.split(separator: "?").first.map(String.init) ?? path
+        let parts = bare.split(separator: "/").map(String.init)            // v1 workspaces ws_1 items item_12|PFE-12 [evidence]
+        let n = parts.count >= 5 && parts[3] == "items" ? Int(parts[4].replacingOccurrences(of: "item_", with: "")
+            .replacingOccurrences(of: "PFE-", with: "")) : nil
+        let notFound = (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
+        if path.hasSuffix("/me") {
+            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        }
+        switch (method, parts.count) {
+        case ("GET", 4) where parts[3] == "items":
+            if path.contains("level=project") { return (200, #"{"items": [\#(project)]}"#) }
+            return (200, #"{"items": [\#(cards.map(json).joined(separator: ", "))]}"#)
+        case ("GET", 5):
+            guard let n, let c = cards.first(where: { $0.n == n }) else { return notFound }
+            return (200, json(c))
+        case ("GET", _) where path.contains("/posts"): return (200, #"{"items": []}"#)
+        case ("GET", _) where path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones"): return (200, "[]")
+        default:
+            return notFound
+        }
+    }
+}
+
+private struct RefCardsTransport: ClientTransport {
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let (status, text) = RefCardsCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""))
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
+    }
+}
+
+@MainActor func refCardsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("refcards: an API", false); return }
+    let configBefore = model.config
+    BoardV1.answer(api, with: RefCardsTransport())
+    _ = try? await model.workspaceID(BoardV1(api))
+    var own = configBefore ?? AppConfig()
+    own.values[SidebarLayout.itemsKey] = .array([.string("today"), .string("projects"), .string("board")])
+    model.config = own
+    await model.projects.loadProjects(api, ws: "ws_1")
+    UserDefaults.standard.set(ProjectView.board.rawValue, forKey: "projectView")
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+    nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    nav.detailPath = []
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    let projects = model.projects
+    let act = MacActions(model: model, nav: nav)
+    func said() -> String {
+        "key task \(projects.keyTask ?? "-"), asked \(model.taskAsked.map { "\($0.kind) \($0.name)" } ?? "-"), "
+            + "sheet \(window.attachedSheet.map { "\(type(of: $0))" } ?? "none"), path \(nav.detailPath), notice \(model.notice ?? "-")"
+    }
+    @MainActor func toSidebar() async {
+        for _ in 0..<3 {
+            await press("opt+cmd+1", window: window, gap: 0.6)
+            for _ in 0..<8 where nav.keysIn != .sidebar { await settle(0.25) }
+            if nav.keysIn == .sidebar { return }
+        }
+    }
+    @MainActor func shoot(_ name: String) async {
+        await projectShoot("refcards-\(name)", window)
+        if let sheet = window.attachedSheet { await projectShoot("refcards-\(name)-sheet", sheet) }
+    }
+    /// keys into the sheet when one's up (the picker's field), else the window
+    @MainActor func send(_ keys: String..., gap: Double = 0.3) async {
+        for k in keys { await press(k, window: window.attachedSheet ?? window, gap: gap) }
+    }
+    /// PFE's board in the thread's place, the keys on its cards, PFE-12 (the first in Todo) selected
+    @MainActor func onTheBoard() async {
+        nav.detailPath = []
+        await settle(0.4)
+        if projects.keyTask != "item_12" {
+            await toSidebar()
+            await press("k", "k", window: window, gap: 0.4)
+            await press("enter", window: window, gap: 0.8)
+            for _ in 0..<20 where projects.boards["PFE"] == nil { await settle(0.25) }
+            await settle(0.8)
+            await press("down", window: window, gap: 0.5)
+        }
+        for k in ["up", "left", "left"] where projects.keyTask != "item_12" { await press(k, window: window, gap: 0.35) }
+    }
+    /// ⌥⌘L, then what's typed and Return: what it opened
+    @MainActor func pick(_ typed: String...) async {
+        await press("opt+cmd+l", window: window, gap: 0.9)
+        for k in typed { await send(k, gap: 0.25) }
+        await send("enter", gap: 0.9)
+    }
+
+    // ⌥⌘L on the board's selected card: every reference, in its card's order; Esc backs out opening nothing
+    await onTheBoard()
+    let can = act.can("task.references")
+    await press("opt+cmd+l", window: window, gap: 0.9)
+    let names = model.references(of: "item_12").map(\.name)
+    let picking = model.taskAsked?.kind == .references && model.taskAsked?.item == "item_12" && window.attachedSheet != nil
+    await shoot("board-picker")
+    await send("escape", gap: 0.8)
+    check("⌥⌘L on the selected card lists its references: Needs, Under, its words' refs, its people and its links",
+          can && picking && names == ["PFE-13", "PFE-11", "PFE-99", "PFE-20", "PFE-14", "@configurate", "@loupe", "pointman #42"],
+          "names \(names); \(said())")
+    check("Esc backs out of it, opening nothing", model.taskAsked == nil && window.attachedSheet == nil && nav.detailPath.isEmpty, said())
+
+    // typing 99 and Return: PFE-99 isn't there for you, and still opens (its card says so)
+    await pick("9", "9")
+    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    await settle(1.0)
+    check("typing 99 and Return opens PFE-99, which core hasn't for you, as its link does",
+          nav.detailPath == [.item("PFE-99")] && window.attachedSheet == nil, said())
+    await shoot("not-there")
+
+    // a person: typing loupe and Return opens their profile
+    await onTheBoard()
+    await pick("l", "o", "u", "p", "e")
+    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    check("typing loupe and Return opens loupe's profile", nav.detailPath == [.profile("loupe")], said())
+
+    // its card beside the board: ⌥⌘L there too (the board's selected card), and Return on the first opens PFE-13's card
+    await onTheBoard()
+    await press("enter", window: window, gap: 1.4)                  // PFE-12's card beside the board, its references looked up
+    for _ in 0..<12 where !projects.missing.contains("PFE-99") { await settle(0.25) }
+    await shoot("card")
+    await press("opt+cmd+l", window: window, gap: 0.9)
+    let fromCard = model.taskAsked?.kind == .references && model.taskAsked?.item == "item_12" && window.attachedSheet != nil
+    await shoot("card-picker")
+    await send("enter", gap: 0.9)
+    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    check("from its card beside the board, ⌥⌘L lists the same and Return opens the first, PFE-13; PFE-99 was looked up as not there",
+          fromCard && nav.detailPath == [.item("PFE-13")] && projects.missing.contains("PFE-99"), said())
+    await settle(1.0)
+    await shoot("opened")
+
+    model.taskAsked = nil
+    nav.detailPath = []
+    await press("escape", window: window, gap: 0.4)
+    model.notice = nil
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.content?.kind != .thread }) { nav.panels.close(other.id) }
+    if nav.panels.focusedPanel?.content?.kind == .project { nav.show(thread: 100) }
+    model.config = configBefore
+    await settle(0.6)
+}

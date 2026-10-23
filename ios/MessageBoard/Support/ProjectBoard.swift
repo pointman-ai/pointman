@@ -859,6 +859,7 @@ struct ColumnDot: View {
 /// that's its own state when it isn't its column's name.
 struct ProjectCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let item: BoardV1.Item
     /// the tool's own state, when it isn't the column's (BoardSource.state(of:))
     var state: String? = nil
@@ -892,19 +893,38 @@ struct ProjectCard: View {
         .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens it")
+        .accessibilityActions {                 // its links, which .combine leaves out (MB-610)
+            ForEach(links, id: \.url) { link in Button(link.name) { openURL(link.url) } }
+        }
+    }
+
+    /// who's on it, at most two: the owner, then its reviewers
+    private var shown: [String] {
+        Array(([item.ownerHandle].compactMap { $0 } + item.reviewerHandles.filter { $0 != item.ownerHandle }).prefix(2))
+    }
+
+    /// what the card names that opens: its people (the board's members), its status's task or person, its original
+    private var links: [(name: String, url: URL)] {
+        var out: [(name: String, url: URL)] = shown.filter { person($0) == nil }.map { ("Open \($0)'s profile", Ref.member($0)) }
+        if let status = CardStatus.of(item, me: model.me?.handle), let url = status.link { out.append(("Open \(StatusChip.named(status))", url)) }
+        if let original = ProjectsModel.original(of: item) { out.append(("Open \(original)", Ref.item(original))) }
+        return out
     }
 
     private var people: some View {
         HStack(spacing: -5) {
-            ForEach(Array(([item.owner].compactMap { $0 } + (item.reviewers ?? []).filter { $0 != item.owner }).prefix(2)), id: \.self) { handle in
+            ForEach(shown, id: \.self) { handle in
                 Group {
                     if let p = person(handle) {
-                        PersonAvatar(person: p, size: 20)
+                        PersonAvatar(person: p, size: 20)          // a tool's person: not one of the board's members
                     } else {
-                        Avatar(member: model.members.first { $0.handle == handle }, size: 20)
+                        RefLink(Ref.member(handle)) { Avatar(member: model.members.first { $0.handle == handle }, size: 20) }
+                            #if os(macOS)
+                            .help("Open \(handle)'s profile")
+                            #endif
                     }
                 }
-                .overlay { if item.working?.contains(handle) == true { Circle().stroke(Tone.working, lineWidth: 2).padding(-2) } }
+                .overlay { if item.workingHandles.contains(handle) { Circle().stroke(Tone.working, lineWidth: 2).padding(-2).allowsHitTesting(false) } }
             }
         }
     }
@@ -984,17 +1004,14 @@ struct TaskChip: View {
 /// How a closed task closed (MB-576), on its card: "Not needed", or "Duplicate of MB-123", which opens the original as
 /// a tapped ref in a post does (`pointman://item/MB-123`).
 struct OutcomeChip: View {
-    @Environment(\.openURL) private var openURL
     let item: BoardV1.Item
 
     var body: some View {
         if let words = ProjectsModel.outcome(of: item) {
-            if let original = ProjectsModel.original(of: item), let link = URL(string: "pointman://item/\(original)") {
-                Button { openURL(link) } label: { chip(words, "square.on.square", link: true) }
-                    .buttonStyle(.plain)
+            if let original = ProjectsModel.original(of: item) {
+                RefLink(Ref.item(original)) { chip(words, "square.on.square", link: true) }
                     .fixedSize()
                     #if os(macOS)
-                    .clickable()
                     .help("Open \(original), the task this duplicates")
                     #endif
                     .accessibilityHint("Opens \(original)")
@@ -1081,24 +1098,34 @@ struct CardStatus: Equatable {
     let text: String
     let icon: String
     let tone: Tone
+    /// what it names, which it opens (MB-610): the task it needs, who's working on it or who it waits on
+    var link: URL? = nil
 
     static func of(_ item: BoardV1.Item, me: String?) -> CardStatus? {
         let attention = item.attention ?? []
-        if item.category == "review", let me, (item.reviewers ?? []).contains(me) {
+        if item.category == "review", let me, item.reviewerHandles.contains(me) {
             return CardStatus(text: "Waiting on you", icon: "person.fill", tone: .needsYou)
         }
-        if let who = item.working?.first {
-            let more = (item.working?.count ?? 1) - 1
-            return CardStatus(text: more > 0 ? "\(who) and \(more) more at work" : "\(who) is working", icon: "circle.fill", tone: .working)
+        if let who = item.workingHandles.first {
+            let more = item.workingHandles.count - 1
+            return CardStatus(text: more > 0 ? "\(who) and \(more) more at work" : "\(who) is working", icon: "circle.fill", tone: .working,
+                              link: Ref.member(who))
         }
         if let held = item.held {
             return CardStatus(text: "Held: \(held)", icon: "pause.fill", tone: .quiet)
         }
-        if attention.contains("blocked"), let first = item.needs?.first {
-            return CardStatus(text: "Needs \(first)", icon: "nosign", tone: .quiet)
+        // what core says it waits on (MB-611's waiting_on), once it sends Refs: its first, as it stands
+        if attention.contains("blocked") || attention.contains("waiting"), let first = item.waitingOnRefs.first {
+            let person = first.kind == "person" || first.kind == "agent"
+            let name = person ? first.shown.replacingOccurrences(of: "@", with: "") : first.name ?? first.shown
+            return CardStatus(text: person ? "Waiting on \(name)" : "Needs \(first.state == .noAccess ? first.shown : name)",
+                              icon: person ? "hourglass" : "nosign", tone: .quiet, link: first.url)
         }
-        if attention.contains("waiting"), let who = item.reviewers?.first {
-            return CardStatus(text: "Waiting on \(who)", icon: "hourglass", tone: .quiet)
+        if attention.contains("blocked"), let first = item.needKeys.first {
+            return CardStatus(text: "Needs \(first)", icon: "nosign", tone: .quiet, link: Ref.item(first))
+        }
+        if attention.contains("waiting"), let who = item.reviewerHandles.first {
+            return CardStatus(text: "Waiting on \(who)", icon: "hourglass", tone: .quiet, link: Ref.member(who))
         }
         if attention.contains("stale") {
             return CardStatus(text: "Quiet for a while", icon: "moon.zzz", tone: .quiet)
@@ -1107,17 +1134,43 @@ struct CardStatus: Equatable {
     }
 }
 
+/// A card's status; one that names a task or someone ("Needs MB-12", "Waiting on loupe") opens it (MB-610).
 struct StatusChip: View {
     let status: CardStatus
 
     var body: some View {
+        if let link = status.link {
+            RefLink(link) { chip.contentShape(RoundedRectangle(cornerRadius: Radius.chip)) }
+                .fixedSize()
+                #if os(macOS)
+                .help("Open \(Self.named(status))")
+                #endif
+                .accessibilityLabel(status.text)
+                .accessibilityHint("Opens \(Self.named(status))")
+                .accessibilityIdentifier("status-chip-link")
+        } else {
+            chip
+        }
+    }
+
+    private var chip: some View {
         Label(status.text, systemImage: status.icon)
             .font(.caption.weight(.medium))
             .lineLimit(1)
             .imageScale(.small)
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .foregroundStyle(color)
+            .foregroundStyle(status.link != nil && status.tone == .quiet ? Tone.new : color)   // a quiet one that opens reads as a link
             .background(color.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+    }
+
+    /// what its link opens, in words: "MB-12", "loupe's profile"
+    static func named(_ status: CardStatus) -> String {
+        guard let url = status.link, let route = AppModel.route(for: url) else { return "it" }
+        switch route {
+        case .item(let ref): return ref
+        case .profile(let handle): return "\(handle)'s profile"
+        default: return "it"
+        }
     }
 
     private var color: Color {
