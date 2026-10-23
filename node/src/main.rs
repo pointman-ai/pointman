@@ -258,7 +258,7 @@ enum Cmd {
     Push(cli::board::PushArgs),
     /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
-    /// Find tasks: by number as typed (286, MB-28) or by words, best match first
+    /// Find tasks: by number as typed (286, MB-28) or by words, best match first; move one to another project
     Tasks(cli::board::TasksArgs),
     /// Workflows: list, show, edit (a file here), test (a dry run), runs (docs/dev/workflows.md)
     Workflows(cli::workflows::WorkflowsArgs),
