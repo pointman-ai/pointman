@@ -56,7 +56,8 @@ private struct ThreadMenuTransport: ClientTransport {
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             sent = String(decoding: sorted, as: UTF8.self)
         }
-        let (status, text) = ThreadMenuCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""), sent)
+        let path = (baseURL.path + (request.path ?? "")).split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
+        let (status, text) = ThreadMenuCore.answer(request.method.rawValue, path, sent)   // the list's GET has ?limit=
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
     }
 }
