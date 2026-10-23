@@ -264,25 +264,31 @@ fn open_call(dir: &Scratch, phone: &Phone, job: i64, pane: &str, byte: u8, targe
 
 /// What core's live route answers for a run: an `agent.wake`'s params but its prompt, and the agent's voice.
 fn live_answer(run: i64, folder: &Path) -> (u16, Value) {
-    let mut a = json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
-           "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
-           "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
-           "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1});
-    if let Ok(real) = std::env::var("POINTMAN_REAL_CLAUDE") {
-        // the real one, on the cheapest model: the agent's own session, made first as a run would have, and resumed
-        // (a resumed session takes its system prompt as first recorded unless the record's off: the case that matters)
-        let id = format!("{:08x}-1c2d-4e3f-8a4b-{:012x}", run, unix_now());
-        std::fs::create_dir_all(folder).unwrap();
-        let made = std::process::Command::new(real)
-            .args(["-p", "--model", "haiku", "--session-id", &id, "Say OK."])
-            .current_dir(folder)
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        a["session"] = json!({"id": id, "how": "resume"});
-        a["model"] = json!("haiku");
-    }
-    (201, a)
+    (
+        201,
+        json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
+               "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
+               "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
+               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1}),
+    )
+}
+
+/// The same for the real Claude Code, on the cheapest model: the agent's own session, made first as a run would have,
+/// and resumed (a resumed session takes its system prompt as first recorded unless the record's off: the case that
+/// matters).
+fn real_answer(run: i64, folder: &Path, real: &Path) -> (u16, Value) {
+    let (status, mut a) = live_answer(run, folder);
+    let id = format!("{:08x}-1c2d-4e3f-8a4b-{:012x}", run, unix_now());
+    std::fs::create_dir_all(folder).unwrap();
+    let made = std::process::Command::new(real)
+        .args(["-p", "--model", "haiku", "--session-id", &id, "Say OK."])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    a["session"] = json!({"id": id, "how": "resume"});
+    a["model"] = json!("haiku");
+    (status, a)
 }
 
 struct Setup {
@@ -292,7 +298,8 @@ struct Setup {
     bin: std::path::PathBuf,
 }
 
-async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>) -> Setup {
+/// The node and the stand-in extension, its sessions the stand-in `claude`'s, or `real`'s (only the test that asks).
+async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>, real: Option<&Path>) -> Setup {
     let root = dir.path("ext/voice/0.1.0");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
@@ -315,14 +322,14 @@ async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>) -> Setup {
         std::fs::create_dir_all(dir.path(d)).unwrap();
     }
     let claude = dir.path("bin/claude");
-    match std::env::var("POINTMAN_REAL_CLAUDE") {
+    match real {
         // the real one, its arguments noted as the stand-in's are
-        Ok(real) => std::fs::write(
+        Some(real) => std::fs::write(
             &claude,
             format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nexec {real:?} \"$@\"\n"),
         )
         .unwrap(),
-        Err(_) => std::fs::write(&claude, STANDIN).unwrap(),
+        None => std::fs::write(&claude, STANDIN).unwrap(),
     }
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(dir.path("agents/scene.token"), "scene-token\n").unwrap();
@@ -419,7 +426,7 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     let dir = Scratch::new("live");
     let phone = Phone::new(7);
     let folder = dir.path("scene");
-    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![live_answer(77, &folder)]).await;
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![live_answer(77, &folder)], None).await;
     ctl.send(Ctl::Send(open_call(&dir, &phone, 1101, "pane_80", 80, json!({"agent": "scene", "leave": true}))))
         .unwrap();
     let asked = core.call(15.0, |f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/agents/scene/live")));
@@ -513,7 +520,7 @@ async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
     let folder = dir.path("scene");
     let busy = (409, json!({"error": {"code": "conflict", "message": "@scene has run 76 going in #board-eng"}}));
     let answers = vec![busy, live_answer(78, &folder), live_answer(79, &folder)];
-    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, answers).await;
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, answers, None).await;
 
     ctl.send(Ctl::Send(open_call(&dir, &phone, 1111, "pane_81", 81, json!({"agent": "scene"})))).unwrap();
     let refused = heard(&dir, "agents.join ", 1).await;
@@ -551,13 +558,13 @@ async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
 #[tokio::test]
 #[ignore = "runs the real Claude Code: POINTMAN_REAL_CLAUDE=$(command -v claude)"]
 async fn a_real_claude_session_speaks_in_pieces_is_interrupted_and_leaves() {
-    if std::env::var_os("POINTMAN_REAL_CLAUDE").is_none() {
-        return;
-    }
+    // only this test runs it, whatever else runs with the variable set (shipwright, 17032 [19274])
+    let Some(real) = std::env::var_os("POINTMAN_REAL_CLAUDE").map(std::path::PathBuf::from) else { return };
     let dir = Scratch::new("livereal");
     let phone = Phone::new(7);
     let folder = dir.path("scene");
-    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![live_answer(90, &folder)]).await;
+    let answers = vec![real_answer(90, &folder, &real)];
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, answers, Some(&real)).await;
     ctl.send(Ctl::Send(open_call(&dir, &phone, 1201, "pane_90", 90, json!({"agent": "scene", "real": true})))).unwrap();
     for _ in 0..3600 {
         if ext_log(&dir).contains("real done") || ext_log(&dir).contains("timed out") {
