@@ -28,7 +28,7 @@ enum Caller {
   CALLER_PERSON = 1;  // a person, signed in on a device
   CALLER_AGENT = 2;   // an agent, through its node
   CALLER_NODE = 3;    // a machine's node itself
-  CALLER_ANYONE = 4;  // no token at all: a new device signing in (pairing, a grant). Served only once reviewed (typespeople, 5918 [19706])
+  CALLER_ANYONE = 4;  // no token at all: a new device signing in (pairing, a grant), through /v1's own calls, whose wrong codes count against the address
 }
 
 extend google.protobuf.FieldOptions {
