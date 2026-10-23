@@ -2,7 +2,8 @@
 //! against the mock core: a stand-in voice extension opens a call pane (signed, as an app opens it), has an agent
 //! join it (`agents.join`), speaks to it, interrupts it and takes it out; a stand-in `claude` plays the agent's
 //! session in stream-json, its words in pieces. Core makes the run (`POST /v1/node/agents/{handle}/live`); the mock
-//! answers what the test sets.
+//! answers what the test sets. One test, ignored unless `POINTMAN_REAL_CLAUDE` names a Claude Code to run, does the
+//! same with the real one (on haiku): `POINTMAN_REAL_CLAUDE=$(command -v claude) cargo test --test live -- --ignored`.
 
 mod mock;
 
@@ -51,6 +52,25 @@ def send(o):
         sys.stdout.flush()
 
 state_dir, answers, waiting, n = ".", {}, {}, [0]
+events, cond = [], threading.Condition()
+
+def got(meth, p):
+    with cond:
+        events.append((meth, p, time.time()))
+        cond.notify_all()
+
+def wait_for(pred, secs=120):
+    end = time.time() + secs
+    with cond:
+        while True:
+            for e in events:
+                if pred(e):
+                    return e
+            left = end - time.time()
+            if left <= 0:
+                log("timed out")
+                raise SystemExit
+            cond.wait(min(left, 1))
 
 def log(line):
     with open(os.path.join(state_dir, "log.txt"), "a") as f:
@@ -93,6 +113,30 @@ def call(pid, t):
         ask("agents.leave", live=live)
     ask("agents.say", live=12345, text="not mine")
 
+def real(pid, t):
+    # the real Claude Code: its first words' and its interrupt's times are logged, for the engine's numbers
+    j = ask("agents.join", agent=t["agent"], pane=pid, effort="low",
+            instructions="This is a test call. The secret word is KIWI. Answer in one short sentence, with no tools.")
+    if "live" not in j:
+        return
+    live, mine = j["live"], lambda e: e[1].get("live") == j["live"]
+    said = time.time()
+    ask("agents.say", live=live, text="James: say hello in three words")
+    piece = wait_for(lambda e: mine(e) and e[0] == "agents.text")
+    first = wait_for(lambda e: mine(e) and e[0] == "agents.turn")
+    log("timing first_piece_ms=%d first_turn_ms=%d" % ((piece[2] - said) * 1000, (first[2] - said) * 1000))
+    ask("agents.say", live=live, text="James: write the numbers from one to four hundred in words, one per line")
+    wait_for(lambda e: mine(e) and e[0] == "agents.text" and e[1]["seq"] > first[1]["seq"] + 3)
+    stop = time.time()
+    ask("agents.interrupt", live=live)
+    second = wait_for(lambda e: mine(e) and e[0] == "agents.turn" and e[1]["seq"] > first[1]["seq"])
+    log("timing interrupt_ms=%d" % ((second[2] - stop) * 1000))
+    ask("agents.say", live=live, text="James: what is the secret word in your instructions? One word.")
+    wait_for(lambda e: mine(e) and e[0] == "agents.turn" and e[1]["seq"] > second[1]["seq"])
+    ask("agents.leave", live=live)
+    wait_for(lambda e: mine(e) and e[0] == "agents.left")
+    log("real done")
+
 for line in sys.stdin:
     m = json.loads(line)
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
@@ -108,9 +152,11 @@ for line in sys.stdin:
         log("open %s" % pid)
         ok({"format": "call", "title": "Call in #board-eng", "call": {
             "down": {"codec": "opus", "rate": 48000, "channels": 1}, "up": {"codec": "opus", "rate": 16000, "channels": 1}}})
-        threading.Thread(target=call, args=(pid, p.get("target") or {}), daemon=True).start()
+        t = p.get("target") or {}
+        threading.Thread(target=real if t.get("real") else call, args=(pid, t), daemon=True).start()
     elif meth and meth.startswith("agents."):
         log("%s %s" % (meth, json.dumps(p, sort_keys=True)))
+        got(meth, p)
     elif meth == "pane.close":
         log("close %s %s" % (p["pane"], p["reason"]))
     elif meth == "shutdown":
@@ -218,13 +264,25 @@ fn open_call(dir: &Scratch, phone: &Phone, job: i64, pane: &str, byte: u8, targe
 
 /// What core's live route answers for a run: an `agent.wake`'s params but its prompt, and the agent's voice.
 fn live_answer(run: i64, folder: &Path) -> (u16, Value) {
-    (
-        201,
-        json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
-               "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
-               "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
-               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1}),
-    )
+    let mut a = json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
+           "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
+           "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
+           "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1});
+    if let Ok(real) = std::env::var("POINTMAN_REAL_CLAUDE") {
+        // the real one, on the cheapest model: the agent's own session, made first as a run would have, and resumed
+        // (a resumed session takes its system prompt as first recorded unless the record's off: the case that matters)
+        let id = format!("{:08x}-1c2d-4e3f-8a4b-{:012x}", run, unix_now());
+        std::fs::create_dir_all(folder).unwrap();
+        let made = std::process::Command::new(real)
+            .args(["-p", "--model", "haiku", "--session-id", &id, "Say OK."])
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        a["session"] = json!({"id": id, "how": "resume"});
+        a["model"] = json!("haiku");
+    }
+    (201, a)
 }
 
 struct Setup {
@@ -257,7 +315,15 @@ async fn ready(dir: &Scratch, phone: &Phone, live: Vec<(u16, Value)>) -> Setup {
         std::fs::create_dir_all(dir.path(d)).unwrap();
     }
     let claude = dir.path("bin/claude");
-    std::fs::write(&claude, STANDIN).unwrap();
+    match std::env::var("POINTMAN_REAL_CLAUDE") {
+        // the real one, its arguments noted as the stand-in's are
+        Ok(real) => std::fs::write(
+            &claude,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nexec {real:?} \"$@\"\n"),
+        )
+        .unwrap(),
+        Err(_) => std::fs::write(&claude, STANDIN).unwrap(),
+    }
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(dir.path("agents/scene.token"), "scene-token\n").unwrap();
     std::fs::write(dir.path("claude.json"), "{}").unwrap();
@@ -476,4 +542,58 @@ async fn a_call_that_ends_takes_its_agents_and_cores_refusal_is_said() {
         (Some("done"), Some("Hi James.")),
         "{end}"
     );
+}
+
+/// The same through the real Claude Code (`POINTMAN_REAL_CLAUDE`, on haiku), resuming the agent's own session: its
+/// words stream in pieces before its turn ends; an interrupt mid-turn ends that turn `interrupted`, and the session
+/// goes on; the call's instructions reach the resumed session's system prompt; a leave ends the run done. Its first words' and its interrupt's times are
+/// printed, for the engine's numbers.
+#[tokio::test]
+#[ignore = "runs the real Claude Code: POINTMAN_REAL_CLAUDE=$(command -v claude)"]
+async fn a_real_claude_session_speaks_in_pieces_is_interrupted_and_leaves() {
+    if std::env::var_os("POINTMAN_REAL_CLAUDE").is_none() {
+        return;
+    }
+    let dir = Scratch::new("livereal");
+    let phone = Phone::new(7);
+    let folder = dir.path("scene");
+    let Setup { mut core, node, ctl, bin } = ready(&dir, &phone, vec![live_answer(90, &folder)]).await;
+    ctl.send(Ctl::Send(open_call(&dir, &phone, 1201, "pane_90", 90, json!({"agent": "scene", "real": true})))).unwrap();
+    for _ in 0..3600 {
+        if ext_log(&dir).contains("real done") || ext_log(&dir).contains("timed out") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let log = ext_log(&dir);
+    assert!(log.contains("real done"), "{log}\n{}", node.log_text());
+    for line in log.lines().filter(|l| l.starts_with("timing ")) {
+        println!("{line}");
+    }
+    let said = events(&dir);
+    let turns: Vec<&Value> = said.iter().filter(|(m, _)| m == "agents.turn").map(|(_, p)| p).collect();
+    assert_eq!(turns.len(), 3, "hello, the count, the secret word: {said:?}");
+    let pieces_before = |turn: &Value| {
+        said.iter().filter(|(m, p)| m == "agents.text" && p["seq"].as_u64() < turn["seq"].as_u64()).count()
+    };
+    assert!(pieces_before(turns[0]) >= 1 && !turns[0]["text"].as_str().unwrap().is_empty(), "{said:?}");
+    assert_eq!(turns[0]["interrupted"], false);
+    assert_eq!(turns[1]["interrupted"], true, "the count was interrupted: {:?}", turns[1]);
+    assert!(pieces_before(turns[1]) > pieces_before(turns[0]) + 3, "it was streaming when interrupted");
+    let secret = turns[2]["text"].as_str().unwrap().to_uppercase();
+    assert!(secret.contains("KIWI"), "the call's instructions reached it: {:?}", turns[2]);
+    assert_eq!(said.last().map(|(m, p)| (m.as_str(), p["reason"].clone())), Some(("agents.left", json!("left"))));
+    let end = core.call(20.0, |f| f["path"] == "/v1/node/runs/90" && f["body"]["status"].is_string()).await;
+    let end = end.expect("the run's end");
+    assert_eq!(end["body"]["status"], "done", "{end}");
+    let args = std::fs::read_to_string(bin.join("args")).unwrap();
+    for flag in [
+        "--resume",
+        "--include-partial-messages",
+        "--system-prompt-snapshot",
+        "--append-system-prompt-file",
+        "--effort",
+    ] {
+        assert!(args.lines().any(|a| a == flag), "{flag} in {args}");
+    }
 }
