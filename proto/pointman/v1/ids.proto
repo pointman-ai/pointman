@@ -88,10 +88,11 @@ message MoveId {
   string value = 1 [(buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"];
 }
 
-// A machine, by its name (mac-m4, nixos, jamess-macbook-air): core keys machines by name, so there's no number and no
-// prefix (typesagents, 5918 [19749]).
+// A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no prefix
+// (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine checks its form
+// (typespeople, [19754]).
 message MachineId {
-  string value = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9.-]{0,62}$"];
+  string value = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
 }
 
 message RunId {
