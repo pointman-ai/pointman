@@ -12,6 +12,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 
+from .. import audit
 from .. import db as core_db
 from .. import projects as pj
 from .. import refs as refs_, text_refs
@@ -47,11 +48,13 @@ def search(q: str) -> tuple[list[str], list, str, list]:
     number = NUMBER.fullmatch(q)
     if number:
         key, n = number.group(1), number.group(2)
-        if key:       # MB-28: that ref, then the ones it starts (MB-280...)
+        if key:       # MB-28: that ref (or the item that had it, MB-625), then the ones it starts (MB-280...)
             ref = f"{key.upper()}-{n}"
-            where, args, exact = "UPPER(i.ref) LIKE ?", f"{ref}%", ("UPPER(i.ref) = ?", ref)
-        else:         # 28: MB-28 and any project's 28, then MB-280...
-            where, args, exact = "i.ref LIKE ?", f"%-{n}%", ("i.ref LIKE ?", f"%-{n}")
+            past = "i.id IN (SELECT r.item_id FROM item_refs r WHERE r.workspace_id = i.workspace_id AND r.ref = ?)"
+            return ([f"(UPPER(i.ref) LIKE ? OR {past})"], [f"{ref}%", ref],
+                    f"CASE WHEN UPPER(i.ref) = ? OR {past} THEN 0 ELSE 1 END, {open_first}, LENGTH(i.ref), i.ref, i.id",
+                    [ref, ref, *pj.OPEN])
+        where, args, exact = "i.ref LIKE ?", f"%-{n}%", ("i.ref LIKE ?", f"%-{n}")   # 28: MB-28, any project's 28…
         return ([where], [args], f"CASE WHEN {exact[0]} THEN 0 ELSE 1 END, {open_first}, LENGTH(i.ref), i.ref, i.id",
                 [exact[1], *pj.OPEN])
     words = re.findall(r"\w+", q.lower())[:8]
@@ -227,7 +230,8 @@ def _started(c: sqlite3.Connection, rows: list[dict]) -> dict[int, float]:
     made_in: dict[int, str | None] = {}
     out: dict[int, float] = {}
     for m in c.execute(f"""SELECT item_id, from_category, to_category, undone_at, undo_of, at FROM item_moves
-                           WHERE item_id IN ({marks(rows)}) ORDER BY item_id, id""", [r["id"] for r in rows]):
+                           WHERE item_id IN ({marks(rows)}) AND to_ref IS NULL ORDER BY item_id, id""",
+                       [r["id"] for r in rows]):   # a move to another project (to_ref, MB-625) didn't start it
         made_in.setdefault(m["item_id"], m["from_category"])
         if m["to_category"] in STARTED and m["undone_at"] is None and m["undo_of"] is None:
             out.setdefault(m["item_id"], m["at"])
@@ -270,7 +274,8 @@ def move_out(c: sqlite3.Connection, m) -> MoveOut:
     return MoveOut(id=encode("move", m["id"]), item=encode("item", m["item_id"]), from_state=m["from_state"],
                    to_state=m["to_state"], from_category=m["from_category"], to_category=m["to_category"],
                    by=by[0] if by else None, reason=m["reason"], evidence=core_db.loads(m["evidence"]), at=iso(m["at"]),
-                   undone_at=iso(m["undone_at"]), undo_of=encode("move", m["undo_of"]))
+                   undone_at=iso(m["undone_at"]), undo_of=encode("move", m["undo_of"]), from_ref=m["from_ref"],
+                   to_ref=m["to_ref"])
 
 
 def moves_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, MoveOut]:
@@ -395,10 +400,29 @@ def get_item(item: str, w: Workspace = Depends(workspace), p=Depends(actor), c: 
 def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None), w: Workspace = Depends(workspace),
               p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
-    nobody changed it since; a stale one is 409 conflict, with the current revision."""
+    nobody changed it since; a stale one is 409 conflict, with the current revision. `project` (or a `parent` in
+    another project) moves a task or epic there with everything under it, keeping its id (MB-625)."""
     writer(w, p)
     it = item_row(c, w, item)
     sent = body.model_fields_set
+    to, parent = None, None    # the project it moves to, and its parent there
+    if "project" in sent:
+        if not body.project:
+            raise ApiError(400, "invalid_request", "project: the key of the project it moves to (GTM)")
+        to = item_row(c, w, body.project)
+        if to["level"] != "project":
+            raise ApiError(400, "invalid_request", f"project: {to['ref']} isn't a project; give a key like GTM")
+    if "parent" in sent and body.parent and it["level"] in ("epic", "task"):
+        parent = item_row(c, w, body.parent)
+        if parent["project_id"] is not None:   # (an initiative isn't in one: update refuses it as a parent)
+            there = parent if parent["level"] == "project" else item_row(c, w, parent["project_id"])
+            if to is not None and there["id"] != to["id"]:
+                raise ApiError(400, "invalid_request", f"parent: {parent['ref']} isn't in {to['ref']}")
+            if there["id"] != it["project_id"]:
+                to = there                     # a parent in another project moves it there
+    if to is not None and to["id"] == it["project_id"]:
+        to = None                           # it's there already: only its parent changes, if given
+    sent = sent - {"project", "parent"} if to is not None else sent - {"project"}
     changes = {}
     for f in ("title", "kind", "slug", "team", "goal", "body", "priority", "estimate", "start", "target", "deadline", "why", "appetite", "hill", "held",
               "labels", "done_when"):
@@ -419,7 +443,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
     if "sprint" in sent:
         changes["sprint_id"] = sprint_id(c, w, body.sprint)
     if "milestone" in sent:
-        changes["milestone_id"] = milestone_id(c, it["project_id"], body.milestone)
+        changes["milestone_id"] = milestone_id(c, (to or {}).get("id", it["project_id"]), body.milestone)
     if "channel" in sent:
         if it["level"] != "project":
             raise ApiError(400, "invalid_request", "a project names the channel its items' threads go in")
@@ -440,6 +464,15 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
                                                "one or the other")
     revision = int(if_match.strip('"')) if if_match and if_match.strip('"').isdigit() else None
     with core_db.transaction(c):
+        if to is not None:
+            if revision is not None and revision != it["revision"]:
+                raise ApiError(409, "conflict", f"changed since revision {revision}: it's at {it['revision']} "
+                                                f"(revision {it['revision']})", {"ETag": str(it["revision"])})
+            moved = errors(lambda: pj.transfer(c, it, to, p.member_id,
+                                               parent=parent if parent and parent["level"] != "project" else None))
+            audit.by(c, p, "item.transfer", encode("item", it["id"]),
+                     {"to": to["ref"], "refs": {m["from_ref"]: m["to_ref"] for m in moved}}, w.id)
+            it, revision = pj.item(c, w.id, it["id"]), None
         if adding:
             # what it has now, read under its row's lock, so two adding at once both keep theirs (talkext, thread
             # 6914 [16484]: agents add their pages to the tasks they cover)

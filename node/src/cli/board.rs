@@ -69,10 +69,13 @@ pub struct ProjectsArgs {
 
 #[derive(Args)]
 pub struct TasksArgs {
-    #[arg(value_parser = ["search"])]
+    #[arg(value_parser = ["search", "move"])]
     pub action: String,
-    #[arg(required = true, help = "a number or ref (286, MB-286), or words")]
+    #[arg(required = true, help = "search: a number or ref (286, MB-286), or words; move: the task, then the \
+                                   project's key (MB-12 GTM)")]
     pub query: Vec<String>,
+    #[arg(long, help = "move: put it under this epic there (GTM-3); else under the project")]
+    pub epic: Option<String>,
     #[arg(long, help = "only this project (its key, MB)")]
     pub project: Option<String>,
     #[arg(long, help = "done and cancelled ones too")]
@@ -1109,9 +1112,12 @@ fn py_repr(v: &Value) -> String {
 }
 
 /// `pointman tasks search`: a number or ref as typed (286, MB-28), or words, best match first and
-/// open ones first: the apps' task menu's search (GET /v1/.../items?q=).
+/// open ones first: the apps' task menu's search (GET /v1/.../items?q=). `pointman tasks move`: see [`move_task`].
 pub fn tasks(a: TasksArgs) -> Result<()> {
     let client = Projects::connect(a.token.as_deref(), a.server.as_deref(), "tasks")?;
+    if a.action == "move" {
+        return move_task(&client, &a);
+    }
     let (q, limit) = (a.query.join(" "), a.limit.to_string());
     let project = a.project.as_ref().map(|p| p.to_uppercase());
     let mut params = vec![("q", q.as_str()), ("limit", limit.as_str())];
@@ -1139,6 +1145,33 @@ pub fn tasks(a: TasksArgs) -> Result<()> {
         let r = it["ref"].as_str().filter(|r| !r.is_empty()).map(str::to_string).unwrap_or_else(|| plain(&it["id"]));
         println!("{r:<9} {:<12} {owner:<12} {}", plain(&it["state"]), plain(&it["title"]));
     }
+    Ok(())
+}
+
+/// `pointman tasks move MB-12 GTM [--epic GTM-3]`, the twin of /tasks move (MB-625): the task goes to another
+/// project with everything under it, keeping its id, history, posts and links (the item PATCH's `project`). It
+/// gets a ref there, and its old one still opens it.
+fn move_task(client: &Projects, a: &TasksArgs) -> Result<()> {
+    let [task, key] = a.query.as_slice() else {
+        bail!("usage: pointman tasks move <task> <KEY> [--epic REF] (MB-12 GTM)")
+    };
+    let key = key.to_uppercase();
+    let mut body = json!({"project": key});
+    if let Some(epic) = &a.epic {
+        body["parent"] = json!(epic);
+    }
+    let path = format!("/v1/workspaces/{}/items/{}", client.ws()?, api::part(task));
+    let was = client.get(&path)?;
+    let (status, now) = client.core.request("PATCH", &path, Some(&body), &[])?;
+    if status != 200 {
+        bail!("server: {}", plain(&now["message"]));
+    }
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&now)?);
+        return Ok(());
+    }
+    let (from, to) = (plain(&was["ref"]), plain(&now["ref"]));
+    println!("moved {from} to {key}: it's {to} now, with its history, posts and links; {from} still opens it");
     Ok(())
 }
 
