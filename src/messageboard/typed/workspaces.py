@@ -44,8 +44,8 @@ def workspace_pb(w) -> conversations_pb2.Workspace:
                                        role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
 
 
-def member_pb(m, unlock_all: bool | None = None) -> people_pb2.Member:
-    """Today's MemberOut as a Member."""
+def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None) -> people_pb2.Member:
+    """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle."""
     out = people_pb2.Member(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
                             role=ROLES.get(m.role, 0), online=m.online)
     if m.description is not None:
@@ -61,20 +61,16 @@ def member_pb(m, unlock_all: bool | None = None) -> people_pb2.Member:
             s.machine = m.session.machine
         if m.session.folder:
             s.folder = m.session.folder
-        if m.session.parent and (parent := handle_ids(None, [m.session.parent]).get(m.session.parent)):
+        if m.session.parent and (parent := (parents or {}).get(m.session.parent)):
             s.parent.value = parent
     if unlock_all is not None:
         out.unlock_all = unlock_all
     return out
 
 
-_conn = None   # (set by members(): member_pb's parent lookup runs on the call's connection)
-
-
 def handle_ids(c, handles: list[str]) -> dict[str, str]:
     """Members' ids by handle."""
-    c = c or _conn
-    if c is None or not handles:
+    if not handles:
         return {}
     marks = ",".join("?" * len(handles))
     return {r["handle"]: f"mem_{r['id']}" for r in c.execute(f"SELECT id, handle FROM members WHERE handle IN ({marks})",
@@ -92,13 +88,10 @@ def unlocked(c, ids: list[str]) -> dict[str, bool]:
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
-    global _conn
-    _conn = x.c
-    try:
-        flags = unlocked(x.c, [m.id for m in rows])
-        return [member_pb(m, flags.get(m.id, False)) for m in rows]
-    finally:
-        _conn = None
+    """Today's MemberOuts as Members, with what MemberOut leaves out: unlock_all, and sessions' parents' ids."""
+    flags = unlocked(x.c, [m.id for m in rows])
+    parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
+    return [member_pb(m, flags.get(m.id, False), parents) for m in rows]
 
 
 def summaries(x: Call, ids: set[str]) -> list[people_pb2.MemberSummary]:

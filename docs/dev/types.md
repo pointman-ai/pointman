@@ -318,7 +318,8 @@ Each area of today's /v1 (its OpenAPI tag) becomes `proto/pointman/v1/<area>_ser
 in proto/draft (proto/tools/from_openapi.py), and gets core's implementation beside posts'. One area at a time:
 
 1. **Resources first.** What the area's calls act on becomes a resource message with `google.api.resource` and its
-   pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type in ids.proto, and field behaviors
+   pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type from ids.proto (every id core hands out today
+   is there, defined once; a new kind of id goes there through shipwright, never in an area's file), and field behaviors
    (OUTPUT_ONLY for what core sets, IDENTIFIER for its id). Reuse a resource another file has; never redefine one.
    A resource outside any workspace (yours: your config, your themes, your devices) has a `me/…` pattern
    (`me/themes/{theme}`), and its requests have no `workspace` field (typesfiles, 5918 [19696]).

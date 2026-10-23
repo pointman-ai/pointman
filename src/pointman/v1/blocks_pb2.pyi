@@ -1,5 +1,6 @@
 import datetime
 
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import any_pb2 as _any_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
@@ -31,8 +32,9 @@ TONE_BAD: Tone
 TONE_INFO: Tone
 
 class Block(_message.Message):
-    __slots__ = ("id", "text", "chart", "list", "files", "code", "layout", "ask", "spawn", "input", "view", "custom", "empty")
+    __slots__ = ("id", "name", "text", "chart", "list", "files", "code", "layout", "ask", "spawn", "input", "view", "custom", "empty")
     ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     CHART_FIELD_NUMBER: _ClassVar[int]
     LIST_FIELD_NUMBER: _ClassVar[int]
@@ -46,6 +48,7 @@ class Block(_message.Message):
     CUSTOM_FIELD_NUMBER: _ClassVar[int]
     EMPTY_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.BlockId
+    name: str
     text: Text
     chart: Chart
     list: List
@@ -58,7 +61,7 @@ class Block(_message.Message):
     view: View
     custom: Custom
     empty: Empty
-    def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ...) -> None: ...
 
 class Text(_message.Message):
     __slots__ = ("markdown",)
@@ -67,7 +70,7 @@ class Text(_message.Message):
     def __init__(self, markdown: _Optional[str] = ...) -> None: ...
 
 class Chart(_message.Message):
-    __slots__ = ("type", "title", "description", "data", "encoding", "palette", "options", "focus", "valence", "annotations")
+    __slots__ = ("type", "title", "description", "data", "encoding", "palette", "options", "focus", "valence", "annotations", "tone", "link")
     class Type(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         TYPE_UNSPECIFIED: _ClassVar[Chart.Type]
@@ -161,7 +164,7 @@ class Chart(_message.Message):
         x2: Chart.Channel
         def __init__(self, x: _Optional[_Union[Chart.Channel, _Mapping]] = ..., y: _Optional[_Union[Chart.Channel, _Mapping]] = ..., series: _Optional[_Union[Chart.Channel, _Mapping]] = ..., size: _Optional[_Union[Chart.Channel, _Mapping]] = ..., label: _Optional[_Union[Chart.Channel, _Mapping]] = ..., x2: _Optional[_Union[Chart.Channel, _Mapping]] = ...) -> None: ...
     class Options(_message.Message):
-        __slots__ = ("stacked", "normalized", "grouped", "legend", "sorted_by", "descending", "max", "ring")
+        __slots__ = ("stacked", "normalized", "grouped", "legend", "sorted_by", "descending", "max", "ring", "fill")
         STACKED_FIELD_NUMBER: _ClassVar[int]
         NORMALIZED_FIELD_NUMBER: _ClassVar[int]
         GROUPED_FIELD_NUMBER: _ClassVar[int]
@@ -170,6 +173,7 @@ class Chart(_message.Message):
         DESCENDING_FIELD_NUMBER: _ClassVar[int]
         MAX_FIELD_NUMBER: _ClassVar[int]
         RING_FIELD_NUMBER: _ClassVar[int]
+        FILL_FIELD_NUMBER: _ClassVar[int]
         stacked: bool
         normalized: bool
         grouped: bool
@@ -178,7 +182,8 @@ class Chart(_message.Message):
         descending: bool
         max: float
         ring: bool
-        def __init__(self, stacked: _Optional[bool] = ..., normalized: _Optional[bool] = ..., grouped: _Optional[bool] = ..., legend: _Optional[bool] = ..., sorted_by: _Optional[str] = ..., descending: _Optional[bool] = ..., max: _Optional[float] = ..., ring: _Optional[bool] = ...) -> None: ...
+        fill: float
+        def __init__(self, stacked: _Optional[bool] = ..., normalized: _Optional[bool] = ..., grouped: _Optional[bool] = ..., legend: _Optional[bool] = ..., sorted_by: _Optional[str] = ..., descending: _Optional[bool] = ..., max: _Optional[float] = ..., ring: _Optional[bool] = ..., fill: _Optional[float] = ...) -> None: ...
     TYPE_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -189,6 +194,8 @@ class Chart(_message.Message):
     FOCUS_FIELD_NUMBER: _ClassVar[int]
     VALENCE_FIELD_NUMBER: _ClassVar[int]
     ANNOTATIONS_FIELD_NUMBER: _ClassVar[int]
+    TONE_FIELD_NUMBER: _ClassVar[int]
+    LINK_FIELD_NUMBER: _ClassVar[int]
     type: Chart.Type
     title: str
     description: str
@@ -199,7 +206,9 @@ class Chart(_message.Message):
     focus: _containers.RepeatedScalarFieldContainer[str]
     valence: _containers.ScalarMap[str, Chart.Valence]
     annotations: _containers.RepeatedCompositeFieldContainer[_struct_pb2.Struct]
-    def __init__(self, type: _Optional[_Union[Chart.Type, str]] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., data: _Optional[_Union[Chart.Data, _Mapping]] = ..., encoding: _Optional[_Union[Chart.Encoding, _Mapping]] = ..., palette: _Optional[_Union[Chart.Palette, str]] = ..., options: _Optional[_Union[Chart.Options, _Mapping]] = ..., focus: _Optional[_Iterable[str]] = ..., valence: _Optional[_Mapping[str, Chart.Valence]] = ..., annotations: _Optional[_Iterable[_Union[_struct_pb2.Struct, _Mapping]]] = ...) -> None: ...
+    tone: Tone
+    link: str
+    def __init__(self, type: _Optional[_Union[Chart.Type, str]] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., data: _Optional[_Union[Chart.Data, _Mapping]] = ..., encoding: _Optional[_Union[Chart.Encoding, _Mapping]] = ..., palette: _Optional[_Union[Chart.Palette, str]] = ..., options: _Optional[_Union[Chart.Options, _Mapping]] = ..., focus: _Optional[_Iterable[str]] = ..., valence: _Optional[_Mapping[str, Chart.Valence]] = ..., annotations: _Optional[_Iterable[_Union[_struct_pb2.Struct, _Mapping]]] = ..., tone: _Optional[_Union[Tone, str]] = ..., link: _Optional[str] = ...) -> None: ...
 
 class List(_message.Message):
     __slots__ = ("style", "items", "limit")
@@ -216,7 +225,7 @@ class List(_message.Message):
     STYLE_LINES: List.Style
     STYLE_TIMELINE: List.Style
     class Item(_message.Message):
-        __slots__ = ("id", "title", "subtitle", "markdown", "who", "at", "link", "badge", "icon", "tone")
+        __slots__ = ("id", "title", "subtitle", "markdown", "who", "at", "link", "badge", "icon", "tone", "context", "note", "swipe")
         ID_FIELD_NUMBER: _ClassVar[int]
         TITLE_FIELD_NUMBER: _ClassVar[int]
         SUBTITLE_FIELD_NUMBER: _ClassVar[int]
@@ -227,6 +236,9 @@ class List(_message.Message):
         BADGE_FIELD_NUMBER: _ClassVar[int]
         ICON_FIELD_NUMBER: _ClassVar[int]
         TONE_FIELD_NUMBER: _ClassVar[int]
+        CONTEXT_FIELD_NUMBER: _ClassVar[int]
+        NOTE_FIELD_NUMBER: _ClassVar[int]
+        SWIPE_FIELD_NUMBER: _ClassVar[int]
         id: str
         title: str
         subtitle: str
@@ -237,7 +249,10 @@ class List(_message.Message):
         badge: str
         icon: str
         tone: Tone
-        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., subtitle: _Optional[str] = ..., markdown: _Optional[str] = ..., who: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., link: _Optional[str] = ..., badge: _Optional[str] = ..., icon: _Optional[str] = ..., tone: _Optional[_Union[Tone, str]] = ...) -> None: ...
+        context: str
+        note: str
+        swipe: _containers.RepeatedCompositeFieldContainer[Input.Actions.Button]
+        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., subtitle: _Optional[str] = ..., markdown: _Optional[str] = ..., who: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., link: _Optional[str] = ..., badge: _Optional[str] = ..., icon: _Optional[str] = ..., tone: _Optional[_Union[Tone, str]] = ..., context: _Optional[str] = ..., note: _Optional[str] = ..., swipe: _Optional[_Iterable[_Union[Input.Actions.Button, _Mapping]]] = ...) -> None: ...
     STYLE_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
@@ -454,7 +469,7 @@ class Spawn(_message.Message):
 class Input(_message.Message):
     __slots__ = ("checklist", "actions", "form", "credential")
     class Checklist(_message.Message):
-        __slots__ = ("items", "add", "reorder")
+        __slots__ = ("items", "add", "reorder", "placeholder")
         class Item(_message.Message):
             __slots__ = ("id", "text", "done", "link")
             ID_FIELD_NUMBER: _ClassVar[int]
@@ -469,10 +484,12 @@ class Input(_message.Message):
         ITEMS_FIELD_NUMBER: _ClassVar[int]
         ADD_FIELD_NUMBER: _ClassVar[int]
         REORDER_FIELD_NUMBER: _ClassVar[int]
+        PLACEHOLDER_FIELD_NUMBER: _ClassVar[int]
         items: _containers.RepeatedCompositeFieldContainer[Input.Checklist.Item]
         add: bool
         reorder: bool
-        def __init__(self, items: _Optional[_Iterable[_Union[Input.Checklist.Item, _Mapping]]] = ..., add: _Optional[bool] = ..., reorder: _Optional[bool] = ...) -> None: ...
+        placeholder: str
+        def __init__(self, items: _Optional[_Iterable[_Union[Input.Checklist.Item, _Mapping]]] = ..., add: _Optional[bool] = ..., reorder: _Optional[bool] = ..., placeholder: _Optional[str] = ...) -> None: ...
     class Actions(_message.Message):
         __slots__ = ("buttons",)
         class Button(_message.Message):
