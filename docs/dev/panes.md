@@ -244,6 +244,7 @@ table` (get_message shows them as JSON).
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 | `review` | `review`, `rev`, `files_rev`, `machine`, `folder`, `thread`, `title`, `source`, `uncommitted`, `files` (as `diff`'s), `threads: [{id, path, side, line, end, state, outdated, events}]`, `rounds: [{id, n, title, answers, files, state, reason}]`, `waiting`, `outbox` | A review of a diff: comments as conversations on its lines, and agents' rounds to accept or reject ([review.md](review.md#the-review-block), EXT-15). A pane's only, never a post's. Its inputs and keys are review.md's. An app posts an `outbox` only under a key it made itself |
 | `waterfall` | `title`, `state` (`live`, `done`), `started`, `compact` (bool), `thread`, `totals`, `spans: [{id, parent, kind, name, detail, agent, model, service, start_ms, end_ms, cost_usd, tokens_in, tokens_out, tokens_cached, state, input, output}]` | Agents' work as timed bars: a tree of agents, their runs, and the runs' model and tool calls, growing while it's live ([below](#the-waterfall-block), EXT-54). A pane's only, never a post's |
+| `traces` | `days`, `more`, `loading`, `items: [{id, thread, title, state, start, end, agents, machines, totals}]` | A row per thread agents worked in over the last `days`, for the trace navigator to search and filter ([below](#the-traces-block), EXT-70). A pane's only, never a post's. Not checked by the node yet |
 
 - **`tone`** (stat, meter, ring, list items and their swipes, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
   (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
@@ -297,7 +298,7 @@ has one is refused.
   `/b/tr/state`.
 - **The Live pane** (`/trace live`, EXT-55) is a list of compact waterfalls: running ones first, then those that
   finished in the last 2 h. The extension adds a block when a trace starts, replaces its `state` when it ends, and
-  removes the block after 2 h.
+  removes the block after 2 h. A [`traces` block](#the-traces-block) follows them, listing the last 7 days.
 - **Input and output come when asked for.** A `set` carries none, which keeps a trace inside a pane's 1 MiB. ↩ on a
   span sends `{kind: "open", block, span}`, and the extension patches `spans/<n>/input` and `output`.
 - **What the node checks** (node/src/extensions/panes.rs), on a `set` and on the result of every patch:
@@ -312,6 +313,43 @@ has one is refused.
   A patch that breaks any of these is dropped whole, as any pane's is. The node doesn't check that spans are in start
   order, or that a span ends after it starts. A live trace can break either, and a refused append would put every
   later span's index out by one. So the apps draw by `start_ms`, and clamp a bar that ends before it starts.
+
+### The traces block
+
+The trace navigator's list (James, 17979 [19168]: "most recent + live traces by default", searchable and filterable;
+the shape is patchbay's, [19179], agreed by loupe, [19180]; EXT-70). Trace 0.2.0 sends it in the `live` pane, after the
+compact waterfalls. It has a row per thread that agents worked in on that machine over the last `days`. A `live`
+pane opens on every machine running Trace, so each member sends its own.
+
+```json
+{"type": "traces", "id": "recent", "days": 7, "more": true, "loading": false,
+ "items": [{"id": "17979", "thread": 17979, "title": "agent-visualizers", "state": "live",
+            "start": "2026-10-23T01:12:00Z", "end": null, "agents": ["loupe", "patchbay"], "machines": ["mac-m4"],
+            "totals": {"ms": 79295386, "cost_usd": 160.09, "tokens": 5270532, "tokens_cached": 560382139,
+                       "llm_calls": 1204, "tool_calls": 1238, "errors": 16}}]}
+```
+
+| Field | What it is |
+|---|---|
+| `days` | How far back it lists |
+| `more` | True when this machine has older rows than it's sent |
+| `loading` | True while the machine first reads its week of run logs. It's a few seconds, then the rows come |
+| An item's `state` | `live` while an agent works in the thread, else `done` |
+| `start`, `end` | Its first and last agent activity, as ISO times. `end` is null while it's `live` |
+| `agents` | Every agent that worked in it, the first to start first |
+| `machines` | The machine the row is from. Merged rows join theirs |
+| `totals` | A waterfall's `totals` for the thread, summed over every run in it |
+
+- **Order:** running rows first, newest started first. Then the rest, newest last activity first.
+- **At most 200** at first, every running one included. The input `{kind: "more", block: "recent", before}` adds up to
+  200 more, finished before `before` (an ISO time; without one, before the oldest row sent). A row list grows to
+  1,000 at most.
+- **Updates** are `replace` ops of `/b/recent/items`, `/b/recent/more` and `/b/recent/loading`. They come at once
+  when a row comes, goes, moves or changes state. A change to numbers alone waits up to 10 s.
+- **Merging a group:** join rows on `thread`, take the earliest `start` and the latest `end` (null if any member's
+  is live), join `agents` and `machines`, and add up `totals`. `more` goes to every member, each with the merged
+  list's oldest `end`. A live row's playhead comes from the compact waterfall with the same `thread`.
+- **What the node checks:** nothing of its fields yet. It passes the block through, like any it doesn't know.
 
 ## Boards
 

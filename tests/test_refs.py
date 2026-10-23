@@ -62,3 +62,46 @@ def test_links_say_what_they_are():
     assert refs.link("https://spacesheep.dev/@james/page/")["label"] == "spacesheep.dev/@james/page"
     lab = refs.label("MB", "needs design")
     assert lab["url"] == "pointman://project/MB?label=needs%20design" and lab["id"] == "MB/needs design"
+
+
+def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F811
+    """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project, so core lists a project's
+    threads as Refs: its channel's and each of its items' own, the latest activity first, only those the reader can
+    read."""
+    c, james, editor = env["client"], env["james"], env["editor"]
+    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    task = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Voice picker", "parent": "MB"},
+                  headers=james).json()
+    own = c.post(f"/v1/workspaces/ws_1/items/{task['ref']}/thread", headers=james).json()["thread"]  # in #projects
+    mb = c.post("/v1/workspaces/ws_1/channels", json={"name": "mb"}, headers=james).json()["id"]
+    assert c.patch("/v1/workspaces/ws_1/items/MB", json={"channel": mb}, headers=james).status_code == 200
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+
+    def thread(ch, title):
+        return c.post(f"/v1/workspaces/ws_1/channels/{ch}/threads", json={"title": title, "text": "start"},
+                      headers=james).json()["id"]
+
+    first, second, other = thread(mb, "First"), thread(mb, "Second"), thread(general, "Elsewhere")
+    named, carried = thread(general, f"About {task['ref']}"), thread(general, "Carries it")
+    c.post(f"/v1/workspaces/ws_1/threads/{named}/posts", json={"text": f"{task['ref']} is next"}, headers=james)
+    c.post(f"/v1/workspaces/ws_1/threads/{carried}/posts", json={"text": "on it", "item": task["ref"]}, headers=james)
+    c.post(f"/v1/workspaces/ws_1/threads/{first}/posts", json={"text": "newest now"}, headers=james)
+    got = c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=james)
+    assert got.status_code == 200, got.text
+    threads = got.json()["threads"]
+    # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
+    assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(threads)
+    assert threads[0] == {"kind": "thread", "id": first, "label": "First", "url": f"pointman://thread/{first[4:]}",
+                          "state": "open", "image": None}
+    # an item's thread in a DM the reader isn't in: not theirs to see
+    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
+    secret = thread(dm["id"], "Salary talk")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(task["id"][5:])))
+    finally:
+        conn.close()
+    assert secret in [t["id"] for t in c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=james).json()["threads"]]
+    assert secret not in str(c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=editor).json())
+    assert c.get(f"/v1/workspaces/ws_1/projects/{task['ref']}/threads", headers=james).status_code == 404

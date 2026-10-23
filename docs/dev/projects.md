@@ -558,6 +558,7 @@ out as events.
 | `GET/PUT …/projects.toml` | The workspace file (teams, sprint cadences, initiatives, kinds). |
 | `GET …/projects` | The live projects (key, name, source, `archived_at`); `archived=true` lists the archived ones instead. |
 | `POST …/projects/{key}/archive`, `…/restore` | [Archive a project](#archived-projects), or bring it back; each answers with the project. |
+| `GET …/projects/{key}/threads` | Its threads as Refs (`{threads: [Ref]}`): its channel's, each of its items' own, and every thread with a post about one of its items ([posts about items](#posts-about-items)), the latest activity first, only those you can read, at most 500 (EXT-70: the trace navigator's project filter). |
 | `GET/POST …/sprints`, `…/milestones` | Dated groups. A sprint is real days within 10 years of today, finishing on or after it starts, however it's made (here, a team's cadence or a Linear cycle): the apps draw its burn-up a day at a time (iobugs, thread 7376). |
 | `POST …/items/{item}/github-issue` | "Open on GitHub": `{repo?}` makes the issue for one task (in the project's repo by default) and links it. |
 | `POST …/files/{file}/versions/{ver}/approve`, `…/request-changes {note}` | Version verdicts, which count as evidence (for the creative kinds). |

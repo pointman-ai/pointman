@@ -2395,6 +2395,12 @@ class ThemesVersion(BaseModel):
     version: int
 
 
+class ProjectThreadsOut(BaseModel):
+    """A project's threads (EXT-70: the trace navigator's project filter): its channel's and its items' own, as
+    Refs, the latest activity first."""
+    threads: list[Ref] = Field(description="kind thread; only threads you can read, at most 500")
+
+
 class ConnectedProject(BaseModel):
     """A project a Project pane can show (MB-376): core's own, or one an extension serves."""
     key: str = Field(examples=["MB", "ALA"])
