@@ -22,15 +22,20 @@ final class AgentVoiceTests: XCTestCase {
 
     /// The workspace's agents: @scene has Bella, @Cairn (a capital, as an old handle might be) has George, @ux2 has Heart.
     static let agents = """
-    [{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "voice": "af_heart", "voice_speed": 1.2},
-     {"id": "mem_14", "handle": "scene", "name": "Scene", "machine": "nixos", "voice": "af_bella", "voice_speed": 1},
-     {"id": "mem_15", "handle": "Cairn", "name": "Cairn", "machine": "mac-m4", "voice": "bm_george"},
-     {"id": "mem_16", "handle": "loupe", "name": "Loupe", "machine": "mac-m4", "voice": null},
-     {"id": "mem_17", "handle": "patchbay", "name": "Patchbay", "machine": "mac-m4", "voice": ""}]
+    [{"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
+     {"id": {"value": "mem_14"}, "handle": "scene", "name": "Scene", "machine": {"value": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
+     {"id": {"value": "mem_15"}, "handle": "Cairn", "name": "Cairn", "machine": {"value": "mac-m4"}, "voice": "bm_george"},
+     {"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}},
+     {"id": {"value": "mem_17"}, "handle": "patchbay", "name": "Patchbay", "machine": {"value": "mac-m4"}, "voice": ""}]
     """
 
+    /// The agents above as the app keeps them (core's typed Agent, read as ListAgents answers it).
+    static func decodedAgents() throws -> [BoardV1.Agent] {
+        try BoardV1.decode([Components.Schemas.Agent].self, from: Data(agents.utf8)).compactMap { BoardV1.Agent($0, linked: .none) }
+    }
+
     private func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
-    private func agents() throws -> [BoardV1.Agent] { try JSONDecoder().decode([BoardV1.Agent].self, from: Data(Self.agents.utf8)) }
+    private func agents() throws -> [BoardV1.Agent] { try Self.decodedAgents() }
     private func agent(_ handle: String) throws -> BoardV1.Agent { try XCTUnwrap(try agents().first { $0.handle == handle }) }
 
     // MARK: the extension's answers
@@ -121,20 +126,29 @@ final class AgentVoiceTests: XCTestCase {
 
     // MARK: what a pick sends
 
+    /// UpdateAgent's request: only what changed, each in the mask; one taken away is in the mask with no value.
     func testAPickSendsOnlyWhatChanged() throws {
         let ux2 = try agent("ux2")                                   // Heart at 1.2
         func body(_ c: VoiceChange) throws -> String {
-            String(decoding: try JSONSerialization.data(withJSONObject: c.body, options: .sortedKeys), as: UTF8.self)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(c.request("ux2")), as: UTF8.self)
         }
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.2).isEmpty, "nothing changed: nothing sent")
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.21).isEmpty, "1.21 is 1.2")
-        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 1.2)), #"{"voice":"bf_emma"}"#)
-        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.3)), #"{"voice_speed":1.3}"#)
-        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 0.9)), #"{"voice":"bf_emma","voice_speed":0.9}"#)
-        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: nil, speed: 1.6)), #"{"voice":null}"#, "taking it away leaves the speed")
+        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 1.2)),
+                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma"},"updateMask":"voice"}"#)
+        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.3)),
+                       #"{"agent":{"handle":"ux2"},"changes":{"voiceSpeed":1.3},"updateMask":"voiceSpeed"}"#)
+        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 0.9)),
+                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":0.9},"updateMask":"voice,voiceSpeed"}"#)
+        XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: nil, speed: 1.6)),
+                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voice"}"#, "taking it away leaves the speed")
         let loupe = try agent("loupe")                               // none yet, no speed
-        XCTAssertEqual(try body(AgentVoices.change(from: loupe, voice: "am_puck", speed: 1)), #"{"voice":"am_puck"}"#)
-        XCTAssertEqual(try body(VoiceChange(voice: nil, speed: .some(nil))), #"{"voice_speed":null}"#, "null puts the speed back to 1")
+        XCTAssertEqual(try body(AgentVoices.change(from: loupe, voice: "am_puck", speed: 1)),
+                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"am_puck"},"updateMask":"voice"}"#)
+        XCTAssertEqual(try body(VoiceChange(voice: nil, speed: .some(nil))),
+                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voiceSpeed"}"#, "none puts the speed back to 1")
     }
 
     // MARK: core's answers
@@ -152,28 +166,33 @@ final class AgentVoiceTests: XCTestCase {
         })
     }
 
-    /// A pick is a PATCH with only its fields; a 200's agent comes back with its voice.
+    /// A pick is a PATCH with only its fields, named in the mask; a 200's agent comes back with its voice.
     func testAPickSavedIsCoresAgent() async throws {
         VoiceCore.reset()
         let api = api
         standInWorkspace(api)
         VoiceCore.answer = { req, _ in
-            guard req.httpMethod == "PATCH", req.url?.path == "/v1/workspaces/ws_1/agents/ux2" else {
+            guard req.httpMethod == "PATCH", req.url?.path == "/next/v1/workspaces/ws_1/agents/ux2" else {
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
-            return (200, ["id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "voice": "bf_emma", "voice_speed": 0.9] as [String: Any])
+            return (200, ["agent": ["id": ["value": "mem_12"], "handle": "ux2", "name": "UX2", "machine": ["value": "mac-m4"],
+                                    "voice": "bf_emma", "voiceSpeed": 0.9] as [String: Any],
+                          "linked": [String: Any]()] as [String: Any])
         }
         let saved = try await api.setVoice("ux2", AgentVoices.change(from: try agent("ux2"), voice: "bf_emma", speed: 0.9), wire: wire())
         XCTAssertEqual(saved.voice, "bf_emma")
         XCTAssertEqual(saved.voiceSpeed, 0.9)
         XCTAssertEqual(AgentVoices.summary(saved), "Emma · 0.9×")
         let asked = try XCTUnwrap(VoiceCore.asked.last)
-        XCTAssertEqual(asked.line, "PATCH /v1/workspaces/ws_1/agents/ux2")
+        XCTAssertEqual(asked.line, "PATCH /next/v1/workspaces/ws_1/agents/ux2")
         XCTAssertFalse(String(decoding: asked.body, as: UTF8.self).contains("0.90000"), "the speed as shown: \(String(decoding: asked.body, as: UTF8.self))")
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked.body) as? [String: Any])
-        XCTAssertEqual(sent["voice"] as? String, "bf_emma")
-        XCTAssertEqual((sent["voice_speed"] as? NSNumber)?.doubleValue, 0.9)
-        XCTAssertEqual(Set(sent.keys), ["voice", "voice_speed"])
+        let changes = try XCTUnwrap(sent["changes"] as? [String: Any])
+        XCTAssertEqual(changes["voice"] as? String, "bf_emma")
+        XCTAssertEqual((changes["voiceSpeed"] as? NSNumber)?.doubleValue, 0.9)
+        XCTAssertEqual(Set(changes.keys), ["voice", "voiceSpeed"])
+        XCTAssertEqual(sent["updateMask"] as? String, "voice,voiceSpeed")
+        XCTAssertEqual((sent["agent"] as? [String: Any])?["handle"] as? String, "ux2")
     }
 
     /// A voice another agent has: core's 409 names it, and the picker says it as it comes. Someone who isn't an owner or
@@ -188,7 +207,8 @@ final class AgentVoiceTests: XCTestCase {
             switch status {
             case 409: return (409, ["error": ["code": "conflict", "message": taken]])
             case 403: return (403, ["error": ["code": "forbidden", "message": "Owners and admins only."]])
-            default: return (422, ["error": ["code": "invalid_request", "message": "voice_speed: at most 2"]])
+            default: return (422, ["error": ["code": "invalid_request", "message": "changes.voice_speed: at most 2",
+                                             "violations": [["field": "changes.voice_speed", "message": "at most 2"]]]])
             }
         }
         let change = AgentVoices.change(from: try agent("ux2"), voice: "af_bella", speed: 1.2)
@@ -216,14 +236,14 @@ final class AgentVoiceTests: XCTestCase {
             _ = try await api.setVoice("ux2", change, wire: wire())
             XCTFail("a 422 isn't saved")
         } catch {
-            XCTAssertEqual(AgentVoices.problem(error, handle: "ux2").message, "voice_speed: at most 2")
+            XCTAssertEqual(AgentVoices.problem(error, handle: "ux2").message, "Changes.voice_speed: at most 2", "core's words, as the client says them")
         }
 
         // the same from the generated client's errors, and a job's failure as the extension says it
         XCTAssertTrue(AgentVoices.problem(BoardV1.Failure(status: 403, code: "forbidden", message: "no"), handle: "ux2").readOnly)
         XCTAssertEqual(AgentVoices.problem(CommandFailed(message: "The voice model is still downloading (40%)."), handle: "ux2").message,
                        "The voice model is still downloading (40%).")
-        XCTAssertEqual(VoiceCore.asked.map(\.line), Array(repeating: "PATCH /v1/workspaces/ws_1/agents/ux2", count: 3))
+        XCTAssertEqual(VoiceCore.asked.map(\.line), Array(repeating: "PATCH /next/v1/workspaces/ws_1/agents/ux2", count: 3))
     }
 }
 
@@ -286,7 +306,7 @@ final class VoiceCore: URLProtocol, @unchecked Sendable {
 final class AgentVoiceRenderTests: XCTestCase {
     /// A desk with the list above: samples that never finish (a spinner), and saves that answer `save`.
     static func desk(_ list: VoiceList, save: @escaping (VoiceChange) async throws -> BoardV1.Agent = { _ in throw CommandFailed(message: "not here") }) throws -> VoiceDesk {
-        let all = try JSONDecoder().decode([BoardV1.Agent].self, from: Data(AgentVoiceTests.agents.utf8))
+        let all = try AgentVoiceTests.decodedAgents()
         return VoiceDesk(voices: { list },
                          sample: { _, _ in try await Task.sleep(for: .seconds(3600)); return Data() },
                          agents: { all },
@@ -301,7 +321,7 @@ final class AgentVoiceRenderTests: XCTestCase {
                 return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "folder": "~/agents/ux2", "client": "claude", "model": "opus", "mcp": "board", "resident": false, "limits": {}, "profile": "loupe", "source": "node", "wakes": true, "voice": "af_heart", "voice_speed": 1.2}"#.utf8))
+                return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "limits": {}, "profile": {"value": "loupe"}, "source": "SOURCE_NODE", "wakes": true, "voice": "af_heart", "voiceSpeed": 1.2}, "linked": {}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -317,7 +337,7 @@ final class AgentVoiceRenderTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = try await Self.model()
         let list = try XCTUnwrap(VoiceList(try JSONDecoder().decode(JSONValue.self, from: Data(AgentVoiceTests.voices.utf8))))
-        let ux2 = try XCTUnwrap(try JSONDecoder().decode([BoardV1.Agent].self, from: Data(AgentVoiceTests.agents.utf8)).first)
+        let ux2 = try XCTUnwrap(try AgentVoiceTests.decodedAgents().first)
         let downloading = VoiceList(ready: false, progress: 0.4, voices: list.voices)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

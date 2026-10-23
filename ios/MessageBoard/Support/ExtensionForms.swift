@@ -186,10 +186,11 @@ enum ExtensionSignIn {
 }
 
 extension ExtensionSignIn.State {
-    /// core's SignIn; nil without its id. Its state as the word (`code`, `waiting`, `done`…), its item the secret's name.
+    /// core's SignIn (an extension's own, an MCP server's, has no id). Its state as the word (`code`, `waiting`,
+    /// `done`…), its item the secret's name.
     init?(_ s: Components.Schemas.SignIn?) {
-        guard let s, let id = s.id?.value else { return nil }
-        self.init(id: id, state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret,
+        guard let s else { return nil }
+        self.init(id: s.id?.value ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret,
                   version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits)
     }
 }

@@ -89,10 +89,16 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(a.cardSHA256, "9397af9352f8a64957ccef647d03855e16c072c0a708e8ba91cea7825b19d5b5")
     }
 
-    /// core's ApprovalOut, as the generated client decodes it, becomes the card
+    /// A GetApproval answer as the app keeps the card.
+    nonisolated static func served(_ json: String) throws -> Approval {
+        let got = try BoardV1.decode(Components.Schemas.GetApprovalResponse.self, from: Data(json.utf8))
+        return try XCTUnwrap(got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) })
+    }
+
+    /// core's Approval, as the generated client decodes it, becomes the card
     func testCoreShapeMaps() throws {
-        let json = #"{"id":"apr_3","person":"james","machine":"nixos","asked_by":"nixos","command":"pm grant linear a b","summary":"Grant linear to a and b","routes":[{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/*"}],"limit":2,"request_sha256":"ab","state":"done","created_at":"2026-10-15T07:20:00.000Z","expires_at":"2026-10-15T07:30:00.000Z","approved_at":"2026-10-15T07:21:00.000Z","ends_at":"2026-10-15T07:23:00.000Z","decided_by_device":"4269-8894-31E3-1319","calls":[{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/a","status":200,"at":"2026-10-15T07:21:01.000Z"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/b","status":null,"at":"2026-10-15T07:21:02.000Z"}]}"#
-        let a = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(json.utf8)))
+        let json = #"{"approval": {"id": {"value": "apr_3"}, "kind": "KIND_COMMAND", "person": {"value": "mem_9"}, "machine": "nixos", "askedBy": "nixos", "command": "pm grant linear a b", "summary": "Grant linear to a and b", "routes": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/*"}], "limit": 2, "requestSha256": "ab", "state": "STATE_DONE", "createdAt": "2026-10-15T07:20:00Z", "expiresAt": "2026-10-15T07:30:00Z", "approvedAt": "2026-10-15T07:21:00Z", "endsAt": "2026-10-15T07:23:00Z", "decidedByDevice": "4269-8894-31E3-1319", "calls": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/a", "status": 200, "at": "2026-10-15T07:21:01Z"}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/b", "at": "2026-10-15T07:21:02Z"}]}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
+        let a = try Self.served(json)
         XCTAssertEqual(a.askedBy, "nixos")
         XCTAssertEqual(a.limit, 2)
         XCTAssertEqual(a.state, "done")
@@ -118,7 +124,7 @@ final class ApprovalsTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("expired"), LoadFailure(error).message)
         }
-        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix(":approve") })
         // and an open one that runs out while Face ID is up isn't sent either
         let soon = Self.approval(id: "apr_13", expires: Self.expiry(1), sha: "")
         let late = Approval(id: soon.id, person: soon.person, machine: soon.machine, askedBy: soon.askedBy, command: soon.command,
@@ -131,7 +137,7 @@ final class ApprovalsTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("expired"), LoadFailure(error).message)
         }
-        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix(":approve") })
         // an expired one leaves Needs you, and the badge
         model.keepApprovals([expired])
         XCTAssertTrue(model.shownApprovals().isEmpty)
@@ -151,7 +157,7 @@ final class ApprovalsTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("isn't the one"), LoadFailure(error).message)
         }
-        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix(":approve") })
     }
 
     // MARK: who sees them
@@ -176,7 +182,7 @@ final class ApprovalsTests: XCTestCase {
                         Self.json(Self.approval(id: "apr_2", expires: Self.expiry(500), created: "2026-10-15T07:22:00.000Z"))]
         let model = await core.model()
         await model.loadApprovals()
-        XCTAssertTrue(core.hits.contains("GET /v1/workspaces/ws_1/approvals"))
+        XCTAssertTrue(core.hits.contains("GET /next/v1/workspaces/ws_1/approvals"))
         XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_2", "apr_1"])
         XCTAssertEqual(model.approvalsWaiting, 2)
         XCTAssertEqual(model.needsYou, 2)
@@ -250,7 +256,7 @@ final class ApprovalsTests: XCTestCase {
                                state: "pending", createdAt: a.createdAt, expiresAt: a.expiresAt)
         model.keepApproval(pending)
         do { try await model.approve(pending); XCTFail("approved without the check") } catch {}
-        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix(":approve") })
         XCTAssertEqual(model.approvalsWaiting, 1)
     }
 
@@ -263,7 +269,7 @@ final class ApprovalsTests: XCTestCase {
         let a = Self.approval(expires: Self.expiry(300))
         model.keepApproval(a)
         try await model.deny(a)
-        XCTAssertTrue(core.hits.contains("POST /v1/workspaces/ws_1/approvals/apr_12/deny"))
+        XCTAssertTrue(core.hits.contains("POST /next/v1/workspaces/ws_1/approvals/apr_12:deny"))
         XCTAssertNil(core.denyBody.flatMap { $0.isEmpty ? nil : $0 }, "no body")
         XCTAssertEqual(model.approvals.first?.state, "denied")
         XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
@@ -292,8 +298,8 @@ final class ApprovalsTests: XCTestCase {
         core.one = Self.json(approved)
         model.keepApproval(open)
         try await model.approve(open)
-        XCTAssertTrue(core.hits.contains("POST /v1/workspaces/ws_1/approvals/apr_12/approve"))
-        XCTAssertTrue(core.hits.contains("GET /v1/workspaces/ws_1/approvals/apr_12"), "the card as core has it, after the 409")
+        XCTAssertTrue(core.hits.contains("POST /next/v1/workspaces/ws_1/approvals/apr_12:approve"))
+        XCTAssertTrue(core.hits.contains("GET /next/v1/workspaces/ws_1/approvals/apr_12"), "the card as core has it, after the 409")
         XCTAssertEqual(model.approvals.first?.state, "approved")
         XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_12"], "decided here: it stays, with its calls")
         XCTAssertEqual(model.needsYou, 0)
@@ -471,17 +477,18 @@ final class ApprovalsTests: XCTestCase {
     /// core's ApprovalOut for a read card, through the generated client: its `lasts` and `kind` are read, and its
     /// hash matches.
     func testReadCardThroughTheClient() throws {
-        let json = #"{"id":"apr_20","person":"james","machine":"mac-m4","asked_by":"mac-m4","command":"pm","summary":"\#(ReadVector.summary)","routes":[{"method":"GET","path":"/v1/workspaces/ws_1/needs-you"},{"method":"GET","path":"/v1/workspaces/ws_1/events"},{"method":"GET","path":"/v1/workspaces/ws_1/threads/{thr}/posts"}],"limit":0,"request_sha256":"\#(ReadVector.sha)","state":"pending","created_at":"2026-10-21T08:30:00.000Z","expires_at":"2026-10-21T08:40:00.000Z","approved_at":null,"ends_at":null,"decided_by_device":null,"calls":[],"kind":"read","lasts":43200,"setup":null,"upgrade":null,"plan":null}"#
-        let a = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(json.utf8)))
+        let json = #"{"approval": {"id": {"value": "apr_20"}, "kind": "KIND_READ", "person": {"value": "mem_9"}, "machine": "mac-m4", "askedBy": "mac-m4", "command": "pm", "summary": "\#(ReadVector.summary)", "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"}, {"method": "GET", "path": "/v1/workspaces/ws_1/events"}, {"method": "GET", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}], "requestSha256": "\#(ReadVector.sha)", "state": "STATE_PENDING", "createdAt": "2026-10-21T08:30:00Z", "expiresAt": "2026-10-21T08:40:00Z", "lasts": "43200s"}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
+        let a = try Self.served(json)
         XCTAssertEqual(a.kind, "read")
         XCTAssertEqual(a.lasts, 43200)
         XCTAssertEqual(a.limit, 0)
         XCTAssertNil(a.asker)
         XCTAssertTrue(a.matchesCard)
         // and with an asker
-        let asked = json.replacingOccurrences(of: #""lasts":43200,"#, with: #""lasts":43200,"asker":{"command":"pm","tty":"ttys004","pid":4242,"at":"2026-10-21T10:02:11Z"},"#)
+        let asked = json.replacingOccurrences(of: #""lasts": "43200s""#, with: #""lasts": "43200s", "asker": {"command": "pm", "tty": "ttys004", "pid": 4242, "at": "2026-10-21T10:02:11Z"}"#)
             .replacingOccurrences(of: ReadVector.sha, with: ReadVector.askerSha)
-        let b = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(asked.utf8)))
+        XCTAssertNotEqual(asked, json)
+        let b = try Self.served(asked)
         XCTAssertEqual(b.asker, ReadVector.asker)
         XCTAssertTrue(b.matchesCard)
     }
@@ -512,7 +519,7 @@ final class ApprovalsTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("Update the app"), LoadFailure(error).message)
         }
-        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix(":approve") })
         model.keepApproval(newer)
         XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_21"], "shown, so it can be denied")
     }
@@ -690,21 +697,32 @@ final class ApprovalsTests: XCTestCase {
         }
     }
 
+    /// A card as /next serves it (protobuf's JSON): its person mem_9, @james in `linked`.
     nonisolated static func json(_ a: Approval) -> [String: Any] {
-        var out: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy,
+        var out: [String: Any] = ["id": ["value": a.id], "person": ["value": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
                                   "command": a.command, "summary": a.summary,
                                   "routes": a.routes.map { ["method": $0.method, "path": $0.path] }, "limit": a.limit,
-                                  "request_sha256": a.requestSHA256, "state": a.state, "created_at": a.createdAt,
-                                  "expires_at": a.expiresAt, "calls": [] as [Any]]
-        if a.kind != "command" { out["kind"] = a.kind }
-        if let lasts = a.lasts { out["lasts"] = lasts }
+                                  "requestSha256": a.requestSHA256, "state": BoardV1.enumValue(a.state, "STATE_"),
+                                  "kind": BoardV1.enumValue(a.kind, "KIND_")]
+        if !a.createdAt.isEmpty { out["createdAt"] = a.createdAt }
+        if !a.expiresAt.isEmpty { out["expiresAt"] = a.expiresAt }
+        if let lasts = a.lasts { out["lasts"] = "\(lasts)s" }
         if let asker = a.asker { out["asker"] = ["command": asker.command, "tty": asker.tty, "pid": asker.pid, "at": asker.at] }
-        if let d = a.decidedByDevice { out["decided_by_device"] = d }
-        if let at = a.approvedAt { out["approved_at"] = at }
-        if let e = a.endsAt { out["ends_at"] = e }
-        out["calls"] = a.calls.map { c -> [String: Any] in ["method": c.method, "path": c.path, "status": c.status ?? NSNull(), "at": c.at] }
+        if let d = a.decidedByDevice { out["decidedByDevice"] = d }
+        if let at = a.approvedAt { out["approvedAt"] = at }
+        if let e = a.endsAt { out["endsAt"] = e }
+        out["calls"] = a.calls.map { c -> [String: Any] in
+            var call: [String: Any] = ["method": c.method, "path": c.path]
+            if let status = c.status { call["status"] = status }
+            if !c.at.isEmpty { call["at"] = c.at }
+            return call
+        }
         return out
     }
+
+    /// The members an answer names: @james, whose cards they are.
+    nonisolated static let linked: [String: Any] = ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James",
+                                                                 "kind": "KIND_PERSON"]]]
 }
 
 /// A stand-in core for one person: who they are (an owner or a member), their pending approvals, and Approve and
@@ -746,8 +764,8 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
         let method = request.method.rawValue
         lock.withLock {
             _hits.append("\(method) \(path)")
-            if path.hasSuffix("/approve") { _approveBody = data }
-            if path.hasSuffix("/deny") { _denyBody = data }
+            if path.hasSuffix(":approve") { _approveBody = data }
+            if path.hasSuffix(":deny") { _denyBody = data }
         }
         func ok(_ object: Any) throws -> (HTTPResponse, HTTPBody?) {
             (HTTPResponse(status: .ok, headerFields: [.contentType: "application/json"]),
@@ -757,19 +775,23 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
             return try ok(["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
                            "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": role]]])
         }
-        if path.contains("/approvals"), method == "GET", !path.contains("/approvals/") { return try ok(["items": pending]) }
-        if path.contains("/approvals/"), method == "GET", let one { return try ok(one) }
+        if path.contains("/approvals"), method == "GET", !path.contains("/approvals/") {
+            return try ok(["approvals": pending, "linked": ApprovalsTests.linked])
+        }
+        if path.contains("/approvals/"), method == "GET", let one { return try ok(["approval": one, "linked": ApprovalsTests.linked]) }
         if path.hasSuffix("/inbox") { return try ok(["items": [Any](), "unread": 0]) }
         if path.hasSuffix("/needs-you") || path.hasSuffix("/needs-you/records") { return try ok([Any]()) }
-        if path.hasSuffix("/approve") || path.hasSuffix("/deny"), let refuse {
+        if path.hasSuffix(":approve") || path.hasSuffix(":deny"), let refuse {
             let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "conflict", "message": refuse]])
             return (HTTPResponse(status: .conflict, headerFields: [.contentType: "application/json"]), HTTPBody(body))
         }
-        if path.hasSuffix("/approve") || path.hasSuffix("/deny"), let decided { return try ok(decided) }
-        if path.hasSuffix("/approve") || path.hasSuffix("/deny") {
-            let card = ApprovalsTests.json(ApprovalsTests.approval(state: path.hasSuffix("/approve") ? "approved" : "denied",
+        if path.hasSuffix(":approve") || path.hasSuffix(":deny"), let decided {
+            return try ok(["approval": decided, "linked": ApprovalsTests.linked])
+        }
+        if path.hasSuffix(":approve") || path.hasSuffix(":deny") {
+            let card = ApprovalsTests.json(ApprovalsTests.approval(state: path.hasSuffix(":approve") ? "approved" : "denied",
                                                                    expires: ApprovalsTests.expiry(300)))
-            return try ok(card)
+            return try ok(["approval": card, "linked": ApprovalsTests.linked])
         }
         return (HTTPResponse(status: .notFound, headerFields: [.contentType: "application/json"]),
                 HTTPBody(Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)))
