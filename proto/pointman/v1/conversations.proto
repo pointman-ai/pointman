@@ -191,6 +191,21 @@ message ThreadFile {
   optional google.protobuf.Duration timecode = 5;  // a note's moment, when the post is a note on a video
 }
 
+// A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has
+// finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the
+// new head; it stops after 6 hours with CI unfinished.
+message GithubWatch {
+  option (google.api.resource) = { type: "pointman.ai/GithubWatch" pattern: "workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}" plural: "githubWatches" };
+  GithubWatchId id = 1;
+  ThreadId thread = 2;
+  string repo = 3;                        // owner/repo
+  int32 number = 4;                       // the PR's
+  string sha = 5;                         // the head commit it's watching now
+  MemberId asked_by = 6;                  // whom the result @mentions
+  google.protobuf.Timestamp created_at = 7;
+  optional google.protobuf.Timestamp checked_at = 8;  // when core last asked GitHub
+}
+
 // A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).
 message PostPin {
   option (google.api.resource) = { type: "pointman.ai/PostPin" pattern: "workspaces/{workspace}/pins/{post}" };
