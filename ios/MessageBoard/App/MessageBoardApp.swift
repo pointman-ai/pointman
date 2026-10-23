@@ -94,6 +94,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         // Reply, a decision's option, or Other…, from the notification itself
         let action = response.actionIdentifier
+        // Mark Complete or Dismiss (MB-616): through the app when it's running, so its lists go at once; else the call
+        if let picked = NeedsBanner.act(action: action, info: info) {
+            let done = await MainActor.run { () -> Bool in
+                guard let model, model.api != nil else { return false }
+                model.needs(picked.0, picked.1, undo: false)
+                return true
+            }
+            if !done, let api = BackgroundRefresh.api() { await NeedsBanner.perform(picked.0, picked.1, api: api) }
+            return
+        }
         if action != UNNotificationDefaultActionIdentifier, action != UNNotificationDismissActionIdentifier,
            let act = NotificationActions.act(action: action, text: (response as? UNTextInputNotificationResponse)?.userText,
                                              info: info) {
@@ -156,6 +166,8 @@ enum BackgroundRefresh {
         if let found = await records { await announce(found) }
         guard let page = await inbox else { return }
         let me = await who.map { ($0.member.id, $0.member.handle) }
+        // what's in your Needs you: its banner has Mark Complete and Dismiss (MB-616)
+        let needs = Set((await waiting ?? []).map(\.message.id) + page.items.filter { $0.why == "needs" }.map(\.message.id))
         let key = "lastNotifiedMessage"
         let since = UserDefaults.standard.integer(forKey: key)
         var fresh: [(Message, String?)] = Banners.posts(page.items, since: since).map { ($0.message, $0.threadTitle) }
@@ -170,7 +182,8 @@ enum BackgroundRefresh {
         await NotificationActions.register(decisions: shown.compactMap { m, _ in m.decision.map { (m.id, $0) } })
         for (m, title) in shown.reversed() {
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(
-                identifier: "message-\(m.id)", content: NotificationActions.content(for: m, threadTitle: title, me: me),
+                identifier: "message-\(m.id)",
+                content: NotificationActions.content(for: m, threadTitle: title, me: me, needs: needs.contains(m.id)),
                 trigger: nil))
         }
         if fresh.count > shown.count {                   // and the rest in one line
@@ -196,7 +209,8 @@ enum BackgroundRefresh {
             let (title, body) = Banners.content(for: r)
             content.title = title
             content.body = body
-            content.userInfo = ["need": r.id]
+            content.userInfo = NeedsBanner.info(r)
+            content.categoryIdentifier = NeedsBanner.recordCategory
             content.threadIdentifier = "needs"
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(

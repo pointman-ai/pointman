@@ -172,10 +172,22 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
 - **The button:** only an `open` action, `https://` or the board's own. `pointman://terminal/term_42` shows that
   terminal where this app opened it: in the panel, tile or pane that holds it, else the sheet (the Mac's pane on the
   right). Anywhere else it says only the app that opened it holds its key. A command isn't drawn yet.
-- **Dismiss:** a done record only (the iPhone's swipe, the Mac's E or menu). It goes at once and sends seen with
-  the version shown, so an older answer or event can't bring it back. If core doesn't take it, the list is core's
-  last one again (the record's back if core still had it, not if an event took it meanwhile), saying so. An answer
-  that comes after you've signed in to another board changes nothing.
+- **Mark Complete and Dismiss** (MB-616; James, thread 649 [18966]: "the "needs you" ones - right click > dismiss /
+  mark complete"): on every item, wherever it shows. `AppModel.needs` does both (`Support/NeedsActions.swift`):
+  - **Where:** Needs you (the iPhone's tab, the iPad's column and tile, the Mac's panel) and the Inbox's Needs you;
+    Today's Waiting on you cards; a post in your Needs you, from its own menu in a thread or the inbox; and its banner
+    (Notifications, below). The sidebar has only Needs you's count, no items.
+  - **How:** right-click on the Mac; a long press on the iPhone and iPad, and a row's swipe there (Complete, the full
+    swipe, then Dismiss; a Today card's swipe is Mark Complete); ⌘↩ and ⌘⌫ on the Mac's selected row (`needs.complete`,
+    `needs.dismiss` in keys.toml's `needs` place). E still marks a post or a done record complete.
+  - **The calls:** a post's is `…/needs-you/{post}/done` with its `reason`; a done record's is a seen, either way; a
+    blocked or failed record's is a dismiss, either way. Each with the version shown.
+  - **Undo:** the item leaves every list and the badge at once, with "Dismissed · Undo" or "Marked complete · Undo" at
+    the foot for 5 s; then the call goes, and Undo's gone. If core doesn't take it, it's back, with core's words.
+    Gone from core already (its own 404) counts as taken. A post core took stays off when a list core sent before
+    comes; a record stays off until a newer version, as with seen. Nothing goes to a board signed in to since.
+  - **A core before release 45** answers a dismiss with no such route: the record's back, the app says the board can't
+    dismiss blocked or failed ones yet, and their menus say so from then on. Posts and done records still go.
 - **When it's asked for:** `GET …/needs-you/records` once the events have their cursor (at launch, after a sign-in),
   after a gap in the events, after a seen core didn't take, and on pull to refresh or ⌘R. Otherwise each
   `needs_you.changed` brings the list: no timer.
@@ -184,8 +196,8 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
   refresh's), a seen's answer. Another board's events start from its own launch; a moved board's go on from where
   they were. A GET is also dropped if core sent the list again while it was on its way.
 - **The badge** (`AppModel.needsYou`, the Mac's Needs you count) is the posts and the records.
-- **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E dismisses
-  a done record (a post's: Done).
+- **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E marks a
+  post or a done record complete, ⌘↩ marks the selected one complete and ⌘⌫ dismisses it.
 
 ## Notifications
 
@@ -208,6 +220,12 @@ you can also include things like requests for auth etc, so still allow those thr
 
 A push from core always names its person (`send_async(member_id=…)`); there's no push to every device.
 
+**A banner for something in your Needs you** has Mark Complete and Dismiss (MB-616; `NeedsBanner`): under its Options
+on the Mac, a long press on the iPhone and iPad, beside Reply for a post (a decision keeps its options there). Category
+`needs-post` (a post in your Needs you, or the inbox's `needs`) or `needs-record`, whose `userInfo` has `need`,
+`need_version` and `need_done`. They go at once, with no Undo: through the app's model when it's running, so its lists
+follow; on an iPhone with the app not running, the call itself, and a notification if core doesn't take it.
+
 ## Who builds what
 
 | Part | Who |
@@ -217,3 +235,4 @@ A push from core always names its person (`send_async(member_id=…)`); there's 
 | Node: its registry and set to core (`needs.rs`), wired through `needlink.rs` | shipwright |
 | Node checks as records (MB-414) | patchbay, pm-cli |
 | The apps draw records, with their actions (MB-417) | needsapps, for loupe |
+| Mark Complete and Dismiss on every item: core's dismiss and reason (MB-616) | needscore; the apps' half needsmenu, for loupe |

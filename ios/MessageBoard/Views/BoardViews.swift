@@ -1553,7 +1553,8 @@ struct InboxView: View {
         }
         // what's waiting on you, until you answer or mark it Done, and the records (a program blocked in a shell,
         // a session waiting for permission, a failed or done build), newest first
-        let waiting = NeedsEntry.merge(posts: needs, records: model.needsRecords)
+        // less those marked complete or dismissed here (MB-616): a swipe or a long press for either
+        let waiting = model.shownNeeds(NeedsEntry.merge(posts: needs, records: model.needsRecords))
         if !waiting.isEmpty {
             Section {
                 ForEach(waiting) { entry in
@@ -1562,19 +1563,13 @@ struct InboxView: View {
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
                             .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                            .swipeActions(edge: .trailing) {
-                                Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
-                                    .tint(.green)
-                            }
+                            .needsSwipe(.post(item.id))
+                            .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }
                             .listRowBackground(Color.clear)
-                            .swipeActions(edge: .trailing) {
-                                if record.isDone {           // blocked and failed ones go when their program says so
-                                    Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
-                                        .tint(.green)
-                                }
-                            }
+                            .needsSwipe(.record(record))
+                            .contextMenu { NeedsMenuItems(target: .record(record)) }
                     }
                 }
             } header: {
@@ -1587,6 +1582,7 @@ struct InboxView: View {
                 Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                     .buttonStyle(.plain)
                     .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                    .needsMenu(model.needsItem(post: item.message.id))      // one in your Needs you (MB-616)
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         } header: {
@@ -1645,18 +1641,6 @@ struct InboxView: View {
         model.show(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf), in: .inbox)
     }
 
-    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
-    private func done(_ item: NeedsYouItem) async {
-        withAnimation { needs.removeAll { $0.id == item.id } }
-        model.needsYouCache?.removeAll { $0.id == item.id }
-        model.needsYou = max(0, model.needsYou - 1)
-        do {
-            try await model.api?.needsYouDone(item.id)
-        } catch {
-            model.notice = LoadFailure.line("Couldn't mark it done", error)
-            await load()
-        }
-    }
 }
 
 /// Needs you on its own (James, thread 9921 [12928]): a device waiting to be let in and the approvals asking to act as
@@ -1672,7 +1656,8 @@ struct NeedsYouView: View {
     @State private var onScreen = false
 
     private var empty: Bool {
-        needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty && model.waitingDevices.isEmpty
+        model.shownNeeds(needs).isEmpty && model.shownNeeds(model.needsRecords).isEmpty && model.shownApprovals().isEmpty
+            && model.waitingDevices.isEmpty
     }
 
     var body: some View {
@@ -1683,25 +1668,20 @@ struct NeedsYouView: View {
             if !model.shownApprovals().isEmpty {      // a command on one of your machines asking to act as you
                 Section { ApprovalCards().listRowBackground(Color.clear) }
             }
-            ForEach(NeedsEntry.merge(posts: needs, records: model.needsRecords)) { entry in
+            // less those marked complete or dismissed here (MB-616): a swipe or a long press for either
+            ForEach(model.shownNeeds(NeedsEntry.merge(posts: needs, records: model.needsRecords))) { entry in
                 switch entry {
                 case .post(let item):
                     Button { open(item) } label: { NeedsYouRow(item: item) }
                         .buttonStyle(.plain)
                         .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                        .swipeActions(edge: .trailing) {
-                            Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
-                                .tint(.green)
-                        }
+                        .needsSwipe(.post(item.id))
+                        .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                 case .record(let record):
                     NeedsRecordRow(record: record) { openURL($0) }
                         .listRowBackground(Color.clear)
-                        .swipeActions(edge: .trailing) {
-                            if record.isDone {           // blocked and failed ones go when their program says so
-                                Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
-                                    .tint(.green)
-                            }
-                        }
+                        .needsSwipe(.record(record))
+                        .contextMenu { NeedsMenuItems(target: .record(record)) }
                 }
             }
         }
@@ -1759,18 +1739,6 @@ struct NeedsYouView: View {
         model.show(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf), in: .needsYou)
     }
 
-    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
-    private func done(_ item: NeedsYouItem) async {
-        withAnimation { needs.removeAll { $0.id == item.id } }
-        model.needsYouCache?.removeAll { $0.id == item.id }
-        model.needsYou = max(0, model.needsYou - 1)
-        do {
-            try await model.api?.needsYouDone(item.id)
-        } catch {
-            model.notice = LoadFailure.line("Couldn't mark it done", error)
-            await load()
-        }
-    }
 }
 
 struct InboxRow: View {

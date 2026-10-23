@@ -23,10 +23,12 @@ enum NotificationActions {
 
     /// A mention, DM or reply: Reply, typed right in the notification.
     static var postActions: UNNotificationCategory {
-        UNNotificationCategory(identifier: postCategory, actions: [
-            UNTextInputNotificationAction(identifier: reply, title: "Reply", options: [.authenticationRequired],
-                                          textInputButtonTitle: "Send", textInputPlaceholder: "Reply"),
-        ], intentIdentifiers: [], options: [])
+        UNNotificationCategory(identifier: postCategory, actions: [replyAction], intentIdentifiers: [], options: [])
+    }
+
+    static var replyAction: UNTextInputNotificationAction {
+        UNTextInputNotificationAction(identifier: reply, title: "Reply", options: [.authenticationRequired],
+                                      textInputButtonTitle: "Send", textInputPlaceholder: "Reply")
     }
 
     /// An approval: Approve opens the app (Face ID, then this device signs it there); Deny is done from
@@ -59,7 +61,8 @@ enum NotificationActions {
         let freshIds = Set(fresh.map(\.identifier))
         let kept = existing.filter { $0.identifier.hasPrefix("decision-") && !freshIds.contains($0.identifier) }
             .sorted { (Int($0.identifier.dropFirst(9)) ?? 0) > (Int($1.identifier.dropFirst(9)) ?? 0) }
-        return Set([postActions, approvalActions] + fresh + kept.prefix(max(0, keptDecisions - fresh.count)))
+        return Set([postActions, approvalActions, NeedsBanner.postActions(reply: replyAction), NeedsBanner.recordActions]
+                   + fresh + kept.prefix(max(0, keptDecisions - fresh.count)))
     }
 
     static func register(decisions: [(message: Int, decision: Decision)] = []) async {
@@ -151,8 +154,10 @@ enum NotificationActions {
         }
     }
 
-    /// A notification for one inbox item: its post, with Reply, or its decision's buttons.
-    static func content(for m: Message, threadTitle: String?, me: (id: Int, handle: String)?) -> UNMutableNotificationContent {
+    /// A notification for one inbox item: its post, with Reply, or its decision's buttons; one in your Needs you
+    /// (`needs`) Mark Complete and Dismiss beside Reply (MB-616).
+    static func content(for m: Message, threadTitle: String?, me: (id: Int, handle: String)?,
+                        needs: Bool = false) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = m.author?.name ?? "Pointman"
         if let threadTitle { content.subtitle = threadTitle }
@@ -166,7 +171,7 @@ enum NotificationActions {
             content.categoryIdentifier = decisionCategory(m.id)
             content.subtitle = [threadTitle, "Your call: \(d.options.count) options"].compactMap { $0 }.joined(separator: " · ")
         } else {
-            content.categoryIdentifier = postCategory
+            content.categoryIdentifier = needs ? NeedsBanner.postCategory : postCategory
         }
         content.threadIdentifier = "thread-\(thread)"
         content.sound = .default

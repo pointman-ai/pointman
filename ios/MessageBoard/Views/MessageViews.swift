@@ -389,6 +389,9 @@ struct MessageRow: View {
         if let task = message.task, let link = task.link, !message.deleted {
             Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
         }
+        if inThread, let needs = model.needsItem(post: message.id) {     // it's in your Needs you (MB-616)
+            Section("Needs you") { NeedsMenuItems(target: needs) }
+        }
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)
         if !tables.isEmpty {                            // a table's cells and rows, tab-separated (thread 649 [10049])

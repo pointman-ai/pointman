@@ -1091,6 +1091,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
     func myRecords(_ input: Operations.MyRecords.Input) async throws -> Operations.MyRecords.Output
+    /// Record Dismiss
+    ///
+    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
+    /// hidden from you until it changes past this version.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
+    func recordDismiss(_ input: Operations.RecordDismiss.Input) async throws -> Operations.RecordDismiss.Output
     /// Record Seen
     ///
     /// You've seen this version of a record: a done one leaves your Needs you until it changes.
@@ -1100,7 +1108,8 @@ internal protocol APIProtocol: Sendable {
     func recordSeen(_ input: Operations.RecordSeen.Input) async throws -> Operations.RecordSeen.Output
     /// Done Needs You
     ///
-    /// Take an item off Needs you (you dealt with it somewhere else).
+    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
+    /// off without acting (`dismissed`).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
@@ -3890,6 +3899,24 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Record Dismiss
+    ///
+    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
+    /// hidden from you until it changes past this version.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
+    internal func recordDismiss(
+        path: Operations.RecordDismiss.Input.Path,
+        headers: Operations.RecordDismiss.Input.Headers = .init(),
+        body: Operations.RecordDismiss.Input.Body
+    ) async throws -> Operations.RecordDismiss.Output {
+        try await recordDismiss(Operations.RecordDismiss.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Record Seen
     ///
     /// You've seen this version of a record: a done one leaves your Needs you until it changes.
@@ -3909,17 +3936,20 @@ extension APIProtocol {
     }
     /// Done Needs You
     ///
-    /// Take an item off Needs you (you dealt with it somewhere else).
+    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
+    /// off without acting (`dismissed`).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
     internal func doneNeedsYou(
         path: Operations.DoneNeedsYou.Input.Path,
-        headers: Operations.DoneNeedsYou.Input.Headers = .init()
+        headers: Operations.DoneNeedsYou.Input.Headers = .init(),
+        body: Operations.DoneNeedsYou.Input.Body? = nil
     ) async throws -> Operations.DoneNeedsYou.Output {
         try await doneNeedsYou(Operations.DoneNeedsYou.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
     /// List Nodes

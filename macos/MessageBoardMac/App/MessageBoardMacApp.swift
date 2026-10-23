@@ -103,6 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        // Mark Complete or Dismiss under its Options (MB-616): done here, without opening anything
+        if let picked = NeedsBanner.act(action: response.actionIdentifier, info: info) {
+            await MainActor.run { model?.needs(picked.0, picked.1, undo: false) }
+            return
+        }
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         let thread = int("thread_id"), message = int("message_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])

@@ -279,6 +279,9 @@ struct MessageRow: View {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             replyItems
             openTask
+            if let needs = model.needsItem(post: message.id) {          // it's in your Needs you (MB-616)
+                Section("Needs You") { NeedsMenuItems(target: needs) }
+            }
             showInFinder
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             copyTables

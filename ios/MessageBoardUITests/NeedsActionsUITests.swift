@@ -1,0 +1,125 @@
+import XCTest
+
+/// Mark Complete and Dismiss in the iPhone's Needs you (MB-616; James, thread 649 [18966]): a row's swipe shows both, a
+/// long press opens the menu with both, and either takes the row off at once with an Undo toast; Undo brings it back.
+/// With NEEDS_CALLS, the calls go too: a post's Mark Complete, a done record's Dismiss and a blocked one's, each gone
+/// from core's lists once the Undo's run out. Against a local core with two posts asking you something and a blocked and a done record:
+///   TEST_RUNNER_NEEDS_SERVER=http://127.0.0.1:8861 TEST_RUNNER_NEEDS_TOKEN=mb_… [TEST_RUNNER_NEEDS_CALLS=1] \
+///   xcodebuild test-without-building … -only-testing:MessageBoardUITests/NeedsActionsUITests
+final class NeedsActionsUITests: XCTestCase {
+    func testSwipeLongPressAndUndo() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER and TEST_RUNNER_NEEDS_TOKEN")
+        }
+        setSidebarItems(nil, server: server, token: token)             // the default: Today, Needs you, Extensions, Board
+        resetLayout(server: server, token: token)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "needsYou"]
+        app.launch()
+        let has = { (words: String) in app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+        let cell = { (words: String) in app.cells.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+
+        XCTAssertTrue(has("Keep the old sidebar order").waitForExistence(timeout: 20), "the question")
+        XCTAssertTrue(has("can I ship it tonight").exists, "the request")
+        XCTAssertTrue(has("cargo build --release").exists, "the done build")
+        XCTAssertTrue(has("rm -rf build/").exists, "the blocked session")
+        shot(app, "needs-list")
+
+        // a post's swipe: Complete (the full swipe) and Dismiss
+        let question = cell("Keep the old sidebar order")
+        question.swipeLeft()
+        XCTAssertTrue(app.buttons["Complete"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Dismiss"].exists)
+        shot(app, "needs-swipe-post")
+        question.swipeRight()                                           // closed again
+        Thread.sleep(forTimeInterval: 0.6)
+
+        // a blocked record's swipe has both too
+        let blocked = cell("rm -rf build/")
+        blocked.swipeLeft()
+        XCTAssertTrue(app.buttons["Dismiss"].waitForExistence(timeout: 5), "a blocked record can be dismissed now")
+        shot(app, "needs-swipe-record")
+        blocked.swipeRight()
+        Thread.sleep(forTimeInterval: 0.6)
+
+        // a long press: the menu with both
+        question.press(forDuration: 1.2)
+        let menuDismiss = app.buttons["Dismiss"]
+        XCTAssertTrue(app.buttons["Mark Complete"].waitForExistence(timeout: 5), "the menu's Mark Complete")
+        XCTAssertTrue(menuDismiss.exists)
+        shot(app, "needs-long-press")
+
+        // Dismiss: off at once, "Dismissed" with Undo at the foot; Undo brings it back
+        menuDismiss.tap()
+        XCTAssertTrue(has("Keep the old sidebar order").waitForNonExistence(timeout: 3), "off at once")
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "the toast's Undo")
+        XCTAssertTrue(has("Dismissed").exists)
+        shot(app, "needs-undo")
+        undo.tap()
+        XCTAssertTrue(has("Keep the old sidebar order").waitForExistence(timeout: 3), "back with Undo")
+        Thread.sleep(forTimeInterval: 6)
+        XCTAssertTrue(needs(server, token, has: "Keep the old sidebar order"), "undone: core never heard")
+
+        guard env["NEEDS_CALLS"] != nil else { return }
+        // the calls: the question marked complete by its full swipe, the done build dismissed from its menu
+        question.swipeLeft()
+        XCTAssertTrue(app.buttons["Complete"].waitForExistence(timeout: 5))
+        app.buttons["Complete"].tap()
+        let build = cell("cargo build --release")
+        XCTAssertTrue(build.waitForExistence(timeout: 5))
+        build.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Dismiss"].waitForExistence(timeout: 5))
+        app.buttons["Dismiss"].tap()
+        XCTAssertTrue(has("cargo build --release").waitForNonExistence(timeout: 3))
+        // and the blocked session dismissed by its swipe: core's dismiss (release 45)
+        blocked.swipeLeft()
+        XCTAssertTrue(app.buttons["Dismiss"].waitForExistence(timeout: 5))
+        app.buttons["Dismiss"].tap()
+        XCTAssertTrue(has("rm -rf build/").waitForNonExistence(timeout: 3))
+        let session = "mac-m4/sessions/configurate/permission"
+        let end = Date().addingTimeInterval(15)
+        while Date() < end, needs(server, token, has: "Keep the old sidebar order")
+                || !Set(records(server, token)).isDisjoint(with: ["mac-m4/health/build", session]) {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertFalse(needs(server, token, has: "Keep the old sidebar order"), "core took the done")
+        XCTAssertFalse(records(server, token).contains("mac-m4/health/build"), "core took the seen")
+        XCTAssertFalse(records(server, token).contains(session), "core took the dismiss")
+        XCTAssertTrue(has("can I ship it tonight").exists, "the rest stay")
+        shot(app, "needs-after-calls")
+    }
+
+    /// Whether a post in your Needs you on core now says `words` (GET …/needs-you, as the app asks).
+    private func needs(_ server: String, _ token: String, has words: String) -> Bool {
+        get(server + "/v1/workspaces/ws_1/needs-you", token)
+            .compactMap { ($0["post"] as? [String: Any])?["text"] as? String }.contains { $0.contains(words) }
+    }
+
+    /// The ids of the records core lists for you now.
+    private func records(_ server: String, _ token: String) -> [String] {
+        get(server + "/v1/workspaces/ws_1/needs-you/records", token).compactMap { $0["id"] as? String }
+    }
+
+    private func get(_ url: String, _ token: String) -> [[String: Any]] {
+        var req = URLRequest(url: URL(string: url)!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var list: [[String: Any]] = []
+        let got = expectation(description: url)
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            list = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+            got.fulfill()
+        }.resume()
+        wait(for: [got], timeout: 10)
+        return list
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        print("NEEDS-UI shot \(name)")
+    }
+}

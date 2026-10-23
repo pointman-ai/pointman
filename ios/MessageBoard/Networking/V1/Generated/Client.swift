@@ -12010,6 +12010,83 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Record Dismiss
+    ///
+    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
+    /// hidden from you until it changes past this version.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
+    internal func recordDismiss(_ input: Operations.RecordDismiss.Input) async throws -> Operations.RecordDismiss.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RecordDismiss.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/needs-you/records/{}/dismiss",
+                    parameters: [
+                        input.path.ws,
+                        input.path.rid
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 204:
+                    return .noContent(.init())
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RecordDismiss.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Record Seen
     ///
     /// You've seen this version of a record: a done one leaves your Needs you until it changes.
@@ -12088,7 +12165,8 @@ internal struct Client: APIProtocol {
     }
     /// Done Needs You
     ///
-    /// Take an item off Needs you (you dealt with it somewhere else).
+    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
+    /// off without acting (`dismissed`).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
@@ -12113,7 +12191,18 @@ internal struct Client: APIProtocol {
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
                 )
-                return (request, nil)
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case .none:
+                    body = nil
+                case let .json(value):
+                    body = try converter.setOptionalRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
             },
             deserializer: { response, responseBody in
                 switch response.status.code {

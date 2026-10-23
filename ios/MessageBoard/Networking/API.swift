@@ -331,8 +331,10 @@ struct API {
         try await v1.needsYou(in: try await ws()).compactMap(V1Models.needsYou)
     }
 
-    /// Take something off Needs you (dealt with elsewhere).
-    func needsYouDone(_ message: Int) async throws { try await v1.done("post_\(message)", in: try await ws()) }
+    /// Take something off Needs you: dealt with (complete), or off without acting (dismissed). No reason: complete.
+    func needsYouDone(_ message: Int, reason: NeedsAct? = nil) async throws {
+        try await v1.done("post_\(message)", reason: reason, in: try await ws())
+    }
 
     /// The records waiting on you (a blocked program, a failed session, a done build), newest first.
     func needsRecords() async throws -> [NeedRecord] {
@@ -342,6 +344,11 @@ struct API {
     /// You've seen this version of a record (a done one goes from Needs you until it changes).
     func needsRecordSeen(_ id: String, version: Int) async throws {
         try await v1.recordSeen(id, version: version, in: try await ws())
+    }
+
+    /// Off your Needs you without acting, whatever its state, until it changes past this version (MB-616).
+    func needsRecordDismiss(_ id: String, version: Int) async throws {
+        try await v1.recordDismiss(id, version: version, in: try await ws())
     }
 
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
