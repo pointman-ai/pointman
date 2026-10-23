@@ -7222,6 +7222,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/state`.
             internal var state: Swift.String
+            /// the thread its button opens
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/thread`.
+            internal var thread: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/updated_at`.
@@ -7241,6 +7245,7 @@ extension Components {
             ///   - msg:
             ///   - progress: 0 to 100, when it's known
             ///   - state: blocked | error | done (a done one until you've seen it); none you've dismissed at its version
+            ///   - thread: the thread its button opens
             ///   - title:
             ///   - updatedAt:
             ///   - version: goes up each time it changes: say it when you mark it seen or dismiss it
@@ -7253,6 +7258,7 @@ extension Components {
                 msg: Swift.String? = nil,
                 progress: Swift.Int? = nil,
                 state: Swift.String,
+                thread: Swift.String? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Swift.String,
                 version: Swift.Int
@@ -7265,6 +7271,7 @@ extension Components {
                 self.msg = msg
                 self.progress = progress
                 self.state = state
+                self.thread = thread
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
@@ -7278,6 +7285,7 @@ extension Components {
                 case msg
                 case progress
                 case state
+                case thread
                 case title
                 case updatedAt = "updated_at"
                 case version

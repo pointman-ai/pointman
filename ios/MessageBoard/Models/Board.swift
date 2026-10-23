@@ -560,6 +560,8 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     let updatedAt: Double
     /// core's: whether it notifies you (Banners)
     var alert: Bool? = nil
+    /// the thread its button opens (core's, MB-611): its row's menu there has its acts too (MB-623)
+    var thread: Int? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]

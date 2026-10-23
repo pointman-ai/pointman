@@ -284,7 +284,7 @@ enum V1Models {
         guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
         return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
                           action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
-                          alert: r.alert)
+                          alert: r.alert, thread: BoardV1.number(r.thread))
     }
 
     static func answer(_ a: BoardV1.Answered) -> AnswerResult? {

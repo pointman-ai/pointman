@@ -11,7 +11,8 @@ import UIKit
 // - Mark as Read, while it has something unread: its unread and @N go at once, and its channel's badge with them, with
 //   MB-616's Undo for 5 s; then the call (AppModel.markRead).
 // - Mark Complete and Dismiss, while it holds Needs-you posts of yours: all of them at once, through AppModel.needs, with
-//   one Undo. An inbox row is a post: its acts are that post's, as MB-616 made them.
+//   one Undo; and on the records whose button opens it (a blocked run in it: loupe, [19305]). An inbox row is a post: its
+//   acts are that post's, as MB-616 made them.
 // - Copy Link, last.
 // A channel's sidebar row has Mark Channel Read (ChannelReadItem), as the Thread menu's thread.mark_channel_read.
 
@@ -90,11 +91,12 @@ struct ThreadMenuRow: Hashable {
 }
 
 extension AppModel {
-    /// The Needs-you posts of yours a row's acts are on, as shown (less those marked complete or dismissed here): every
-    /// one in its thread, in its side thread, or the inbox row's own post.
+    /// The Needs-you items of yours a row's acts are on, as shown (less those marked complete or dismissed here, and those
+    /// this board can't act on yet): every post in its thread and every record whose thread it is, the posts in its side
+    /// thread, or the inbox row's own post.
     func needsItems(_ row: ThreadMenuRow) -> [NeedsTarget] {
         _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
-        return (needsYouCache ?? []).filter { item in
+        let posts: [NeedsTarget] = (needsYouCache ?? []).filter { item in
             switch row.scope {
             case .thread: item.thread.id == row.thread
             case .side(let root): item.message.sideOf == root || item.message.id == root
@@ -102,7 +104,8 @@ extension AppModel {
             }
         }
         .map { .post($0.id) }
-        .filter { !hidesNeeds($0) }
+        let records: [NeedsTarget] = row.scope == .thread ? needsRecords.filter { $0.thread == row.thread }.map { .record($0) } : []
+        return (posts + records).filter { !hidesNeeds($0) && canAct(on: $0) }
     }
 
     /// A search result's thread as its channel's list last had it, as shown.
@@ -161,8 +164,7 @@ extension View {
     /// A thread row's menu (right-click, a long press).
     func threadMenu(_ row: ThreadMenuRow) -> some View { contextMenu { ThreadMenuItems(row: row) } }
 
-    /// A channel's sidebar row's Mark Channel Read, while it has something unread (none: no menu to open).
-    @ViewBuilder func channelReadMenu(_ c: Channel) -> some View {
-        if c.unread > 0 || c.mentions > 0 { contextMenu { ChannelReadItem(channel: c) } } else { self }
-    }
+    /// A channel's sidebar row's Mark Channel Read, while it has something unread: always attached, so the row keeps its
+    /// identity as its count moves (an empty menu opens nothing).
+    func channelReadMenu(_ c: Channel) -> some View { contextMenu { ChannelReadItem(channel: c) } }
 }

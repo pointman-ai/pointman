@@ -27,7 +27,7 @@ enum ThreadMenuCore {
         if path.hasSuffix("/me") {
             return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
         }
-        if method == "POST", path.hasSuffix("/read") || path.hasSuffix("/done") {
+        if method == "POST", path.hasSuffix("/read") || path.hasSuffix("/done") || path.hasSuffix("/dismiss") {
             acts.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) }
             if path.hasSuffix("/read"), let n = path.split(separator: "/").first(where: { $0.hasPrefix("thr_") }).flatMap({ Int($0.dropFirst(4)) }) {
                 read.withLock { _ = $0.insert(n) }
@@ -84,6 +84,10 @@ private struct ThreadMenuTransport: ClientTransport {
     }
     model.keepNeedsYou([post(9201, thread: 1018, title: "Bug reports", ago: 40 * 60), post(9202, thread: 1018, title: "Bug reports", ago: 50 * 60),
                         post(9203, thread: 7945, title: "Todos", ago: 22 * 3600)])
+    // a run blocked in Bug reports: core's record says its button opens that thread
+    model.keepNeedsRecords([NeedRecord(id: "mac-m4/sessions/shipwright/permission", state: "blocked", kind: "permission",
+                                       app: "claude-code", title: "Bash", msg: "git push origin main?", version: 5,
+                                       updatedAt: now - 35 * 60, thread: 1018)])
     let nav = Navigator()
     let window = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 560, height: 520),
                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
@@ -114,8 +118,8 @@ private struct ThreadMenuTransport: ClientTransport {
         await settle(0.5)
     }
 
-    check("threadmenu: the channel's threads, Bug reports with @2 and two Needs-you posts of yours",
-          table?.numberOfRows == 3 && shown(1018)?.mentions == 2 && model.needsItems(ThreadMenuRow(shown(1018)!)).count == 2,
+    check("threadmenu: the channel's threads, Bug reports with @2, two Needs-you posts of yours and a blocked run",
+          table?.numberOfRows == 3 && shown(1018)?.mentions == 2 && model.needsItems(ThreadMenuRow(shown(1018)!)).count == 3,
           "\(said()), table rows \(table?.numberOfRows ?? -1)")
 
     // 1. the right-click on Bug reports: Mark as Read, Mark Complete, Dismiss, then Copy Link; on a read one, Copy Link
@@ -176,14 +180,15 @@ private struct ThreadMenuTransport: ClientTransport {
     check("read now: its menu has no Mark as Read", after?.items.map { $0.title } == ["Mark Complete", "Dismiss", "—", "Copy Link"],
           "items \(after?.items.map { $0.title } ?? [])")
 
-    // 3. ⌘⌫ on the selected Bug reports: both its Needs-you posts dismissed, one Undo, then a done each
+    // 3. ⌘⌫ on the selected Bug reports: its two Needs-you posts and its blocked run dismissed, one Undo, then each call
     await select(1018)
     await press("cmd+delete", window: window, gap: 0.2)
-    let both = model.needsPending.count == 2 && Set(model.needsPending.map(\.batch)).count == 1 && model.needsYou == 1
-    await until { acts().count == 3 && model.needsPending.isEmpty }
-    check("⌘⌫ on a selected thread: all of its Needs-you posts dismissed together, then a done {dismissed} each",
+    let both = model.needsPending.count == 3 && Set(model.needsPending.map(\.batch)).count == 1 && model.needsYou == 1
+    await until { acts().count == 4 && model.needsPending.isEmpty }
+    check("⌘⌫ on a selected thread: all of its Needs-you posts and records dismissed together, then each one's call",
           both && Set(acts().dropFirst()) == [#"POST /v1/workspaces/ws_1/needs-you/post_9201/done {"reason":"dismissed"}"#,
-                                              #"POST /v1/workspaces/ws_1/needs-you/post_9202/done {"reason":"dismissed"}"#],
+                                              #"POST /v1/workspaces/ws_1/needs-you/post_9202/done {"reason":"dismissed"}"#,
+                                              #"POST /v1/workspaces/ws_1/needs-you/records/mac-m4%2Fsessions%2Fshipwright%2Fpermission/dismiss {"version":5}"#],
           "together \(both), \(said())")
 
     // 4. ⇧⌘U on the selected Todos (@1): read at once, then its call; ⌘↩ marks its Needs-you post complete
@@ -191,7 +196,7 @@ private struct ThreadMenuTransport: ClientTransport {
     await press("shift+cmd+u", window: window, gap: 0.3)
     let todosAtOnce = shown(7945)?.mentions == 0 && badge() == [0, 0]
     await press("cmd+enter", window: window, gap: 0.2)
-    await until { acts().count == 5 && model.readPending.isEmpty && model.needsPending.isEmpty }
+    await until { acts().count == 6 && model.readPending.isEmpty && model.needsPending.isEmpty }
     check("⇧⌘U marks the selected thread read at once, then reads it; ⌘↩ marks its Needs-you post complete",
           todosAtOnce && acts().contains("POST /v1/workspaces/ws_1/threads/thr_7945/read {}")
           && acts().contains(#"POST /v1/workspaces/ws_1/needs-you/post_9203/done {"reason":"complete"}"#) && model.needsYou == 0,

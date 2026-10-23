@@ -5043,6 +5043,11 @@
       "title": "State",
       "type": "string"
      },
+     "thread": {
+      "description": "the thread its button opens",
+      "title": "Thread",
+      "type": "string"
+     },
      "title": {
       "title": "Title",
       "type": "string"
