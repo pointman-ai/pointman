@@ -38,6 +38,7 @@ pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
+pub mod pane_edits; // TYPES-9
 pub mod panes;
 pub mod pyenv; // MB-379
 pub mod schema; // EXT-23
