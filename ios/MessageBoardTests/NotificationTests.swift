@@ -83,14 +83,16 @@ final class NotificationTests: XCTestCase {
     /// bring no other, a new kind or the record raised again does, and a done one gets none.
     func testARecordGetsOneBannerAsItIs() throws {
         let json = """
-        [{"id": "studio/sessions/scene/auth", "state": "blocked", "kind": "auth", "app": "claude-code",
-          "title": "Sign in to Claude", "version": 9, "alert": true, "updated_at": "2026-10-21T07:00:00Z"},
-         {"id": "studio/checks/render", "state": "done", "app": "cargo", "title": "cargo build", "version": 8,
-          "alert": false, "updated_at": "2026-10-21T06:59:00Z"},
-         {"id": "nixos/terminals/term_9/root", "state": "error", "app": "cargo", "title": "cargo test",
-          "msg": "3 tests failed", "version": 7, "alert": true, "updated_at": "2026-10-21T06:58:00Z"}]
+        {"needRecords": [
+         {"id": {"value": "studio/sessions/scene/auth"}, "state": "STATE_BLOCKED", "kind": "KIND_AUTH", "app": "claude-code",
+          "title": "Sign in to Claude", "version": "9", "alert": true, "updatedAt": "2026-10-21T07:00:00Z"},
+         {"id": {"value": "studio/checks/render"}, "state": "STATE_DONE", "app": "cargo", "title": "cargo build", "version": "8",
+          "updatedAt": "2026-10-21T06:59:00Z"},
+         {"id": {"value": "nixos/terminals/term_9/root"}, "state": "STATE_ERROR", "app": "cargo", "title": "cargo test",
+          "msg": "3 tests failed", "version": "7", "alert": true, "updatedAt": "2026-10-21T06:58:00Z"}]}
         """
-        let records = try JSONDecoder().decode([BoardV1.NeedRecord].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
+        let records = (try BoardV1.decode(Components.Schemas.ListNeedRecordsResponse.self, from: Data(json.utf8)).needRecords ?? [])
+            .compactMap { V1Models.needRecord($0, linked: .none) }
         XCTAssertEqual(records.map(\.alert), [true, false, true])
         let auth = "studio/sessions/scene/auth", failed = "nixos/terminals/term_9/root"
         XCTAssertEqual(Banners.records(records, told: [:]).map(\.id), [auth, failed])

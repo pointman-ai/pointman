@@ -75,7 +75,10 @@ enum V1Models {
         for b in blocks {
             if let f = b.files { files += f.files ?? [] }
             else if let ask = b.ask { asks.append(ask) }
-            else if let s = b.spawn, let card = spawn(s, linked: linked) { kind = "spawn"; meta["spawn"] = card }
+            else if let s = b.spawn, let card = spawn(s, by: linked.member(p.author)?.handle, linked: linked) {
+                kind = "spawn"
+                meta["spawn"] = card
+            }
             else { shown.append(b) }
         }
         // a chart post: one chart (it says its palette) and nothing else to draw
@@ -243,7 +246,7 @@ enum V1Models {
         }
         return NeedRecord(id: id, state: state, kind: BoardV1.word(r.kind, "KIND_"), app: r.app, title: r.title, msg: r.msg,
                           progress: r.progress.map(Int.init), action: action, version: r.version.flatMap { Int($0) } ?? 0,
-                          updatedAt: at, alert: r.alert, node: r.node?.value, agentHandle: linked.member(r.agent)?.handle,
+                          updatedAt: at, alert: r.alert ?? false, node: r.node?.value, agentHandle: linked.member(r.agent)?.handle,
                           thread: r.thread?.number)
     }
 
@@ -326,8 +329,9 @@ enum V1Models {
     }
 
     /// A task a post or a thread is about, as its chip draws it (MB-526): its summary's ref, title, state and category.
+    /// Its id as the apps key items (`item_12`, /v1's), as the project screens and events still do.
     static func task(_ t: Components.Schemas.TaskSummary) -> PostTask {
-        PostTask(id: t.id?.value ?? "", ref: t.ref, title: t.title ?? "", state: t.state?.name ?? "",
+        PostTask(id: t.id?.number.map { "item_\($0)" } ?? "", ref: t.ref, title: t.title ?? "", state: t.state?.name ?? "",
                  category: BoardV1.word(t.state?.category, "CATEGORY_") ?? "")
     }
 
@@ -385,11 +389,13 @@ enum V1Models {
                              status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
     }
 
-    /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block.
-    static func spawn(_ s: Components.Schemas.Spawn, linked: Linked) -> JSONValue? {
+    /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
+    /// author. TYPES-11: the block has no label (its client's words and model) or setup wait yet.
+    static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task)] {
+        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task),
+                             ("by", by)] {
             if let value { card[key] = .string(value) }
         }
         return .object(card)
@@ -598,6 +604,16 @@ enum V1Models {
     }
 
     // MARK: what's for you
+
+    /// /v1's inbox page, as launch still gives it (TYPES-11: until launch is typed).
+    static func inbox(_ page: OldComponents.Schemas.InboxPage) -> InboxPage {
+        let items = page.items.compactMap { i -> InboxItem? in
+            guard let m = message(i.post) else { return nil }
+            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle,
+                             alert: i.alert)
+        }
+        return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
+    }
 
     static func needsYou(_ n: OldComponents.Schemas.NeedsYouItem) -> NeedsYouItem? {
         guard let m = message(n.post), let t = BoardV1.number(n.thread.id), let ch = BoardV1.number(n.thread.channel) else { return nil }
