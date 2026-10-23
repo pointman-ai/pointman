@@ -110,8 +110,9 @@ struct BoardV1 {
     /// done, Needs you's done. A new post or thread isn't on it: its Idempotency-Key covers it, and
     /// unsent it stays in the outbox with Retry.
     static let repeatable: Set<String> = ["answerDecision", "settleDecision", "approve", "deny", "approvePermission",
-                                          "declinePermission", "readThread", "readChannel", "inboxSeen", "recordSeen",
-                                          "followDone", "doneNeedsYou"]
+                                          "declinePermission", "updateThreadReadState", "updateChannelReadState",
+                                          "updateInboxReadState", "acknowledgeNeedRecord", "dismissNeedRecord",
+                                          "completeFollow", "clearNeedsYou"]
 
     // MARK: you
 
@@ -323,10 +324,10 @@ struct BoardV1 {
     /// "@" in its reply box (as …/available gives them for the thread).
     func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first)
         async throws -> (detail: ThreadDetail?, runs: [AgentRun], mentions: [MentionCandidate]) {
-        let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs,available", limit: newest)
-        var detail = V1Models.detail(head, posts: head.posts ?? [], pins: head.pins ?? [])
-        detail?.earlier = head.earlier
-        return (detail, (head.runs ?? []).compactMap(V1Models.run), (head.available ?? []).compactMap(V1Models.candidate))
+        let got = try await typedThread("thr_\(id)", in: ws, posts: newest, runs: true, available: true)
+        let linked = Linked(got.linked)
+        return (V1Models.detail(got), (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) },
+                (got.available ?? []).compactMap { V1Models.candidate($0, linked: linked) })
     }
 
     /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
@@ -334,23 +335,30 @@ struct BoardV1 {
     /// Its pins come in its head's answer: two requests, not three.
     func threadDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ThreadDetail?, more: Bool) {
         let thr = "thr_\(id)"
-        async let head = thread(thr, in: ws, include: "pins")
+        async let head = typedThread(thr, in: ws, posts: nil)
         let page = try await posts(thr, in: ws, after: "post_\(post)")
-        let h = try await head
-        return (V1Models.detail(h, posts: page.items, pins: h.pins ?? []), page.next != nil)
+        guard let h = V1Models.detail(try await head) else { return (nil, page.next != nil) }
+        return (ThreadDetail(thread: h.thread, posts: page.items, present: h.present, status: h.status), page.next != nil)
+    }
+
+    /// A thread's head (GetThread) with its pins, its newest `posts` of them when asked, and the runs going on in it
+    /// and who's available to mention there when asked.
+    func typedThread(_ thr: String, in ws: String, posts: Int?, pins: Bool = true, runs: Bool = false,
+                     available: Bool = false) async throws -> Components.Schemas.GetThreadResponse {
+        let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : true, includePins: pins ? true : nil,
+                                                     limit: posts.map(Int32.init), includeRuns: runs ? true : nil,
+                                                     includeAvailable: available ? true : nil)
+        switch try await client.getThread(path: .init(workspace: ws, thread: thr), query: query) {
+        case .ok(let ok): return try ok.body.json
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
     }
 
     /// The runs going on in a thread, in its head's answer (MB-313).
     func threadRuns(_ id: Int, in ws: String) async throws -> [AgentRun] {
-        (try await thread("thr_\(id)", in: ws, include: "runs").runs ?? []).compactMap(V1Models.run)
-    }
-
-    func thread(_ thr: String, in ws: String, include: String? = nil, limit: Int? = nil) async throws -> V1Models.Thread {
-        switch try await old.getThread(path: .init(thr: thr, ws: ws), query: .init(include: include, limit: limit)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
+        let got = try await typedThread("thr_\(id)", in: ws, posts: nil, pins: false, runs: true)
+        let linked = Linked(got.linked)
+        return (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
     }
 
     /// Every file in a thread, first to last and each version once, for the media pager.
@@ -358,18 +366,6 @@ struct BoardV1 {
         switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
         case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
-    func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200) async throws -> (items: [Post], next: String?) {
-        switch try await old.listPosts(path: .init(thr: thr, ws: ws),
-                                          query: .init(after: after, limit: limit, order: newest ? .newest : nil)) {
-        case .ok(let ok):
-            let page = try ok.body.json
-            return (page.items, page.next)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read the cursor.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -408,7 +404,7 @@ struct BoardV1 {
     // MARK: lists
 
     /// A page's most, as core takes it: 200 (typed/agents.py's MOST).
-    static let most = "200"
+    static let most: Int32 = 200
 
     /// A whole list, as /v1 answered it, from the typed call's pages: asked `most` at a time, on from each page's
     /// `next` until there's none.

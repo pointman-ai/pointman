@@ -369,24 +369,28 @@ def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
     return svc.GetAtWorkResponse(at_work=a, linked=linked(x, a))
 
 
+def available_pb(a) -> agents_pb2.Available:
+    """Today's AvailableOut as an Available (GetThread's include_available too)."""
+    m = agents_pb2.Available(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
+                             score=a.score)
+    for f in ("registered", "activity", "description"):
+        put(m, f, getattr(a, f))
+    if a.machine:
+        m.machine.value = a.machine
+    for f in ("last_active_at", "in_thread_at", "in_channel_at"):
+        put(m, f, stamp(getattr(a, f)))
+    if a.last_post is not None:
+        m.last_post.channel.value = a.last_post.channel
+        m.last_post.thread.value = a.last_post.thread
+        put(m.last_post, "at", stamp(a.last_post.at))
+    return m
+
+
 def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableResponse:
     got, nxt = page(v1_agents.list_available(thread=req.thread.value if req.HasField("thread") else None,
                                              channel=req.channel.value if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)
-    out = svc.ListAvailableResponse()
-    for a in got:
-        m = out.available.add(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
-                              score=a.score)
-        for f in ("registered", "activity", "description"):
-            put(m, f, getattr(a, f))
-        if a.machine:
-            m.machine.value = a.machine
-        for f in ("last_active_at", "in_thread_at", "in_channel_at"):
-            put(m, f, stamp(getattr(a, f)))
-        if a.last_post is not None:
-            m.last_post.channel.value = a.last_post.channel
-            m.last_post.thread.value = a.last_post.thread
-            put(m.last_post, "at", stamp(a.last_post.at))
+    out = svc.ListAvailableResponse(available=[available_pb(a) for a in got])
     out.linked.CopyFrom(linked(x, *out.available))
     return paged(out, nxt)
 

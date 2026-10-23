@@ -1,0 +1,103 @@
+// An app's first screen in one answer (thread 7376): each part is the answer of the call it replaces, made by that
+// call's own implementation, so an app decodes it with the messages it has. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/resource.proto";
+import "pointman/v1/agents_service.proto";
+import "pointman/v1/attention_service.proto";
+import "pointman/v1/config_service.proto";
+import "pointman/v1/conversations_service.proto";
+import "pointman/v1/docs_service.proto";
+import "pointman/v1/extensions_service.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/nodes_service.proto";
+import "pointman/v1/panes_service.proto";
+import "pointman/v1/people_service.proto";
+import "pointman/v1/projects_service.proto";
+import "pointman/v1/today_service.proto";
+import "pointman/v1/workspaces_service.proto";
+import "pointman/v1/you_service.proto";
+
+// Everything an app's first screen needs. A part that wasn't asked for is unset; one that failed is unset and
+// named in `errors`, so the screen still draws from the others. Parts only a person's app reads (machines' keys,
+// settings, themes, the layout, Today) fail for an agent's token.
+message Launch {
+  option (google.api.resource) = {
+    type: "pointman.ai/Launch"
+    pattern: "workspaces/{workspace}/launch"
+    singular: "launch"
+    plural: "launch"
+  };
+  // Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed.
+  EventId cursor = 1;
+  // GetMe.
+  GetMeResponse me = 2;
+  // ListMembers.
+  ListMembersResponse members = 3;
+  // ListAgents: which wake when mentioned.
+  ListAgentsResponse agents = 4;
+  // ListChannels, with your unread counts.
+  ListChannelsResponse channels = 5;
+  // ListNeedsYou.
+  ListNeedsYouResponse needs_you = 6;
+  // ListInbox: since `since` (up to 200), else its first 100.
+  ListInboxResponse inbox = 7;
+  // ListRuns: those at work at any time since `since` (up to 100), else the running ones.
+  ListRunsResponse runs = 8;
+  // ListTasks: tasks done since `since` (up to 500); unset without it.
+  ListTasksResponse closed = 9;
+  // ListNodes.
+  ListNodesResponse nodes = 10;
+  // GetWorkspaceStatus: core's version and the workspace's counts.
+  GetWorkspaceStatusResponse status = 11;
+  // ListMachines: machines' keys for secrets.
+  ListMachinesResponse machines = 12;
+  // GetConfig: your settings, as this device reads them.
+  GetConfigResponse config = 13;
+  // Your themes' version: ListThemes once it moves.
+  optional int32 themes_version = 14;
+  // GetPaneLayout: this device's.
+  GetPaneLayoutResponse layout = 15;
+  // ListDocs.
+  ListDocsResponse docs = 16;
+  // ListExtensions.
+  ListExtensionsResponse extensions = 17;
+  // ListProjects: the live ones.
+  ListProjectsResponse projects = 18;
+  // GetToday, in your time zone; unset without `tz`.
+  GetTodayResponse today = 19;
+  // Each part that failed, and why.
+  repeated Failure errors = 20;
+
+  // One of its parts.
+  enum Part {
+    PART_UNSPECIFIED = 0;
+    PART_ME = 1;
+    PART_MEMBERS = 2;
+    PART_AGENTS = 3;
+    PART_CHANNELS = 4;
+    PART_NEEDS_YOU = 5;
+    PART_INBOX = 6;
+    PART_RUNS = 7;
+    PART_CLOSED = 8;
+    PART_NODES = 9;
+    PART_STATUS = 10;
+    PART_MACHINES = 11;
+    PART_CONFIG = 12;
+    PART_THEMES = 13;
+    PART_LAYOUT = 14;
+    PART_DOCS = 15;
+    PART_EXTENSIONS = 16;
+    PART_PROJECTS = 17;
+    PART_TODAY = 18;
+  }
+
+  // A part that couldn't be read.
+  message Failure {
+    Part part = 1;
+    // Why, in a sentence.
+    string message = 2;
+  }
+}

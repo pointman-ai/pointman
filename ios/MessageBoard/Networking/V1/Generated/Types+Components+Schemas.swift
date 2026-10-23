@@ -562,36 +562,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ApiCall/count`.
             internal var count: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/ApiCall/day`.
-            internal struct DayPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ApiCall/day/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/ApiCall/day/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/ApiCall/day/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DayPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/ApiCall/day`.
-            internal var day: Components.Schemas.ApiCall.DayPayload?
+            internal var day: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/ApiCall/kind`.
             internal var kind: Components.Schemas.TokenKind?
             /// - Remark: Generated from `#/components/schemas/ApiCall/lastAt`.
@@ -613,7 +584,7 @@ extension Components {
             internal init(
                 caller: Swift.String? = nil,
                 count: Swift.Int32? = nil,
-                day: Components.Schemas.ApiCall.DayPayload? = nil,
+                day: Components.Schemas.Date? = nil,
                 kind: Components.Schemas.TokenKind? = nil,
                 lastAt: Foundation.Date? = nil,
                 method: Swift.String? = nil,
@@ -4674,6 +4645,72 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest`.
+        internal struct CreateGithubWatchRequest: Codable, Hashable, Sendable {
+            /// The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest/pr`.
+            internal var pr: Swift.String?
+            /// The thread the result comes to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CreateGithubWatchRequest`.
+            ///
+            /// - Parameters:
+            ///   - pr: The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
+            ///   - thread: The thread the result comes to.
+            ///   - workspace:
+            internal init(
+                pr: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.pr = pr
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case pr
+                case thread
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateGithubWatchResponse`.
+        internal struct CreateGithubWatchResponse: Codable, Hashable, Sendable {
+            /// The watch; unset when the PR's CI had already finished, and the note says how.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchResponse/githubWatch`.
+            internal var githubWatch: Components.Schemas.GithubWatch?
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The note it posted in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateGithubWatchResponse/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `CreateGithubWatchResponse`.
+            ///
+            /// - Parameters:
+            ///   - githubWatch: The watch; unset when the PR's CI had already finished, and the note says how.
+            ///   - linked:
+            ///   - post: The note it posted in the thread.
+            internal init(
+                githubWatch: Components.Schemas.GithubWatch? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.PostId? = nil
+            ) {
+                self.githubWatch = githubWatch
+                self.linked = linked
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case githubWatch
+                case linked
+                case post
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CreateInitiativeRequest`.
         internal struct CreateInitiativeRequest: Codable, Hashable, Sendable {
             /// The initiative: its title and whatever else it starts with.
@@ -6283,7 +6320,47 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Custom/type`.
             internal var _type: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Custom/value`.
-            internal var value: Components.Schemas.GoogleprotobufAny?
+            internal struct ValuePayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/Custom/value/@type`.
+                internal var _commat_type: Swift.String
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ValuePayload`.
+                ///
+                /// - Parameters:
+                ///   - _commat_type:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(
+                    _commat_type: Swift.String,
+                    additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()
+                ) {
+                    self._commat_type = _commat_type
+                    self.additionalProperties = additionalProperties
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case _commat_type = "@type"
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self._commat_type = try container.decode(
+                        Swift.String.self,
+                        forKey: ._commat_type
+                    )
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [
+                        "@type"
+                    ])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    var container = encoder.container(keyedBy: CodingKeys.self)
+                    try container.encode(
+                        self._commat_type,
+                        forKey: ._commat_type
+                    )
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/Custom/value`.
+            internal var value: Components.Schemas.Custom.ValuePayload?
             /// Creates a new `Custom`.
             ///
             /// - Parameters:
@@ -6293,7 +6370,7 @@ extension Components {
             internal init(
                 fallback: [Components.Schemas.Block]? = nil,
                 _type: Swift.String? = nil,
-                value: Components.Schemas.GoogleprotobufAny? = nil
+                value: Components.Schemas.Custom.ValuePayload? = nil
             ) {
                 self.fallback = fallback
                 self._type = _type
@@ -6303,6 +6380,35 @@ extension Components {
                 case fallback
                 case _type = "type"
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Date`.
+        internal struct Date: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Date/day`.
+            internal var day: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/Date/month`.
+            internal var month: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/Date/year`.
+            internal var year: Swift.Int?
+            /// Creates a new `Date`.
+            ///
+            /// - Parameters:
+            ///   - day:
+            ///   - month:
+            ///   - year:
+            internal init(
+                day: Swift.Int? = nil,
+                month: Swift.Int? = nil,
+                year: Swift.Int? = nil
+            ) {
+                self.day = day
+                self.month = month
+                self.year = year
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case day
+                case month
+                case year
             }
         }
         /// - Remark: Generated from `#/components/schemas/DeclinePermissionRequest`.
@@ -6413,6 +6519,23 @@ extension Components {
         internal typealias DeleteGithubFollowResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteGithubInstallationResponse`.
         internal typealias DeleteGithubInstallationResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/DeleteGithubWatchResponse`.
+        internal struct DeleteGithubWatchResponse: Codable, Hashable, Sendable {
+            /// The note it posted in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeleteGithubWatchResponse/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `DeleteGithubWatchResponse`.
+            ///
+            /// - Parameters:
+            ///   - post: The note it posted in the thread.
+            internal init(post: Components.Schemas.PostId? = nil) {
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/DeleteInitiativeResponse`.
         internal typealias DeleteInitiativeResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteMcpServerResponse`.
@@ -7310,6 +7433,527 @@ extension Components {
                 case title
             }
         }
+        /// Something that happened: pass its id back as `after` to follow on from it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Event`.
+        internal struct Event: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Event/agentUpdated`.
+            internal var agentUpdated: Components.Schemas.EventAgentUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/approvalCreated`.
+            internal var approvalCreated: Components.Schemas.EventApprovalCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/approvalUpdated`.
+            internal var approvalUpdated: Components.Schemas.EventApprovalUpdated?
+            /// The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Event/channel`.
+            internal var channel: Components.Schemas.ChannelId?
+            /// - Remark: Generated from `#/components/schemas/Event/channelDeleted`.
+            internal var channelDeleted: Components.Schemas.EventChannelDeleted?
+            /// - Remark: Generated from `#/components/schemas/Event/channelRestored`.
+            internal var channelRestored: Components.Schemas.EventChannelRestored?
+            /// - Remark: Generated from `#/components/schemas/Event/channelUpdated`.
+            internal var channelUpdated: Components.Schemas.EventChannelUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/configUpdated`.
+            internal var configUpdated: Components.Schemas.EventConfigUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/deviceUpdated`.
+            internal var deviceUpdated: Components.Schemas.EventDeviceUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/extensionUpdated`.
+            internal var extensionUpdated: Components.Schemas.EventExtensionUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/followUpdated`.
+            internal var followUpdated: Components.Schemas.EventFollowUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/id`.
+            internal var id: Components.Schemas.EventId?
+            /// - Remark: Generated from `#/components/schemas/Event/itemCreated`.
+            internal var itemCreated: Components.Schemas.EventItemCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/itemMoved`.
+            internal var itemMoved: Components.Schemas.EventItemMoved?
+            /// - Remark: Generated from `#/components/schemas/Event/itemUpdated`.
+            internal var itemUpdated: Components.Schemas.EventItemUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/jobUpdated`.
+            internal var jobUpdated: Components.Schemas.EventJobUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/layoutUpdated`.
+            internal var layoutUpdated: Components.Schemas.EventLayoutUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/memberCreated`.
+            internal var memberCreated: Components.Schemas.EventMemberCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/memberUpdated`.
+            internal var memberUpdated: Components.Schemas.EventMemberUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/needsYouChanged`.
+            internal var needsYouChanged: Components.Schemas.EventNeedsYouChanged?
+            /// - Remark: Generated from `#/components/schemas/Event/nodeUpdated`.
+            internal var nodeUpdated: Components.Schemas.EventNodeUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/paneControlled`.
+            internal var paneControlled: Components.Schemas.EventPaneControlled?
+            /// - Remark: Generated from `#/components/schemas/Event/permissionUpdated`.
+            internal var permissionUpdated: Components.Schemas.EventPermissionUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/pinAdded`.
+            internal var pinAdded: Components.Schemas.EventPinAdded?
+            /// - Remark: Generated from `#/components/schemas/Event/pinRemoved`.
+            internal var pinRemoved: Components.Schemas.EventPinRemoved?
+            /// - Remark: Generated from `#/components/schemas/Event/postCreated`.
+            internal var postCreated: Components.Schemas.EventPostCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/postDeleted`.
+            internal var postDeleted: Components.Schemas.EventPostDeleted?
+            /// - Remark: Generated from `#/components/schemas/Event/postEdited`.
+            internal var postEdited: Components.Schemas.EventPostEdited?
+            /// - Remark: Generated from `#/components/schemas/Event/projectArchived`.
+            internal var projectArchived: Components.Schemas.EventProjectArchived?
+            /// - Remark: Generated from `#/components/schemas/Event/projectRestored`.
+            internal var projectRestored: Components.Schemas.EventProjectRestored?
+            /// - Remark: Generated from `#/components/schemas/Event/projectUpdated`.
+            internal var projectUpdated: Components.Schemas.EventProjectUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/questionUpdated`.
+            internal var questionUpdated: Components.Schemas.EventQuestionUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/reactionChanged`.
+            internal var reactionChanged: Components.Schemas.EventReactionChanged?
+            /// - Remark: Generated from `#/components/schemas/Event/runUpdated`.
+            internal var runUpdated: Components.Schemas.EventRunUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/sideUpdated`.
+            internal var sideUpdated: Components.Schemas.EventSideUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/themesUpdated`.
+            internal var themesUpdated: Components.Schemas.EventThemesUpdated?
+            /// The thread it's about, when it's one's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Event/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/Event/threadCreated`.
+            internal var threadCreated: Components.Schemas.EventThreadCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/threadPresent`.
+            internal var threadPresent: Components.Schemas.EventThreadPresent?
+            /// - Remark: Generated from `#/components/schemas/Event/threadRead`.
+            internal var threadRead: Components.Schemas.EventThreadRead?
+            /// - Remark: Generated from `#/components/schemas/Event/threadStatus`.
+            internal var threadStatus: Components.Schemas.EventThreadStatus?
+            /// - Remark: Generated from `#/components/schemas/Event/time`.
+            internal var time: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/Event/todayUpdated`.
+            internal var todayUpdated: Components.Schemas.EventTodayUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/workUpdated`.
+            internal var workUpdated: Components.Schemas.EventWorkUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `Event`.
+            ///
+            /// - Parameters:
+            ///   - agentUpdated:
+            ///   - approvalCreated:
+            ///   - approvalUpdated:
+            ///   - channel: The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
+            ///   - channelDeleted:
+            ///   - channelRestored:
+            ///   - channelUpdated:
+            ///   - configUpdated:
+            ///   - deviceUpdated:
+            ///   - extensionUpdated:
+            ///   - followUpdated:
+            ///   - id:
+            ///   - itemCreated:
+            ///   - itemMoved:
+            ///   - itemUpdated:
+            ///   - jobUpdated:
+            ///   - layoutUpdated:
+            ///   - memberCreated:
+            ///   - memberUpdated:
+            ///   - needsYouChanged:
+            ///   - nodeUpdated:
+            ///   - paneControlled:
+            ///   - permissionUpdated:
+            ///   - pinAdded:
+            ///   - pinRemoved:
+            ///   - postCreated:
+            ///   - postDeleted:
+            ///   - postEdited:
+            ///   - projectArchived:
+            ///   - projectRestored:
+            ///   - projectUpdated:
+            ///   - questionUpdated:
+            ///   - reactionChanged:
+            ///   - runUpdated:
+            ///   - sideUpdated:
+            ///   - themesUpdated:
+            ///   - thread: The thread it's about, when it's one's.
+            ///   - threadCreated:
+            ///   - threadPresent:
+            ///   - threadRead:
+            ///   - threadStatus:
+            ///   - time:
+            ///   - todayUpdated:
+            ///   - workUpdated:
+            ///   - workspace:
+            internal init(
+                agentUpdated: Components.Schemas.EventAgentUpdated? = nil,
+                approvalCreated: Components.Schemas.EventApprovalCreated? = nil,
+                approvalUpdated: Components.Schemas.EventApprovalUpdated? = nil,
+                channel: Components.Schemas.ChannelId? = nil,
+                channelDeleted: Components.Schemas.EventChannelDeleted? = nil,
+                channelRestored: Components.Schemas.EventChannelRestored? = nil,
+                channelUpdated: Components.Schemas.EventChannelUpdated? = nil,
+                configUpdated: Components.Schemas.EventConfigUpdated? = nil,
+                deviceUpdated: Components.Schemas.EventDeviceUpdated? = nil,
+                extensionUpdated: Components.Schemas.EventExtensionUpdated? = nil,
+                followUpdated: Components.Schemas.EventFollowUpdated? = nil,
+                id: Components.Schemas.EventId? = nil,
+                itemCreated: Components.Schemas.EventItemCreated? = nil,
+                itemMoved: Components.Schemas.EventItemMoved? = nil,
+                itemUpdated: Components.Schemas.EventItemUpdated? = nil,
+                jobUpdated: Components.Schemas.EventJobUpdated? = nil,
+                layoutUpdated: Components.Schemas.EventLayoutUpdated? = nil,
+                memberCreated: Components.Schemas.EventMemberCreated? = nil,
+                memberUpdated: Components.Schemas.EventMemberUpdated? = nil,
+                needsYouChanged: Components.Schemas.EventNeedsYouChanged? = nil,
+                nodeUpdated: Components.Schemas.EventNodeUpdated? = nil,
+                paneControlled: Components.Schemas.EventPaneControlled? = nil,
+                permissionUpdated: Components.Schemas.EventPermissionUpdated? = nil,
+                pinAdded: Components.Schemas.EventPinAdded? = nil,
+                pinRemoved: Components.Schemas.EventPinRemoved? = nil,
+                postCreated: Components.Schemas.EventPostCreated? = nil,
+                postDeleted: Components.Schemas.EventPostDeleted? = nil,
+                postEdited: Components.Schemas.EventPostEdited? = nil,
+                projectArchived: Components.Schemas.EventProjectArchived? = nil,
+                projectRestored: Components.Schemas.EventProjectRestored? = nil,
+                projectUpdated: Components.Schemas.EventProjectUpdated? = nil,
+                questionUpdated: Components.Schemas.EventQuestionUpdated? = nil,
+                reactionChanged: Components.Schemas.EventReactionChanged? = nil,
+                runUpdated: Components.Schemas.EventRunUpdated? = nil,
+                sideUpdated: Components.Schemas.EventSideUpdated? = nil,
+                themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
+                thread: Components.Schemas.ThreadId? = nil,
+                threadCreated: Components.Schemas.EventThreadCreated? = nil,
+                threadPresent: Components.Schemas.EventThreadPresent? = nil,
+                threadRead: Components.Schemas.EventThreadRead? = nil,
+                threadStatus: Components.Schemas.EventThreadStatus? = nil,
+                time: Foundation.Date? = nil,
+                todayUpdated: Components.Schemas.EventTodayUpdated? = nil,
+                workUpdated: Components.Schemas.EventWorkUpdated? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.agentUpdated = agentUpdated
+                self.approvalCreated = approvalCreated
+                self.approvalUpdated = approvalUpdated
+                self.channel = channel
+                self.channelDeleted = channelDeleted
+                self.channelRestored = channelRestored
+                self.channelUpdated = channelUpdated
+                self.configUpdated = configUpdated
+                self.deviceUpdated = deviceUpdated
+                self.extensionUpdated = extensionUpdated
+                self.followUpdated = followUpdated
+                self.id = id
+                self.itemCreated = itemCreated
+                self.itemMoved = itemMoved
+                self.itemUpdated = itemUpdated
+                self.jobUpdated = jobUpdated
+                self.layoutUpdated = layoutUpdated
+                self.memberCreated = memberCreated
+                self.memberUpdated = memberUpdated
+                self.needsYouChanged = needsYouChanged
+                self.nodeUpdated = nodeUpdated
+                self.paneControlled = paneControlled
+                self.permissionUpdated = permissionUpdated
+                self.pinAdded = pinAdded
+                self.pinRemoved = pinRemoved
+                self.postCreated = postCreated
+                self.postDeleted = postDeleted
+                self.postEdited = postEdited
+                self.projectArchived = projectArchived
+                self.projectRestored = projectRestored
+                self.projectUpdated = projectUpdated
+                self.questionUpdated = questionUpdated
+                self.reactionChanged = reactionChanged
+                self.runUpdated = runUpdated
+                self.sideUpdated = sideUpdated
+                self.themesUpdated = themesUpdated
+                self.thread = thread
+                self.threadCreated = threadCreated
+                self.threadPresent = threadPresent
+                self.threadRead = threadRead
+                self.threadStatus = threadStatus
+                self.time = time
+                self.todayUpdated = todayUpdated
+                self.workUpdated = workUpdated
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agentUpdated
+                case approvalCreated
+                case approvalUpdated
+                case channel
+                case channelDeleted
+                case channelRestored
+                case channelUpdated
+                case configUpdated
+                case deviceUpdated
+                case extensionUpdated
+                case followUpdated
+                case id
+                case itemCreated
+                case itemMoved
+                case itemUpdated
+                case jobUpdated
+                case layoutUpdated
+                case memberCreated
+                case memberUpdated
+                case needsYouChanged
+                case nodeUpdated
+                case paneControlled
+                case permissionUpdated
+                case pinAdded
+                case pinRemoved
+                case postCreated
+                case postDeleted
+                case postEdited
+                case projectArchived
+                case projectRestored
+                case projectUpdated
+                case questionUpdated
+                case reactionChanged
+                case runUpdated
+                case sideUpdated
+                case themesUpdated
+                case thread
+                case threadCreated
+                case threadPresent
+                case threadRead
+                case threadStatus
+                case time
+                case todayUpdated
+                case workUpdated
+                case workspace
+            }
+        }
+        /// An agent's settings changed: as they are now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventAgentUpdated`.
+        internal struct EventAgentUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventAgentUpdated/agent`.
+            internal var agent: Components.Schemas.Agent?
+            /// Creates a new `EventAgentUpdated`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            internal init(agent: Components.Schemas.Agent? = nil) {
+                self.agent = agent
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+            }
+        }
+        /// Yours: a command on a machine asking to act as you.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventApprovalCreated`.
+        internal struct EventApprovalCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventApprovalCreated/approval`.
+            internal var approval: Components.Schemas.Approval?
+            /// Creates a new `EventApprovalCreated`.
+            ///
+            /// - Parameters:
+            ///   - approval:
+            internal init(approval: Components.Schemas.Approval? = nil) {
+                self.approval = approval
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case approval
+            }
+        }
+        /// Yours: a change to a command asking to act as you, as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventApprovalUpdated`.
+        internal struct EventApprovalUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventApprovalUpdated/approval`.
+            internal var approval: Components.Schemas.Approval?
+            /// Creates a new `EventApprovalUpdated`.
+            ///
+            /// - Parameters:
+            ///   - approval:
+            internal init(approval: Components.Schemas.Approval? = nil) {
+                self.approval = approval
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case approval
+            }
+        }
+        /// A channel deleted (Event.channel): take it and its threads away.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelDeleted`.
+        internal typealias EventChannelDeleted = OpenAPIRuntime.OpenAPIObjectContainer
+        /// A deleted channel brought back: as your list has it now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelRestored`.
+        internal struct EventChannelRestored: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelRestored/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// Creates a new `EventChannelRestored`.
+            ///
+            /// - Parameters:
+            ///   - channel:
+            internal init(channel: Components.Schemas.Channel? = nil) {
+                self.channel = channel
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+            }
+        }
+        /// A channel made, renamed, given a topic or archived: as your list has it now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelUpdated`.
+        internal struct EventChannelUpdated: Codable, Hashable, Sendable {
+            /// unset: archived, deleted, or not one you see
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventChannelUpdated/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// Creates a new `EventChannelUpdated`.
+            ///
+            /// - Parameters:
+            ///   - channel: unset: archived, deleted, or not one you see
+            internal init(channel: Components.Schemas.Channel? = nil) {
+                self.channel = channel
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+            }
+        }
+        /// Yours: your settings, changed on another device, by the CLI or in app.toml: as they are now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventConfigUpdated`.
+        internal struct EventConfigUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventConfigUpdated/config`.
+            internal var config: Components.Schemas.Config?
+            /// Creates a new `EventConfigUpdated`.
+            ///
+            /// - Parameters:
+            ///   - config:
+            internal init(config: Components.Schemas.Config? = nil) {
+                self.config = config
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case config
+            }
+        }
+        /// Your badges after a post came, went or was read, so an app needn't ask.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCounts`.
+        internal struct EventCounts: Codable, Hashable, Sendable {
+            /// your inbox: posts waiting for you
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/inbox`.
+            internal var inbox: Swift.Int32?
+            /// the event's channel: unread posts that @mention you
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/mentions`.
+            internal var mentions: Swift.Int32?
+            /// what's waiting on you in the workspace (needs_you_changed brings the list)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/needsYou`.
+            internal var needsYou: Swift.Int32?
+            /// the event's channel: threads with new posts from someone else
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/unread`.
+            internal var unread: Swift.Int32?
+            /// Creates a new `EventCounts`.
+            ///
+            /// - Parameters:
+            ///   - inbox: your inbox: posts waiting for you
+            ///   - mentions: the event's channel: unread posts that @mention you
+            ///   - needsYou: what's waiting on you in the workspace (needs_you_changed brings the list)
+            ///   - unread: the event's channel: threads with new posts from someone else
+            internal init(
+                inbox: Swift.Int32? = nil,
+                mentions: Swift.Int32? = nil,
+                needsYou: Swift.Int32? = nil,
+                unread: Swift.Int32? = nil
+            ) {
+                self.inbox = inbox
+                self.mentions = mentions
+                self.needsYou = needsYou
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case inbox
+                case mentions
+                case needsYou
+                case unread
+            }
+        }
+        /// Yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it (ListDevices has them).
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventDeviceUpdated`.
+        internal struct EventDeviceUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventDeviceUpdated/device`.
+            internal var device: Components.Schemas.DeviceId?
+            /// Creates a new `EventDeviceUpdated`.
+            ///
+            /// - Parameters:
+            ///   - device:
+            internal init(device: Components.Schemas.DeviceId? = nil) {
+                self.device = device
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+            }
+        }
+        /// One of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to (ListExtensions has them).
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated`.
+        internal struct EventExtensionUpdated: Codable, Hashable, Sendable {
+            /// who installed or uninstalled it; unset for a change nobody made by hand
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/by`.
+            internal var by: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/change`.
+            internal var change: Components.Schemas.EventExtensionUpdatedChange?
+            /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// Creates a new `EventExtensionUpdated`.
+            ///
+            /// - Parameters:
+            ///   - by: who installed or uninstalled it; unset for a change nobody made by hand
+            ///   - change:
+            ///   - _extension:
+            internal init(
+                by: Components.Schemas.MemberId? = nil,
+                change: Components.Schemas.EventExtensionUpdatedChange? = nil,
+                _extension: Components.Schemas.ExtensionId? = nil
+            ) {
+                self.by = by
+                self.change = change
+                self._extension = _extension
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case change
+                case _extension = "extension"
+            }
+        }
+        /// Known values: CHANGE_UNSPECIFIED, CHANGE_ADDED, CHANGE_CHANGED, CHANGE_REMOVED, CHANGE_GRANTED, CHANGE_REVOKED, CHANGE_INSTALLED, CHANGE_UNINSTALLED, CHANGE_SIGNED_IN
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventExtensionUpdatedChange`.
+        internal typealias EventExtensionUpdatedChange = Swift.String
+        /// Yours: a side thread you follow, read, marked done, or followed or unfollowed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventFollowUpdated`.
+        internal struct EventFollowUpdated: Codable, Hashable, Sendable {
+            /// unset: you don't follow it any more
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/follow`.
+            internal var follow: Components.Schemas.Follow?
+            /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/root`.
+            internal var root: Components.Schemas.PostId?
+            /// Creates a new `EventFollowUpdated`.
+            ///
+            /// - Parameters:
+            ///   - follow: unset: you don't follow it any more
+            ///   - root:
+            internal init(
+                follow: Components.Schemas.Follow? = nil,
+                root: Components.Schemas.PostId? = nil
+            ) {
+                self.follow = follow
+                self.root = root
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case follow
+                case root
+            }
+        }
         /// An event in the log.
         ///
         /// - Remark: Generated from `#/components/schemas/EventId`.
@@ -7325,6 +7969,790 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// An item made: as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventItemCreated`.
+        internal struct EventItemCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventItemCreated/epic`.
+            internal var epic: Components.Schemas.Epic?
+            /// - Remark: Generated from `#/components/schemas/EventItemCreated/initiative`.
+            internal var initiative: Components.Schemas.Initiative?
+            /// - Remark: Generated from `#/components/schemas/EventItemCreated/project`.
+            internal var project: Components.Schemas.Project?
+            /// - Remark: Generated from `#/components/schemas/EventItemCreated/task`.
+            internal var task: Components.Schemas.Task?
+            /// Creates a new `EventItemCreated`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - initiative:
+            ///   - project:
+            ///   - task:
+            internal init(
+                epic: Components.Schemas.Epic? = nil,
+                initiative: Components.Schemas.Initiative? = nil,
+                project: Components.Schemas.Project? = nil,
+                task: Components.Schemas.Task? = nil
+            ) {
+                self.epic = epic
+                self.initiative = initiative
+                self.project = project
+                self.task = task
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case initiative
+                case project
+                case task
+            }
+        }
+        /// An item moved to another state: the move, and the item as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventItemMoved`.
+        internal struct EventItemMoved: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventItemMoved/epic`.
+            internal var epic: Components.Schemas.Epic?
+            /// - Remark: Generated from `#/components/schemas/EventItemMoved/initiative`.
+            internal var initiative: Components.Schemas.Initiative?
+            /// - Remark: Generated from `#/components/schemas/EventItemMoved/move`.
+            internal var move: Components.Schemas.Move?
+            /// - Remark: Generated from `#/components/schemas/EventItemMoved/project`.
+            internal var project: Components.Schemas.Project?
+            /// - Remark: Generated from `#/components/schemas/EventItemMoved/task`.
+            internal var task: Components.Schemas.Task?
+            /// Creates a new `EventItemMoved`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - initiative:
+            ///   - move:
+            ///   - project:
+            ///   - task:
+            internal init(
+                epic: Components.Schemas.Epic? = nil,
+                initiative: Components.Schemas.Initiative? = nil,
+                move: Components.Schemas.Move? = nil,
+                project: Components.Schemas.Project? = nil,
+                task: Components.Schemas.Task? = nil
+            ) {
+                self.epic = epic
+                self.initiative = initiative
+                self.move = move
+                self.project = project
+                self.task = task
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case initiative
+                case move
+                case project
+                case task
+            }
+        }
+        /// An item changed: as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventItemUpdated`.
+        internal struct EventItemUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventItemUpdated/epic`.
+            internal var epic: Components.Schemas.Epic?
+            /// - Remark: Generated from `#/components/schemas/EventItemUpdated/initiative`.
+            internal var initiative: Components.Schemas.Initiative?
+            /// - Remark: Generated from `#/components/schemas/EventItemUpdated/project`.
+            internal var project: Components.Schemas.Project?
+            /// - Remark: Generated from `#/components/schemas/EventItemUpdated/task`.
+            internal var task: Components.Schemas.Task?
+            /// Creates a new `EventItemUpdated`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - initiative:
+            ///   - project:
+            ///   - task:
+            internal init(
+                epic: Components.Schemas.Epic? = nil,
+                initiative: Components.Schemas.Initiative? = nil,
+                project: Components.Schemas.Project? = nil,
+                task: Components.Schemas.Task? = nil
+            ) {
+                self.epic = epic
+                self.initiative = initiative
+                self.project = project
+                self.task = task
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case initiative
+                case project
+                case task
+            }
+        }
+        /// A job for a machine queued, moved on or finished: as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventJobUpdated`.
+        internal struct EventJobUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventJobUpdated/job`.
+            internal var job: Components.Schemas.Job?
+            /// Creates a new `EventJobUpdated`.
+            ///
+            /// - Parameters:
+            ///   - job:
+            internal init(job: Components.Schemas.Job? = nil) {
+                self.job = job
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+            }
+        }
+        /// This device's panes' layout, saved from another device that shares it or by an agent of yours: as it is now. Only the apps that use that layout get it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventLayoutUpdated`.
+        internal struct EventLayoutUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventLayoutUpdated/layout`.
+            internal var layout: Components.Schemas.PaneLayout?
+            /// Creates a new `EventLayoutUpdated`.
+            ///
+            /// - Parameters:
+            ///   - layout:
+            internal init(layout: Components.Schemas.PaneLayout? = nil) {
+                self.layout = layout
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+            }
+        }
+        /// Someone joined the workspace.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventMemberCreated`.
+        internal struct EventMemberCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/id`.
+            internal var id: Components.Schemas.MemberId?
+            /// as the workspace's list has them now; unset: no longer listed
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/member`.
+            internal var member: Components.Schemas.Member?
+            /// Creates a new `EventMemberCreated`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - member: as the workspace's list has them now; unset: no longer listed
+            internal init(
+                id: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.Member? = nil
+            ) {
+                self.id = id
+                self.member = member
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case member
+            }
+        }
+        /// A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventMemberUpdated`.
+        internal struct EventMemberUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/id`.
+            internal var id: Components.Schemas.MemberId?
+            /// as the workspace's list has them now; unset: no longer listed (an agent taken away)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/member`.
+            internal var member: Components.Schemas.Member?
+            /// Creates a new `EventMemberUpdated`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - member: as the workspace's list has them now; unset: no longer listed (an agent taken away)
+            internal init(
+                id: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.Member? = nil
+            ) {
+                self.id = id
+                self.member = member
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case member
+            }
+        }
+        /// Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged`.
+        internal struct EventNeedsYouChanged: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged/items`.
+            internal var items: [Components.Schemas.NeedsYouItem]?
+            /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged/records`.
+            internal var records: [Components.Schemas.NeedRecord]?
+            /// Creates a new `EventNeedsYouChanged`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - records:
+            internal init(
+                items: [Components.Schemas.NeedsYouItem]? = nil,
+                records: [Components.Schemas.NeedRecord]? = nil
+            ) {
+                self.items = items
+                self.records = records
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case records
+            }
+        }
+        /// A node came or went, or its version, disk or extensions' states changed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventNodeUpdated`.
+        internal struct EventNodeUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/id`.
+            internal var id: Components.Schemas.NodeId?
+            /// as the workspace's list has it now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/node`.
+            internal var node: Components.Schemas.Node?
+            /// Creates a new `EventNodeUpdated`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - node: as the workspace's list has it now
+            internal init(
+                id: Components.Schemas.NodeId? = nil,
+                node: Components.Schemas.Node? = nil
+            ) {
+                self.id = id
+                self.node = node
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case node
+            }
+        }
+        /// Yours: who controls one of your panes now, or that nobody does. A Mac app on its machine shows it's being controlled.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPaneControlled`.
+        internal struct EventPaneControlled: Codable, Hashable, Sendable {
+            /// whose device controls it
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/by`.
+            internal var by: Components.Schemas.MemberId?
+            /// that device's name, as it joined
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/device`.
+            internal var device: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/pane`.
+            internal var pane: Components.Schemas.PaneId?
+            /// why control ended or was refused, as the node said
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/reason`.
+            internal var reason: Swift.String?
+            /// unset: nobody controls it now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventPaneControlled/until`.
+            internal var until: Foundation.Date?
+            /// Creates a new `EventPaneControlled`.
+            ///
+            /// - Parameters:
+            ///   - by: whose device controls it
+            ///   - device: that device's name, as it joined
+            ///   - _extension:
+            ///   - machine:
+            ///   - pane:
+            ///   - reason: why control ended or was refused, as the node said
+            ///   - until: unset: nobody controls it now
+            internal init(
+                by: Components.Schemas.MemberId? = nil,
+                device: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionId? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                pane: Components.Schemas.PaneId? = nil,
+                reason: Swift.String? = nil,
+                until: Foundation.Date? = nil
+            ) {
+                self.by = by
+                self.device = device
+                self._extension = _extension
+                self.machine = machine
+                self.pane = pane
+                self.reason = reason
+                self.until = until
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case device
+                case _extension = "extension"
+                case machine
+                case pane
+                case reason
+                case until
+            }
+        }
+        /// A permission card approved, added, failed or declined: its post and the request as they are now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPermissionUpdated`.
+        internal struct EventPermissionUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventPermissionUpdated/permission`.
+            internal var permission: Components.Schemas.Permission?
+            /// - Remark: Generated from `#/components/schemas/EventPermissionUpdated/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventPermissionUpdated`.
+            ///
+            /// - Parameters:
+            ///   - permission:
+            ///   - post:
+            internal init(
+                permission: Components.Schemas.Permission? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.permission = permission
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case permission
+                case post
+            }
+        }
+        /// Yours: a post pinned, or its side changed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPinAdded`.
+        internal struct EventPinAdded: Codable, Hashable, Sendable {
+            /// unset: unpinned since (a pin_removed follows)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventPinAdded/pin`.
+            internal var pin: Components.Schemas.PostPin?
+            /// - Remark: Generated from `#/components/schemas/EventPinAdded/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `EventPinAdded`.
+            ///
+            /// - Parameters:
+            ///   - pin: unset: unpinned since (a pin_removed follows)
+            ///   - post:
+            internal init(
+                pin: Components.Schemas.PostPin? = nil,
+                post: Components.Schemas.PostId? = nil
+            ) {
+                self.pin = pin
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case pin
+                case post
+            }
+        }
+        /// Yours: a post unpinned.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPinRemoved`.
+        internal struct EventPinRemoved: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventPinRemoved/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `EventPinRemoved`.
+            ///
+            /// - Parameters:
+            ///   - post:
+            internal init(post: Components.Schemas.PostId? = nil) {
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+            }
+        }
+        /// A post in a thread (or a side thread), as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPostCreated`.
+        internal struct EventPostCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventPostCreated/activity`.
+            internal var activity: Components.Schemas.PostActivity?
+            /// - Remark: Generated from `#/components/schemas/EventPostCreated/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// - Remark: Generated from `#/components/schemas/EventPostCreated/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventPostCreated`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - counts:
+            ///   - post:
+            internal init(
+                activity: Components.Schemas.PostActivity? = nil,
+                counts: Components.Schemas.EventCounts? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.activity = activity
+                self.counts = counts
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case counts
+                case post
+            }
+        }
+        /// A post deleted: take it away.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPostDeleted`.
+        internal struct EventPostDeleted: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventPostDeleted/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// - Remark: Generated from `#/components/schemas/EventPostDeleted/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `EventPostDeleted`.
+            ///
+            /// - Parameters:
+            ///   - counts:
+            ///   - post:
+            internal init(
+                counts: Components.Schemas.EventCounts? = nil,
+                post: Components.Schemas.PostId? = nil
+            ) {
+                self.counts = counts
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case counts
+                case post
+            }
+        }
+        /// A post's words or blocks changed: the post as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventPostEdited`.
+        internal struct EventPostEdited: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventPostEdited/activity`.
+            internal var activity: Components.Schemas.PostActivity?
+            /// - Remark: Generated from `#/components/schemas/EventPostEdited/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventPostEdited`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - post:
+            internal init(
+                activity: Components.Schemas.PostActivity? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.activity = activity
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case post
+            }
+        }
+        /// A project archived: it, and the workspace's projects now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventProjectArchived`.
+        internal struct EventProjectArchived: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventProjectArchived/project`.
+            internal var project: Components.Schemas.Project?
+            /// - Remark: Generated from `#/components/schemas/EventProjectArchived/projects`.
+            internal var projects: [Components.Schemas.Project]?
+            /// Creates a new `EventProjectArchived`.
+            ///
+            /// - Parameters:
+            ///   - project:
+            ///   - projects:
+            internal init(
+                project: Components.Schemas.Project? = nil,
+                projects: [Components.Schemas.Project]? = nil
+            ) {
+                self.project = project
+                self.projects = projects
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case project
+                case projects
+            }
+        }
+        /// An archived project brought back: it, and the workspace's projects now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventProjectRestored`.
+        internal struct EventProjectRestored: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventProjectRestored/project`.
+            internal var project: Components.Schemas.Project?
+            /// - Remark: Generated from `#/components/schemas/EventProjectRestored/projects`.
+            internal var projects: [Components.Schemas.Project]?
+            /// Creates a new `EventProjectRestored`.
+            ///
+            /// - Parameters:
+            ///   - project:
+            ///   - projects:
+            internal init(
+                project: Components.Schemas.Project? = nil,
+                projects: [Components.Schemas.Project]? = nil
+            ) {
+                self.project = project
+                self.projects = projects
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case project
+                case projects
+            }
+        }
+        /// A project made, connected or gone: the workspace's projects now, as ListProjects lists them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventProjectUpdated`.
+        internal struct EventProjectUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventProjectUpdated/projects`.
+            internal var projects: [Components.Schemas.Project]?
+            /// Creates a new `EventProjectUpdated`.
+            ///
+            /// - Parameters:
+            ///   - projects:
+            internal init(projects: [Components.Schemas.Project]? = nil) {
+                self.projects = projects
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case projects
+            }
+        }
+        /// A terminal's question card answered, or gone: its post and the question as they are now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventQuestionUpdated`.
+        internal struct EventQuestionUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventQuestionUpdated/post`.
+            internal var post: Components.Schemas.Post?
+            /// - Remark: Generated from `#/components/schemas/EventQuestionUpdated/question`.
+            internal var question: Components.Schemas.Question?
+            /// Creates a new `EventQuestionUpdated`.
+            ///
+            /// - Parameters:
+            ///   - post:
+            ///   - question:
+            internal init(
+                post: Components.Schemas.Post? = nil,
+                question: Components.Schemas.Question? = nil
+            ) {
+                self.post = post
+                self.question = question
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case question
+            }
+        }
+        /// Someone reacted to a post, or took a reaction back: the post and its reactions now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventReactionChanged`.
+        internal struct EventReactionChanged: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventReactionChanged/activity`.
+            internal var activity: Components.Schemas.PostActivity?
+            /// - Remark: Generated from `#/components/schemas/EventReactionChanged/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventReactionChanged`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - post:
+            internal init(
+                activity: Components.Schemas.PostActivity? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.activity = activity
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case post
+            }
+        }
+        /// An agent's run started, changed or finished: as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventRunUpdated`.
+        internal struct EventRunUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventRunUpdated/run`.
+            internal var run: Components.Schemas.Run?
+            /// Creates a new `EventRunUpdated`.
+            ///
+            /// - Parameters:
+            ///   - run:
+            internal init(run: Components.Schemas.Run? = nil) {
+                self.run = run
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case run
+            }
+        }
+        /// A side thread's count or newest reply changed: its root post's side thread now (unread: yours).
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventSideUpdated`.
+        internal struct EventSideUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventSideUpdated/root`.
+            internal var root: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/EventSideUpdated/side`.
+            internal var side: Components.Schemas.SideThread?
+            /// Creates a new `EventSideUpdated`.
+            ///
+            /// - Parameters:
+            ///   - root:
+            ///   - side:
+            internal init(
+                root: Components.Schemas.PostId? = nil,
+                side: Components.Schemas.SideThread? = nil
+            ) {
+                self.root = root
+                self.side = side
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case root
+                case side
+            }
+        }
+        /// Yours: a theme of yours added, changed or deleted: their version now (ListThemes has them).
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThemesUpdated`.
+        internal struct EventThemesUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThemesUpdated/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `EventThemesUpdated`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            internal init(version: Swift.Int32? = nil) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+            }
+        }
+        /// A thread started: its first post, as it is now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadCreated`.
+        internal struct EventThreadCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/activity`.
+            internal var activity: Components.Schemas.PostActivity?
+            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventThreadCreated`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - counts:
+            ///   - post:
+            internal init(
+                activity: Components.Schemas.PostActivity? = nil,
+                counts: Components.Schemas.EventCounts? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.activity = activity
+                self.counts = counts
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case counts
+                case post
+            }
+        }
+        /// Who's in the thread changed: who's there now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadPresent`.
+        internal struct EventThreadPresent: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadPresent/present`.
+            internal var present: [Components.Schemas.Presence]?
+            /// Creates a new `EventThreadPresent`.
+            ///
+            /// - Parameters:
+            ///   - present:
+            internal init(present: [Components.Schemas.Presence]? = nil) {
+                self.present = present
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case present
+            }
+        }
+        /// Yours: you read the thread in another app.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadRead`.
+        internal struct EventThreadRead: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadRead/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// read up to this post
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventThreadRead/readThrough`.
+            internal var readThrough: Components.Schemas.PostId?
+            /// Creates a new `EventThreadRead`.
+            ///
+            /// - Parameters:
+            ///   - counts:
+            ///   - readThrough: read up to this post
+            internal init(
+                counts: Components.Schemas.EventCounts? = nil,
+                readThrough: Components.Schemas.PostId? = nil
+            ) {
+                self.counts = counts
+                self.readThrough = readThrough
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case counts
+                case readThrough
+            }
+        }
+        /// What's going on in the thread changed: one line per member at work in it now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadStatus`.
+        internal struct EventThreadStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadStatus/status`.
+            internal var status: [Components.Schemas.StatusLine]?
+            /// Creates a new `EventThreadStatus`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            internal init(status: [Components.Schemas.StatusLine]? = nil) {
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// Today's sections changed: read just those again. Today's version is now this event's id.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventTodayUpdated`.
+        internal struct EventTodayUpdated: Codable, Hashable, Sendable {
+            /// rings, needs_you, todos, done or pinned
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventTodayUpdated/sections`.
+            internal var sections: [Swift.String]?
+            /// Creates a new `EventTodayUpdated`.
+            ///
+            /// - Parameters:
+            ///   - sections: rings, needs_you, todos, done or pinned
+            internal init(sections: [Swift.String]? = nil) {
+                self.sections = sections
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sections
+            }
+        }
+        /// An agent at work started, changed or stopped: where it's at work now, as ListAtWork shows it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventWorkUpdated`.
+        internal struct EventWorkUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventWorkUpdated/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// empty: it's stopped
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventWorkUpdated/work`.
+            internal var work: [Components.Schemas.AtWork]?
+            /// Creates a new `EventWorkUpdated`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - work: empty: it's stopped
+            internal init(
+                agent: Components.Schemas.MemberId? = nil,
+                work: [Components.Schemas.AtWork]? = nil
+            ) {
+                self.agent = agent
+                self.work = work
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case work
             }
         }
         /// An extension as the workspace has it, what Settings › Extensions shows: where it runs, whether it's ready, the nodes that have it, its sign-in.
@@ -8166,7 +9594,49 @@ extension Components {
             /// checked against the extension's .proto
             ///
             /// - Remark: Generated from `#/components/schemas/FileCustom/value`.
-            internal var value: Components.Schemas.GoogleprotobufAny?
+            internal struct ValuePayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/FileCustom/value/@type`.
+                internal var _commat_type: Swift.String
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ValuePayload`.
+                ///
+                /// - Parameters:
+                ///   - _commat_type:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(
+                    _commat_type: Swift.String,
+                    additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()
+                ) {
+                    self._commat_type = _commat_type
+                    self.additionalProperties = additionalProperties
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case _commat_type = "@type"
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self._commat_type = try container.decode(
+                        Swift.String.self,
+                        forKey: ._commat_type
+                    )
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [
+                        "@type"
+                    ])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    var container = encoder.container(keyedBy: CodingKeys.self)
+                    try container.encode(
+                        self._commat_type,
+                        forKey: ._commat_type
+                    )
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// checked against the extension's .proto
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileCustom/value`.
+            internal var value: Components.Schemas.FileCustom.ValuePayload?
             /// Creates a new `FileCustom`.
             ///
             /// - Parameters:
@@ -8174,7 +9644,7 @@ extension Components {
             ///   - value: checked against the extension's .proto
             internal init(
                 _type: Swift.String? = nil,
-                value: Components.Schemas.GoogleprotobufAny? = nil
+                value: Components.Schemas.FileCustom.ValuePayload? = nil
             ) {
                 self._type = _type
                 self.value = value
@@ -9126,6 +10596,21 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GetLaunchResponse`.
+        internal struct GetLaunchResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetLaunchResponse/launch`.
+            internal var launch: Components.Schemas.Launch?
+            /// Creates a new `GetLaunchResponse`.
+            ///
+            /// - Parameters:
+            ///   - launch:
+            internal init(launch: Components.Schemas.Launch? = nil) {
+                self.launch = launch
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case launch
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GetMeResponse`.
         internal struct GetMeResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/GetMeResponse/me`.
@@ -9522,6 +11007,10 @@ extension Components {
         internal struct GetThreadResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
+            /// include_available: whom the reply box suggests for @, best first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/available`.
+            internal var available: [Components.Schemas.Available]?
             /// include_posts: ListPosts' `after` for the posts before those, with order newest
             ///
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/earlier`.
@@ -9540,6 +11029,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/present`.
             internal var present: [Components.Schemas.Presence]?
+            /// include_runs: agents' runs going on in it, newest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/runs`.
+            internal var runs: [Components.Schemas.Run]?
             /// what's going on in it; empty when nothing is
             ///
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/status`.
@@ -9550,39 +11043,47 @@ extension Components {
             ///
             /// - Parameters:
             ///   - activity:
+            ///   - available: include_available: whom the reply box suggests for @, best first
             ///   - earlier: include_posts: ListPosts' `after` for the posts before those, with order newest
             ///   - linked:
             ///   - pins: include_pins: links pinned to it, first first
             ///   - posts: include_posts: the newest, oldest first
             ///   - present: who's in it now
+            ///   - runs: include_runs: agents' runs going on in it, newest first
             ///   - status: what's going on in it; empty when nothing is
             ///   - thread:
             internal init(
                 activity: [Components.Schemas.PostActivity]? = nil,
+                available: [Components.Schemas.Available]? = nil,
                 earlier: Swift.String? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 pins: [Components.Schemas.ThreadPin]? = nil,
                 posts: [Components.Schemas.Post]? = nil,
                 present: [Components.Schemas.Presence]? = nil,
+                runs: [Components.Schemas.Run]? = nil,
                 status: [Components.Schemas.StatusLine]? = nil,
                 thread: Components.Schemas.Thread? = nil
             ) {
                 self.activity = activity
+                self.available = available
                 self.earlier = earlier
                 self.linked = linked
                 self.pins = pins
                 self.posts = posts
                 self.present = present
+                self.runs = runs
                 self.status = status
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case activity
+                case available
                 case earlier
                 case linked
                 case pins
                 case posts
                 case present
+                case runs
                 case status
                 case thread
             }
@@ -10168,6 +11669,94 @@ extension Components {
                 case followedIn
                 case _private = "private"
                 case repo
+            }
+        }
+        /// A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.
+        ///
+        /// - Remark: Generated from `#/components/schemas/GithubWatch`.
+        internal struct GithubWatch: Codable, Hashable, Sendable {
+            /// whom the result @mentions
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/askedBy`.
+            internal var askedBy: Components.Schemas.MemberId?
+            /// when core last asked GitHub
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/checkedAt`.
+            internal var checkedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/createdAt`.
+            internal var createdAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/id`.
+            internal var id: Components.Schemas.GithubWatchId?
+            /// the PR's
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/number`.
+            internal var number: Swift.Int32?
+            /// owner/repo
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/repo`.
+            internal var repo: Swift.String?
+            /// the head commit it's watching now
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/sha`.
+            internal var sha: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/GithubWatch/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `GithubWatch`.
+            ///
+            /// - Parameters:
+            ///   - askedBy: whom the result @mentions
+            ///   - checkedAt: when core last asked GitHub
+            ///   - createdAt:
+            ///   - id:
+            ///   - number: the PR's
+            ///   - repo: owner/repo
+            ///   - sha: the head commit it's watching now
+            ///   - thread:
+            internal init(
+                askedBy: Components.Schemas.MemberId? = nil,
+                checkedAt: Foundation.Date? = nil,
+                createdAt: Foundation.Date? = nil,
+                id: Components.Schemas.GithubWatchId? = nil,
+                number: Swift.Int32? = nil,
+                repo: Swift.String? = nil,
+                sha: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.askedBy = askedBy
+                self.checkedAt = checkedAt
+                self.createdAt = createdAt
+                self.id = id
+                self.number = number
+                self.repo = repo
+                self.sha = sha
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case askedBy
+                case checkedAt
+                case createdAt
+                case id
+                case number
+                case repo
+                case sha
+                case thread
+            }
+        }
+        /// A thread's watch of a PR's CI (/github watch): github_watches' number.
+        ///
+        /// - Remark: Generated from `#/components/schemas/GithubWatchId`.
+        internal struct GithubWatchId: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GithubWatchId/value`.
+            internal var value: Swift.String?
+            /// Creates a new `GithubWatchId`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
             }
         }
         /// - Remark: Generated from `#/components/schemas/GrantAgentExtensionRequest`.
@@ -11204,6 +12793,210 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/KindLevel`.
         internal typealias KindLevel = Swift.String
+        /// Everything an app's first screen needs. A part that wasn't asked for is unset; one that failed is unset and named in `errors`, so the screen still draws from the others. Parts only a person's app reads (machines' keys, settings, themes, the layout, Today) fail for an agent's token.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Launch`.
+        internal struct Launch: Codable, Hashable, Sendable {
+            /// ListAgents: which wake when mentioned.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/agents`.
+            internal var agents: Components.Schemas.ListAgentsResponse?
+            /// ListChannels, with your unread counts.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/channels`.
+            internal var channels: Components.Schemas.ListChannelsResponse?
+            /// ListTasks: tasks done since `since` (up to 500); unset without it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/closed`.
+            internal var closed: Components.Schemas.ListTasksResponse?
+            /// GetConfig: your settings, as this device reads them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/config`.
+            internal var config: Components.Schemas.GetConfigResponse?
+            /// Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/cursor`.
+            internal var cursor: Components.Schemas.EventId?
+            /// ListDocs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/docs`.
+            internal var docs: Components.Schemas.ListDocsResponse?
+            /// Each part that failed, and why.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/errors`.
+            internal var errors: [Components.Schemas.LaunchFailure]?
+            /// ListExtensions.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/extensions`.
+            internal var extensions: Components.Schemas.ListExtensionsResponse?
+            /// ListInbox: since `since` (up to 200), else its first 100.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/inbox`.
+            internal var inbox: Components.Schemas.ListInboxResponse?
+            /// GetPaneLayout: this device's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/layout`.
+            internal var layout: Components.Schemas.GetPaneLayoutResponse?
+            /// ListMachines: machines' keys for secrets.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/machines`.
+            internal var machines: Components.Schemas.ListMachinesResponse?
+            /// GetMe.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/me`.
+            internal var me: Components.Schemas.GetMeResponse?
+            /// ListMembers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/members`.
+            internal var members: Components.Schemas.ListMembersResponse?
+            /// ListNeedsYou.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/needsYou`.
+            internal var needsYou: Components.Schemas.ListNeedsYouResponse?
+            /// ListNodes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/nodes`.
+            internal var nodes: Components.Schemas.ListNodesResponse?
+            /// ListProjects: the live ones.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/projects`.
+            internal var projects: Components.Schemas.ListProjectsResponse?
+            /// ListRuns: those at work at any time since `since` (up to 100), else the running ones.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/runs`.
+            internal var runs: Components.Schemas.ListRunsResponse?
+            /// GetWorkspaceStatus: core's version and the workspace's counts.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/status`.
+            internal var status: Components.Schemas.GetWorkspaceStatusResponse?
+            /// Your themes' version: ListThemes once it moves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/themesVersion`.
+            internal var themesVersion: Swift.Int32?
+            /// GetToday, in your time zone; unset without `tz`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/today`.
+            internal var today: Components.Schemas.GetTodayResponse?
+            /// Creates a new `Launch`.
+            ///
+            /// - Parameters:
+            ///   - agents: ListAgents: which wake when mentioned.
+            ///   - channels: ListChannels, with your unread counts.
+            ///   - closed: ListTasks: tasks done since `since` (up to 500); unset without it.
+            ///   - config: GetConfig: your settings, as this device reads them.
+            ///   - cursor: Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed.
+            ///   - docs: ListDocs.
+            ///   - errors: Each part that failed, and why.
+            ///   - extensions: ListExtensions.
+            ///   - inbox: ListInbox: since `since` (up to 200), else its first 100.
+            ///   - layout: GetPaneLayout: this device's.
+            ///   - machines: ListMachines: machines' keys for secrets.
+            ///   - me: GetMe.
+            ///   - members: ListMembers.
+            ///   - needsYou: ListNeedsYou.
+            ///   - nodes: ListNodes.
+            ///   - projects: ListProjects: the live ones.
+            ///   - runs: ListRuns: those at work at any time since `since` (up to 100), else the running ones.
+            ///   - status: GetWorkspaceStatus: core's version and the workspace's counts.
+            ///   - themesVersion: Your themes' version: ListThemes once it moves.
+            ///   - today: GetToday, in your time zone; unset without `tz`.
+            internal init(
+                agents: Components.Schemas.ListAgentsResponse? = nil,
+                channels: Components.Schemas.ListChannelsResponse? = nil,
+                closed: Components.Schemas.ListTasksResponse? = nil,
+                config: Components.Schemas.GetConfigResponse? = nil,
+                cursor: Components.Schemas.EventId? = nil,
+                docs: Components.Schemas.ListDocsResponse? = nil,
+                errors: [Components.Schemas.LaunchFailure]? = nil,
+                extensions: Components.Schemas.ListExtensionsResponse? = nil,
+                inbox: Components.Schemas.ListInboxResponse? = nil,
+                layout: Components.Schemas.GetPaneLayoutResponse? = nil,
+                machines: Components.Schemas.ListMachinesResponse? = nil,
+                me: Components.Schemas.GetMeResponse? = nil,
+                members: Components.Schemas.ListMembersResponse? = nil,
+                needsYou: Components.Schemas.ListNeedsYouResponse? = nil,
+                nodes: Components.Schemas.ListNodesResponse? = nil,
+                projects: Components.Schemas.ListProjectsResponse? = nil,
+                runs: Components.Schemas.ListRunsResponse? = nil,
+                status: Components.Schemas.GetWorkspaceStatusResponse? = nil,
+                themesVersion: Swift.Int32? = nil,
+                today: Components.Schemas.GetTodayResponse? = nil
+            ) {
+                self.agents = agents
+                self.channels = channels
+                self.closed = closed
+                self.config = config
+                self.cursor = cursor
+                self.docs = docs
+                self.errors = errors
+                self.extensions = extensions
+                self.inbox = inbox
+                self.layout = layout
+                self.machines = machines
+                self.me = me
+                self.members = members
+                self.needsYou = needsYou
+                self.nodes = nodes
+                self.projects = projects
+                self.runs = runs
+                self.status = status
+                self.themesVersion = themesVersion
+                self.today = today
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case channels
+                case closed
+                case config
+                case cursor
+                case docs
+                case errors
+                case extensions
+                case inbox
+                case layout
+                case machines
+                case me
+                case members
+                case needsYou
+                case nodes
+                case projects
+                case runs
+                case status
+                case themesVersion
+                case today
+            }
+        }
+        /// A part that couldn't be read.
+        ///
+        /// - Remark: Generated from `#/components/schemas/LaunchFailure`.
+        internal struct LaunchFailure: Codable, Hashable, Sendable {
+            /// Why, in a sentence.
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchFailure/message`.
+            internal var message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/LaunchFailure/part`.
+            internal var part: Components.Schemas.LaunchPart?
+            /// Creates a new `LaunchFailure`.
+            ///
+            /// - Parameters:
+            ///   - message: Why, in a sentence.
+            ///   - part:
+            internal init(
+                message: Swift.String? = nil,
+                part: Components.Schemas.LaunchPart? = nil
+            ) {
+                self.message = message
+                self.part = part
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case message
+                case part
+            }
+        }
+        /// Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY
+        ///
+        /// - Remark: Generated from `#/components/schemas/LaunchPart`.
+        internal typealias LaunchPart = Swift.String
         /// - Remark: Generated from `#/components/schemas/Layout`.
         internal struct Layout: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Layout/stack`.
@@ -11760,6 +13553,45 @@ extension Components {
                 case page
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ListEventsResponse`.
+        internal struct ListEventsResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListEventsResponse/events`.
+            internal var events: [Components.Schemas.Event]?
+            /// Too far behind to replay (or the log was pruned): reload what you show, then follow on from `next`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListEventsResponse/gap`.
+            internal var gap: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/ListEventsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The cursor to follow on from: pass it back as `after`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListEventsResponse/next`.
+            internal var next: Components.Schemas.EventId?
+            /// Creates a new `ListEventsResponse`.
+            ///
+            /// - Parameters:
+            ///   - events:
+            ///   - gap: Too far behind to replay (or the log was pruned): reload what you show, then follow on from `next`.
+            ///   - linked:
+            ///   - next: The cursor to follow on from: pass it back as `after`.
+            internal init(
+                events: [Components.Schemas.Event]? = nil,
+                gap: Swift.Bool? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                next: Components.Schemas.EventId? = nil
+            ) {
+                self.events = events
+                self.gap = gap
+                self.linked = linked
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case events
+                case gap
+                case linked
+                case next
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ListExtensionsResponse`.
         internal struct ListExtensionsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListExtensionsResponse/extensions`.
@@ -11953,6 +13785,31 @@ extension Components {
                 case linked
                 case page
                 case repos
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListGithubWatchesResponse`.
+        internal struct ListGithubWatchesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListGithubWatchesResponse/githubWatches`.
+            internal var githubWatches: [Components.Schemas.GithubWatch]?
+            /// who asked
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListGithubWatchesResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `ListGithubWatchesResponse`.
+            ///
+            /// - Parameters:
+            ///   - githubWatches:
+            ///   - linked: who asked
+            internal init(
+                githubWatches: [Components.Schemas.GithubWatch]? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.githubWatches = githubWatches
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case githubWatches
+                case linked
             }
         }
         /// - Remark: Generated from `#/components/schemas/ListHealthResponse`.
@@ -12577,6 +14434,10 @@ extension Components {
                 case postPins
             }
         }
+        /// Known values: ORDER_UNSPECIFIED, ORDER_OLDEST, ORDER_NEWEST
+        ///
+        /// - Remark: Generated from `#/components/schemas/ListPostsRequestOrder`.
+        internal typealias ListPostsRequestOrder = Swift.String
         /// - Remark: Generated from `#/components/schemas/ListPostsResponse`.
         internal struct ListPostsResponse: Codable, Hashable, Sendable {
             /// reactions, side threads, your pins and what their words name, beside them
@@ -13032,36 +14893,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ListTodosResponse`.
         internal struct ListTodosResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListTodosResponse/day`.
-            internal struct DayPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ListTodosResponse/day/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/ListTodosResponse/day/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/ListTodosResponse/day/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DayPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/ListTodosResponse/day`.
-            internal var day: Components.Schemas.ListTodosResponse.DayPayload?
+            internal var day: Components.Schemas.Date?
             /// Those done in it, in your order.
             ///
             /// - Remark: Generated from `#/components/schemas/ListTodosResponse/done`.
@@ -13077,7 +14909,7 @@ extension Components {
             ///   - done: Those done in it, in your order.
             ///   - open: Those open at its end (today: every open one, whenever it was made), in your order.
             internal init(
-                day: Components.Schemas.ListTodosResponse.DayPayload? = nil,
+                day: Components.Schemas.Date? = nil,
                 done: [Components.Schemas.Todo]? = nil,
                 open: [Components.Schemas.Todo]? = nil
             ) {
@@ -13895,38 +15727,7 @@ extension Components {
             /// When it must be, and why in `why`.
             ///
             /// - Remark: Generated from `#/components/schemas/Milestone/deadline`.
-            internal struct DeadlinePayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Milestone/deadline/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Milestone/deadline/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Milestone/deadline/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DeadlinePayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// When it must be, and why in `why`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Milestone/deadline`.
-            internal var deadline: Components.Schemas.Milestone.DeadlinePayload?
+            internal var deadline: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/Milestone/id`.
             internal var id: Components.Schemas.MilestoneId?
             /// set at create
@@ -13940,38 +15741,7 @@ extension Components {
             /// When it's planned to be reached.
             ///
             /// - Remark: Generated from `#/components/schemas/Milestone/target`.
-            internal struct TargetPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Milestone/target/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Milestone/target/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Milestone/target/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `TargetPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// When it's planned to be reached.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Milestone/target`.
-            internal var target: Components.Schemas.Milestone.TargetPayload?
+            internal var target: Components.Schemas.Date?
             /// What it is, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/Milestone/title`.
@@ -13993,11 +15763,11 @@ extension Components {
             ///   - why: Why the deadline is hard.
             internal init(
                 body: Swift.String? = nil,
-                deadline: Components.Schemas.Milestone.DeadlinePayload? = nil,
+                deadline: Components.Schemas.Date? = nil,
                 id: Components.Schemas.MilestoneId? = nil,
                 project: Components.Schemas.ProjectId? = nil,
                 slug: Swift.String? = nil,
-                target: Components.Schemas.Milestone.TargetPayload? = nil,
+                target: Components.Schemas.Date? = nil,
                 title: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
@@ -20431,38 +22201,7 @@ extension Components {
             /// Its last day.
             ///
             /// - Remark: Generated from `#/components/schemas/Sprint/finish`.
-            internal struct FinishPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Sprint/finish/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Sprint/finish/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Sprint/finish/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `FinishPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// Its last day.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Sprint/finish`.
-            internal var finish: Components.Schemas.Sprint.FinishPayload?
+            internal var finish: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/Sprint/id`.
             internal var id: Components.Schemas.SprintId?
             /// Its name, unique in its team: Sprint 12.
@@ -20472,38 +22211,7 @@ extension Components {
             /// Its first day.
             ///
             /// - Remark: Generated from `#/components/schemas/Sprint/start`.
-            internal struct StartPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Sprint/start/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Sprint/start/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Sprint/start/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `StartPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// Its first day.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Sprint/start`.
-            internal var start: Components.Schemas.Sprint.StartPayload?
+            internal var start: Components.Schemas.Date?
             /// The team it's for.
             ///
             /// - Remark: Generated from `#/components/schemas/Sprint/team`.
@@ -20517,10 +22225,10 @@ extension Components {
             ///   - start: Its first day.
             ///   - team: The team it's for.
             internal init(
-                finish: Components.Schemas.Sprint.FinishPayload? = nil,
+                finish: Components.Schemas.Date? = nil,
                 id: Components.Schemas.SprintId? = nil,
                 name: Swift.String? = nil,
-                start: Components.Schemas.Sprint.StartPayload? = nil,
+                start: Components.Schemas.Date? = nil,
                 team: Swift.String? = nil
             ) {
                 self.finish = finish
@@ -22014,38 +23722,7 @@ extension Components {
             /// Today where you are (`tz`).
             ///
             /// - Remark: Generated from `#/components/schemas/Today/day`.
-            internal struct DayPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Today/day/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Today/day/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Today/day/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DayPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// Today where you are (`tz`).
-            ///
-            /// - Remark: Generated from `#/components/schemas/Today/day`.
-            internal var day: Components.Schemas.Today.DayPayload?
+            internal var day: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/Today/sections`.
             internal var sections: [Components.Schemas.TodaySection]?
             /// Moves with any change to what Today shows: the newest today.updated you can see, read before the sections were, so what changes while they're built comes after it. Unset when there's been none.
@@ -22059,7 +23736,7 @@ extension Components {
             ///   - sections:
             ///   - version: Moves with any change to what Today shows: the newest today.updated you can see, read before the sections were, so what changes while they're built comes after it. Unset when there's been none.
             internal init(
-                day: Components.Schemas.Today.DayPayload? = nil,
+                day: Components.Schemas.Date? = nil,
                 sections: [Components.Schemas.TodaySection]? = nil,
                 version: Components.Schemas.EventId? = nil
             ) {
@@ -22452,36 +24129,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/TodoDay`.
         internal struct TodoDay: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TodoDay/day`.
-            internal struct DayPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/TodoDay/day/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/TodoDay/day/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/TodoDay/day/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DayPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/TodoDay/day`.
-            internal var day: Components.Schemas.TodoDay.DayPayload?
+            internal var day: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/TodoDay/done`.
             internal var done: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/TodoDay/open`.
@@ -22493,7 +24141,7 @@ extension Components {
             ///   - done:
             ///   - open:
             internal init(
-                day: Components.Schemas.TodoDay.DayPayload? = nil,
+                day: Components.Schemas.Date? = nil,
                 done: Swift.Int32? = nil,
                 open: Swift.Int32? = nil
             ) {
@@ -26001,38 +27649,7 @@ extension Components {
             /// When it must be done, and why in `why`.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/deadline`.
-            internal struct DeadlinePayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Work/deadline/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/deadline/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/deadline/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `DeadlinePayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// When it must be done, and why in `why`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Work/deadline`.
-            internal var deadline: Components.Schemas.Work.DeadlinePayload?
+            internal var deadline: Components.Schemas.Date?
             /// Who does the work.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/doers`.
@@ -26098,38 +27715,7 @@ extension Components {
             /// When work is planned to start.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/start`.
-            internal struct StartPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Work/start/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/start/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/start/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `StartPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// When work is planned to start.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Work/start`.
-            internal var start: Components.Schemas.Work.StartPayload?
+            internal var start: Components.Schemas.Date?
             /// When work on it actually began: its first move to active, review or done that wasn't undone.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/startedAt`.
@@ -26141,38 +27727,7 @@ extension Components {
             /// When it should be done.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/target`.
-            internal struct TargetPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/Work/target/day`.
-                internal var day: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/target/month`.
-                internal var month: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/Work/target/year`.
-                internal var year: Swift.Int?
-                /// Creates a new `TargetPayload`.
-                ///
-                /// - Parameters:
-                ///   - day:
-                ///   - month:
-                ///   - year:
-                internal init(
-                    day: Swift.Int? = nil,
-                    month: Swift.Int? = nil,
-                    year: Swift.Int? = nil
-                ) {
-                    self.day = day
-                    self.month = month
-                    self.year = year
-                }
-                internal enum CodingKeys: String, CodingKey {
-                    case day
-                    case month
-                    case year
-                }
-            }
-            /// When it should be done.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Work/target`.
-            internal var target: Components.Schemas.Work.TargetPayload?
+            internal var target: Components.Schemas.Date?
             /// its own thread
             ///
             /// - Remark: Generated from `#/components/schemas/Work/thread`.
@@ -26238,7 +27793,7 @@ extension Components {
                 bodyRefs: [Components.Schemas.TextRef]? = nil,
                 closedAt: Foundation.Date? = nil,
                 createdAt: Foundation.Date? = nil,
-                deadline: Components.Schemas.Work.DeadlinePayload? = nil,
+                deadline: Components.Schemas.Date? = nil,
                 doers: [Components.Schemas.MemberId]? = nil,
                 doneWhen: [Swift.String]? = nil,
                 held: Swift.String? = nil,
@@ -26255,10 +27810,10 @@ extension Components {
                 reviewers: [Components.Schemas.MemberId]? = nil,
                 revision: Swift.Int32? = nil,
                 slug: Swift.String? = nil,
-                start: Components.Schemas.Work.StartPayload? = nil,
+                start: Components.Schemas.Date? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.State? = nil,
-                target: Components.Schemas.Work.TargetPayload? = nil,
+                target: Components.Schemas.Date? = nil,
                 thread: Components.Schemas.ThreadId? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
@@ -27189,34 +28744,5 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkspaceStatusStorage`.
         internal typealias WorkspaceStatusStorage = Swift.String
-        /// `Any` contains an arbitrary serialized protocol buffer message along with a URL that describes the type of the serialized message. In its binary encoding, an `Any` is an ordinary message; but in other wire forms like JSON, it has a special encoding. The format of the type URL is described on the `type_url` field. Protobuf APIs provide utilities to interact with `Any` values: - A 'pack' operation accepts a message and constructs a generic `Any` wrapper around it. - An 'unpack' operation reads the content of an `Any` message, either into an existing message or a new one. Unpack operations must check the type of the value they unpack against the declared `type_url`. - An 'is' operation decides whether an `Any` contains a message of the given type, i.e. whether it can 'unpack' that type. The JSON format representation of an `Any` follows one of these cases: - For types without special-cased JSON encodings, the JSON format representation of the `Any` is the same as that of the message, with an additional `@type` field which contains the type URL. - For types with special-cased JSON encodings (typically called 'well-known' types, listed in https://protobuf.dev/programming-guides/json/#any), the JSON format representation has a key `@type` which contains the type URL and a key `value` which contains the JSON-serialized value. The text format representation of an `Any` is like a message with one field whose name is the type URL in brackets. For example, an `Any` containing a `foo.Bar` message may be written `[type.googleapis.com/foo.Bar] { a: 2 }`.
-        ///
-        /// - Remark: Generated from `#/components/schemas/googleprotobufAny`.
-        internal struct GoogleprotobufAny: Codable, Hashable, Sendable {
-            /// Identifies the type of the serialized Protobuf message with a URI reference consisting of a prefix ending in a slash and the fully-qualified type name. Example: type.googleapis.com/google.protobuf.StringValue This string must contain at least one `/` character, and the content after the last `/` must be the fully-qualified name of the type in canonical form, without a leading dot. Do not write a scheme on these URI references so that clients do not attempt to contact them. The prefix is arbitrary and Protobuf implementations are expected to simply strip off everything up to and including the last `/` to identify the type. `type.googleapis.com/` is a common default prefix that some legacy implementations require. This prefix does not indicate the origin of the type, and URIs containing it are not expected to respond to any requests. All type URL strings must be legal URI references with the additional restriction (for the text format) that the content of the reference must consist only of alphanumeric characters, percent-encoded escapes, and characters in the following set (not including the outer backticks): `/-.~_!$&()*+,;=`. Despite our allowing percent encodings, implementations should not unescape them to prevent confusion with existing parsers. For example, `type.googleapis.com%2FFoo` should be rejected. In the original design of `Any`, the possibility of launching a type resolution service at these type URLs was considered but Protobuf never implemented one and considers contacting these URLs to be problematic and a potential security issue. Do not attempt to contact type URLs.
-            ///
-            /// - Remark: Generated from `#/components/schemas/googleprotobufAny/typeUrl`.
-            internal var typeUrl: Swift.String?
-            /// Holds a Protobuf serialization of the type described by type_url.
-            ///
-            /// - Remark: Generated from `#/components/schemas/googleprotobufAny/value`.
-            internal var value: Swift.String?
-            /// Creates a new `GoogleprotobufAny`.
-            ///
-            /// - Parameters:
-            ///   - typeUrl: Identifies the type of the serialized Protobuf message with a URI reference consisting of a prefix ending in a slash and the fully-qualified type name. Example: type.googleapis.com/google.protobuf.StringValue This string must contain at least one `/` character, and the content after the last `/` must be the fully-qualified name of the type in canonical form, without a leading dot. Do not write a scheme on these URI references so that clients do not attempt to contact them. The prefix is arbitrary and Protobuf implementations are expected to simply strip off everything up to and including the last `/` to identify the type. `type.googleapis.com/` is a common default prefix that some legacy implementations require. This prefix does not indicate the origin of the type, and URIs containing it are not expected to respond to any requests. All type URL strings must be legal URI references with the additional restriction (for the text format) that the content of the reference must consist only of alphanumeric characters, percent-encoded escapes, and characters in the following set (not including the outer backticks): `/-.~_!$&()*+,;=`. Despite our allowing percent encodings, implementations should not unescape them to prevent confusion with existing parsers. For example, `type.googleapis.com%2FFoo` should be rejected. In the original design of `Any`, the possibility of launching a type resolution service at these type URLs was considered but Protobuf never implemented one and considers contacting these URLs to be problematic and a potential security issue. Do not attempt to contact type URLs.
-            ///   - value: Holds a Protobuf serialization of the type described by type_url.
-            internal init(
-                typeUrl: Swift.String? = nil,
-                value: Swift.String? = nil
-            ) {
-                self.typeUrl = typeUrl
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case typeUrl
-                case value
-            }
-        }
     }
 }

@@ -1,0 +1,41 @@
+import Foundation
+
+/// Answers as the typed calls send them (TYPES-11), for the checks' stand-in cores: protobuf's JSON, camelCase, each id
+/// its own message (`{"value": "post_7110"}`), kinds as prefixed enums, and what an answer names in its `linked`.
+enum TypedJSON {
+    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["value": "\(prefix)_\(n)"] }
+
+    /// A member's summary, as Linked carries it.
+    static func member(_ n: Int, _ handle: String, _ name: String, person: Bool = false) -> [String: Any] {
+        ["id": id("mem", n), "handle": handle, "name": name, "kind": person ? "KIND_PERSON" : "KIND_AGENT"]
+    }
+
+    static let james = member(9, "james", "James Briggs", person: true)
+    static let configurate = member(5, "configurate", "Configurate")
+    static let loupe = member(6, "loupe", "Loupe")
+
+    /// A post: its words as its one text block; in a side thread (answering its root) when `sideOf`.
+    static func post(_ n: Int, thread: Int, by: Int, _ text: String, at: String, sideOf: Int? = nil,
+                     extra: [String: Any] = [:]) -> [String: Any] {
+        var p: [String: Any] = ["id": id("post", n), "thread": id("thr", thread), "author": id("mem", by), "createdAt": at,
+                                "blocks": [["text": ["markdown": text]]]]
+        if let sideOf {
+            p["sideOf"] = id("post", sideOf)
+            p["replyTo"] = id("post", sideOf)
+        }
+        p.merge(extra) { _, new in new }
+        return p
+    }
+
+    /// A thread's summary, as Linked carries it.
+    static func threadSummary(_ n: Int, channel: Int = 3, title: String) -> [String: Any] {
+        ["id": id("thr", n), "channel": id("ch", channel), "title": title]
+    }
+
+    /// What's around a root: its side thread's line.
+    static func side(of root: Int, count: Int, lastAt: String, last: Int, people: [Int]) -> [String: Any] {
+        ["post": id("post", root), "side": ["count": count, "lastAt": lastAt, "last": id("post", last), "people": people.map { id("mem", $0) }]]
+    }
+
+    static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
+}

@@ -48,7 +48,7 @@ extension BoardV1 {
     func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
         try await Self.everyPage { after in
             switch try await client.listHealth(path: .init(workspace: ws),
-                                               query: .init(machine: machine, all: all ? "true" : nil, after: after, limit: Self.most)) {
+                                               query: .init(machine: machine, all: all ? true : nil, after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
                 return ((got.health ?? []).compactMap { NodeHealth($0, linked: linked) }, got.page?.next)

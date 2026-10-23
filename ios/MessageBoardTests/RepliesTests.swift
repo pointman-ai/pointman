@@ -8,6 +8,7 @@ import XCTest
 final class RepliesTests: XCTestCase {
     private func json(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
 
+    /// A post as /v1's events still carry it (until TYPES-6 types them).
     private func post(_ id: Int, thread: Int = 900, text: String = "words", extra: [String: Any] = [:]) -> [String: Any] {
         var p: [String: Any] = ["id": "post_\(id)", "thread": "thr_\(thread)", "channel": "ch_3", "text": text,
                                 "created_at": "2026-10-18T04:38:00Z",
@@ -16,8 +17,13 @@ final class RepliesTests: XCTestCase {
         return p
     }
 
-    private func decoded(_ p: [String: Any]) throws -> Message {
-        try XCTUnwrap(V1Models.message(JSONDecoder().decode(BoardV1.Post.self, from: json(p))))
+    /// A typed post as core's /next sends it, with what's around it and what it links, as the apps draw it.
+    private func decoded(_ p: [String: Any], activity: [String: Any]? = nil,
+                         linked: [String: Any] = Typed.linked()) throws -> Message {
+        let post = try BoardV1.decode(V1Models.TypedPost.self, from: json(p))
+        let around = try activity.map { try BoardV1.decode(V1Models.Activity.self, from: json($0)) }
+        let l = try BoardV1.decode(Components.Schemas.Linked.self, from: json(linked))
+        return try XCTUnwrap(V1Models.message(post, activity: around, linked: Linked(l)))
     }
 
     private func message(_ id: Int, sideOf: Int? = nil, body: String = "words", deleted: Bool = false) -> Message {
@@ -32,10 +38,9 @@ final class RepliesTests: XCTestCase {
     // MARK: decoding
 
     func testAPostCarriesWhatItAnswersAndWhereItIs() throws {
-        let m = try decoded(post(905, extra: [
-            "reply_to": "post_901", "side_of": "post_901", "also_in_thread": true,
-            "reply_quote": ["id": "post_901", "text": "Should we ship it?",
-                            "author": ["id": "mem_1", "handle": "james", "name": "James", "kind": "person"]]]))
+        let m = try decoded(Typed.post(905, extra: [
+            "replyTo": Typed.id("post", 901), "sideOf": Typed.id("post", 901), "alsoInThread": true]),
+            linked: Typed.linked(posts: [Typed.postSummary(901, author: 1, preview: "Should we ship it?")]))
         XCTAssertEqual(m.replyTo, 901)
         XCTAssertEqual(m.sideOf, 901)
         XCTAssertEqual(m.alsoInThread, true)
@@ -44,8 +49,10 @@ final class RepliesTests: XCTestCase {
     }
 
     func testARootCarriesItsSideThread() throws {
-        let m = try decoded(post(901, extra: [
-            "side": ["count": 3, "last_at": "2026-10-18T04:38:00Z", "last_id": "post_907", "people": ["loupe", "james"], "unread": 1]]))
+        let m = try decoded(Typed.post(901), activity: [
+            "post": Typed.id("post", 901),
+            "side": ["count": 3, "lastAt": "2026-10-18T04:38:00Z", "last": Typed.id("post", 907),
+                     "people": [Typed.id("mem", 2), Typed.id("mem", 1)], "unread": 1]])
         let side = try XCTUnwrap(m.side)
         XCTAssertEqual(side.count, 3)
         XCTAssertEqual(side.lastId, 907)
@@ -57,24 +64,26 @@ final class RepliesTests: XCTestCase {
     }
 
     func testAPlainPostHasNoneOfIt() throws {
-        let m = try decoded(post(902))
+        let m = try decoded(Typed.post(902))
         XCTAssertNil(m.replyTo)
         XCTAssertNil(m.replyQuote)
         XCTAssertNil(m.sideOf)
         XCTAssertNil(m.side)
-        XCTAssertNil(try decoded(post(903, extra: ["side": ["count": 0]])).side, "no line before its first reply")
+        XCTAssertNil(try decoded(Typed.post(903), activity: ["post": Typed.id("post", 903), "side": ["count": 0]]).side,
+                     "no line before its first reply")
     }
 
     func testAFollowedSideThread() throws {
-        let thread: [String: Any] = ["id": "thr_900", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-18T04:00:00Z",
-                                     "replies": 12]
-        let raw: [String: Any] = ["root": post(901), "thread": thread, "latest": post(907, extra: ["side_of": "post_901"]),
-                                  "unread": 2, "done": false, "reason": "replied", "followed_at": "2026-10-18T04:40:00Z"]
-        let out = try JSONDecoder().decode(OldComponents.Schemas.SideFollowOut.self, from: json(raw))
-        let f = try XCTUnwrap(V1Models.follow(out))
+        let raw: [String: Any] = ["post": Typed.id("post", 901), "thread": Typed.id("thr", 900), "latest": Typed.id("post", 907),
+                                  "unread": 2, "done": false, "reason": "REASON_REPLIED", "followedAt": "2026-10-18T04:40:00Z"]
+        let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: json(Typed.linked(
+            posts: [Typed.postSummary(901), Typed.postSummary(907, preview: "and then")])))
+        let out = try BoardV1.decode(Components.Schemas.Follow.self, from: json(raw))
+        let f = try XCTUnwrap(V1Models.follow(out, linked: Linked(linked)))
         XCTAssertEqual(f.id, 901)
         XCTAssertEqual(f.thread.title, "UI/UX")
         XCTAssertEqual(f.latest?.id, 907)
+        XCTAssertEqual(f.latest?.body, "and then")
         XCTAssertEqual(f.unread, 2)
         XCTAssertFalse(f.done)
         XCTAssertEqual(f.reason, "replied")

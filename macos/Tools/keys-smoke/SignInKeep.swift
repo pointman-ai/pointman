@@ -96,11 +96,12 @@ final class SignInCore: @unchecked Sendable {
         }
     }
 
-    private static let post: [String: Any] = [
-        "id": "post_1200", "thread": "thr_120", "channel": "ch_3", "created_at": "2026-10-23T20:40:00Z",
-        "author": ["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"],
-        "text": "Sharing TUIs between my machines: I'll sign in to GitHub with /github add.",
-    ]
+    /// thread 120's one post, as the typed calls answer it (TYPES-11), with what it links
+    private static let post = TypedJSON.post(1200, thread: 120, by: 9,
+                                             "Sharing TUIs between my machines: I'll sign in to GitHub with /github add.",
+                                             at: "2026-10-23T20:40:00Z")
+    private static let linked: [String: Any] = ["members": [TypedJSON.james],
+                                                "threads": [TypedJSON.threadSummary(120, title: "pointman-tuis")]]
 
     private func answer(_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any?) {
         lock.withLock {
@@ -129,15 +130,16 @@ final class SignInCore: @unchecked Sendable {
                 let id = String(path.split(separator: "/").dropLast().last ?? "")
                 sent[id, default: []].append(body?["code"] as? String ?? "")
                 return (200, ["id": id, "state": "storing"])
-            case ("GET", "\(ws)/threads/thr_120/posts"):
-                return (200, ["items": [Self.post]])
-            case ("GET", "\(ws)/threads/thr_120"):
-                return (200, ["id": "thr_120", "channel": "ch_3", "title": "pointman-tuis", "created_at": "2026-10-23T20:40:00Z",
-                              "replies": 0, "posts": [Self.post]])
+            case ("GET", "/next\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
+                return (200, ["posts": [Self.post], "linked": Self.linked])
+            case ("GET", "/next\(ws)/threads/thr_120"):
+                return (200, ["thread": ["id": TypedJSON.id("thr", 120), "channel": TypedJSON.id("ch", 3), "title": "pointman-tuis",
+                                         "createdAt": "2026-10-23T20:40:00Z"],
+                              "posts": [Self.post], "linked": Self.linked])
             case ("GET", _) where path.hasSuffix("/follows"):
-                return (200, [Any]())
-            case ("POST", _) where path.hasSuffix("/read"):
-                return (204, nil)
+                return (200, [String: Any]())
+            case ("PATCH", _) where path.hasSuffix("/readState"):
+                return (200, [String: Any]())
             default:
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }

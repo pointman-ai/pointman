@@ -145,7 +145,8 @@ struct API {
 
     func channels() async throws -> [Channel] {
         let ws = try await ws()
-        return try await v1.channels(in: ws).compactMap { V1Models.channel($0, me: Directory.shared.me) }
+        let got = try await v1.channels(in: ws)
+        return got.channels.compactMap { V1Models.channel($0, linked: got.linked, me: Directory.shared.me) }
     }
 
     func channel(_ id: Int) async throws -> Channel {
@@ -156,13 +157,13 @@ struct API {
     }
 
     func createChannel(name: String, topic: String?) async throws -> Channel {
-        let made = try await v1.newChannel(name, topic: topic, in: try await ws())
-        return try V1Models.channel(made, me: Directory.shared.me).orThrow()
+        let (made, linked) = try await v1.newChannel(name, topic: topic, in: try await ws())
+        return try V1Models.channel(made, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func renameChannel(_ id: Int, to name: String) async throws -> Channel {
-        let c = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
-        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+        let (c, linked) = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
+        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func deleteChannel(_ id: Int) async throws {
@@ -170,13 +171,13 @@ struct API {
     }
 
     func restoreChannel(_ id: Int) async throws -> Channel {
-        let c = try await v1.restoreChannel("ch_\(id)", in: try await ws())
-        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+        let (c, linked) = try await v1.restoreChannel("ch_\(id)", in: try await ws())
+        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func openDM(with handle: String) async throws -> Channel {
-        let dm = try await v1.openDM(with: [handle], in: try await ws())
-        return try V1Models.channel(dm, me: Directory.shared.me).orThrow()
+        let (dm, linked) = try await v1.openDM(with: [handle], in: try await ws())
+        return try V1Models.channel(dm, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     // MARK: threads and posts
@@ -184,7 +185,7 @@ struct API {
     /// A channel's threads, latest activity first; `after`: the last page's `next`.
     func threads(in channel: Int, after: String? = nil, limit: Int = 40) async throws -> ThreadPage {
         let page = try await v1.threads("ch_\(channel)", in: try await ws(), after: after, limit: min(limit, 100))
-        return ThreadPage(threads: page.items.compactMap(V1Models.thread), hasMore: page.next != nil, next: page.next)
+        return ThreadPage(threads: page.items, hasMore: page.next != nil, next: page.next)
     }
 
     /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
@@ -210,9 +211,8 @@ struct API {
     }
 
     func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
-        let t = try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
-                                       files: attachments.map { "file_\($0.0)" })
-        return try V1Models.thread(t).orThrow()
+        try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
+                               files: attachments.map { "file_\($0.0)" })
     }
 
     /// A thread's screen in one request (MB-313): the thread with its newest posts (MB-200: `earlier`
@@ -247,8 +247,8 @@ struct API {
     /// A thread's posts before `cursor` (ThreadDetail.earlier), oldest first, and the cursor for the
     /// ones before those: what scrolling up brings in.
     func earlierPosts(in thread: ForumThread, before cursor: String, limit: Int = ThreadPages.more) async throws -> ThreadPages.Page {
-        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit)
-        return ThreadPages.Page(posts: page.items.reversed().compactMap { V1Models.message($0, in: thread) }, earlier: page.next)
+        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit, of: thread)
+        return ThreadPages.Page(posts: page.items.reversed(), earlier: page.next)
     }
 
     /// Every file in a thread, first to last, for swiping through them.
@@ -257,9 +257,8 @@ struct API {
     }
 
     func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = [], answer: PostAnswer? = nil) async throws -> Message {
-        let p = try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
-                                   answer: answer)
-        return try V1Models.message(p).orThrow()
+        try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
+                           answer: answer)
     }
 
     // MARK: side threads (docs/dev/replies.md, Support/Replies.swift)
@@ -271,7 +270,7 @@ struct API {
         var after: String?
         repeat {
             let page = try await v1.sidePosts("thr_\(thread)", root: "post_\(root)", in: ws, after: after)
-            out += page.items.compactMap { V1Models.message($0) }
+            out += page.items
             after = page.next
         } while after != nil && out.count < 2000
         return out
@@ -286,7 +285,7 @@ struct API {
     }
 
     func follows(unread: Bool = false) async throws -> [SideFollow] {
-        try await v1.follows(in: try await ws(), unread: unread).compactMap(V1Models.follow)
+        try await v1.follows(in: try await ws(), unread: unread)
     }
 
     func markThreadRead(_ id: Int, upTo message: Int? = nil) async throws {
@@ -294,7 +293,7 @@ struct API {
     }
 
     func renameThread(_ id: Int, title: String) async throws -> ForumThread {
-        try V1Models.thread(try await v1.renameThread("thr_\(id)", in: try await ws(), to: title)).orThrow()
+        try await v1.renameThread("thr_\(id)", in: try await ws(), to: title)
     }
 
     /// Your reaction on a post, on if it wasn't, off if it was; the post as it is now.
@@ -306,21 +305,21 @@ struct API {
 
     /// Answer a decision with an option (from 1), or in your own words.
     func answer(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> AnswerResult {
-        try V1Models.answer(try await v1.answer("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
+        try await v1.answer("post_\(message)", in: try await ws(), choice: choice, text: text)
     }
 
     /// Mark a decision as already made: the option it came to (from 1), or what was decided in words.
     func settle(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> Decision {
-        try V1Models.decision(try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
+        try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)
     }
 
     /// Taps an extension's button (n counts every actions block's buttons in order).
     func tapAction(message: Int, n: Int) async throws -> Message {
-        try V1Models.message(try await v1.tapAction("post_\(message)", n: n, in: try await ws())).orThrow()
+        try await v1.tapAction("post_\(message)", n: n, in: try await ws())
     }
 
     func edit(message: Int, body: String) async throws -> Message {
-        try V1Models.message(try await v1.edit("post_\(message)", in: try await ws(), text: body)).orThrow()
+        try await v1.edit("post_\(message)", in: try await ws(), text: body)
     }
 
     func deleteMessage(_ id: Int) async throws { try await v1.delete("post_\(id)", in: try await ws()) }
@@ -328,7 +327,7 @@ struct API {
     // MARK: what's for you
 
     func inbox(limit: Int = 100) async throws -> InboxPage {
-        V1Models.inbox(try await v1.inbox(in: try await ws(), limit: min(limit, 200)))
+        try await v1.inbox(in: try await ws(), limit: min(limit, 200)).page
     }
 
     /// Everything in your inbox since a time (Today's Done today), following the pages back, so a
@@ -339,7 +338,7 @@ struct API {
         var after: String?
         for _ in 0..<maxPages {
             let page = try await v1.inbox(in: ws, after: after, limit: 200)
-            let items = V1Models.inbox(page).items
+            let items = page.page.items
             all += items
             guard let next = page.next, let oldest = items.map(\.message.createdAt).min(), oldest >= since else { break }
             after = next
@@ -347,11 +346,11 @@ struct API {
         return all.filter { $0.message.createdAt >= since }
     }
 
-    func unreadInbox() async throws -> Int { try await v1.inbox(in: try await ws(), limit: 1).unread }
+    func unreadInbox() async throws -> Int { try await v1.inbox(in: try await ws(), limit: 1).page.unread }
 
     /// What's waiting on you: open decisions and agents' questions, newest first.
     func needsYou() async throws -> [NeedsYouItem] {
-        try await v1.needsYou(in: try await ws()).compactMap(V1Models.needsYou)
+        try await v1.needsYou(in: try await ws())
     }
 
     /// Take something off Needs you: dealt with (complete), or off without acting (dismissed). No reason: complete.
@@ -361,7 +360,7 @@ struct API {
 
     /// The records waiting on you (a blocked program, a failed session, a done build), newest first.
     func needsRecords() async throws -> [NeedRecord] {
-        try await v1.needsRecords(in: try await ws()).compactMap(V1Models.needRecord)
+        try await v1.needsRecords(in: try await ws())
     }
 
     /// You've seen this version of a record (a done one goes from Needs you until it changes).
@@ -375,7 +374,7 @@ struct API {
     }
 
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
-        V1Models.search(try await v1.search(q, in: try await ws(), limit: limit))
+        try await v1.search(q, in: try await ws(), limit: limit)
     }
 
     /// A visit to a thread or a task starts (Support/Engagements.swift): its id, for the close.
@@ -651,7 +650,7 @@ struct API {
 
     /// Someone's profile and a page of their posts; `after`: the last page's `next`.
     func profile(_ handle: String, after: String? = nil) async throws -> MemberProfile {
-        V1Models.profile(try await v1.profile(handle, in: try await ws(), after: after))
+        try await v1.profile(handle, in: try await ws(), after: after)
     }
 
     // your profile picture: a photo, which the board keeps as a 512 px square
@@ -671,7 +670,7 @@ struct API {
 
     /// One post (a link to it, a chart's window).
     func message(_ id: Int) async throws -> Message {
-        try V1Models.message(try await v1.post("post_\(id)", in: try await ws())).orThrow()
+        try await v1.post("post_\(id)", in: try await ws())
     }
 
     /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the

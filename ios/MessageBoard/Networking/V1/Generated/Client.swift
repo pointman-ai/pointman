@@ -5353,6 +5353,110 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)`.
+    internal func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ListEvents.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/events",
+                    parameters: [
+                        input.path.workspace
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "after",
+                    value: input.query.after
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "wait",
+                    value: input.query.wait
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "limit",
+                    value: input.query.limit
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "skip",
+                    value: input.query.skip
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "batch",
+                    value: input.query.batch
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "batch_wait",
+                    value: input.query.batchWait
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ListEvents.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ListEventsResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
@@ -8529,6 +8633,89 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.CancelJobResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/launch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)`.
+    internal func getLaunch(_ input: Operations.GetLaunch.Input) async throws -> Operations.GetLaunch.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetLaunch.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/launch",
+                    parameters: [
+                        input.path.workspace
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "only",
+                    value: input.query.only
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "since",
+                    value: input.query.since
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "tz",
+                    value: input.query.tz
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetLaunch.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetLaunchResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -12055,7 +12242,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    /// Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
@@ -16535,6 +16722,20 @@ internal struct Client: APIProtocol {
                     name: "limit",
                     value: input.query.limit
                 )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "include_runs",
+                    value: input.query.includeRuns
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "include_available",
+                    value: input.query.includeAvailable
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
@@ -16691,6 +16892,205 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.ListThreadFilesResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// The PRs this thread is watching, first first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)`.
+    internal func listGithubWatches(_ input: Operations.ListGithubWatches.Input) async throws -> Operations.ListGithubWatches.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ListGithubWatches.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/threads/{}/github-watches",
+                    parameters: [
+                        input.path.workspace,
+                        input.path.thread
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ListGithubWatches.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ListGithubWatchesResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)`.
+    internal func createGithubWatch(_ input: Operations.CreateGithubWatch.Input) async throws -> Operations.CreateGithubWatch.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.CreateGithubWatch.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/threads/{}/github-watches",
+                    parameters: [
+                        input.path.workspace,
+                        input.path.thread
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 201:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.CreateGithubWatch.Output.Created.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.CreateGithubWatchResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .created(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)`.
+    internal func deleteGithubWatch(_ input: Operations.DeleteGithubWatch.Input) async throws -> Operations.DeleteGithubWatch.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteGithubWatch.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/threads/{}/github-watches/{}",
+                    parameters: [
+                        input.path.workspace,
+                        input.path.thread,
+                        input.path.githubWatch
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteGithubWatch.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteGithubWatchResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)

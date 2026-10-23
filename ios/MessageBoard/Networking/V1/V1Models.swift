@@ -75,7 +75,10 @@ enum V1Models {
         for b in blocks {
             if let f = b.files { files += f.files ?? [] }
             else if let ask = b.ask { asks.append(ask) }
-            else if let s = b.spawn, let card = spawn(s, linked: linked) { kind = "spawn"; meta["spawn"] = card }
+            else if let s = b.spawn, let card = spawn(s, by: linked.member(p.author)?.handle, linked: linked) {
+                kind = "spawn"
+                meta["spawn"] = card
+            }
             else { shown.append(b) }
         }
         // a chart post: one chart (it says its palette) and nothing else to draw
@@ -120,14 +123,188 @@ enum V1Models {
         message(p, activity: a, linked: linked, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt)
     }
 
-    /// A page of typed posts with their activity (matched by post) and what they link.
-    static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, thread t: Components.Schemas.Thread? = nil)
-        -> [Message] {
+    /// Typed posts with their activity (matched by post) and what they link; a thread's first post with its
+    /// title and replies when `t`, the thread they're in, is given.
+    static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, in t: ForumThread? = nil) -> [Message] {
         let around = Dictionary((activity ?? []).compactMap { a in a.post?.value.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
         return posts.compactMap { p in
-            message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: Int(t?.replies ?? 0),
-                    lastReplyAt: BoardV1.seconds(t?.lastPostAt))
+            message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: t?.replyCount ?? 0,
+                    lastReplyAt: t?.lastPostAt)
         }
+    }
+
+    /// A post known only by its summary (a followed side thread's root and latest): who, the start of its words, when.
+    static func message(_ s: Components.Schemas.PostSummary, linked: Linked) -> Message? {
+        guard let id = s.id?.number, let thread = s.thread?.number, let at = BoardV1.seconds(s.createdAt),
+              let channel = linked.thread(s.thread)?.channel?.number else { return nil }
+        return Message(id: id, channelId: channel, threadId: id == thread ? nil : thread, author: linked.member(s.author).map(member),
+                       body: s.preview ?? "", kind: "message", meta: [:], createdAt: at, editedAt: nil, deleted: false,
+                       replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    // MARK: typed channels and threads (TYPES-11)
+
+    /// A typed channel as the sidebar lists it. A DM is titled by who it's with, besides you.
+    static func channel(_ c: Components.Schemas.Channel, linked: Linked, me: String?) -> Channel? {
+        guard let id = c.id?.number else { return nil }
+        let kind = BoardV1.word(c.kind, "KIND_") ?? "channel"
+        let people = (c.members ?? []).compactMap { linked.member($0) }.map(member)
+        let others = people.filter { $0.handle != me }
+        let title = kind == "dm" ? (others.isEmpty ? people : others).map(\.name).joined(separator: ", ") : c.name ?? "channel \(id)"
+        let last = BoardV1.seconds(c.lastPostAt)
+        // the DM list's line under each person: their newest post (core gives no file count for it)
+        let newest = linked.post(c.lastPost).flatMap { p -> LastMessage? in
+            guard let at = BoardV1.seconds(p.createdAt), let who = linked.member(p.author) else { return nil }
+            return LastMessage(id: p.id?.number ?? 0, author: who.handle ?? "", authorName: who.name ?? who.handle ?? "",
+                               body: p.preview ?? "", createdAt: at, attachmentCount: 0)
+        }
+        var channel = Channel(id: id, name: c.name, kind: kind, topic: c.topic, projectSlug: nil, createdAt: last ?? 0,
+                              lastMessageAt: last, unread: Int(c.unread ?? 0), lastRead: 0, mentions: Int(c.mentions ?? 0),
+                              members: kind == "dm" ? people : nil, title: title, lastMessage: newest)
+        channel.threadCount = c.threadCount.map(Int.init)
+        channel.latestThread = linked.thread(c.latestThread).flatMap { t in t.id?.number.map { ThreadRef(id: $0, title: t.title ?? "") } }
+        return channel
+    }
+
+    /// A typed thread as the apps list and open it. TYPES-11: the typed Thread has no auto-sync folder yet (`sync`).
+    static func thread(_ t: Components.Schemas.Thread, linked: Linked) -> ForumThread? {
+        guard let id = t.id?.number, let channel = t.channel?.number, let created = BoardV1.seconds(t.createdAt) else { return nil }
+        let last = linked.post(t.lastPost).flatMap { p -> LastPost? in
+            guard let at = BoardV1.seconds(p.createdAt), let who = linked.member(p.author) else { return nil }
+            return LastPost(author: who.handle ?? "", authorName: who.name ?? who.handle ?? "", body: p.preview ?? "", createdAt: at)
+        }
+        let first = t.firstFile.flatMap { f in attachment(.init(file: f), linked: linked, at: created) }
+        return ForumThread(id: id, channelId: channel, title: t.title ?? "Thread \(id)",
+                           author: linked.member(t.startedBy).map(member), createdAt: created, kind: "message",
+                           lastPostId: t.lastPost?.number, lastPostAt: BoardV1.seconds(t.lastPostAt) ?? created,
+                           replyCount: Int(t.replies ?? 0), unread: Int(t.unread ?? 0), mentions: Int(t.mentions ?? 0),
+                           preview: t.preview ?? "", lastPost: last, attachments: first.map { [$0] } ?? [],
+                           attachmentCount: Int(t.fileCount ?? 0), sync: nil, task: linked.task(t.item?.task).map(task),
+                           readThrough: t.readThrough?.number)
+    }
+
+    /// A typed thread's head and its posts, as the thread screen shows them, with the links pinned to it.
+    static func detail(_ got: Components.Schemas.GetThreadResponse) -> ThreadDetail? {
+        let linked = Linked(got.linked)
+        guard let t = got.thread, var thread = thread(t, linked: linked) else { return nil }
+        thread.pins = (got.pins ?? []).compactMap { pin($0, linked: linked) }
+        var detail = ThreadDetail(thread: thread, posts: messages(got.posts ?? [], activity: got.activity, linked: linked, in: thread),
+                                  present: got.present.map { $0.compactMap { presence($0, linked: linked) } },
+                                  status: got.status.map { $0.compactMap { statusLine($0, linked: linked) } })
+        detail.earlier = got.earlier
+        return detail
+    }
+
+    /// An agent in a thread now, for the faces at its top.
+    static func presence(_ p: Components.Schemas.Presence, linked: Linked) -> Presence? {
+        guard let until = BoardV1.seconds(p.until), let who = linked.member(p.member) else { return nil }
+        return Presence(handle: who.handle ?? "", name: who.name ?? who.handle ?? "", state: BoardV1.word(p.state, "STATE_") ?? "active",
+                        doing: p.doing, working: p.working ?? false, seenAt: Date().timeIntervalSince1970, until: until)
+    }
+
+    /// One agent's line in a thread's status (MB-101).
+    static func statusLine(_ l: Components.Schemas.StatusLine, linked: Linked) -> StatusLine? {
+        guard let since = BoardV1.seconds(l.since), let who = linked.member(l.member) else { return nil }
+        let waiting = (l.waitingOn ?? []).compactMap { linked.member($0) }
+        return StatusLine(handle: who.handle ?? "", name: who.name ?? who.handle ?? "", state: BoardV1.word(l.state, "STATE_") ?? "working",
+                          doing: l.doing, since: since, lastActiveAt: BoardV1.seconds(l.lastActiveAt),
+                          waitingOn: waiting.map { $0.name ?? $0.handle ?? "" }, waitingOnHandles: waiting.compactMap(\.handle),
+                          expectBy: BoardV1.seconds(l.expectBy), run: l.run?.number, thread: l.thread?.number)
+    }
+
+    static func pin(_ p: Components.Schemas.ThreadPin, linked: Linked) -> ThreadPin? {
+        guard let url = p.url, let at = BoardV1.seconds(p.pinnedAt) else { return nil }
+        return ThreadPin(url: url, title: p.title ?? url, pinnedBy: linked.member(p.pinnedBy)?.handle ?? "", pinnedAt: at)
+    }
+
+    // MARK: typed: what's for you
+
+    static func inbox(_ page: Components.Schemas.ListInboxResponse) -> InboxPage {
+        let linked = Linked(page.linked)
+        let items = (page.items ?? []).compactMap { i -> InboxItem? in
+            guard let p = i.post, let m = message(p, activity: nil, linked: linked) else { return nil }
+            return InboxItem(why: BoardV1.word(i.why, "WHY_") ?? "mention", message: m, unread: i.unread ?? false,
+                             threadId: m.threadId ?? m.id, threadTitle: linked.thread(p.thread)?.title, alert: i.alert)
+        }
+        return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: Int(page.unread ?? 0))
+    }
+
+    static func needsYou(_ n: Components.Schemas.NeedsYouItem, linked: Linked) -> NeedsYouItem? {
+        guard let p = n.post, let m = message(p, activity: nil, linked: linked), let t = linked.thread(p.thread),
+              let tid = t.id?.number, let ch = t.channel?.number else { return nil }
+        let c = Directory.shared.channel(ch)
+        return NeedsYouItem(kind: BoardV1.word(n.kind, "KIND_") ?? "question", message: m, thread: ThreadRef(id: tid, title: t.title ?? ""),
+                            channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
+    }
+
+    /// A typed record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
+    static func needRecord(_ r: Components.Schemas.NeedRecord, linked: Linked) -> NeedRecord? {
+        guard let id = r.id?.value, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
+              let at = BoardV1.seconds(r.updatedAt) else { return nil }
+        let action = r.action.flatMap { a in
+            a.label.map { NeedAction(label: $0, open: a.open, command: a.command?.command, machine: a.command?.machine?.value) }
+        }
+        return NeedRecord(id: id, state: state, kind: BoardV1.word(r.kind, "KIND_"), app: r.app, title: r.title, msg: r.msg,
+                          progress: r.progress.map(Int.init), action: action, version: r.version.flatMap { Int($0) } ?? 0,
+                          updatedAt: at, alert: r.alert ?? false, node: r.node?.value, agentHandle: linked.member(r.agent)?.handle,
+                          thread: r.thread?.number)
+    }
+
+    /// Search's posts, the threads they're in (each with its matching posts), files by name, and tasks in core's order.
+    static func search(_ s: Components.Schemas.SearchPostsResponse) -> SearchResults {
+        let linked = Linked(s.linked)
+        let posts = messages(s.posts ?? [], activity: s.activity, linked: linked)
+        let threads = (s.threads ?? []).compactMap { t -> SearchThread? in
+            guard let id = t.id?.number, let ch = t.channel?.number else { return nil }
+            return SearchThread(id: id, title: t.title, channelId: ch, postIds: posts.filter { ($0.threadId ?? $0.id) == id }.map(\.id))
+        }
+        let files = (s.files ?? []).compactMap { f in attachment(.init(file: f), linked: linked, at: 0)?.asset }
+        return SearchResults(messages: posts, threads: threads, assets: files,
+                             tasks: (s.items ?? []).compactMap { linked.task($0.task) }.map(task))
+    }
+
+    /// A side thread you follow, as the inbox's Followed list draws it: its root and latest by their summaries.
+    static func follow(_ f: Components.Schemas.Follow, linked: Linked) -> SideFollow? {
+        guard let summary = linked.post(f.post), let root = message(summary, linked: linked),
+              let t = linked.thread(f.thread), let tid = t.id?.number, let ch = t.channel?.number else { return nil }
+        let thread = ForumThread(id: tid, channelId: ch, title: t.title ?? "Thread \(tid)", author: nil, createdAt: root.createdAt,
+                                 kind: "message", lastPostId: nil, lastPostAt: root.createdAt, replyCount: 0, unread: 0, mentions: 0,
+                                 preview: "", lastPost: nil, attachments: [], attachmentCount: 0, sync: nil)
+        return SideFollow(root: root, thread: thread, latest: linked.post(f.latest).flatMap { message($0, linked: linked) },
+                          unread: Int(f.unread ?? 0), done: f.done ?? false, reason: BoardV1.word(f.reason, "REASON_") ?? "manual")
+    }
+
+    // MARK: typed: people
+
+    /// Someone in the workspace (ListMembers), and for an agent's session where it runs and whether it's open.
+    static func member(_ m: Components.Schemas.Member, agents: [String: BoardV1.Agent]? = nil) -> Member {
+        let handle = m.handle ?? "", kind = BoardV1.word(m.kind, "KIND_") ?? "person"
+        var wake = Directory.shared.member(handle)?.wake
+        if let agents, kind == "agent", m.session == nil { wake = agents[handle]?.wakes ?? false }
+        let session = m.session.map {
+            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.value, seen: nil, parent: nil)
+        }
+        return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
+    }
+
+    /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
+    static func profile(_ got: Components.Schemas.GetProfileResponse) -> MemberProfile? {
+        guard let who = got.member else { return nil }
+        let linked = Linked(got.linked), s = got.profile
+        let channels = (s?.channels ?? []).compactMap { c -> MemberProfile.ChannelCount? in
+            linked.channel(c.channel).map { MemberProfile.ChannelCount(name: $0.name ?? "", posts: Int(c.posts ?? 0)) }
+        }
+        let posts = messages(got.posts ?? [], activity: got.activity, linked: linked).compactMap { m -> ProfilePost? in
+            let thread = m.threadId ?? m.id
+            let t = linked.threads["thr_\(thread)"]
+            let c = t.flatMap { linked.channel($0.channel) }
+            return ProfilePost(message: m, threadId: thread, threadTitle: t?.title,
+                               channel: BoardV1.word(c?.kind, "KIND_") == "dm" ? nil : c?.name)
+        }
+        let stats = MemberProfile.Stats(posts: Int(s?.posts ?? 0), threads: Int(s?.threads ?? 0), firstPostAt: BoardV1.seconds(s?.firstPostAt),
+                                        lastPostAt: BoardV1.seconds(s?.lastPostAt), channels: channels)
+        return MemberProfile(member: member(who), stats: stats, posts: posts, next: got.page?.next)
     }
 
     /// Someone a typed answer names, as the app knows them (with their picture), else from their summary.
@@ -152,8 +329,9 @@ enum V1Models {
     }
 
     /// A task a post or a thread is about, as its chip draws it (MB-526): its summary's ref, title, state and category.
+    /// Its id as the apps key items (`item_12`, /v1's), as the project screens and events still do.
     static func task(_ t: Components.Schemas.TaskSummary) -> PostTask {
-        PostTask(id: t.id?.value ?? "", ref: t.ref, title: t.title ?? "", state: t.state?.name ?? "",
+        PostTask(id: t.id?.number.map { "item_\($0)" } ?? "", ref: t.ref, title: t.title ?? "", state: t.state?.name ?? "",
                  category: BoardV1.word(t.state?.category, "CATEGORY_") ?? "")
     }
 
@@ -211,11 +389,13 @@ enum V1Models {
                              status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
     }
 
-    /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block.
-    static func spawn(_ s: Components.Schemas.Spawn, linked: Linked) -> JSONValue? {
+    /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
+    /// author. TYPES-11: the block has no label (its client's words and model) or setup wait yet.
+    static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task)] {
+        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task),
+                             ("by", by)] {
             if let value { card[key] = .string(value) }
         }
         return .object(card)
@@ -368,10 +548,10 @@ enum V1Models {
                         status: d.status, answer: answer)
     }
 
-    // MARK: channels and threads
+    // MARK: channels and threads (/v1's: events and launch carry these until TYPES-6)
 
     /// A channel as the sidebar lists it. A DM is titled by who it's with, besides you.
-    static func channel(_ c: BoardV1.Channel, me: String?) -> Channel? {
+    static func channel(_ c: OldComponents.Schemas.ChannelOut, me: String?) -> Channel? {
         guard let id = BoardV1.number(c.id) else { return nil }
         let people = (c.members ?? []).map(member)
         let others = people.filter { $0.handle != me }
@@ -408,14 +588,6 @@ enum V1Models {
                            task: t.item.map(task), readThrough: BoardV1.number(t.readThrough))
     }
 
-    /// A thread and its posts, as the thread screen shows them, with the links pinned to it.
-    static func detail(_ t: Thread, posts: [BoardV1.Post], pins: [BoardV1.Pin]) -> ThreadDetail? {
-        guard var thread = thread(t) else { return nil }
-        thread.pins = pins.compactMap(pin)
-        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, thread: t) },
-                            present: t.present.map { $0.compactMap(presence) }, status: t.status.map { $0.compactMap(statusLine) })
-    }
-
     /// An agent in a thread now, for the faces at its top.
     static func presence(_ p: OldComponents.Schemas.PresentOut) -> Presence? {
         guard let until = BoardV1.seconds(p.until) else { return nil }
@@ -432,13 +604,10 @@ enum V1Models {
                           expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run), thread: BoardV1.number(l.thread))
     }
 
-    static func pin(_ p: BoardV1.Pin) -> ThreadPin? {
-        BoardV1.seconds(p.pinnedAt).map { ThreadPin(url: p.url, title: p.title ?? p.url, pinnedBy: p.pinnedBy, pinnedAt: $0) }
-    }
-
     // MARK: what's for you
 
-    static func inbox(_ page: BoardV1.Inbox) -> InboxPage {
+    /// /v1's inbox page, as launch still gives it (TYPES-11: until launch is typed).
+    static func inbox(_ page: OldComponents.Schemas.InboxPage) -> InboxPage {
         let items = page.items.compactMap { i -> InboxItem? in
             guard let m = message(i.post) else { return nil }
             return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle,
@@ -447,7 +616,7 @@ enum V1Models {
         return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
     }
 
-    static func needsYou(_ n: BoardV1.NeedsYou) -> NeedsYouItem? {
+    static func needsYou(_ n: OldComponents.Schemas.NeedsYouItem) -> NeedsYouItem? {
         guard let m = message(n.post), let t = BoardV1.number(n.thread.id), let ch = BoardV1.number(n.thread.channel) else { return nil }
         let c = Directory.shared.channel(ch)
         return NeedsYouItem(kind: n.kind, message: m, thread: ThreadRef(id: t, title: n.thread.title),
@@ -455,42 +624,15 @@ enum V1Models {
     }
 
     /// A record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
-    static func needRecord(_ r: BoardV1.NeedRecord) -> NeedRecord? {
+    static func needRecord(_ r: OldComponents.Schemas.NeedRecordOut) -> NeedRecord? {
         guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
         return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
                           action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
                           alert: r.alert, node: r.node, agentHandle: r.agent, thread: BoardV1.number(r.thread))
     }
 
-    static func answer(_ a: BoardV1.Answered) -> AnswerResult? {
-        message(a.reply).map { AnswerResult(reply: $0, decision: decision(a.decision)) }
-    }
-
-    /// Search's posts, the threads they're in (each with its matching posts), files by name, and tasks in core's order.
-    static func search(_ s: BoardV1.Found) -> SearchResults {
-        let posts = s.posts.compactMap { message($0) }
-        let threads = s.threads.compactMap { t -> SearchThread? in
-            guard let id = BoardV1.number(t.id), let ch = BoardV1.number(t.channel) else { return nil }
-            return SearchThread(id: id, title: t.title, channelId: ch, postIds: posts.filter { ($0.threadId ?? $0.id) == id }.map(\.id))
-        }
-        return SearchResults(messages: posts, threads: threads, assets: (s.files ?? []).compactMap(asset),
-                             tasks: (s.items ?? []).map(task))
-    }
-
-    /// Someone to suggest after "@": whether they'd answer now, and when they were last here (a thread's head's).
-    static func candidate(_ a: OldComponents.Schemas.AvailableOut) -> MentionCandidate? {
-        guard let id = BoardV1.number(a.member.id) else { return nil }
-        let known = Directory.shared.member(a.member.handle)
-        var c = MentionCandidate(id: id, handle: a.member.handle, name: a.member.name, kind: a.member.kind,
-                                 description: a.description ?? known?.description, lastSeen: known?.lastSeen,
-                                 wake: a.status == "wakes" ? true : known?.wake, status: a.status, active: a.status != nil,
-                                 lastInThread: BoardV1.seconds(a.inThreadAt), lastInChannel: BoardV1.seconds(a.inChannelAt),
-                                 lastActive: BoardV1.seconds(a.lastActiveAt))
-        c.session = known?.session
-        return c
-    }
-
-    /// The same from …/available: who they are from the response's members.
+    /// Someone to suggest after "@": whether they'd answer now, and when they were last here (…/available, or a
+    /// thread's head): who they are from the response's members.
     static func candidate(_ a: Components.Schemas.Available, linked: Linked) -> MentionCandidate? {
         guard let id = a.member?.number, let m = linked.member(a.member), let handle = m.handle else { return nil }
         let known = Directory.shared.member(handle)
@@ -691,19 +833,6 @@ enum V1Models {
     }
 
     // MARK: people and commands
-
-    /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
-    static func profile(_ p: BoardV1.Profile) -> MemberProfile {
-        let s = p.stats
-        let channels = (s.channels ?? []).compactMap { decoded($0, as: MemberProfile.ChannelCount.self) }
-        let posts = p.posts.compactMap { pp -> ProfilePost? in
-            guard let m = message(pp.post), let thread = BoardV1.number(pp.post.thread) else { return nil }
-            return ProfilePost(message: m, threadId: thread, threadTitle: pp.threadTitle, channel: pp.channel)
-        }
-        let stats = MemberProfile.Stats(posts: s.posts ?? 0, threads: s.threads ?? 0, firstPostAt: BoardV1.seconds(s.firstPostAt),
-                                        lastPostAt: BoardV1.seconds(s.lastPostAt), channels: channels)
-        return MemberProfile(member: member(p.member), stats: stats, posts: posts, next: p.next)
-    }
 
     /// A "/" command, its arguments and what each can be now; nil without a name.
     static func command(_ c: Components.Schemas.Command) -> BoardCommand? {

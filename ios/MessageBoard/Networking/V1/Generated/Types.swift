@@ -386,6 +386,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:transition`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:transition/post(transitionEpic)`.
     func transitionEpic(_ input: Operations.TransitionEpic.Input) async throws -> Operations.TransitionEpic.Output
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)`.
+    func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output
     /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
@@ -606,6 +611,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs/{job}:cancel`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}:cancel/post(cancelJob)`.
     func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
+    /// Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/launch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)`.
+    func getLaunch(_ input: Operations.GetLaunch.Input) async throws -> Operations.GetLaunch.Output
     /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/layout`.
@@ -851,7 +861,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/post(createBlock)`.
     func createBlock(_ input: Operations.CreateBlock.Input) async throws -> Operations.CreateBlock.Output
-    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    /// Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
@@ -1171,6 +1181,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/files`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/files/get(listThreadFiles)`.
     func listThreadFiles(_ input: Operations.ListThreadFiles.Input) async throws -> Operations.ListThreadFiles.Output
+    /// The PRs this thread is watching, first first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)`.
+    func listGithubWatches(_ input: Operations.ListGithubWatches.Input) async throws -> Operations.ListGithubWatches.Output
+    /// Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)`.
+    func createGithubWatch(_ input: Operations.CreateGithubWatch.Input) async throws -> Operations.CreateGithubWatch.Output
+    /// Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)`.
+    func deleteGithubWatch(_ input: Operations.DeleteGithubWatch.Input) async throws -> Operations.DeleteGithubWatch.Output
     /// Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/pins`.
@@ -2330,6 +2355,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)`.
+    internal func listEvents(
+        path: Operations.ListEvents.Input.Path,
+        query: Operations.ListEvents.Input.Query = .init(),
+        headers: Operations.ListEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListEvents.Output {
+        try await listEvents(Operations.ListEvents.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
@@ -2970,6 +3010,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/launch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)`.
+    internal func getLaunch(
+        path: Operations.GetLaunch.Input.Path,
+        query: Operations.GetLaunch.Input.Query = .init(),
+        headers: Operations.GetLaunch.Input.Headers = .init()
+    ) async throws -> Operations.GetLaunch.Output {
+        try await getLaunch(Operations.GetLaunch.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
@@ -3681,7 +3736,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    /// Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
@@ -4609,6 +4664,47 @@ extension APIProtocol {
         headers: Operations.ListThreadFiles.Input.Headers = .init()
     ) async throws -> Operations.ListThreadFiles.Output {
         try await listThreadFiles(Operations.ListThreadFiles.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// The PRs this thread is watching, first first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)`.
+    internal func listGithubWatches(
+        path: Operations.ListGithubWatches.Input.Path,
+        headers: Operations.ListGithubWatches.Input.Headers = .init()
+    ) async throws -> Operations.ListGithubWatches.Output {
+        try await listGithubWatches(Operations.ListGithubWatches.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)`.
+    internal func createGithubWatch(
+        path: Operations.CreateGithubWatch.Input.Path,
+        headers: Operations.CreateGithubWatch.Input.Headers = .init(),
+        body: Operations.CreateGithubWatch.Input.Body
+    ) async throws -> Operations.CreateGithubWatch.Output {
+        try await createGithubWatch(Operations.CreateGithubWatch.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)`.
+    internal func deleteGithubWatch(
+        path: Operations.DeleteGithubWatch.Input.Path,
+        headers: Operations.DeleteGithubWatch.Input.Headers = .init()
+    ) async throws -> Operations.DeleteGithubWatch.Output {
+        try await deleteGithubWatch(Operations.DeleteGithubWatch.Input(
             path: path,
             headers: headers
         ))
