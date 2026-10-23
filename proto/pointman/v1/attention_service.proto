@@ -30,13 +30,22 @@ import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/projects.proto";
 
-// Your inbox, and what @mentions you.
+// Your inbox, and what @mentions you. Reads take a node's token too, as its machine's own member, as /v1's do
+// (MB-549): its own, never a person's.
 service InboxService {
   // What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts
   // that need you, each saying why; and how many are unread. Not every post in threads you're in.
-  rpc ListInbox(ListInboxRequest) returns (ListInboxResponse);
+  rpc ListInbox(ListInboxRequest) returns (ListInboxResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
-  rpc ListUnreadMentions(ListUnreadMentionsRequest) returns (ListUnreadMentionsResponse);
+  rpc ListUnreadMentions(ListUnreadMentionsRequest) returns (ListUnreadMentionsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 // How far you've read.
@@ -53,7 +62,11 @@ service ReadStateService {
 service NeedsYouService {
   // What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered,
   // and runs your posts woke that are stuck.
-  rpc ListNeedsYou(ListNeedsYouRequest) returns (ListNeedsYouResponse);
+  rpc ListNeedsYou(ListNeedsYouRequest) returns (ListNeedsYouResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
   rpc ClearNeedsYou(ClearNeedsYouRequest) returns (ClearNeedsYouResponse);
   // Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed.
@@ -75,7 +88,11 @@ service NeedsYouService {
 // The side threads you follow.
 service FollowService {
   // The side threads you follow: those with unread replies first, then the rest, the latest reply first.
-  rpc ListFollows(ListFollowsRequest) returns (ListFollowsResponse);
+  rpc ListFollows(ListFollowsRequest) returns (ListFollowsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is
   // the same as once.
   rpc CreateFollow(CreateFollowRequest) returns (CreateFollowResponse);
