@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
@@ -17,6 +18,8 @@ import "pointman/v1/options.proto";
 message Block {
   option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
   BlockId id = 1;
+  // The name a Today section or a panel gives its block (todos, ring.nodes), which inputs say; a post's has `id`.
+  optional string name = 2;
   oneof family {
     Text text = 10;
     Chart chart = 11;
@@ -63,6 +66,8 @@ message Chart {
   repeated string focus = 8;              // the marks the answer is about
   map<string, Valence> valence = 9;       // mark name to good or bad news
   repeated google.protobuf.Struct annotations = 10;  // typed with the rest of charts.py in step 2
+  Tone tone = 11;            // a stat's colour: a ring's
+  optional string link = 12; // what a tap opens: messageboard://inbox, https://…
 
   enum Type {
     TYPE_UNSPECIFIED = 0;
@@ -121,6 +126,8 @@ message Chart {
     bool descending = 6;
     optional double max = 7;  // stat: drawn as a bar against it (today's meter)
     bool ring = 8;            // stat with max: drawn as a ring (today's ring)
+    // a ring's fill where it isn't value/max (Today's Needs you: a third for each, full at three), with max left out
+    optional double fill = 9 [(buf.validate.field).double = {gte: 0, lte: 1}];
   }
 }
 
@@ -148,6 +155,10 @@ message List {
     optional string badge = 8;
     optional string icon = 9;
     Tone tone = 10;
+    optional string context = 11;  // where it is, after the badge on a card: #board-eng, DM
+    optional string note = 12;     // a quieter last line: a decision's options
+    // at most 2: a swipe or the item's menu sends `swipe {item, action}` with the button's id (done, unpin)
+    repeated Input.Actions.Button swipe = 13 [(buf.validate.field).repeated.max_items = 2];
   }
 }
 
@@ -304,6 +315,7 @@ message Input {
     repeated Item items = 1;
     bool add = 2;
     bool reorder = 3;
+    optional string placeholder = 4;  // with add: the words in its field (Add a todo)
     message Item {
       string id = 1;
       string text = 2;
