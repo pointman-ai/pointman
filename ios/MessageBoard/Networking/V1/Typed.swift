@@ -44,6 +44,14 @@ extension BoardV1 {
     /// A time as the apps' models keep it: seconds since 1970.
     static func seconds(_ date: Date?) -> Double? { date?.timeIntervalSince1970 }
 
+    /// A typed message read from protobuf's JSON outside the client (an event, a stand-in's answer in a test), with
+    /// times as the client reads them (ProtoDates): a plain JSONDecoder takes a date only as a number.
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { d in try ProtoDates().decode(d.singleValueContainer().decode(String.self)) }
+        return try decoder.decode(type, from: data)
+    }
+
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
     static func number(_ id: (any TypedId)?) -> Int? { id?.number }
 }

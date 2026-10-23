@@ -541,10 +541,10 @@ enum V1Models {
                         status: d.status, answer: answer)
     }
 
-    // MARK: channels and threads
+    // MARK: channels and threads (/v1's: events and launch carry these until TYPES-6)
 
     /// A channel as the sidebar lists it. A DM is titled by who it's with, besides you.
-    static func channel(_ c: BoardV1.Channel, me: String?) -> Channel? {
+    static func channel(_ c: OldComponents.Schemas.ChannelOut, me: String?) -> Channel? {
         guard let id = BoardV1.number(c.id) else { return nil }
         let people = (c.members ?? []).map(member)
         let others = people.filter { $0.handle != me }
@@ -581,14 +581,6 @@ enum V1Models {
                            task: t.item.map(task), readThrough: BoardV1.number(t.readThrough))
     }
 
-    /// A thread and its posts, as the thread screen shows them, with the links pinned to it.
-    static func detail(_ t: Thread, posts: [BoardV1.Post], pins: [BoardV1.Pin]) -> ThreadDetail? {
-        guard var thread = thread(t) else { return nil }
-        thread.pins = pins.compactMap(pin)
-        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, thread: t) },
-                            present: t.present.map { $0.compactMap(presence) }, status: t.status.map { $0.compactMap(statusLine) })
-    }
-
     /// An agent in a thread now, for the faces at its top.
     static func presence(_ p: OldComponents.Schemas.PresentOut) -> Presence? {
         guard let until = BoardV1.seconds(p.until) else { return nil }
@@ -605,22 +597,9 @@ enum V1Models {
                           expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run), thread: BoardV1.number(l.thread))
     }
 
-    static func pin(_ p: BoardV1.Pin) -> ThreadPin? {
-        BoardV1.seconds(p.pinnedAt).map { ThreadPin(url: p.url, title: p.title ?? p.url, pinnedBy: p.pinnedBy, pinnedAt: $0) }
-    }
-
     // MARK: what's for you
 
-    static func inbox(_ page: BoardV1.Inbox) -> InboxPage {
-        let items = page.items.compactMap { i -> InboxItem? in
-            guard let m = message(i.post) else { return nil }
-            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle,
-                             alert: i.alert)
-        }
-        return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
-    }
-
-    static func needsYou(_ n: BoardV1.NeedsYou) -> NeedsYouItem? {
+    static func needsYou(_ n: OldComponents.Schemas.NeedsYouItem) -> NeedsYouItem? {
         guard let m = message(n.post), let t = BoardV1.number(n.thread.id), let ch = BoardV1.number(n.thread.channel) else { return nil }
         let c = Directory.shared.channel(ch)
         return NeedsYouItem(kind: n.kind, message: m, thread: ThreadRef(id: t, title: n.thread.title),
@@ -628,26 +607,11 @@ enum V1Models {
     }
 
     /// A record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
-    static func needRecord(_ r: BoardV1.NeedRecord) -> NeedRecord? {
+    static func needRecord(_ r: OldComponents.Schemas.NeedRecordOut) -> NeedRecord? {
         guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
         return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
                           action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
                           alert: r.alert, node: r.node, agentHandle: r.agent, thread: BoardV1.number(r.thread))
-    }
-
-    static func answer(_ a: BoardV1.Answered) -> AnswerResult? {
-        message(a.reply).map { AnswerResult(reply: $0, decision: decision(a.decision)) }
-    }
-
-    /// Search's posts, the threads they're in (each with its matching posts), files by name, and tasks in core's order.
-    static func search(_ s: BoardV1.Found) -> SearchResults {
-        let posts = s.posts.compactMap { message($0) }
-        let threads = s.threads.compactMap { t -> SearchThread? in
-            guard let id = BoardV1.number(t.id), let ch = BoardV1.number(t.channel) else { return nil }
-            return SearchThread(id: id, title: t.title, channelId: ch, postIds: posts.filter { ($0.threadId ?? $0.id) == id }.map(\.id))
-        }
-        return SearchResults(messages: posts, threads: threads, assets: (s.files ?? []).compactMap(asset),
-                             tasks: (s.items ?? []).map(task))
     }
 
     /// Someone to suggest after "@": whether they'd answer now, and when they were last here.
@@ -793,19 +757,6 @@ enum V1Models {
     }
 
     // MARK: people and commands
-
-    /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
-    static func profile(_ p: BoardV1.Profile) -> MemberProfile {
-        let s = p.stats
-        let channels = (s.channels ?? []).compactMap { decoded($0, as: MemberProfile.ChannelCount.self) }
-        let posts = p.posts.compactMap { pp -> ProfilePost? in
-            guard let m = message(pp.post), let thread = BoardV1.number(pp.post.thread) else { return nil }
-            return ProfilePost(message: m, threadId: thread, threadTitle: pp.threadTitle, channel: pp.channel)
-        }
-        let stats = MemberProfile.Stats(posts: s.posts ?? 0, threads: s.threads ?? 0, firstPostAt: BoardV1.seconds(s.firstPostAt),
-                                        lastPostAt: BoardV1.seconds(s.lastPostAt), channels: channels)
-        return MemberProfile(member: member(p.member), stats: stats, posts: posts, next: p.next)
-    }
 
     /// A "/" command, its arguments and what each can be now.
     static func command(_ c: BoardV1.Command) -> BoardCommand {
