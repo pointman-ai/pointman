@@ -320,13 +320,13 @@ fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
     assert_eq!(ok(&["get", "app.panes.agents"]), "true\n");
     assert_eq!(ok(&["set", "app.panes.terminal.theme", "mine"]), "app.panes.terminal.theme = \"mine\"\n");
     assert_eq!(ok(&["set", "panes.blocked", "@Scene, loupe"]), "app.panes.blocked = [\"loupe\", \"scene\"]\n");
-    assert_eq!(ok(&["set", "app.keys.list.done", "shift+cmd+e"]), "app.keys.list.done = [\"shift+cmd+e\"]\n");
+    assert_eq!(ok(&["set", "app.keys.list.done", "shift+cmd+j"]), "app.keys.list.done = [\"shift+cmd+j\"]\n");
     assert_eq!(
         puts(),
         vec![
             json!({"app.panes.terminal.theme": "mine"}),
             json!({"app.panes.blocked": ["loupe", "scene"]}),
-            json!({"app.keys.list.done": ["shift+cmd+e"]})
+            json!({"app.keys.list.done": ["shift+cmd+j"]})
         ]
     );
     let panes = ok(&["list", "app.panes"]);
