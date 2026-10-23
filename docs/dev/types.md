@@ -30,11 +30,20 @@ message NewPost {
   repeated Block blocks = 4;
   string state = 5 [(pointman.field).values = "open done"];   // an open list: old apps skip new values
 }
+
+message ApprovalAsk {
+  option (pointman.message).strict = true;   // core refuses an unknown field here, as today
+  ...
+}
 ```
 
 - **Comments are the text:** a call's comment becomes its docs, its MCP tool's description and its CLI help.
-- **`google.api.http`** is the standard rule for a web route; `pointman.mcp`, `pointman.cli` and `pointman.field` are
-  options we define in `proto/pointman/options.proto`.
+- **`google.api.http`** is the standard rule for a web route; `pointman.mcp`, `pointman.cli`, `pointman.field` and
+  `pointman.message` are options we define in `proto/pointman/options.proto`.
+- **Strict inputs** (cairn, 5918 [19275]): `(pointman.message).strict` keeps core refusing unknown fields where it does
+  on purpose today (`extra="forbid"`): ApprovalAsk, ApprovalAsker, ApprovalCallIn, AgentChanges, NodeExtFile,
+  McpExtensionIn, the chart models and the extension manifest. A typo there is refused, not ignored, so generating the
+  models never loosens approvals.
 - The shapes are illustrative.
 
 ## Where it fits
@@ -66,7 +75,7 @@ Protobuf's standard JSON mapping would change the wire, so our generator writes 
 | Field names | lowerCamelCase | as written in the .proto, as today |
 | 64-bit numbers | strings | numbers, as today |
 | Kinds and states | UPPER_CASE enum names | lowercase strings, open lists (`pointman.field.values`) |
-| Unknown fields | refused by default | skipped |
+| Unknown fields | refused by default | skipped; refused where marked strict |
 | Free-form JSON (blocks, meta) | `Struct`, numbers as doubles | plain JSON |
 
 Binary protobuf or gRPC stays possible later, for the node's stream say, from the same files.
@@ -114,7 +123,8 @@ cover those.
    checks it.
 2. **Never reuse a number.** A removed field's number and name are `reserved`. buf checks it.
 3. **Open lists.** Kinds and ops are strings on the reading side, never closed enums.
-4. **Skip the unknown.** An unknown message, op or field is skipped, never an error.
+4. **Skip the unknown.** Readers skip an unknown message, op or field. Inputs marked strict (approvals, agent changes,
+   charts, manifests) refuse one, as today.
 
 ## Steps (TYPES-4 to TYPES-10, in Backlog until James approves)
 
