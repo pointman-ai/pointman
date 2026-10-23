@@ -234,7 +234,7 @@ def test_your_order_and_the_sections_asked_for(env):  # noqa: F811
     assert "available" not in out or out["available"] is None
     avail = today(c, james, available=1)["available"]
     assert [(a["id"], a["from"]) for a in avail] == [("rings", "core"), ("needs_you", "core"), ("todos", "core"),
-                                                     ("done", "core")]
+                                                     ("done", "core"), ("pinned", "core")]
     c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.today.sections": "todos"}})
     assert [x["id"] for x in today(c, james)["sections"]] == ["rings", "needs_you", "todos", "done"]
     assert c.get(f"{BASE}/today", headers=james, params={"tz": "Nowhere/Else"}).status_code == 422

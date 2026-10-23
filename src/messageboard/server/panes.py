@@ -111,8 +111,9 @@ CONTROL_SECONDS = 3600                  # a grant to control a pane lasts at mos
 # address stays until the spacesheep extension serves pages as panes
 NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page", "extensions")   # project: the Project pane (MB-376);
 # extensions: the apps' extensions manager, on an extension's marketplace page if `listing` names one (thread 9921)
-# an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954])
-LISTS = ("inbox", "needs_you", "machines", "usage")
+# an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954]), or your
+# pinned posts (MB-624)
+LISTS = ("inbox", "needs_you", "machines", "usage", "pinned")
 
 
 class Refused(Exception):

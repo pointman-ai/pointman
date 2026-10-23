@@ -90,6 +90,10 @@ done: list, id "done", style "lines", limit 5, all of today's, newest first:
   a result {id: "post_901", title: the post's first line as written, avatar, at, link}
   a task {id, title: "MB-12 · its title", icon: "checkmark.circle.fill", tone: "good", avatar: its owner,
    at: closed_at, link: "messageboard://item/MB-12"}
+pinned (MB-624, pins.md): list, id "pinned", style "rows", your newest 10 pins, then text "pinned.all"
+  ("[All pinned](pointman://pinned)"), or one `empty` when there are none:
+  {id: "post_812", title: its excerpt, subtitle: "<thread> · <channel>", avatar, at: pinned_at, icon: "pin.fill",
+   link: "pointman://thread/40?post=812" ("…&side=1": its side thread), swipe: [{id: "unpin", title: "Unpin", tone: "bad"}]}
 ```
 
 The app shortens a line's title itself, as now (no ✅, @mentions or markdown).
@@ -107,7 +111,8 @@ with the card.
 ### Your order (`app.today.sections`)
 
 A person setting (settings/app.toml, config.md): a list of section ids, in the order shown. Not set means
-`["rings", "needs_you", "todos", "done"]`. A section that isn't in the list isn't shown. It's set in
+`["rings", "needs_you", "todos", "done"]`; core's `pinned` is added as you choose. A section that isn't in the list
+isn't shown. It's set in
 app.toml or with `pointman config set app.today.sections …`, and can differ by device or group (config.md, "Per
 device and per group"): a phone can show fewer. There's no Edit Today in the apps (James, [8129]); Today follows the
 setting as it changes. `GET …/today?available=1` adds `"available": [{id, title, from}]`: every section id you can
@@ -130,6 +135,7 @@ item}`, `{kind: "add", text, after?}`, `{kind: "edit", item, text}`, `{kind: "mo
 | `todos` | `move {item, before? \| after?}` | Its place |
 | `todos` | `delete {item}` | Gone |
 | `needs_you` | `swipe {item, action: "done"}` | As `POST …/needs-you/{post}/done` |
+| `pinned` | `swipe {item, action: "unpin"}`, `delete {item}` | As `DELETE …/pins/{post}` (one gone already: 200) |
 
 The app shows each input's effect at once and keeps it unless core refuses (then puts it back and says why).
 Opening a link is the app's alone and never goes to core.

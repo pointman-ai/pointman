@@ -2,10 +2,11 @@
 
 - **Your todos** (`/v1/me/todos`, todos.py): by day in your time zone, the history's days, and changes.
 - **Today** (`GET …/today`): the sections you chose (`app.today.sections`), in your order. Core builds its own
-  four as blocks, drawn by Today's own views exactly as Today draws them now: the rings, what's waiting on you,
-  your todos, what's done today. An extension's section is the blocks pane its node reports with it (stream.py),
-  which the app opens.
-- **Inputs** (`POST …/today/input`): a tick, a swipe, an added todo, as a block's input; 422 `refused` when not.
+  as blocks, drawn by Today's own views exactly as Today draws them now: the rings, what's waiting on you,
+  your todos, what's done today, and the posts you pinned (MB-624) if you add it. An extension's section is the
+  blocks pane its node reports with it (stream.py), which the app opens.
+- **Inputs** (`POST …/today/input`): a tick, a swipe, an added todo, an unpin, as a block's input; 422 `refused`
+  when not.
 - **`today.updated`** (pg.SCHEMA's triggers) names the sections that changed; its id is Today's `version`, so the
   app reads just those again (`?sections=`).
 """
@@ -20,7 +21,8 @@ from functools import cached_property
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from .. import board, decisions, panes, person_config, todos
+from .. import board, decisions, panes, person_config, post_pins, todos
+from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, person, workspace
 from .conversations import authors_of, core, needs_you_items, post_row
 from .models import (NewTodo, TodayAvailable, TodayInput, TodayOut, TodayPane, TodaySection, TodoChanges, TodoDayCount,
@@ -28,12 +30,14 @@ from .models import (NewTodo, TodayAvailable, TodayInput, TodayOut, TodayPane, T
 
 router = APIRouter()
 
-CORE = ("rings", "needs_you", "todos", "done")
-TITLES = {"rings": None, "needs_you": "Waiting on you", "todos": "Todos", "done": "Done today"}
+CORE = ("rings", "needs_you", "todos", "done", "pinned")
+DEFAULT = ("rings", "needs_you", "todos", "done")        # app.today.sections not set: Pinned is added as you choose
+TITLES = {"rings": None, "needs_you": "Waiting on you", "todos": "Todos", "done": "Done today", "pinned": "Pinned"}
 SETTING = "app.today.sections"
 SECTION = re.compile(r"ext:([a-z0-9][a-z0-9_-]{0,63})/([a-z0-9][a-z0-9_-]{0,63})")
 LEAD = re.compile(r"^(\s|\*|_|@[A-Za-z0-9_-]+[,:]?)*")
 DONE_SWIPE = [{"id": "done", "title": "Done", "tone": "good"}]
+UNPIN_SWIPE = [{"id": "unpin", "title": "Unpin", "tone": "bad"}]
 KINDS = {"decision": ("hand.point.up.left.fill", "warn", "Decision"), "request": ("hand.raised.fill", "bad", "Request")}
 QUESTION = ("questionmark.bubble.fill", "bad", "Question")
 
@@ -180,10 +184,10 @@ def extension_sections(x, workspace_id: int) -> dict[str, dict]:
 
 def chosen(c: sqlite3.Connection, p, exts: dict[str, dict]) -> list[str]:
     """Your sections in your order (app.today.sections as this device ends up with it, config.md's layers; not
-    set: core's four), each once, those there are now."""
+    set: core's first four), each once, those there are now."""
     device = person_config.device_of(c, p.member_id, p.token_id)
     got = person_config.get(c, p.member_id, device=device)["values"].get(SETTING)
-    ids = got if isinstance(got, list) else list(CORE)
+    ids = got if isinstance(got, list) else list(DEFAULT)
     return [s for s in dict.fromkeys(i for i in ids if isinstance(i, str)) if s in CORE or s in exts]
 
 
@@ -307,7 +311,27 @@ def done_today(d: Day) -> list[dict]:
     return [{"type": "list", "id": "done", "style": "lines", "limit": 5, "items": items}]
 
 
-BUILD = {"rings": rings, "needs_you": needs_you, "todos": todo_list, "done": done_today}
+def pinned(d: Day) -> list[dict]:
+    """Your newest pins (MB-624), each opening its post or, for a side pin, its side thread, swiped or deleted to
+    unpin; then All pinned, which opens the Pinned panel."""
+    rows = post_pins.mine(d.c, d.p.member_id, d.w.id, post_pins.TODAY)
+    if not rows:
+        return [{"type": "empty", "id": "pinned", "title": "Nothing pinned yet.",
+                 "note": "Pin a post from its menu to keep it here."}]
+    items = []
+    for row, pin in zip(rows, post_pins.out(d.c, d.w.id, d.p.member_id, rows)):
+        title = pin["excerpt"] or ("Deleted post" if post_pins.gone(row) else "A post with no text")
+        item = {"id": encode("post", row["post_id"]), "title": title,
+                "subtitle": f"{pin['thread']['label']} · {pin['channel']['label']}", "icon": "pin.fill",
+                "at": iso(row["pinned_at"]), "link": post_pins.link(row), "swipe": UNPIN_SWIPE}
+        if pin["author"]["state"] != "missing":
+            item["avatar"] = pin["author"]["label"].removeprefix("@")
+        items.append(item)
+    return [{"type": "list", "id": "pinned", "style": "rows", "items": items},
+            {"type": "text", "id": "pinned.all", "markdown": "[All pinned](pointman://pinned)"}]
+
+
+BUILD = {"rings": rings, "needs_you": needs_you, "todos": todo_list, "done": done_today, "pinned": pinned}
 
 
 def section(d: Day, sid: str, exts: dict[str, dict]) -> TodaySection:
@@ -358,7 +382,8 @@ def today_input(body: TodayInput, tz: str = Query(description="your time zone (w
                 w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn),
                 x=Depends(core)):
     """What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move
-    and delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why."""
+    and delete; on `needs_you` swipe (done); on `pinned` swipe (unpin) or delete. Answers that section again, or 422
+    with `refused` and why."""
     z = zone(tz)
     i = body.input
     if body.section == "todos":
@@ -397,6 +422,15 @@ def today_input(body: TodayInput, tz: str = Query(description="your time zone (w
             raise no("That post is gone.") from None
         decisions.mark_done(c, p.member_id, row["id"], by_person=True)
         decisions.refresh(c, [p.member_id])          # needs_you.changed and today.updated for their other apps
+    elif body.section == "pinned":
+        if not (i.kind == "delete" or (i.kind == "swipe" and i.action == "unpin")):
+            raise no("Pinned takes only an unpin: a swipe or delete.")
+        try:
+            post = decode("post", i.item or "")
+        except ApiError:
+            raise no("That pin is gone.") from None
+        with core_db.transaction(c):
+            post_pins.unpin(c, p.member_id, post, w.id)     # gone already (another device): gone is what was asked
     else:
         raise no(f"{body.section} takes no input here.")
     d = Day(c, x, w, p, z)
