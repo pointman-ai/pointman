@@ -1370,13 +1370,18 @@ impl Waker {
     }
 
     /// Extensions' `agents.sessions` (docs/dev/extensions.md; thread 6914 [15581]): each agent this machine wakes
-    /// (wake.toml's and those with a token file here, as reports count them) that the node has woken, sorted. Its
-    /// client, the session id it resumes (in a Claude Code run, `$CLAUDE_CODE_SESSION_ID`), its latest run's thread and
-    /// the folder that run started in (EXT-23). Client, thread and folder are null for one not woken since the node
-    /// began keeping them. Which of them an extension acts
+    /// (wake.toml's and those with a token file here, as reports count them, and each resident session it started)
+    /// that the node has woken, sorted. Its client, the session id it resumes (in a Claude Code run,
+    /// `$CLAUDE_CODE_SESSION_ID`), its latest run's thread and the folder that run started in (EXT-23). Client, thread
+    /// and folder are null for one not woken since the node began keeping them. Which of them an extension acts
     /// for is its own setting, never the node's (patchbay, thread 6914 [15598]).
     pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<Value> {
-        let here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
+        let mut here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
+        // a resident whose token is the project's own (~/.claude.json), with no file here: shipwright on mac-m4, which
+        // Spacesheep never listened for (EXT-72; talkext, thread 6914 [19482])
+        here.extend(self.launched.lock().unwrap().keys().cloned());
+        here.sort();
+        here.dedup();
         let known = self.known.lock().unwrap().clone();
         let latest = self.latest.lock().unwrap().clone();
         here.iter()
