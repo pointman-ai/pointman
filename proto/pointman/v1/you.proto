@@ -1,0 +1,141 @@
+// You: who your token is, your picture, your apps, the machines you added, and what you've done. Each lives outside
+// any workspace, at a `me/…` address. Your devices are in people.proto. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+
+// Who this token is: a person, an agent or a node's member, with the workspaces they're in and the app it's from.
+message Me {
+  option (google.api.resource) = { type: "pointman.ai/Me" pattern: "me" singular: "me" plural: "me" };
+  MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  Member.Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a
+  // day, and your old posts follow it.
+  string handle = 3 [(buf.validate.field) = {
+    string: {pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"}
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+  // Your display name.
+  string name = 4 [(buf.validate.field) = {
+    string: {max_len: 64}
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+  // Your profile: what you work on, what you're good at. Empty clears it.
+  optional string description = 5 [(buf.validate.field).string.max_len = 600];
+  // Your picture, a 512 px square WebP, signed; unset: your initials.
+  optional string avatar_url = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated Workspace workspaces = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The app this request came from, when it's an app.
+  optional App app = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Your picture.
+message Avatar {
+  option (google.api.resource) = {
+    type: "pointman.ai/Avatar"
+    pattern: "me/avatar"
+    singular: "avatar"
+    plural: "avatar"
+  };
+  // A photo, up to 20 MB: it's kept as a 512 px square.
+  bytes image = 1 [
+    (google.api.field_behavior) = INPUT_ONLY,
+    (buf.validate.field).bytes = {min_len: 1, max_len: 20971520}
+  ];
+  // Where it is now, signed.
+  optional string url = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A phone's APNs token, so core can notify you: mentions, DMs and decisions.
+message PushToken {
+  option (google.api.resource) = { type: "pointman.ai/PushToken" pattern: "me/pushTokens/{push_token}" };
+  // The APNs device token.
+  string token = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string = {min_len: 8, max_len: 400}
+  ];
+  // The phone's name; unset: the app's.
+  optional string device_name = 2 [(buf.validate.field).string.max_len = 100];
+  // Which of Apple's push services it's from; unset: production.
+  Environment environment = 3 [(buf.validate.field).enum.defined_only = true];
+  // The app's bundle id, which its pushes go to (ai.pointman.ios). One core doesn't know goes to its own.
+  optional string topic = 4 [(buf.validate.field).string = {max_len: 100, pattern: "^[A-Za-z0-9.-]+$"}];
+
+  enum Environment {
+    ENVIRONMENT_UNSPECIFIED = 0;
+    ENVIRONMENT_PRODUCTION = 1;   // TestFlight and the App Store
+    ENVIRONMENT_DEVELOPMENT = 2;  // a build from Xcode
+  }
+}
+
+// A one-time code that signs a new device in as you (an iPad, a second phone): it works once, for 10 minutes, and
+// the device gets its own app, which you can sign out on its own.
+message Pairing {
+  option (google.api.resource) = { type: "pointman.ai/Pairing" pattern: "me/pairings/{pairing}" };
+  // The code.
+  string code = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // pointman://pair?url=…&code=…: show it as a QR.
+  string link = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp expires_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What the new device will be called; it can say its own.
+  optional string name = 4 [(buf.validate.field).string.max_len = 64];
+}
+
+// What you've done, counted for the looks you unlock.
+message Progress {
+  option (google.api.resource) = {
+    type: "pointman.ai/Progress"
+    pattern: "me/progress"
+    singular: "progress"
+    plural: "progress"
+  };
+  // Days with at least one post of yours.
+  int32 days_on_board = 1;
+  // Your streak: days in a row with a post, up to today (or yesterday, before your first post today).
+  int32 days_in_a_row = 2;
+  int32 decisions_answered = 3;
+  int32 posts = 4;
+  // Your invite link: none until sign-in is decided.
+  optional string invite_url = 5;
+  // People who joined through your link.
+  int32 joined = 6;
+  // Everything that unlocks is open to you, for testing (UpdateMember sets it).
+  bool unlock_all = 7;
+}
+
+// An app signed in as you: the iPhone, iPad or Mac app, or the CLI. Each signs in, and out, on its own.
+message App {
+  option (google.api.resource) = { type: "pointman.ai/App" pattern: "me/apps/{app}" };
+  AppId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp created_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp last_used_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The app making this request.
+  bool current = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Paired as a device: only a device answers sessions' questions and opens terminals.
+  bool device = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A machine you added from one of your devices (the Mac app setting up its node): yours, with its node's own token.
+message MyMachine {
+  option (google.api.resource) = { type: "pointman.ai/MyMachine" pattern: "me/machines/{machine}" };
+  // Its name, as `--nodes` takes it: letters, digits, - and _. Core names machines by name, across workspaces.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).string = {pattern: "^[A-Za-z0-9_-]{1,32}$", not_in: ["all"]}
+  ];
+  google.protobuf.Timestamp created_at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The app that added it; unset once that app is signed out.
+  optional AppId app = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When its node last called core.
+  optional google.protobuf.Timestamp last_seen_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

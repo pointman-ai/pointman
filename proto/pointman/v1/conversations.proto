@@ -3,16 +3,23 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
 
+// A workspace you're in: its people, agents, channels and projects.
 message Workspace {
-  WorkspaceId id = 1;
-  string slug = 2;
-  string name = 3;
+  option (google.api.resource) = { type: "pointman.ai/Workspace" pattern: "workspaces/{workspace}" };
+  WorkspaceId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its name in addresses.
+  string slug = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Your role in it.
+  Member.Role role = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 message Channel {

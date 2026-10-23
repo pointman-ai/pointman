@@ -1,27 +1,39 @@
-// People and agents: both members (James, 5918 [19334]). DRAFT for review.
+// People and agents: both members (James, 5918 [19334]), and a person's devices. DRAFT for review.
 syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
-import "pointman/v1/options.proto";
 
+// A person or an agent in a workspace. Each changes their own name, handle and description (UpdateMe); what else
+// changes here, a workspace's owners and admins change (UpdateMember).
 message Member {
   option (google.api.resource) = { type: "pointman.ai/Member" pattern: "workspaces/{workspace}/members/{member}" };
-  MemberId id = 1;
-  Kind kind = 2;
-  string handle = 3;   // without the @
-  string name = 4;
-  optional string description = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-  Role role = 6;
-  optional FileId avatar = 7;
-  optional MachineId machine = 8;  // an agent's
-  bool online = 9;
-  optional google.protobuf.Timestamp last_seen_at = 10;
-  optional google.protobuf.Timestamp despawned_at = 11;
+  reserved 7, 8;
+  reserved "avatar", "machine";
+  MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Without the @.
+  string handle = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  string name = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Their profile: what they work on, what they're good at.
+  optional string description = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Their role in this workspace.
+  Role role = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
+  bool online = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp last_seen_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp despawned_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Their picture, a 512 px square WebP, signed; unset: their initials.
+  optional string avatar_url = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // An agent's session: where it runs, and whether it's open.
+  optional AgentSession session = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Everything the apps unlock is open to them, for testing.
+  bool unlock_all = 14;
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -34,7 +46,19 @@ message Member {
     ROLE_OWNER = 2;
     ROLE_ADMIN = 3;
     ROLE_GUEST = 4;
+    ROLE_AGENT = 5;
   }
+}
+
+// Where an agent's session runs.
+message AgentSession {
+  // The machine, by its name (core names machines by name, not number).
+  optional string machine = 1;
+  // Its folder there.
+  optional string folder = 2;
+  bool open = 3;
+  // The agent it's a session of.
+  optional MemberId parent = 4;
 }
 
 // A member the way people name them: an id, or a handle.
@@ -47,35 +71,73 @@ message MemberRef {
 
 // What a mention or an author pill draws.
 message MemberSummary {
+  reserved 5;
+  reserved "avatar";
   MemberId id = 1;
   Member.Kind kind = 2;
   string handle = 3;
   string name = 4;
-  optional FileId avatar = 5;
+  // Their picture, signed; unset: their initials.
+  optional string avatar_url = 6;
 }
 
-// A person's device, trusted once per network.
+// One of your devices' keys, made in its Secure Enclave (docs/dev/terminals-signing.md): every machine trusts it
+// once it's in, pinned on a machine (`pointman init`) or let in by one of your devices that's in.
 message Device {
-  DeviceId id = 1;
-  MemberId owner = 2;
-  string name = 3;
-  Kind kind = 4;
-  string fingerprint = 5;
-  State state = 6;
-  optional MemberId approved_by = 7;
-  google.protobuf.Timestamp created_at = 8;
+  option (google.api.resource) = { type: "pointman.ai/Device" pattern: "me/devices/{device}" };
+  reserved 2;
+  reserved "owner";
+  DeviceId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What it's called: in Settings, and in pane addresses.
+  string name = 3 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).string = {min_len: 1, max_len: 64}
+  ];
+  // An app's (mobile or desktop: the built-in group its settings read), or a machine's own key.
+  Kind kind = 4 [(google.api.field_behavior) = IMMUTABLE];
+  // The first 16 hex of SHA-256 over its key's 65 bytes, as 1A2B-3C4D-5E6F-7A8B.
+  string fingerprint = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  State state = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Joined: the fingerprint of the device that let it in.
+  optional string approved_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The P-256 public key: base64 of its 65-byte X9.63 form (04‖X‖Y).
+  string key = 9 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).string = {min_len: 1, max_len: 200}
+  ];
+  // Registered by the app making this request.
+  bool current = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // It shares its panes with your other devices that share; off, it keeps its own.
+  bool shares = 11;
+  // The machines that pinned it, by name, as their heartbeats say.
+  repeated string roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The app sign-in it registered from, so removing it can sign that out too. Unset for a machine's key, and once
+  // that sign-in is gone.
+  optional AppId app = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
-    KIND_PHONE = 1;
-    KIND_TABLET = 2;
-    KIND_MAC = 3;
-    KIND_OTHER = 4;
+    KIND_MOBILE = 1;   // the iPhone or iPad app
+    KIND_DESKTOP = 2;  // the Mac app
+    KIND_MACHINE = 3;  // a machine's own key, its node's (`sudo pointman machine key`)
   }
   enum State {
     STATE_UNSPECIFIED = 0;
-    STATE_PENDING = 1;
-    STATE_TRUSTED = 2;
-    STATE_REVOKED = 3;
+    STATE_WAITING = 1;  // neither pinned nor let in yet: one of yours that's in lets it in (JoinDevice)
+    STATE_ROOT = 2;     // pinned on a machine
+    STATE_JOINED = 3;   // let in by one of your devices that's in
   }
+}
+
+// A request signed by one of your devices that's in (docs/dev/terminals-signing.md): core checks it, and passes it
+// to the node unchanged, which checks it against the devices pinned there.
+message Signed {
+  // The signing device's fingerprint.
+  string device = 1 [(buf.validate.field).string = {min_len: 1, max_len: 19}];
+  // What's asked, as JSON with sorted keys and no spaces: its op and ws, ts (unix seconds) and nonce (32 hex),
+  // and machine for what one machine does.
+  string payload = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  // ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload: base64 of the raw r‖s (64 bytes).
+  string signature = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
 }

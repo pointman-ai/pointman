@@ -1,0 +1,282 @@
+// Your own calls, outside any workspace (`me/…`): who you are, your picture, your apps, devices and machines. Most
+// are a person's, through an app; a device's own app adds and removes devices and machines. DRAFT for review.
+//
+//   GetMe            GET    /v1/me                        UpdateMe       PATCH  /v1/me
+//   UpdateAvatar     PATCH  /v1/me/avatar                 DeleteAvatar   DELETE /v1/me/avatar
+//   GetProgress      GET    /v1/me/progress               CreatePushToken POST  /v1/me/pushTokens
+//   CreatePairing    POST   /v1/me/pairings
+//   ListApps         GET    /v1/me/apps                   DeleteApp      DELETE /v1/me/apps/{app}
+//   ListDevices      GET    /v1/me/devices                CreateDevice   POST   /v1/me/devices
+//   UpdateDevice     PATCH  /v1/me/devices/{device}       DeleteDevice   DELETE /v1/me/devices/{device}
+//   JoinDevice       POST   /v1/me/devices/{device}:join  LeaveDevice    POST   /v1/me/devices/{device}:leave
+//   ListMyMachines   GET    /v1/me/machines               CreateMyMachine POST  /v1/me/machines
+//   DeleteMyMachine  DELETE /v1/me/machines/{machine}
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/you.proto";
+
+service MeService {
+  // Who this token is: the person (or agent, or node), their profile, their workspaces, and the app it's from.
+  rpc GetMe(GetMeRequest) returns (GetMeResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
+  rpc UpdateMe(UpdateMeRequest) returns (UpdateMeResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Your picture, from a photo.
+  rpc UpdateAvatar(UpdateAvatarRequest) returns (UpdateAvatarResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Take your picture away: your initials show instead.
+  rpc DeleteAvatar(DeleteAvatarRequest) returns (DeleteAvatarResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Your days on the board, your streak, decisions answered and posts, for the looks you unlock.
+  rpc GetProgress(GetProgressRequest) returns (GetProgressResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // This phone's APNs token, so core can notify you. Sending it again is the same as once.
+  rpc CreatePushToken(CreatePushTokenRequest) returns (CreatePushTokenResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // A one-time code to sign a new device in as you: show its link as a QR.
+  rpc CreatePairing(CreatePairingRequest) returns (CreatePairingResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service AppService {
+  // The apps signed in as you, most recently used first.
+  rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
+  rpc DeleteApp(DeleteAppRequest) returns (DeleteAppResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service DeviceService {
+  // Your devices' keys, oldest first, each with whether it's in.
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // This app's own key: it waits until one of your devices that's in lets it in. The same key again is the same
+  // device. A device's app only.
+  rpc CreateDevice(CreateDeviceRequest) returns (CreateDeviceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Whether a device shares its panes with your other devices that share.
+  rpc UpdateDevice(UpdateDeviceRequest) returns (UpdateDeviceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Forget one of your devices' keys: whatever it let in leaves with it. A device's app only.
+  rpc DeleteDevice(DeleteDeviceRequest) returns (DeleteDeviceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Let one of your devices in, signed by another that's in. A workspace's owners, through a device's app.
+  rpc JoinDevice(JoinDeviceRequest) returns (JoinDeviceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Take one of your devices out everywhere (a lost phone), signed by any of yours that's in, this one too. A
+  // workspace's owners, through a device's app.
+  rpc LeaveDevice(LeaveDeviceRequest) returns (LeaveDeviceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service MyMachineService {
+  // The machines you added from your devices, oldest first.
+  rpc ListMyMachines(ListMyMachinesRequest) returns (ListMyMachinesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Add a machine of yours, from this device's app: core makes it, and its node's token, shown this once. A
+  // workspace's members, not guests; at most 5 machines each.
+  rpc CreateMyMachine(CreateMyMachineRequest) returns (CreateMyMachineResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Take a machine you added away: its node's token stops working at once. Its name stays yours, to add it again.
+  rpc DeleteMyMachine(DeleteMyMachineRequest) returns (DeleteMyMachineResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message GetMeRequest {}
+
+message GetMeResponse {
+  Me me = 1;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateMeRequest {
+  // Your new values.
+  Me me = 1;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 2;
+}
+
+message UpdateMeResponse {
+  Me me = 1;
+}
+
+message UpdateAvatarRequest {
+  // The new picture.
+  Avatar avatar = 1 [(buf.validate.field).required = true];
+}
+
+message UpdateAvatarResponse {
+  Avatar avatar = 1;
+}
+
+message DeleteAvatarRequest {}
+
+message DeleteAvatarResponse {}
+
+message GetProgressRequest {
+  // Your time zone, as minutes east of UTC: your streak counts your days.
+  int32 utc_offset_minutes = 1 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
+}
+
+message GetProgressResponse {
+  Progress progress = 1;
+}
+
+message CreatePushTokenRequest {
+  // The token.
+  PushToken push_token = 1 [(buf.validate.field).required = true];
+}
+
+message CreatePushTokenResponse {
+  PushToken push_token = 1;
+  // Core can send pushes now: it has an APNs key.
+  bool enabled = 2;
+}
+
+message CreatePairingRequest {
+  // The pairing: what the new device will be called.
+  Pairing pairing = 1;
+}
+
+message CreatePairingResponse {
+  Pairing pairing = 1;
+}
+
+message ListAppsRequest {
+  PageRequest page = 1;
+}
+
+message ListAppsResponse {
+  repeated App apps = 1;
+  PageInfo page = 2;
+}
+
+message DeleteAppRequest {
+  // The app.
+  AppId app = 1 [(buf.validate.field).required = true];
+}
+
+message DeleteAppResponse {}
+
+message ListDevicesRequest {
+  PageRequest page = 1;
+}
+
+message ListDevicesResponse {
+  repeated Device devices = 1;
+  PageInfo page = 2;
+}
+
+message CreateDeviceRequest {
+  // The device: its name, key and kind.
+  Device device = 1 [(buf.validate.field).required = true];
+}
+
+message CreateDeviceResponse {
+  Device device = 1;
+  // It was already here: the same key again.
+  bool existed = 2;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateDeviceRequest {
+  // The device.
+  DeviceId device = 1 [(buf.validate.field).required = true];
+  // Its new values: whether it shares its panes.
+  Device changes = 2;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 3;
+}
+
+message UpdateDeviceResponse {
+  Device device = 1;
+}
+
+message DeleteDeviceRequest {
+  // The device.
+  DeviceId device = 1 [(buf.validate.field).required = true];
+}
+
+message DeleteDeviceResponse {}
+
+message JoinDeviceRequest {
+  // The device to let in.
+  DeviceId device = 1 [(buf.validate.field).required = true];
+  // `device.join`, with its ws, device (the fingerprint of the one to let in), key and name, and no machine: it
+  // holds on every machine.
+  Signed signed = 2 [(buf.validate.field).required = true];
+}
+
+message JoinDeviceResponse {
+  Device device = 1;
+}
+
+message LeaveDeviceRequest {
+  // The device to take out.
+  DeviceId device = 1 [(buf.validate.field).required = true];
+  // `device.leave`, with its ws and device.
+  Signed signed = 2 [(buf.validate.field).required = true];
+}
+
+message LeaveDeviceResponse {
+  Device device = 1;
+}
+
+message ListMyMachinesRequest {
+  PageRequest page = 1;
+}
+
+message ListMyMachinesResponse {
+  repeated MyMachine my_machines = 1;
+  PageInfo page = 2;
+}
+
+message CreateMyMachineRequest {
+  // The machine: its name.
+  MyMachine my_machine = 1 [(buf.validate.field).required = true];
+}
+
+message CreateMyMachineResponse {
+  MyMachine my_machine = 1;
+  // The node's own token, bound to this machine and shown this once: keep it there. It's a node's, never yours.
+  string token = 2;
+}
+
+message DeleteMyMachineRequest {
+  // The machine, by its name.
+  string machine = 1 [(buf.validate.field).string = {pattern: "^[A-Za-z0-9_-]{1,32}$"}];
+}
+
+message DeleteMyMachineResponse {}

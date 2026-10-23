@@ -118,3 +118,9 @@ message ObjectId {
     string url = 30;  // a link outside Pointman
   }
 }
+
+// you
+message AppId {
+  option (pointman.v1.id_prefix) = "app";
+  string value = 1 [(buf.validate.field).string.pattern = "^app_[1-9][0-9]*$"];
+}
