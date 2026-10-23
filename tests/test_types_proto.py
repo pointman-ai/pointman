@@ -70,3 +70,12 @@ def test_protovalidate_checks_a_post_on_the_way_in():
         with pytest.raises(protovalidate.ValidationError) as e:
             protovalidate.validate(bad)
         assert why in str(e.value), (why, e.value)
+
+
+def test_the_doors_plurals():
+    """Memory/Memories as Post/Posts (typesfiles, 5918 [19703]); node/src/cli/doors.rs has the same rules."""
+    from messageboard.typed.doors import plural, singular
+
+    for one, many in (("Post", "Posts"), ("Memory", "Memories"), ("Day", "Days"), ("Process", "Processes"),
+                      ("Search", "Searches"), ("Box", "Boxes")):
+        assert plural(one) == many and (singular(many) == one or many.endswith("es"))

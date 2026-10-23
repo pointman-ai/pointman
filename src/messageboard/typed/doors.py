@@ -35,10 +35,16 @@ def kebab(name: str) -> str:
 
 
 def plural(word: str) -> str:
-    return word + "es" if word.endswith(("s", "sh", "ch")) else word + "s"
+    """Memory -> Memories, Process -> Processes, Post -> Posts (node/src/cli/doors.rs has the same)."""
+    if word.endswith("y") and len(word) > 1 and word[-2].lower() not in "aeiou":
+        return word[:-1] + "ies"
+    return word + "es" if word.endswith(("s", "sh", "ch", "x")) else word + "s"
 
 
 def singular(word: str) -> str:
+    """Memories -> Memory, Posts -> Post."""
+    if word.endswith("ies"):
+        return word[:-3] + "y"
     return word[:-1] if word.endswith("s") else word
 
 
@@ -64,12 +70,16 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
         return [v.name.removeprefix(prefix).lower() for v in enum.value if not v.name.endswith("UNSPECIFIED")]
     resources: dict[str, str] = {}    # short name -> pattern
+    plurals: dict[str, str] = {}      # short name -> its declared plural (google.api.resource's `plural`: me, memories)
 
     def walk(f, msg, prefix, path, notes):
         full = f"{prefix}.{msg.name}"
         messages[full] = (msg, notes, path)
         if msg.options.HasExtension(resource_pb2.resource):
-            resources[msg.name] = msg.options.Extensions[resource_pb2.resource].pattern[0]
+            res = msg.options.Extensions[resource_pb2.resource]
+            resources[msg.name] = res.pattern[0]
+            if res.plural:
+                plurals[msg.name] = res.plural
         for i, inner in enumerate(msg.nested_type):
             walk(f, inner, full, path + (3, i), notes)
         for e in msg.enum_type:
@@ -166,17 +176,28 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         for si, svc in enumerate(f.service):
             methods = []
             for mi, m in enumerate(svc.method):
+                def one(word: str) -> str | None:
+                    """The resource a plural names: by its declared plural, else by the rule (Memories -> Memory)."""
+                    named = next((r for r, pl in plurals.items() if pl.lower() == word.lower()), None)
+                    return named or (singular(word) if singular(word) in resources else None)
+
                 verb = next((v for v in STANDARD if m.name.startswith(v)), None)
                 if verb:
                     noun = m.name[len(verb):]
-                    noun = singular(noun) if verb == "List" else noun
+                    noun = (one(noun) or singular(noun)) if verb == "List" else noun
                 else:
                     first = re.match(r"[A-Z][a-z]*", m.name).group(0)
                     verb, noun = first, m.name[len(first):]
+                if verb not in STANDARD and noun not in resources and one(noun) is not None:
+                    noun = one(noun)    # (named in the plural: RecallMemories, SearchPosts)
                 pattern = resources.get(noun)
                 req_full = m.input_type
                 req = messages[req_full][0]
                 fields = {fl.name: fl for fl in req.field}
+                # a custom verb acts on an item when its request names it (a field of the resource's name, or its id:
+                # ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
+                # …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
+                on_collection = verb not in STANDARD and not ({snake(noun), snake(noun) + "_id"} & set(fields))
                 if pattern is None:
                     path = None
                 else:
@@ -187,7 +208,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                     elif verb in HTTP:
                         path = item
                     else:
-                        path = f"{item}:{verb[0].lower()}{verb[1:]}"
+                        path = f"{collection if on_collection else item}:{verb[0].lower()}{verb[1:]}"
                     # a path variable is the request's field of that name, or the resource inside it (its id)
                     for var in re.findall(r"\{(\w+)\}", path):
                         held = fields.get(var)
@@ -242,7 +263,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                   or [d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1]
                                   or [d["name"] for d in docs if d.get("words") and d["type"].startswith("list of")][:1])
                 flags = [d for d in docs if d["name"] not in positional]
-                group = kebab(plural(noun))
+                group = kebab(plurals.get(noun) or plural(noun))   # a singleton's own: `me`, not `mes`
                 command = f"{group} {kebab(verb) if verb not in STANDARD else verb.lower()}"
                 methods.append({
                     "method": m.name,
@@ -259,7 +280,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                        for p in positional)
                              + "".join(f" --{kebab(d['name'])} <{d['type']}>" for d in flags if d["required"])
                              + (" [flags]" if any(not d["required"] for d in flags) else ""),
-                    "callers": ["people" if c == 1 else "agents" if c == 2 else "nodes" for c in callers],
+                    "callers": [{1: "people", 2: "agents", 3: "nodes", 4: "anyone"}[c] for c in callers],
                     "fields": docs,
                     "positional": positional,
                     "response": m.output_type.rsplit(".", 1)[-1],
