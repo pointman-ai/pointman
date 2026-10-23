@@ -449,9 +449,7 @@ def secrets(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str,
     """/secrets add and share, the vault's hand-written verbs (the rest are typed: typed/slash.py). In a thread each
     posts there (secret_access.run); a sealed add answers you without one, and share only goes in one. A value is
     never taken (secret_access.parse refuses it)."""
-    action, name, _ = secret_access.parse(text)
-    if action not in ("add", "share"):
-        raise Usage(f"usage: {table.BY_NAME['secrets']['usage']}")
+    action, name, _ = secret_access.parse(text)     # (add or share, else its usage)
     if root is not None:
         return posted(request, c, w, p, text, root, "secrets")
     if action == "share":
