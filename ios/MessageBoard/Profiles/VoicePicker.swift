@@ -314,6 +314,11 @@ struct VoicePicker: View {
             do {
                 let got = try await desk.voices()
                 list = got
+                // a row for the keys as the list comes (the agent's own voice, else the first), not once the other
+                // agents are in: a list with no row took no Return
+                if !got.voices.contains(where: { $0.id == selected }) {
+                    selected = got.voices.contains { $0.id == agent.voice } ? agent.voice : got.voices.first?.id
+                }
                 if got.ready { break }
             } catch {
                 failure = LoadFailure(error).message
@@ -322,9 +327,9 @@ struct VoicePicker: View {
             try? await Task.sleep(for: .seconds(2))              // the model downloading: ask again
         }
         if let all = await others { taken = AgentVoices.taken(all, except: agent.handle) }
-        let ids = list?.voices.map(\.id) ?? []
-        if selected == nil || !ids.contains(selected ?? "") {
-            selected = ids.contains(agent.voice ?? "") ? agent.voice : ids.first { taken[$0] == nil }
+        // one another agent has is no place to start, but for this agent's own
+        if let s = selected, s != agent.voice, taken[s] != nil, let free = list?.voices.first(where: { taken[$0.id] == nil }) {
+            selected = free.id
         }
     }
 

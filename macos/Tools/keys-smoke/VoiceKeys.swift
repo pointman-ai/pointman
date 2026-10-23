@@ -300,7 +300,10 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
         await settle(1.5)
         let live = MacActions(model: model, nav: nav).can("profile.choose_voice")
         await press("opt+cmd+v", window: main)
-        for _ in 0..<40 where main.attachedSheet == nil || (seen()?.voices.isEmpty ?? true) { await settle(0.05) }
+        // the picker with its list and the keys' row: what it shows as it loads isn't the check
+        for _ in 0..<60 where main.attachedSheet == nil || (seen()?.voices.isEmpty ?? true) || seen()?.selected == nil {
+            await settle(0.05)
+        }
         let sheet = main.attachedSheet
         let opened = seen()
         if let sheet { await press("escape", window: sheet) }
