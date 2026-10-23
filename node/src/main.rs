@@ -71,6 +71,7 @@ mod stream;
 mod terminals;
 mod termkeep;
 mod themes;
+mod types; // TYPES-4: core's API as Rust types, from proto/
 mod usage;
 mod uv;
 mod video;
@@ -840,7 +841,17 @@ fn main() -> Result<()> {
     }
     // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
-    let cli = Cli::parse_from(cli::setup::argv(std::env::args_os().collect(), &here)?);
+    // TYPES-4: beside clap's own, the commands read from the .proto files (`pointman posts …`, cli/typed.rs), read
+    // only when the first word isn't one of clap's own, so `pointman mcp` and hooks start as fast as before
+    let argv = cli::setup::argv(std::env::args_os().collect(), &here)?;
+    let own = <Cli as clap::CommandFactory>::command();
+    let mine = argv.get(1).and_then(|w| w.to_str()).is_some_and(|w| own.find_subcommand(w).is_some());
+    let mut tree = if mine { own } else { cli::typed::with_commands(own) };
+    let matches = tree.try_get_matches_from_mut(argv).unwrap_or_else(|e| e.exit());
+    if let Some((door, args)) = cli::typed::matched(&matches) {
+        return cli::typed::run(door, args);
+    }
+    let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut tree).exit());
     match cli.cmd {
         Cmd::Run(a) => {
             if a.from_app {
@@ -932,7 +943,7 @@ fn main() -> Result<()> {
             GithubCmd::Other(args) => cli::slash::extension_here(&[vec!["github".to_string()], args].concat()),
         },
         Cmd::CliTree => {
-            println!("{}", cli::tree::of(&<Cli as clap::CommandFactory>::command()));
+            println!("{}", cli::tree::of(&cli::typed::with_commands(<Cli as clap::CommandFactory>::command())));
             Ok(())
         }
         // P2 (MB-331): setup and sessions (cli/setup.rs)

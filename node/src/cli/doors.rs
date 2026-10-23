@@ -1,0 +1,674 @@
+//! The doors each .proto service gets (TYPES-4, docs/dev/types.md "What it looks like"; James, thread 5918 [19442]):
+//! each method's web route, MCP tool and CLI command, and their inputs, flags and help, derived by convention from
+//! its name and kind, its resource's address and its request's fields and comments. Core derives them from the same
+//! descriptors (src/messageboard/typed/doors.py); this is the same derivation over buffa's, read by reflection, and
+//! tests/cli_typed.rs holds the two equal. cli/typed.rs builds the commands from them.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use buffa_descriptor::generated::descriptor::field_descriptor_proto::{Label, Type};
+use buffa_descriptor::generated::descriptor::{DescriptorProto, FieldDescriptorProto, FileDescriptorProto};
+use buffa_descriptor::{DescriptorPool, DynamicMessage, ReflectMessage, Value};
+use serde::Serialize;
+
+const STANDARD: [&str; 5] = ["Create", "Get", "List", "Update", "Delete"];
+/// The caller's own: never an input.
+const IMPLIED: [&str; 1] = ["workspace"];
+/// Messages taken as one plain value.
+const PLAIN: [&str; 3] = [".google.protobuf.Timestamp", ".google.type.Date", ".google.protobuf.Duration"];
+/// google.api.FieldBehavior's.
+const REQUIRED: i32 = 2;
+const OUTPUT_ONLY: i32 = 3;
+const IDENTIFIER: i32 = 8;
+
+/// A pointman service and its methods' doors.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Service {
+    pub service: String,
+    pub doc: String,
+    pub file: String,
+    pub methods: Vec<Door>,
+}
+
+/// One method's doors: its route, MCP tool and command, as core's doors.py gives them.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Door {
+    pub method: String,
+    pub doc: String,
+    pub http: String,
+    pub path: Option<String>,
+    #[serde(rename = "where")]
+    pub place: String,
+    pub rest: Vec<String>,
+    pub mcp: Option<String>,
+    pub cli: String,
+    pub slash: String,
+    pub usage: String,
+    pub callers: Vec<String>,
+    pub fields: Vec<Field>,
+    pub positional: Vec<String>,
+    pub response: String,
+    /// Its request's and response's full names (`pointman.v1.CreatePostRequest`).
+    #[serde(skip)]
+    pub input: String,
+    #[serde(skip)]
+    pub output: String,
+}
+
+/// An input: a flag or an argument.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub typ: String,
+    pub required: bool,
+    pub optional: bool,
+    pub doc: String,
+    pub limits: Vec<String>,
+    /// Plain words where a block goes are a text block (5918 [19472]); unsaid for the page's inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<bool>,
+    /// Where it goes in the request: its fields' names from the top (`thread`, `page.after`).
+    #[serde(skip)]
+    pub at: Vec<String>,
+}
+
+pub fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            out.push('_');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+pub fn kebab(name: &str) -> String {
+    snake(name).replace('_', "-")
+}
+
+fn plural(word: &str) -> String {
+    if ["s", "sh", "ch"].iter().any(|e| word.ends_with(e)) {
+        format!("{word}es")
+    } else {
+        format!("{word}s")
+    }
+}
+
+fn singular(word: &str) -> &str {
+    word.strip_suffix('s').unwrap_or(word)
+}
+
+/// `{a}` and `{a.id}` in a path: their names (`a`, `a.id`).
+fn vars(path: &str) -> Vec<&str> {
+    path.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(v, _)| v)).collect()
+}
+
+/// The name a path variable starts with (`post` of `{post.id}`), as `\{(\w+)` finds it.
+fn var_name(var: &str) -> &str {
+    var.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("")
+}
+
+/// `12345` as `12,345`.
+fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Each element's comment: the one above it, else the one after it on its line.
+fn comments(f: &FileDescriptorProto) -> HashMap<Vec<i32>, String> {
+    let mut out = HashMap::new();
+    for loc in f.source_code_info.location.iter() {
+        let text = [&loc.leading_comments, &loc.trailing_comments].into_iter().flatten().find(|c| !c.is_empty());
+        if let Some(text) = text {
+            out.insert(loc.path.clone(), text.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    out
+}
+
+/// A custom option's value, read by reflection: extension `name` in `options` (any `*Options`).
+fn option<O: buffa::Message + buffa::MessageName>(
+    pool: &Arc<DescriptorPool>,
+    options: &O,
+    name: &str,
+) -> Option<Value> {
+    let ext = pool.extension_by_name(name)?;
+    DynamicMessage::from_options(pool.clone(), options)?.field_by_number(ext.field().number()).cloned()
+}
+
+/// A field of a message value by name: its value when it's set.
+fn get<'a>(m: &'a DynamicMessage, name: &str) -> Option<&'a Value> {
+    let f = m.message_descriptor().field_by_name(name)?;
+    m.field_by_number(f.number())
+}
+
+fn enum_numbers(v: Option<Value>) -> Vec<i32> {
+    match v {
+        Some(Value::List(items)) => {
+            items.iter().filter_map(|i| if let Value::EnumNumber(n) = i { Some(*n) } else { None }).collect()
+        }
+        Some(Value::EnumNumber(n)) => vec![n],
+        _ => vec![],
+    }
+}
+
+fn number(v: Option<&Value>) -> u64 {
+    match v {
+        Some(Value::U64(n)) => *n,
+        Some(Value::U32(n)) => u64::from(*n),
+        Some(Value::I64(n)) => (*n).max(0) as u64,
+        Some(Value::I32(n)) => (*n).max(0) as u64,
+        _ => 0,
+    }
+}
+
+fn type_of(f: &FieldDescriptorProto) -> i32 {
+    f.r#type.map(|t| t as i32).unwrap_or(0)
+}
+
+fn repeated(f: &FieldDescriptorProto) -> bool {
+    f.label == Some(Label::LABEL_REPEATED)
+}
+
+fn message_typed(f: &FieldDescriptorProto) -> bool {
+    f.r#type == Some(Type::TYPE_MESSAGE)
+}
+
+fn type_name(f: &FieldDescriptorProto) -> &str {
+    f.type_name.as_deref().unwrap_or("")
+}
+
+fn name(f: &FieldDescriptorProto) -> &str {
+    f.name.as_deref().unwrap_or("")
+}
+
+/// A oneof of its own, not the hidden one proto3 makes for each `optional` field.
+fn real_oneof(msg: &DescriptorProto) -> bool {
+    msg.field.iter().any(|f| f.oneof_index.is_some() && !f.proto3_optional.unwrap_or(false))
+}
+
+struct Schema<'a> {
+    pool: &'a Arc<DescriptorPool>,
+    /// full name (`.pointman.v1.Post`) -> its message, its file's comments, its path in the file
+    messages: HashMap<String, (&'a DescriptorProto, usize, Vec<i32>)>,
+    notes: Vec<HashMap<Vec<i32>, String>>,
+    /// full name -> its values as people type them (normal, not PRIORITY_NORMAL)
+    enums: HashMap<String, Vec<String>>,
+    /// a resource's short name -> its address
+    resources: HashMap<String, String>,
+}
+
+impl<'a> Schema<'a> {
+    fn new(pool: &'a Arc<DescriptorPool>) -> Schema<'a> {
+        let mut s =
+            Schema { pool, messages: HashMap::new(), notes: vec![], enums: HashMap::new(), resources: HashMap::new() };
+        for (fi, f) in pool.files().iter().enumerate() {
+            s.notes.push(comments(f));
+            let prefix = format!(".{}", f.package.as_deref().unwrap_or(""));
+            for (i, m) in f.message_type.iter().enumerate() {
+                s.walk(m, &prefix, vec![4, i as i32], fi);
+            }
+            for e in &f.enum_type {
+                s.enums.insert(format!("{prefix}.{}", e.name.as_deref().unwrap_or("")), words(e));
+            }
+        }
+        s
+    }
+
+    fn walk(&mut self, msg: &'a DescriptorProto, prefix: &str, path: Vec<i32>, file: usize) {
+        let full = format!("{prefix}.{}", msg.name.as_deref().unwrap_or(""));
+        if let Some(Value::Message(r)) =
+            msg.options.as_option().and_then(|o| option(self.pool, o, "google.api.resource"))
+        {
+            if let Some(Value::List(patterns)) = get(&r, "pattern") {
+                if let Some(Value::String(p)) = patterns.first() {
+                    self.resources.insert(msg.name.clone().unwrap_or_default(), p.clone());
+                }
+            }
+        }
+        for (i, inner) in msg.nested_type.iter().enumerate() {
+            let mut p = path.clone();
+            p.extend([3, i as i32]);
+            self.walk(inner, &full, p, file);
+        }
+        for e in &msg.enum_type {
+            self.enums.insert(format!("{full}.{}", e.name.as_deref().unwrap_or("")), words(e));
+        }
+        self.messages.insert(full, (msg, file, path));
+    }
+
+    fn message(&self, full: &str) -> Option<&'a DescriptorProto> {
+        self.messages.get(full).map(|m| m.0)
+    }
+
+    fn behaviors(&self, f: &FieldDescriptorProto) -> Vec<i32> {
+        enum_numbers(f.options.as_option().and_then(|o| option(self.pool, o, "google.api.field_behavior")))
+    }
+
+    fn field_doc(&self, msg_full: &str, field: &FieldDescriptorProto, at: Vec<String>) -> Field {
+        let (msg, file, path) = &self.messages[msg_full];
+        let idx = msg.field.iter().position(|f| std::ptr::eq(f, field)).expect("a field of its message");
+        let mut key = path.clone();
+        key.extend([2, idx as i32]);
+        let doc = self.notes[*file].get(&key).cloned().unwrap_or_default();
+        let opts = field.options.as_option();
+        let rules = match opts.and_then(|o| option(self.pool, o, "buf.validate.field")) {
+            Some(Value::Message(m)) => Some(m),
+            _ => None,
+        };
+        let kind = match opts.and_then(|o| option(self.pool, o, "pointman.v1.text")) {
+            Some(Value::EnumNumber(n)) => n,
+            _ => 0,
+        };
+        let tn = type_name(field);
+        let mut typ = if message_typed(field) {
+            let short = tn.rsplit('.').next().unwrap_or("");
+            if short == "ItemRef" {
+                "task, epic, project or initiative id".to_string()
+            } else if PLAIN.contains(&tn) {
+                match short {
+                    "Timestamp" => "time",
+                    "Date" => "date (YYYY-MM-DD)",
+                    _ => "duration",
+                }
+                .to_string()
+            } else if let Some(base) = short.strip_suffix("Ref") {
+                // an id, or the name people use
+                let base = base.to_lowercase();
+                let name = match base.as_str() {
+                    "project" => "key",
+                    "member" => "handle",
+                    _ => "ref",
+                };
+                format!("{base} id or {name}")
+            } else if let Some(base) = short.strip_suffix("Id") {
+                format!("{} id", base.to_lowercase())
+            } else {
+                short.to_string()
+            }
+        } else if field.r#type == Some(Type::TYPE_ENUM) {
+            // its values as people type them
+            let values =
+                self.enums.get(tn).cloned().unwrap_or_else(|| vec![tn.rsplit('.').next().unwrap_or("").into()]);
+            format!("one of {}", values.join(", "))
+        } else {
+            match type_of(field) {
+                1 | 2 => "number",
+                3 | 4 | 5 | 13 | 17 | 18 => "integer",
+                8 => "true or false",
+                12 => "bytes",
+                _ => "text",
+            }
+            .to_string()
+        };
+        let mut limits = vec![];
+        if kind == 1 {
+            typ = "Markdown".into();
+            limits.push("at most 40,000 characters".to_string());
+        } else if kind == 2 {
+            typ = "a title".into();
+            limits.push("one line, at most 200 characters".to_string());
+        }
+        let mut required = self.behaviors(field).contains(&REQUIRED);
+        if let Some(rules) = &rules {
+            if matches!(get(rules, "required"), Some(Value::Bool(true))) {
+                required = true;
+            }
+            if let Some(Value::Message(s)) = get(rules, "string") {
+                if number(get(s, "min_len")) > 0 {
+                    required = true;
+                }
+                let max = number(get(s, "max_len"));
+                if max > 0 {
+                    limits.push(format!("at most {} characters", thousands(max)));
+                }
+                if let Some(Value::String(p)) = get(s, "pattern") {
+                    if !p.is_empty() {
+                        limits.push(format!("matches {p}"));
+                    }
+                }
+            }
+            if let Some(Value::Message(r)) = get(rules, "repeated") {
+                let min = number(get(r, "min_items"));
+                if min > 0 {
+                    required = true;
+                    if min > 1 {
+                        limits.push(format!("at least {min}"));
+                    }
+                }
+            }
+        }
+        Field {
+            name: name(field).to_string(),
+            typ: if repeated(field) { format!("list of {typ}") } else { typ },
+            required,
+            optional: field.proto3_optional.unwrap_or(false),
+            doc,
+            limits,
+            words: Some(tn == ".pointman.v1.Block"),
+            at,
+        }
+    }
+
+    /// A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its id),
+    /// and one level into a message it holds (Task's Work), so `--title`, not `--work`.
+    fn settable(&self, msg_full: &str, update: bool, depth: usize, at: &[String]) -> Vec<Field> {
+        let msg = self.messages[msg_full].0;
+        let mut out = vec![];
+        for g in &msg.field {
+            let b = self.behaviors(g);
+            if b.contains(&OUTPUT_ONLY) || b.contains(&IDENTIFIER) {
+                continue;
+            }
+            let here = [at, &[name(g).to_string()]].concat();
+            let inner = type_name(g);
+            if message_typed(g)
+                && !repeated(g)
+                && depth == 0
+                && !PLAIN.contains(&inner)
+                && !inner.ends_with("Id")
+                && !inner.ends_with("Ref")
+                && self.message(inner).is_some_and(|m| !real_oneof(m))
+            {
+                out.extend(self.settable(inner, update, depth + 1, &here));
+                continue;
+            }
+            let mut d = self.field_doc(msg_full, g, here);
+            if update {
+                d.required = false;
+            }
+            out.push(d);
+        }
+        out
+    }
+}
+
+/// An enum's values as people type them: `normal`, not `PRIORITY_NORMAL`, and never the unspecified one.
+fn words(e: &buffa_descriptor::generated::descriptor::EnumDescriptorProto) -> Vec<String> {
+    let prefix = format!("{}_", snake(e.name.as_deref().unwrap_or("")).to_uppercase());
+    e.value
+        .iter()
+        .filter_map(|v| v.name.as_deref())
+        .filter(|n| !n.ends_with("UNSPECIFIED"))
+        .map(|n| n.strip_prefix(&prefix).unwrap_or(n).to_lowercase())
+        .collect()
+}
+
+/// Each pointman service in `pool`, with its methods' doors.
+pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
+    let s = Schema::new(pool);
+    let mut services = vec![];
+    for (fi, f) in pool.files().iter().enumerate() {
+        if !f.package.as_deref().unwrap_or("").starts_with("pointman") {
+            continue;
+        }
+        let notes = &s.notes[fi];
+        for (si, svc) in f.service.iter().enumerate() {
+            let mut methods = vec![];
+            for (mi, m) in svc.method.iter().enumerate() {
+                let mname = m.name.as_deref().unwrap_or("");
+                let (verb, noun) = match STANDARD.iter().find(|v| mname.starts_with(*v)) {
+                    Some(v) => {
+                        let noun = &mname[v.len()..];
+                        (v.to_string(), if *v == "List" { singular(noun) } else { noun }.to_string())
+                    }
+                    None => {
+                        // the custom verb: its first word (MoveBlock's Move)
+                        let end = mname
+                            .char_indices()
+                            .skip(1)
+                            .find(|(_, c)| !c.is_lowercase())
+                            .map_or(mname.len(), |(i, _)| i);
+                        (mname[..end].to_string(), mname[end..].to_string())
+                    }
+                };
+                let req_full = m.input_type.clone().unwrap_or_default();
+                let req = s.messages[&req_full].0;
+                let fields: HashMap<&str, &FieldDescriptorProto> = req.field.iter().map(|f| (name(f), f)).collect();
+                let path = s.resources.get(&noun).map(|pattern| {
+                    let item = format!("/v1/{pattern}");
+                    let collection = item.rsplit_once('/').map_or(item.as_str(), |(c, _)| c).to_string();
+                    let mut path = match verb.as_str() {
+                        "Create" | "List" => collection,
+                        "Get" | "Update" | "Delete" => item.clone(),
+                        _ => format!("{item}:{}{}", verb[..1].to_lowercase(), &verb[1..]),
+                    };
+                    // a path variable is the request's field of that name, or the resource inside it (its id)
+                    for var in vars(&path.clone()) {
+                        let held = fields.get(var);
+                        if held.is_some_and(|h| message_typed(h) && type_name(h).ends_with(&format!(".{noun}"))) {
+                            path = path.replace(&format!("{{{var}}}"), &format!("{{{var}.id}}"));
+                        }
+                    }
+                    path
+                });
+                let http = match verb.as_str() {
+                    "Create" => "POST",
+                    "Get" | "List" => "GET",
+                    "Update" => "PATCH",
+                    "Delete" => "DELETE",
+                    _ => "POST",
+                };
+                let in_path: HashSet<&str> =
+                    path.as_deref().map(vars).unwrap_or_default().into_iter().map(var_name).collect();
+                let mut docs: Vec<Field> = vec![];
+                // a resource kept as one input, its id the argument (a block: one of many kinds)
+                let mut whole: Option<String> = None;
+                for fl in &req.field {
+                    let fname = name(fl);
+                    if IMPLIED.contains(&fname) || type_name(fl) == ".google.protobuf.FieldMask" {
+                        continue; // the change list: the fields given
+                    }
+                    let held = s.message(type_name(fl));
+                    let resource = held.filter(|h| s.resources.contains_key(h.name.as_deref().unwrap_or("")));
+                    if (verb == "Create" || verb == "Update") && message_typed(fl) && !repeated(fl) {
+                        if let Some(h) = resource {
+                            if real_oneof(h) {
+                                whole = Some(fname.to_string());
+                                let mut d = s.field_doc(&req_full, fl, vec![fname.into()]);
+                                d.typ = format!("{} (JSON file)", h.name.as_deref().unwrap_or(""));
+                                docs.push(d);
+                            } else {
+                                // a list is changed by its _add and _remove when the request has them
+                                let edits: HashSet<&str> =
+                                    fields.keys().filter_map(|n| n.strip_suffix("_add")).collect();
+                                let set = s.settable(type_name(fl), verb == "Update", 0, &[fname.into()]);
+                                docs.extend(set.into_iter().filter(|d| !edits.contains(d.name.as_str())));
+                            }
+                            continue;
+                        }
+                    }
+                    if fname.ends_with("_add") || fname.ends_with("_remove") {
+                        let mut d = s.field_doc(&req_full, fl, vec![fname.into()]);
+                        let (base, op) = fname.rsplit_once('_').unwrap_or((fname, ""));
+                        d.doc = if op == "add" {
+                            format!("Add to its {base}, keeping what's there.")
+                        } else {
+                            format!("Take these from its {base}.")
+                        };
+                        docs.push(d);
+                        continue;
+                    }
+                    if type_name(fl).ends_with(".PageRequest") {
+                        // every list pages the same way
+                        let page = |n: &str, typ: &str, doc: &str| Field {
+                            name: n.into(),
+                            typ: typ.into(),
+                            required: false,
+                            optional: true,
+                            doc: doc.into(),
+                            limits: vec![],
+                            words: None,
+                            at: vec![fname.into(), n.into()],
+                        };
+                        docs.push(page("after", "text", "The page after this one: the `next` of the last."));
+                        docs.push(page("limit", "integer", "How many at most."));
+                        continue;
+                    }
+                    docs.push(s.field_doc(&req_full, fl, vec![fname.into()]));
+                }
+                for d in docs.iter_mut().filter(|d| in_path.contains(d.name.as_str())) {
+                    d.required = true;
+                }
+                let rest: Vec<String> =
+                    docs.iter().filter(|d| !in_path.contains(d.name.as_str())).map(|d| d.name.clone()).collect();
+                let mut callers = m
+                    .options
+                    .as_option()
+                    .map(|o| enum_numbers(option(pool, o, "pointman.v1.callers")))
+                    .unwrap_or_default();
+                if callers.is_empty() {
+                    callers = vec![1, 2];
+                }
+                let own = noun.to_lowercase();
+                let mut positional: Vec<String> = if fields.contains_key(own.as_str())
+                    && verb != "Create"
+                    && verb != "List"
+                    && whole.as_deref() != Some(own.as_str())
+                {
+                    vec![own.clone()]
+                } else {
+                    vec![]
+                };
+                if let (Some(w), "Update") = (&whole, verb.as_str()) {
+                    // the id from the path is the argument; the block itself a file
+                    positional = vec![format!("{own}_id")];
+                    docs.insert(
+                        0,
+                        Field {
+                            name: format!("{own}_id"),
+                            typ: format!("{own} id"),
+                            required: true,
+                            optional: false,
+                            doc: format!("The {own}."),
+                            limits: vec![],
+                            words: None,
+                            at: vec![w.clone(), "id".into()],
+                        },
+                    );
+                }
+                if verb == "Create" {
+                    // what it's called or says: a required title or text first, else its words
+                    let first = |keep: &dyn Fn(&Field) -> bool| docs.iter().find(|d| keep(d)).map(|d| d.name.clone());
+                    positional = first(&|d| d.required && ["Markdown", "a title", "text"].contains(&d.typ.as_str()))
+                        .or_else(|| first(&|d| ["Markdown", "a title"].contains(&d.typ.as_str())))
+                        .or_else(|| first(&|d| d.words == Some(true) && d.typ.starts_with("list of")))
+                        .into_iter()
+                        .collect();
+                }
+                let flags: Vec<&Field> = docs.iter().filter(|d| !positional.contains(&d.name)).collect();
+                let command = format!(
+                    "{} {}",
+                    kebab(&plural(&noun)),
+                    if STANDARD.contains(&verb.as_str()) { verb.to_lowercase() } else { kebab(&verb) }
+                );
+                let mut usage = format!("pointman {command}");
+                for p in &positional {
+                    let many = docs.iter().any(|d| &d.name == p && d.words == Some(true));
+                    usage.push_str(&format!(" <{p}>{}", if many { "..." } else { "" }));
+                }
+                for d in flags.iter().filter(|d| d.required) {
+                    usage.push_str(&format!(" --{} <{}>", kebab(&d.name), d.typ));
+                }
+                if flags.iter().any(|d| !d.required) {
+                    usage.push_str(" [flags]");
+                }
+                let callers: Vec<String> = callers
+                    .iter()
+                    .map(|c| match c {
+                        1 => "people",
+                        2 => "agents",
+                        _ => "nodes",
+                    })
+                    .map(str::to_string)
+                    .collect();
+                let output = m.output_type.clone().unwrap_or_default();
+                methods.push(Door {
+                    method: mname.to_string(),
+                    doc: notes.get(&vec![6, si as i32, 2, mi as i32]).cloned().unwrap_or_default(),
+                    http: http.to_string(),
+                    place: if http == "POST" || http == "PATCH" { "body" } else { "query" }.to_string(),
+                    rest,
+                    mcp: callers.iter().any(|c| c == "agents").then(|| snake(mname)),
+                    cli: format!("pointman {command}"),
+                    slash: format!("/{command}"),
+                    usage,
+                    callers,
+                    fields: docs,
+                    positional,
+                    response: output.rsplit('.').next().unwrap_or("").to_string(),
+                    input: req_full.trim_start_matches('.').to_string(),
+                    output: output.trim_start_matches('.').to_string(),
+                    path,
+                });
+            }
+            services.push(Service {
+                service: svc.name.clone().unwrap_or_default(),
+                doc: notes.get(&vec![6, si as i32]).cloned().unwrap_or_default(),
+                file: f.name.clone().unwrap_or_default(),
+                methods,
+            });
+        }
+    }
+    services
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// Core's doors: its own derivation (src/messageboard/typed/doors.py) over the same descriptors, as
+    /// proto/tools/surfaces.py prints them, run through uv in core's environment.
+    pub(crate) fn surfaces() -> Value {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out = std::process::Command::new("uv")
+            .args(["run", "--frozen", "python", "proto/tools/surfaces.py"])
+            .current_dir(&repo)
+            .output()
+            .expect("this test runs core's derivation (proto/tools/surfaces.py) through uv, which isn't here");
+        assert!(out.status.success(), "surfaces.py: {}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).expect("surfaces.py prints JSON")
+    }
+
+    /// Every service's doors, as core derives them: routes, tools, commands, inputs, help.
+    #[test]
+    fn the_same_doors_as_cores() {
+        let ours = serde_json::to_value(doors(crate::types::pool())).unwrap();
+        let theirs = surfaces()["services"].clone();
+        let names = |v: &Value| -> Vec<String> {
+            v.as_array().unwrap().iter().map(|s| s["service"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(names(&ours), names(&theirs));
+        for (o, t) in ours.as_array().unwrap().iter().zip(theirs.as_array().unwrap()) {
+            for (om, tm) in o["methods"].as_array().unwrap().iter().zip(t["methods"].as_array().unwrap()) {
+                assert_eq!(om, tm, "{}.{}", o["service"], om["method"]);
+            }
+            assert_eq!(o, t);
+        }
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(snake("CreatePost"), "create_post");
+        assert_eq!(kebab("reply_to"), "reply-to");
+        assert_eq!(plural("Post"), "Posts");
+        assert_eq!(plural("Search"), "Searches");
+        assert_eq!(singular("Posts"), "Post");
+        assert_eq!(thousands(40_000), "40,000");
+        assert_eq!(thousands(200), "200");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(vars("/v1/workspaces/{workspace}/posts/{post.id}:move"), ["workspace", "post.id"]);
+        assert_eq!(var_name("post.id"), "post");
+    }
+}

@@ -299,6 +299,14 @@ changes on the wire for anyone until then.
   The apps' Swift client comes from it (TYPES-11).
 - **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its text blocks;
   other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
+- **Rust types:** node/build.rs runs buffa over src/pointman/descriptors.pb (no protoc on any build), so the node
+  and CLI's types are always the checked-in descriptors' (node/src/types.rs): standard JSON through serde, and
+  reflection with our options readable. Tests round-trip a post with core's own JSON.
+- **The CLI's commands:** `pointman posts create|list|get|delete` are built when it starts, from the same descriptors
+  (node/src/cli/doors.rs ports doors.py over buffa's reflection; typed.rs makes the commands and calls). A test runs
+  proto/tools/surfaces.py and holds every service's doors, and each posts command's usage, arguments and flags,
+  equal to core's. They sign in as `tasks` does (an agent's or person's token); `delete` goes through the person's
+  approval card.
 
 ## Later
 

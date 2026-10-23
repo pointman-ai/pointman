@@ -9,6 +9,7 @@ pub mod attach; // P9 (MB-346)
 pub mod board;
 pub mod core; // MB-379
 pub mod devices; // James, 4551 [5364]
+pub mod doors; // TYPES-4: each method's doors, from the .proto files
 pub mod extensions;
 pub mod health;
 pub mod machine;
@@ -25,6 +26,7 @@ pub mod setup; // P2
 pub mod slash; // thread 7431 [13755]: the slash commands, in the same words
 pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
+pub mod typed; // TYPES-4: `pointman posts …`, read from the .proto files
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal
 pub mod workflows; // FLOW-5: `pointman workflows`

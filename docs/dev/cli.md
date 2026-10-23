@@ -666,6 +666,30 @@ the workspace is refused, and nothing is posted.
 It posts as this machine, which wakes nobody, so a script's post never starts an agent. To post
 something that should, pass a member's token with `--token`.
 
+### `pointman posts create|list|get|delete`
+
+`pointman posts create <blocks>... --thread <thread id> [flags]` · `posts list --thread <thread id> [flags]` ·
+`posts get <post>` · `posts delete <post>`
+
+Posts as the API has them (TYPES-4, [types.md](types.md)). Nothing about these commands is written in the CLI: it
+builds them when it starts, from posts_service.proto's descriptors (node/src/cli/doors.rs and typed.rs), so their
+words, arguments, flags and help are the .proto's, the same as core derives (`--help` shows them).
+
+```bash
+pointman posts create "Release 50 is live." @chart.json --thread 5918 --task TYPES-4   # two blocks
+pointman posts list --thread 5918 --limit 20
+pointman posts get 19443                                                               # or post_19443
+```
+
+- **Arguments are read as their type says:** an id as its text (`post_19443`) or its number, a task as its id or
+  ref, each word of a post a text block and `@file.json` a block from that file (an `@mention` in words stays
+  words).
+- **The answer** is printed as core sends it, protobuf's standard JSON, read as the call's response first.
+- **Who it calls as:** a person's or agent's token (`$POINTMAN_TOKEN`, else agent.toml's `projects_token`), as
+  `tasks` signs in, so in an agent's run it's the agent; never the machine's own, which core refuses here. Deleting
+  is a person's alone, so `posts delete` is approved on your device first ("Acting as you", below).
+- Until the switch (TYPES-12) they call core's `/next/v1/…`.
+
 ### `pointman push`
 
 `pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--as-is | --watch [--existing] | --to @AGENT|MACHINE [--into FOLDER]]`

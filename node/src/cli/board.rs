@@ -763,25 +763,32 @@ struct Projects {
     ws: std::cell::OnceCell<String>,
 }
 
+/// Core as a person or an agent, for what the machine's own token can't do (read projects, post): `--token`, else
+/// $POINTMAN_TOKEN, else agent.toml's `projects_token`, so in an agent's run it's the agent; the server `--server`,
+/// else $POINTMAN_SERVER, else agent.toml's. `command` is what needs it, for the error.
+pub(crate) fn person_or_agent(token: Option<&str>, server: Option<&str>, command: &str) -> Result<Core> {
+    let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
+    let token = token
+        .map(str::to_string)
+        .filter(|t| !t.is_empty())
+        .or_else(|| from_env("TOKEN"))
+        .or_else(|| agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty()));
+    let Some(token) = token else {
+        bail!(
+            "pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or agent.toml's \
+             projects_token (the machine's own token can't read projects or post)"
+        )
+    };
+    let server = match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
+        Some(s) => s,
+        None => setup()?.server,
+    };
+    Core::new(&server, &token)
+}
+
 impl Projects {
     fn connect(token: Option<&str>, server: Option<&str>, command: &str) -> Result<Projects> {
-        let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
-        let token = token
-            .map(str::to_string)
-            .filter(|t| !t.is_empty())
-            .or_else(|| from_env("TOKEN"))
-            .or_else(|| agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty()));
-        let Some(token) = token else {
-            bail!(
-                "pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or agent.toml's \
-                 projects_token (the machine's own token can't read projects)"
-            )
-        };
-        let server = match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
-            Some(s) => s,
-            None => setup()?.server,
-        };
-        Ok(Projects { core: Core::new(&server, &token)?, ws: std::cell::OnceCell::new() })
+        Ok(Projects { core: person_or_agent(token, server, command)?, ws: std::cell::OnceCell::new() })
     }
 
     fn ws(&self) -> Result<&str> {

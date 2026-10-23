@@ -15,6 +15,12 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
 /// Every (method, path) the CLI calls, with `{x}` for a part that varies.
 pub const PATHS: &[(&str, &str)] = &[
+    // TYPES-4: posts' routes from posts_service.proto, under /next until the switch (cli/typed.rs; a test there
+    // checks each of its routes is here)
+    ("POST", "/next/v1/workspaces/{ws}/posts"),
+    ("GET", "/next/v1/workspaces/{ws}/posts"),
+    ("GET", "/next/v1/workspaces/{ws}/posts/{post}"),
+    ("DELETE", "/next/v1/workspaces/{ws}/posts/{post}"),
     ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
