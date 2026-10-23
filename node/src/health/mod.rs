@@ -13,10 +13,9 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde_json::{json, Value};
-
 use crate::sessions::Sessions;
+use crate::socketwire;
+use crate::types::pointman::node::v1::{SocketHealthPart, SocketNodeFixAnswer, SocketNodeFixRequest, SocketNodeHealthAnswer};
 
 pub const NODE_PART: &str = "node/pointman-node";
 pub const SESSIONS_PART: &str = "node/sessions";
@@ -29,13 +28,24 @@ pub mod fseventsd;
 pub mod mcp;
 pub mod report;
 
-fn part(id: &str, kind: &str, name: &str, version: Option<String>, state: &str, why: Option<String>) -> Value {
-    json!({"id": id, "kind": kind, "parent": if id == NODE_PART || id == SESSIONS_PART { Some("node") } else { None },
-           "name": name, "version": version, "latest": null, "state": state, "needs": [], "why": why, "for": null})
+fn part(id: &str, kind: &str, name: &str, version: Option<String>, state: &str, why: Option<String>) -> SocketHealthPart {
+    SocketHealthPart {
+        id: id.into(),
+        kind: kind.into(),
+        parent: (id == NODE_PART || id == SESSIONS_PART).then(|| "node".to_string()),
+        name: name.into(),
+        version,
+        state: state.into(),
+        why,
+        ..Default::default()
+    }
 }
 
+/// The nothing a part says in `null`: the node's own say it for all but `parent`, which it fills when it has one.
+pub const PART_NULLS: [&str; 5] = ["parent", "version", "latest", "why", "used_for"];
+
 /// `node.health`: this node's parts.
-pub async fn parts(sessions: &Sessions) -> Value {
+pub async fn parts(sessions: &Sessions) -> SocketNodeHealthAnswer {
     let mut out =
         vec![part(NODE_PART, "node", "pointman-node", Some(env!("CARGO_PKG_VERSION").to_string()), "ok", None)];
     let (all, going) = sessions.counts();
@@ -45,20 +55,17 @@ pub async fn parts(sessions: &Sessions) -> Value {
         (n, g) => format!("{g} open, {} ended", n - g),
     };
     out.push(part(SESSIONS_PART, "node", "resident sessions", None, "ok", Some(why)));
-    json!({"ok": true, "parts": out})
+    SocketNodeHealthAnswer { ok: true, parts: out, ..Default::default() }
 }
 
-#[derive(Deserialize)]
-struct FixLine {
-    #[serde(default)]
-    part: String,
-    #[serde(default)]
-    action: String,
+/// A part another module reports as JSON (an extension's: it goes to core's own report too), as the socket's part.
+pub fn part_of(v: &serde_json::Value) -> Option<SocketHealthPart> {
+    socketwire::read(&v.to_string()).ok()
 }
 
 /// A fix line's part and action, as `node.fix` sends them.
 pub fn fix_part(line: &str) -> Option<(String, String)> {
-    serde_json::from_str::<FixLine>(line).ok().map(|f| (f.part, f.action))
+    socketwire::read::<SocketNodeFixRequest>(line).ok().map(|f| (f.part, f.action))
 }
 
 /// Whether launchd or systemd runs this node, so it comes back after it stops.
@@ -83,15 +90,19 @@ pub fn restart_soon() {
 }
 
 /// `node.fix {part, action}`: done (with what to say), or why not.
-pub fn fix(line: &str, machine: &str) -> Result<Value, String> {
-    let f: FixLine = serde_json::from_str(line).map_err(|e| format!("not a fix: {e}"))?;
+pub fn fix(line: &str, machine: &str) -> Result<SocketNodeFixAnswer, String> {
+    let f = socketwire::read::<SocketNodeFixRequest>(line).map_err(|e| format!("not a fix: {e}"))?;
     match (f.part.as_str(), f.action.as_str()) {
         (NODE_PART, "restart") => {
             if !supervised() {
                 return Err(format!("{machine}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
             }
             restart_soon();
-            Ok(json!({"ok": true, "message": format!("{machine}'s pointman-node is restarting")}))
+            Ok(SocketNodeFixAnswer {
+                ok: true,
+                message: format!("{machine}'s pointman-node is restarting"),
+                ..Default::default()
+            })
         }
         (NODE_PART, "update") => Err(format!(
             "update pointman-node on {machine} from its release (node/packaging/install-macos.sh): core doesn't serve it yet"
