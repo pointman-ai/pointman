@@ -965,8 +965,7 @@ struct SearchResultsView: View {
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) {          // ↑↓ are the list's own; Return opens the picked row
             ListKeys.press($0, nav, picked: picked != nil, move: move, act: { if let picked { open(picked) } },
-                           row: { if case .thread(let hit)? = picked { ThreadMenuRow(hit, known: model.known(hit)) } else { nil } }(),
-                           model: model)
+                           row: pickedRow, model: model)
         }
         // ⌥⌘2, ↓ in the search field, Esc in a reply box; not one left from before the results showed (Esc in a reply box
         // with Today in the middle), which took the keys from the field at the first letter typed
@@ -1016,6 +1015,12 @@ struct SearchResultsView: View {
     }
 
     private var asked: String { query.trimmingCharacters(in: .whitespaces) }
+
+    /// the picked row's thread, for its keys (MB-623)
+    private var pickedRow: ThreadMenuRow? {
+        guard case .thread(let hit)? = picked else { return nil }
+        return ThreadMenuRow(hit, known: model.known(hit))
+    }
 
     /// every row, in the order they're drawn: tasks, threads, files
     private var rows: [Row] {

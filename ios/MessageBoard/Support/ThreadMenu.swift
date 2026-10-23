@@ -116,16 +116,17 @@ struct ThreadMenuItems: View {
     let row: ThreadMenuRow
 
     var body: some View {
-        if row.unread, let read = row.read {
+        let read = row.unread ? row.read : nil
+        let needs = model.needsItems(row)
+        if let read {
             Button { model.markRead(read) } label: { Label("Mark as Read", systemImage: "envelope.open") }
         }
-        let needs = model.needsItems(row)
         if !needs.isEmpty {
             ForEach(NeedsAct.allCases, id: \.self) { act in
                 Button { model.needs(act, needs) } label: { Label(act.title, systemImage: act.symbol) }
             }
         }
-        Divider()
+        if read != nil || !needs.isEmpty { Divider() }
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
             model.notice = "Copied the thread's link"
