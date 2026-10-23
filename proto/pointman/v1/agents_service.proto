@@ -26,6 +26,7 @@ import "pointman/v1/ids.proto";
 import "pointman/v1/jobs.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/signed.proto";
 
 service AgentService {
   // The workspace's agents and their settings, by handle.

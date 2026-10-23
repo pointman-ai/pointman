@@ -9,6 +9,7 @@ from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import jobs_pb2 as _jobs_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import signed_pb2 as _signed_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -118,8 +119,8 @@ class MoveAgentRequest(_message.Message):
     to_machine: _ids_pb2.MachineId
     folder: str
     dry_run: bool
-    signed: _common_pb2.Signed
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., from_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., to_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., dry_run: _Optional[bool] = ..., signed: _Optional[_Union[_common_pb2.Signed, _Mapping]] = ...) -> None: ...
+    signed: _signed_pb2.Signed
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., from_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., to_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., dry_run: _Optional[bool] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class MoveAgentResponse(_message.Message):
     __slots__ = ("job", "linked")

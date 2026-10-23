@@ -1,0 +1,18 @@
+// A request one of your devices signed (docs/dev/terminals-signing.md): core checks it and passes it to the node
+// unchanged, and the node checks it against the devices pinned there. Opening a terminal, answering a session's
+// question, approving a permission rule, controlling a pane and letting a device in each carry one.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+
+message Signed {
+  // The signing device's fingerprint, like 1A2B-3C4D-5E6F-7A8B.
+  string device = 1 [(buf.validate.field).string = {min_len: 1, max_len: 19}];
+  // JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for
+  // what one machine does. Kept as text, since the signature is over its bytes.
+  string payload = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  // ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload: base64 of the raw r‖s (64 bytes).
+  string signature = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
