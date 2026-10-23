@@ -118,3 +118,51 @@ message ObjectId {
     string url = 30;  // a link outside Pointman
   }
 }
+
+// ---- agents and extensions (TYPES-5: agents, extensions, github, jobs, syncs, nodes, machines)
+
+message JobId {
+  option (pointman.v1.id_prefix) = "job";
+  string value = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"];
+}
+
+// A node: its token's number.
+message NodeId {
+  option (pointman.v1.id_prefix) = "node";
+  string value = 1 [(buf.validate.field).string.pattern = "^node_[1-9][0-9]*$"];
+}
+
+message SyncId {
+  option (pointman.v1.id_prefix) = "sync";
+  string value = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
+}
+
+// An account's sign-in, under way or done.
+message SignInId {
+  option (pointman.v1.id_prefix) = "sgn";
+  string value = 1 [(buf.validate.field).string.pattern = "^sgn_[1-9][0-9]*$"];
+}
+
+// A channel's follow of a GitHub repo.
+message GithubFollowId {
+  option (pointman.v1.id_prefix) = "ghf";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghf_[1-9][0-9]*$"];
+}
+
+// A GitHub App installation: GitHub's own number for it.
+message GithubInstallationId {
+  option (pointman.v1.id_prefix) = "ghi";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghi_[1-9][0-9]*$"];
+}
+
+// An extension by its id: its manifest's (rota), an MCP server's name (spacesheep), or a claude.ai connector's
+// (claude.ai Gmail), where an agent is given one. Core keeps extensions by these words, not by numbers.
+message ExtensionId {
+  string value = 1 [(buf.validate.field).string.pattern = "^(?:[a-z0-9][a-z0-9_-]{0,31}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$"];
+}
+
+// A machine by its name (mac-m4), as its node goes by: core keeps machines by name (machine_keys, owned_machines)
+// and has no number for one, so MachineId has nothing behind it yet.
+message MachineName {
+  string value = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,32}$"];
+}

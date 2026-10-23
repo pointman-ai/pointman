@@ -1,0 +1,262 @@
+// Agents' calls (TYPES-5): the registry, runs, who's at work and who's available. An agent is named by its id or
+// its handle. Changing, registering, moving and stopping are a person's, through an app.
+//
+//   ListAgents              GET   /v1/workspaces/{workspace}/agents
+//   GetAgent                GET   /v1/workspaces/{workspace}/agents/{agent}
+//   UpdateAgent             PATCH /v1/workspaces/{workspace}/agents/{agent}
+//   RegisterAgent           POST  /v1/workspaces/{workspace}/agents/{agent}:register
+//   MoveAgent               POST  /v1/workspaces/{workspace}/agents/{agent}:move
+//   GetAgentSession         GET   /v1/workspaces/{workspace}/agents/{agent}/session
+//   ListUnregisteredAgents  GET   /v1/workspaces/{workspace}/unregistered-agents
+//   ListRuns, GetRun        GET   /v1/workspaces/{workspace}/runs[/{run}]
+//   StopRun                 POST  /v1/workspaces/{workspace}/runs/{run}:stop
+//   ListRunActivity         GET   /v1/workspaces/{workspace}/runs/{run}/activity
+//   ListAtWork, GetAtWork   GET   /v1/workspaces/{workspace}/at-work[/{agent}]
+//   ListAvailable           GET   /v1/workspaces/{workspace}/available
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/agents.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+
+service AgentService {
+  // The workspace's agents and their settings, by handle.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse);
+  // One agent and its settings.
+  rpc GetAgent(GetAgentRequest) returns (GetAgentResponse);
+  // Change an agent's settings: owners and admins. Its next wake has them.
+  rpc UpdateAgent(UpdateAgentRequest) returns (UpdateAgentResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.
+  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Move an agent's session into a node, on its machine or another: a job for the node it runs on. Owners and admins.
+  rpc MoveAgent(MoveAgentRequest) returns (MoveAgentResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Which conversation an agent is, where, and whether it's open now: owners and admins.
+  rpc GetAgentSession(GetAgentSessionRequest) returns (GetAgentSessionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
+  rpc ListUnregisteredAgents(ListUnregisteredAgentsRequest) returns (ListUnregisteredAgentsResponse);
+}
+
+service RunService {
+  // Agents' runs you can see, the newest first.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  // One run.
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  // Stop a run: its node ends the session. A person, not a guest.
+  rpc StopRun(StopRunRequest) returns (StopRunResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // What a run has been doing, oldest first: each change in its activity, with when.
+  rpc ListRunActivity(ListRunActivityRequest) returns (ListRunActivityResponse);
+}
+
+service AtWorkService {
+  // Everyone at work now, busiest first: each running run, and each open session nobody woke.
+  rpc ListAtWork(ListAtWorkRequest) returns (ListAtWorkResponse);
+  // One agent at work: its busiest row. Not found once it's stopped.
+  rpc GetAtWork(GetAtWorkRequest) returns (GetAtWorkResponse);
+}
+
+service AvailableService {
+  // Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer,
+  // who posted lately, and agents that would answer now.
+  rpc ListAvailable(ListAvailableRequest) returns (ListAvailableResponse);
+}
+
+message ListAgentsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListAgentsResponse {
+  repeated Agent agents = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message GetAgentRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+}
+message GetAgentResponse {
+  Agent agent = 1;
+  Linked linked = 2;
+}
+
+// Each setting to change, given as itself; the change list is the fields given (AIP-134). A setting in the mask
+// but not given is cleared.
+message UpdateAgentRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+  // Its new settings.
+  Agent changes = 3;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 4;
+  repeated string permissions_add = 5 [(buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}];
+  repeated string permissions_remove = 6 [(buf.validate.field).repeated.max_items = 100];
+}
+message UpdateAgentResponse {
+  Agent agent = 1;
+  Linked linked = 2;
+}
+
+message RegisterAgentRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+  // The machine whose node runs it.
+  MachineName machine = 3 [(buf.validate.field).required = true];
+  // Its folder there: an absolute path, or ~/….
+  string folder = 4 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // The client it runs on; unset: as it was, else Claude Code.
+  optional Client client = 5;
+  // The model it runs on.
+  optional string model = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/-]{1,100}$"];
+  // It lives in an open session in its node, instead of a run per wake.
+  optional bool resident = 7;
+  // The Claude session it is: kept as its one session, which core resumes when it wakes it.
+  optional string session_id = 8 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message RegisterAgentResponse {
+  Agent agent = 1;
+  Linked linked = 2;
+}
+
+message MoveAgentRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+  // The machine it runs on; unset: the one core knows for its session.
+  optional MachineName from_machine = 3;
+  // The machine whose node it moves into; unset: the one it runs on.
+  optional MachineName to_machine = 4;
+  // Its folder there, for a move to another machine; unset: the same path, the home folder swapped.
+  optional string folder = 5 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // The nodes say what they would do, and do nothing.
+  bool dry_run = 6;
+  // A device's signature for the move, passed to the node.
+  optional Signed signed = 7;
+}
+// The job that moves it: follow it with GetJob.
+message MoveAgentResponse {
+  Job job = 1;
+  Linked linked = 2;
+}
+
+message GetAgentSessionRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+}
+message GetAgentSessionResponse {
+  AgentSession session = 1;
+  Linked linked = 2;
+}
+
+message ListUnregisteredAgentsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListUnregisteredAgentsResponse {
+  repeated UnregisteredAgent agents = 1;
+  PageInfo page = 2;
+}
+
+message ListRunsRequest {
+  WorkspaceId workspace = 1;
+  // Only those running, or stopping.
+  bool active = 2;
+  // Only those woken in this channel.
+  optional ChannelId channel = 3;
+  // Only this agent's: its id or handle.
+  optional MemberRef agent = 4;
+  // Only runs at work at any time since then.
+  optional google.protobuf.Timestamp since = 5;
+  PageRequest page = 6;
+}
+message ListRunsResponse {
+  repeated Run runs = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message GetRunRequest {
+  WorkspaceId workspace = 1;
+  // The run.
+  RunId run = 2 [(buf.validate.field).required = true];
+}
+message GetRunResponse {
+  Run run = 1;
+  Linked linked = 2;
+}
+
+message StopRunRequest {
+  WorkspaceId workspace = 1;
+  // The run.
+  RunId run = 2 [(buf.validate.field).required = true];
+}
+message StopRunResponse {
+  Run run = 1;
+  Linked linked = 2;
+}
+
+message ListRunActivityRequest {
+  WorkspaceId workspace = 1;
+  // The run.
+  RunId run = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+message ListRunActivityResponse {
+  repeated RunActivity activity = 1;
+  PageInfo page = 2;
+}
+
+message ListAtWorkRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListAtWorkResponse {
+  repeated AtWork at_work = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message GetAtWorkRequest {
+  WorkspaceId workspace = 1;
+  // The agent: its id or handle.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
+}
+message GetAtWorkResponse {
+  AtWork at_work = 1;
+  Linked linked = 2;
+}
+
+message ListAvailableRequest {
+  WorkspaceId workspace = 1;
+  // Best for this thread: whoever's in it first.
+  optional ThreadId thread = 2;
+  // Best for this channel.
+  optional ChannelId channel = 3;
+  PageRequest page = 4;
+}
+message ListAvailableResponse {
+  repeated Available available = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}

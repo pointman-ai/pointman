@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/files.proto";
 import "pointman/v1/people.proto";
@@ -53,4 +54,16 @@ message Linked {
   repeated ProjectSummary projects = 6;
   repeated EpicSummary epics = 7;
   repeated TaskSummary tasks = 8;
+}
+
+// A request signed on one of your devices, passed unchanged to the node that checks it: a move, a secret's reveal,
+// an approval.
+message Signed {
+  // The device's fingerprint.
+  string device = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for
+  // what one machine does.
+  string payload = 2 [(buf.validate.field).string = {min_len: 1, max_len: 20000}];
+  // ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload: base64 of the raw r and s (64 bytes).
+  string signature = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
 }
