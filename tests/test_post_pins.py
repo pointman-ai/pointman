@@ -7,7 +7,6 @@ import time
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_launch import general
-from tests.test_server import make_token
 
 BASE = "/v1/workspaces/ws_1"
 TZ = {"tz": "Europe/London"}

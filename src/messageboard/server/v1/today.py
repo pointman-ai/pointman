@@ -3,8 +3,8 @@
 - **Your todos** (`/v1/me/todos`, todos.py): by day in your time zone, the history's days, and changes.
 - **Today** (`GET …/today`): the sections you chose (`app.today.sections`), in your order. Core builds its own
   as blocks, drawn by Today's own views exactly as Today draws them now: the rings, what's waiting on you,
-  your todos, what's done today, and the posts you pinned (MB-624) if you add it. An extension's section is the blocks pane its node reports with it (stream.py),
-  which the app opens.
+  your todos, what's done today, and the posts you pinned (MB-624) if you add it. An extension's section is the
+  blocks pane its node reports with it (stream.py), which the app opens.
 - **Inputs** (`POST …/today/input`): a tick, a swipe, an added todo, an unpin, as a block's input; 422 `refused`
   when not.
 - **`today.updated`** (pg.SCHEMA's triggers) names the sections that changed; its id is Today's `version`, so the

@@ -38,7 +38,8 @@ SEEN = """SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.de
                  COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
           FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
           WHERE p.member_id = ? AND p.workspace_id = ? AND ch.workspace_id = p.workspace_id
-            AND (ch.kind = 'channel' OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = p.member_id))"""
+            AND (ch.kind = 'channel'
+                 OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = p.member_id))"""
 
 
 def mine(conn, member_id: int, workspace_id: int, limit: int, before: int | None = None) -> list:
@@ -86,7 +87,7 @@ def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
             post = refs_.ref("post", f"post_{row['post_id']}", f"[{row['post_id']}]", "", "missing")
             if thread["state"] == "no_access":
                 thread = refs_.ref("thread", f"thr_{row['thread_id']}", f"thread {row['thread_id']}", "", "missing")
-        found.append({"post": post, "thread": thread, "channel": r.channel(row["channel_id"]), "side": bool(row["side"]),
-                      "pinned_at": row["pinned_at"], "author": r.member(row["author_id"]),
+        found.append({"post": post, "thread": thread, "channel": r.channel(row["channel_id"]),
+                      "side": bool(row["side"]), "pinned_at": row["pinned_at"], "author": r.member(row["author_id"]),
                       "excerpt": "" if gone(row) else excerpt(row["body"])})
     return found
