@@ -32,7 +32,7 @@ struct PaneContext: Hashable {
     }
 }
 
-/// Core's answer to `POST …/panes` (thread 5179 [5239]): the pane, and its last content when core has
+/// Core's answer to CreatePane (thread 5179 [5239]): the pane, and its last content when core has
 /// it (`snapshot`), so it draws at once. `state` is opening, open, away or closed; an away pane (its
 /// node gone) has no id, only the snapshot.
 struct PaneOpened: Decodable, Hashable {
@@ -68,6 +68,36 @@ struct PaneOpened: Decodable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, `extension`, open, machine, state, format, title, snapshot, group
         case openedBy = "opened_by"
+    }
+
+    init(id: String? = nil, extension ext: String, open: String? = nil, machine: String? = nil, state: String? = nil,
+         format: PaneFormat? = nil, title: String? = nil, openedBy: String? = nil, snapshot: Snapshot? = nil, video: VideoKey? = nil,
+         group: [PaneOpened]? = nil) {
+        self.id = id
+        self.extension = ext
+        self.open = open
+        self.machine = machine
+        self.state = state
+        self.format = format
+        self.title = title
+        self.openedBy = openedBy
+        self.snapshot = snapshot
+        self.video = video
+        self.group = group
+    }
+
+    /// CreatePane's pane: states and formats as words, who opened it from `linked`, a snapshot's blocks as today's block
+    /// dicts (TypedBlocks) and its time as /v1 wrote it.
+    init(_ p: Components.Schemas.Pane, linked: Linked) {
+        func format(_ f: String?) -> PaneFormat? { BoardV1.word(f, "PANE_FORMAT_").flatMap(PaneFormat.init(rawValue:)) }
+        let snapshot = p.snapshot.map { s in
+            Snapshot(format: format(s.format), title: s.title, asOf: s.asOf.map { BoardV1.fractional.string(from: $0) },
+                     blocks: s.blocks.map { .array($0.compactMap { TypedBlocks.dict($0, linked: linked) }) },
+                     board: s.board.flatMap { BoardV1.plain($0) })
+        }
+        self.init(id: p.id?.value, extension: p.extension ?? "", open: p.open, machine: p.machine?.value, state: BoardV1.word(p.state, "STATE_"),
+                  format: format(p.format), title: p.title, openedBy: linked.member(p.openedBy)?.handle, snapshot: snapshot,
+                  group: p.group.map { $0.map { PaneOpened($0, linked: linked) } })
     }
 }
 

@@ -788,17 +788,22 @@ struct API {
     func deleteSync(_ id: Int) async throws { try await v1.deleteSync("sync_\(id)", in: try await ws()) }
 
     /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's
-    /// time zone). Its specs are untyped in core's spec, so they're decoded as a posted chart is.
+    /// time zone), its typed Charts read as a posted chart is (TypedBlocks.spec).
     func telemetry(days: Int) async throws -> TelemetryBoard {
-        let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry", query: [
-            "days": String(days), "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
-        return try JSONDecoder().decode(TelemetryBoard.self, from: data)
+        let query = Operations.GetTelemetry.Input.Query(days: String(days), tz: String(TimeZone.current.secondsFromGMT() / 60))
+        switch try await v1.client.getTelemetry(path: .init(workspace: try await ws()), query: query) {
+        case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// Which panels the board shows, at what size, in order (PUT …/telemetry/layout).
+    /// Which panels the board shows, at what size, in order (UpdateTelemetryLayout).
     func setTelemetryLayout(_ layout: [TelemetryBoard.Slot]) async throws {
-        let body = try JSONEncoder().encode(["panels": layout])
-        _ = try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/telemetry/layout", body: body))
+        let panels = layout.map { Components.Schemas.PanelPlace(panel: $0.panel, size: BoardV1.enumValue($0.size, "PANEL_SIZE_")) }
+        switch try await v1.client.updateTelemetryLayout(path: .init(workspace: try await ws()), body: .json(.init(panels: panels))) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// The events behind a telemetry panel's points (its drill, MB-57): from one day to another, in
@@ -807,40 +812,71 @@ struct API {
         let day = DateFormatter()
         day.calendar = Calendar(identifier: .gregorian)
         day.dateFormat = "yyyy-MM-dd"
-        let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry/events", query: [
-            "events": kind, "from": day.string(from: from), "to": day.string(from: to),
-            "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
-        return try JSONDecoder().decode([TelemetryEvent].self, from: data)
+        let query = Operations.ListTelemetryEvents.Input.Query(events: kind, fromDay: day.string(from: from), toDay: day.string(from: to),
+                                                               tz: String(TimeZone.current.secondsFromGMT() / 60))
+        switch try await v1.client.listTelemetryEvents(path: .init(workspace: try await ws()), query: query) {
+        case .ok(let ok): return (try ok.body.json.telemetryEvents ?? []).map(TelemetryEvent.init)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     // MARK: panes (docs/dev/panes.md, MB-342)
-    // Plain requests: a pane's content and a layout's panes are the node's and the person's shapes,
-    // which the app reads as they come (Panes/), whatever core's spec types them as.
+    // A pane's target and state, and each pane in a layout, stay the node's and the person's own JSON (PaneLayout.Spec):
+    // core's typed messages carry them as free-form values.
 
-    /// Opens one of an extension's panes (POST …/panes): its id, or its snapshot if its node is away. `adding`:
-    /// what else the open carries (a video pane's machine, sealed key and signature: Panes/PaneVideo.swift).
-    func openPane(_ r: PaneRequest, adding: [String: Any] = [:]) async throws -> PaneOpened {
-        let body = try JSONSerialization.data(withJSONObject: r.body.merging(adding) { $1 })
-        return try JSONDecoder().decode(PaneOpened.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes", body: body)))
+    /// What else a pane's open carries: a video pane's machine, its key sealed to that machine, the open's id, and the open
+    /// signed by this device (Panes/PaneVideo.swift).
+    struct PaneAdding {
+        var machine: String?
+        var sealedKey: String?
+        var openId: String?
+        var signed: SignedRequest?
+    }
+
+    /// Opens one of an extension's panes (CreatePane): its id, or its snapshot if its node is away.
+    func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
+        let c = r.context
+        let context = Components.Schemas.PaneContext(agent: c.agent.map { .init(handle: $0) }, file: c.file.map { .init($0) }, item: c.item,
+                                                     post: c.post.map { .init($0) }, thread: c.thread.map { .init($0) })
+        let body = Components.Schemas.CreatePaneRequest(context: context, extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
+                                                        open: r.open,
+                                                        openId: adding.openId, sealedKey: adding.sealedKey,
+                                                        signed: adding.signed.map { .init($0) },
+                                                        target: try BoardV1.typed(from: { if case .object = r.target { r.target } else { JSONValue.object([:]) } }()))
+        switch try await v1.client.createPane(path: .init(workspace: try await ws()), body: .json(body)) {
+        case .created(let created):
+            let got = try created.body.json
+            return PaneOpened(got.pane ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Closes a pane (its node hears `close`). One already gone is fine.
     func closePane(_ id: String) async throws {
-        do { _ = try await fetch(request("DELETE", "/v1/workspaces/\(try await ws())/panes/\(id)")) }
-        catch APIError.http(404, _) { return }
+        switch try await v1.client.deletePane(path: .init(workspace: try await ws(), pane: id)) {
+        case .ok, .undocumented(404, _): return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// A screen pane's control (EXT-60, `POST …/panes/{id}/control`): a grant signed by this device, or `{signed:
-    /// null}` to end it. Core answers `{}`, or why not.
+    /// A screen pane's control (EXT-60, ControlPane): a grant signed by this device, or none to end it. Core answers
+    /// nothing, or why not.
     func paneControl(_ id: String, signed: SignedRequest?) async throws {
-        let s: Any = signed.map { ["device": $0.device, "payload": $0.payload, "signature": $0.signature] } ?? NSNull()
-        let body = try JSONSerialization.data(withJSONObject: ["signed": s])
-        _ = try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes/\(id)/control", body: body))
+        let body = Components.Schemas.ControlPaneRequest(pane: .init(id), signed: signed.map { .init($0) })
+        switch try await v1.client.controlPane(path: .init(workspace: try await ws(), pane: id), body: .json(body)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
     func paneLayout() async throws -> PaneLayout {
-        try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/layout")))
+        switch try await v1.client.getPaneLayout(path: .init(workspace: try await ws())) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return PaneLayout(got.layout ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// What saving a layout came to: saved (core's, with its new version), or another device or an agent
@@ -852,23 +888,23 @@ struct API {
 
     /// Saves your layout with the version it was made on.
     func savePaneLayout(_ layout: PaneLayout) async throws -> LayoutSave {
-        let body = try JSONEncoder().encode(layout)
-        let req = request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)
-        let (data, response) = try await Wire.shared.data(for: req)
-        // core's 409 carries the newer layout in its error: {"error": {code, message, current}}
-        if (response as? HTTPURLResponse)?.statusCode == 409,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
-           let newer = try? JSONDecoder().decode(PaneLayout.self, from: raw) {
-            return .newer(newer)
+        let body = Components.Schemas.UpdatePaneLayoutRequest(version: Int32(layout.version), windows: try layout.typedWindows())
+        switch try await v1.client.updatePaneLayout(path: .init(workspace: try await ws()), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return .saved(PaneLayout(got.layout ?? .init(), linked: Linked(got.linked)))
+        case .undocumented(409, _):
+            // saved first elsewhere: core's 409 carries the newer layout, but who saved it only as a member's id (no
+            // `linked`), and LayoutSync tells yours from an agent's by handle, so it's read again with its summaries
+            return .newer(try await paneLayout())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
     }
 
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
-        let body = try JSONSerialization.data(withJSONObject: ["share_panes": on])
-        return try JSONDecoder().decode(PaneLayout.Device.self, from: try await fetch(request("PUT", "/v1/me/devices/\(id)", body: body)))
+        let d = try await v1.shareDevicePanes(id, on)
+        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? on)
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
