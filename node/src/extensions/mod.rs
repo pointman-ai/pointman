@@ -46,6 +46,7 @@ pub mod sdk; // MB-379
 pub mod settings; // MB-383
 pub mod splits; // MB-356
 pub mod version;
+pub mod wire; // TYPES-9
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
