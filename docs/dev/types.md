@@ -375,6 +375,37 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
   Then the meta's blocks are dropped.
 
+## Extensions' protocol (TYPES-9)
+
+The node ⇄ extension protocol (extensions.md, "Running an extension") is `proto/pointman/extension/v1/protocol.proto`,
+a package of its own: it isn't the web API, so the doors serve `pointman.v1` only (shipwright, 5918 [19936]). It
+stays JSON-RPC 2.0 over the extension's stdio, one object a line; from the switch each method's params and answer are
+its messages in protobuf's standard JSON, and `initialize` says protocol 2.
+
+- **58 methods,** in two services: `ExtensionProcessService` (the extension answers: 20 requests, 8 notifications) and
+  `ExtensionHostService` (the node answers: 16 requests, 14 notifications). The inventory's 42 missed
+  credentials.code and .wait, mcp.*, the call and live-session methods and pane.viewers. `settings.changed` is gone:
+  the node never sent it (a settings change restarts the extension).
+- **Names by rule:** an rpc's JSON-RPC method is its first word, a dot, and the rest in snake case (PaneOpen is
+  `pane.open`). An rpc that returns `google.protobuf.Empty` is a notification (buf.yaml lets this file do that).
+- **Ids:** a live session and an agent's run are RunIds, a person or agent a MemberRef (by handle), a pane a PaneId, a
+  sign-in a SignInId. A command's id is the node's own (`CommandId`: req-412, local-…), also its work folder's name.
+- **Free-form on purpose:** an extension's own data (settings, a command's params and result, events, checkpoints, MCP
+  tools and results, a board's items) stays Struct or Value: its manifest defines it.
+- **Panes:** content is `PaneContent` (`repeated Block`, or a board's Struct), and `pane.patch`'s JSON Patch is
+  replaced by `pane.edit`: a list of `PaneEdit`s, each a block by its name (insert, replace, remove, move, as
+  BlockService does a post's) or a block's items by their ids (a list's or timeline's items, a table's rows, a
+  waterfall's spans, a traces block's rows, a board's items). Both live in panes.proto, so the stream's pane frame
+  carries them as they are (typesstream keeps today's `patch` beside `edit` until the switch, [19939]). On one real
+  run's waterfall (run 6296, 797 spans, 124 ticks) a tick's edits were 555 B at the median against today's 410 B
+  patch, and 89,738 B for the whole block.
+- **Views:** a waterfall and a traces block are typed (waterfall.proto, traces.proto); a review is still a Struct.
+- **Fixtures:** proto/fixtures/extension/<method>.json, one per method, its params and answer in standard JSON. Core's
+  tests (tests/test_extension_protocol.py), the node's and both SDKs' read the same files.
+- **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it
+  gets stdlib types generated from the descriptors; the Rust SDK (pointman-extension, public) gets buffa's types from
+  a copy of the descriptor set. Each extension repo moves on a `types` branch, released at the switch.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:

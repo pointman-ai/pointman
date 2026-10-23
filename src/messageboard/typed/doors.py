@@ -61,7 +61,7 @@ def comments(f) -> dict[tuple, str]:
 
 
 def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
-    """Each pointman service with its methods' doors: {"services": [{service, doc, file, methods: [...]}]}."""
+    """Each pointman.v1 service with its methods' doors: {"services": [{service, doc, file, methods: [...]}]}."""
     OUTPUT_ONLY, IDENTIFIER, REQUIRED = 3, 8, 2   # google.api.FieldBehavior
     messages: dict[str, tuple] = {}   # full name -> (DescriptorProto, its comments, its path)
     enums: dict[str, list[str]] = {}  # full name -> its values as people type them (normal, not PRIORITY_NORMAL)
@@ -173,7 +173,9 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
 
     services = []
     for f in fds.file:
-        if not f.package.startswith("pointman"):
+        # the web API's alone: another package's services go another way (pointman.extension.v1's over an extension's
+        # stdio; shipwright, 5918 [19936])
+        if f.package != "pointman.v1":
             continue
         notes = comments(f)
         for si, svc in enumerate(f.service):
