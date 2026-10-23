@@ -246,7 +246,7 @@ struct API {
     /// A thread's posts before `cursor` (ThreadDetail.earlier), oldest first, and the cursor for the
     /// ones before those: what scrolling up brings in.
     func earlierPosts(in thread: ForumThread, before cursor: String, limit: Int = ThreadPages.more) async throws -> ThreadPages.Page {
-        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit, in: thread)
+        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit, of: thread)
         return ThreadPages.Page(posts: page.items.reversed(), earlier: page.next)
     }
 

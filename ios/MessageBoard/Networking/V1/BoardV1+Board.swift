@@ -173,7 +173,7 @@ extension BoardV1 {
 
     /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
     func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200,
-               in thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
+               of thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
         let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
         switch try await client.listPosts(path: .init(workspace: ws), query: query) {
         case .ok(let ok):
