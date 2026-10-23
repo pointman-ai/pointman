@@ -935,14 +935,14 @@ on = ["mac"]
 id = "trace.card"
 name = "Open Its Card"
 keys = ["enter"]
-doc = "A span's card: how long, when, its cost, input and output. On a Live trace, the whole trace"
+doc = "A span's card: how long, when, its cost, input and output. In the trace navigator, the trace on the right"
 on = ["mac"]
 
 [[action]]
 id = "trace.close"
 name = "Close the Card"
 keys = ["escape"]
-doc = "Close the card, then clear the filter"
+doc = "Close the card, then clear the filter. In the trace navigator, the trace on the right, then the search"
 on = ["mac"]
 
 [[action]]
@@ -964,6 +964,13 @@ id = "trace.fold_all"
 name = "Fold to Agents"
 keys = ["shift+h"]
 doc = "Fold everything back to one row for each agent"
+on = ["mac"]
+
+[[action]]
+id = "trace.pop_out"
+name = "Open in a Panel"
+keys = ["opt+enter"]
+doc = "In the trace navigator, the trace in a panel of its own (EXT-70)"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones

@@ -503,6 +503,129 @@ final class PaneTraceTests: XCTestCase {
         sockets.forEach { $0.close() }
     }
 
+    // MARK: the navigator (EXT-70)
+
+    /// a machine's `traces` list as Trace 0.2.0 sends it (patchbay 17979 [19179])
+    static func summaries(_ items: [[String: Any]], more: Bool = false, loading: Bool = false) throws -> PaneTraceSummaries {
+        let block = try XCTUnwrap(PaneJSON.value(["type": "traces", "id": "recent", "days": 7, "more": more, "loading": loading,
+                                                  "items": items] as [String: Any]))
+        let read = PaneBlocks.decode(.array([block]))
+        XCTAssertEqual(read.problems, [])
+        guard case .traces(let list)? = read.blocks.first?.kind else { throw XCTSkip("not a traces list: \(read.problems)") }
+        return list
+    }
+
+    static func item(_ thread: Int, _ title: String, live: Bool = false, start: String, end: String? = nil, agents: [String],
+                     machine: String, cost: Double = 1, tokens: Double = 1000) -> [String: Any] {
+        // how long, as Trace works it out: first to last activity (a running one's so far, here a minute)
+        let ms = end.flatMap { e in PaneTime.date(e).flatMap { e in PaneTime.date(start).map { e.timeIntervalSince($0) * 1000 } } } ?? 60_000
+        var o: [String: Any] = ["id": "\(thread)", "thread": thread, "title": title, "state": live ? "live" : "done", "start": start,
+                                "agents": agents, "machines": [machine],
+                                "totals": ["ms": ms, "cost_usd": cost, "tokens": tokens, "llm_calls": 3, "tool_calls": 5, "errors": 0]]
+        o["end"] = end
+        return o
+    }
+
+    func testDecodesATracesList() throws {
+        let list = try Self.summaries([Self.item(17979, "agent-visualizers", live: true, start: "2026-10-23T01:00:00Z",
+                                                 agents: ["loupe", "waterfall"], machine: "mac-m4"),
+                                       Self.item(17856, "Security fixes", start: "2026-10-22T09:00:00.250Z", end: "2026-10-22T10:15:00Z",
+                                                 agents: ["pm-cli"], machine: "nixos")], more: true, loading: true)
+        XCTAssertEqual(list.days, 7)
+        XCTAssertTrue(list.more)
+        XCTAssertTrue(list.loading)
+        XCTAssertEqual(list.items.map(\.thread), [17979, 17856])
+        XCTAssertEqual(list.items[0].state, .live)
+        XCTAssertNil(list.items[0].end)
+        XCTAssertEqual(list.items[1].start, PaneTime.date("2026-10-22T09:00:00.250Z"), "milliseconds or not")
+        XCTAssertEqual(list.items[1].totals.cost, 1)
+        XCTAssertEqual(list.items[1].totals.llmCalls, 3)
+        XCTAssertEqual(list.agents, ["loupe", "pm-cli", "waterfall"])
+        XCTAssertEqual(list.machines, ["mac-m4", "nixos"])
+        XCTAssertEqual(list.oldestEnd, PaneTime.date("2026-10-22T10:15:00Z"))
+
+        let bad = try XCTUnwrap(PaneJSON.value(["type": "traces", "id": "recent", "items": [["id": "1", "state": "paused"]]] as [String: Any]))
+        XCTAssertEqual(PaneBlocks.decode(.array([bad])).blocks.count, 0, "a state that isn't live or done leaves the list out")
+        let post = PostComponents.inPost(PaneBlock(id: "recent", type: "traces", kind: .traces(list)))
+        if case .empty = post.kind {} else { XCTFail("a traces list is a pane's own, not a post's") }
+    }
+
+    /// Every machine's list as one: a thread on two machines is one line, its agents and machines put together and its
+    /// totals added up, live while either is; running ones first, then the latest to end.
+    func testTracesMergeAcrossMachines() throws {
+        let mac = try Self.summaries([
+            Self.item(17979, "agent-visualizers", start: "2026-10-23T01:00:00Z", end: "2026-10-23T02:00:00Z", agents: ["loupe"], machine: "mac-m4"),
+            Self.item(100, "Older", start: "2026-10-20T01:00:00Z", end: "2026-10-20T02:00:00Z", agents: ["cairn"], machine: "mac-m4"),
+        ], more: true)
+        let nixos = try Self.summaries([
+            Self.item(17979, "agent-visualizers", live: true, start: "2026-10-23T00:30:00Z", agents: ["patchbay"], machine: "nixos", cost: 2),
+            Self.item(200, "Newer", start: "2026-10-22T01:00:00Z", end: "2026-10-22T05:00:00Z", agents: ["cairn"], machine: "nixos"),
+            Self.item(100, "Older", start: "2026-10-20T00:00:00Z", end: "2026-10-20T03:00:00Z", agents: ["cairn", "editor"], machine: "nixos"),
+        ], loading: true)
+        let now = try XCTUnwrap(PaneTime.date("2026-10-23T03:00:00Z"))
+        let merged = PaneTraceSummaries.merged([mac, nixos], now: now)
+        XCTAssertEqual(merged.items.map(\.thread), [17979, 200, 100], "the running one first, then the latest to end")
+        let both = merged.items[0]
+        XCTAssertEqual(both.state, .live, "live while any machine's part is")
+        XCTAssertNil(both.end)
+        XCTAssertEqual(both.agents, ["loupe", "patchbay"])
+        XCTAssertEqual(both.machines, ["mac-m4", "nixos"])
+        XCTAssertEqual(both.start, PaneTime.date("2026-10-23T00:30:00Z"), "the earliest start")
+        XCTAssertEqual(both.totals.cost, 3)
+        XCTAssertEqual(both.totals.tokens, 2000)
+        XCTAssertEqual(both.totals.ms, 3_600_000, "running: the longest part so far (mac-m4's hour), not the sum")
+        let older = merged.items[2]
+        XCTAssertEqual(older.agents, ["cairn", "editor"], "each agent once, in Trace's order")
+        XCTAssertEqual(older.totals.ms, 3 * 3_600_000, "ended: its first start to its last end")
+        XCTAssertEqual(older.totals.cost, 2)
+        XCTAssertTrue(merged.more, "older ones on any machine")
+        XCTAssertTrue(merged.loading, "a machine still reading its week")
+        XCTAssertEqual(merged.oldestEnd, PaneTime.date("2026-10-20T03:00:00Z"), "where the next page starts")
+    }
+
+    /// A search's words in the title or an agent's handle, the chips' agent, machine and project, and the list by day.
+    func testSearchChipsAndDays() throws {
+        let list = try Self.summaries([
+            Self.item(17979, "Agent visualizers", live: true, start: "2026-10-23T01:00:00Z", agents: ["loupe", "waterfall"], machine: "mac-m4"),
+            Self.item(17856, "Security fixes", start: "2026-10-23T00:00:00Z", end: "2026-10-23T00:40:00Z", agents: ["pm-cli"], machine: "nixos"),
+            Self.item(1018, "Bug reports", start: "2026-10-22T09:00:00Z", end: "2026-10-22T10:00:00Z", agents: ["loupe"], machine: "nixos"),
+            Self.item(649, "Mac app", start: "2026-10-19T09:00:00Z", end: "2026-10-19T10:00:00Z", agents: ["cairn"], machine: "mac-m4"),
+        ])
+        func threads(_ items: [PaneTraceSummaries.Item]) -> [Int] { items.compactMap(\.thread) }
+        XCTAssertEqual(threads(list.filtered("")), [17979, 17856, 1018, 649])
+        XCTAssertEqual(threads(list.filtered("security")), [17856], "a title's word, in any case")
+        XCTAssertEqual(threads(list.filtered("@loupe")), [17979, 1018], "an agent's handle, with its @")
+        XCTAssertEqual(threads(list.filtered("loupe bug")), [1018], "every word")
+        XCTAssertEqual(threads(list.filtered("", agent: "loupe", machine: "nixos")), [1018])
+        XCTAssertEqual(threads(list.filtered("", threads: [649, 17856])), [17856, 649], "a project's threads")
+        XCTAssertEqual(threads(list.filtered("", threads: [])), [], "a project with none")
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let now = try XCTUnwrap(PaneTime.date("2026-10-23T03:00:00Z"))
+        let days = PaneTraceSummaries.sections(list.items, now: now, calendar: utc)
+        XCTAssertEqual(days.map(\.title).prefix(3), ["Running", "Today", "Yesterday"])
+        XCTAssertEqual(days.map { threads($0.items) }, [[17979], [17856], [1018], [649]])
+        XCTAssertTrue(days[3].title.contains("19"), "an older day by its date: \(days[3].title)")
+    }
+
+    /// Older traces: `more` with the merged list's oldest end, as each machine's node reads it; and a pasted link.
+    func testOlderTracesAndLinks() throws {
+        let more = PaneInput.more(block: "recent", before: PaneTime.text(try XCTUnwrap(PaneTime.date("2026-10-20T02:00:00Z"))))
+        XCTAssertEqual(more.event, .object(["kind": .string("more"), "block": .string("recent"), "before": .string("2026-10-20T02:00:00.000Z")]))
+        XCTAssertEqual(more.block, "recent")
+
+        XCTAssertEqual(TraceLinks.parse("pointman://thread/17979?post=18763")?.thread, 17979)
+        XCTAssertEqual(TraceLinks.parse("  pointman://message/18763\n")?.post, 18763)
+        XCTAssertNil(TraceLinks.parse("pointman://thread/17979")?.post)
+        XCTAssertNil(TraceLinks.parse("agent visualizers"))
+        XCTAssertNil(TraceLinks.parse("https://example.com/thread/1"))
+        XCTAssertEqual(TraceNavigator.request(ext: "trace", thread: 17979),
+                       PaneRequest(ext: "trace", open: "trace", target: .object(["thread": .number(17979)])))
+        XCTAssertEqual(TraceNavigator.thread("thr_17979"), 17979)
+        XCTAssertEqual(TraceNavigator.thread("17979"), 17979)
+    }
+
     // MARK: words
 
     func testWords() {
@@ -642,6 +765,27 @@ final class PaneTraceRenderTests: XCTestCase {
                            try opened("pane_5", "jamess-macbook-air", [["type": "empty", "id": "e", "title": "Nothing running",
                                                                       "note": "Agents' work on jamess-macbook-air shows here."]])]
         try await shoot("group-live", in: dir) { self.pane(PaneView(pane: PaneSession(liveGroup, link: nil))) }
+
+        // EXT-70: the trace navigator, the running one first (its agents' bars from its compact waterfall), then by day;
+        // and a thread's trace open on its right (an iPhone: in its place, with Back)
+        func iso(_ ago: Double) -> String { PaneTime.text(Date().addingTimeInterval(-ago)) }
+        let recent = try PaneTraceTests.summaries([
+            PaneTraceTests.item(17856, "Security fixes", live: true, start: iso(at / 1000), agents: ["pm-cli", "cairn", "editor", "search"],
+                                machine: "mac-m4", cost: 41.2, tokens: 2_400_000),
+            PaneTraceTests.item(17979, "Agent visualizers", start: iso(5 * 3600), end: iso(3600), agents: ["loupe", "waterfall", "patchbay"],
+                                machine: "nixos", cost: 18.75),
+            PaneTraceTests.item(1018, "Bug reports", start: iso(9 * 3600), end: iso(8 * 3600), agents: ["loupe"], machine: "mac-m4", cost: 2.1),
+            PaneTraceTests.item(649, "Mac app", start: iso(30 * 3600), end: iso(28 * 3600), agents: ["cairn", "loupe"], machine: "mac-m4", cost: 6.4),
+            PaneTraceTests.item(2141, "Projects", start: iso(80 * 3600), end: iso(79 * 3600), agents: ["shipwright"], machine: "nixos", cost: 0.9),
+        ], more: true)
+        try await shoot("navigator", in: dir) {
+            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }))
+        }
+        let side = PaneSession(PaneOpened(id: "pane_side", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, title: "Trace",
+                                          snapshot: .init(format: .blocks, title: "Trace", blocks: .array([block]))), link: nil)
+        try await shoot("navigator-open", in: dir) {
+            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }, shown: (thread: 17856, pane: side)))
+        }
     }
 }
 #endif
