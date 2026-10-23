@@ -36,7 +36,7 @@ COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}     
 MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
 PROJECTS = ("project.updated", "project.archived", "project.restored")
-TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8}     # a today.updated's subject (v1/today.py)
+TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8, "pinned": 16}   # a today.updated's subject
 
 
 def cursor_of(value: str | None) -> int | None:
