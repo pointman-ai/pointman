@@ -61,21 +61,26 @@ private struct NeedsMenuTransport: ClientTransport {
     let menu: NSMenu?
 }
 
+/// What the observer and timers see of the menu while it tracks (their closures are @Sendable: no captured vars).
+@MainActor private final class SeenMenu {
+    var menu: NSMenu?
+    var image: CGImage?
+    var bounds = CGRect.zero
+}
+
 /// A right-click on `row` of `table`: the menu SwiftUI opens for it, read and drawn while it tracks, then closed.
 @MainActor func rightClick(_ table: NSTableView, row: Int, window: NSWindow) async -> OpenedMenu {
     let r = table.rect(ofRow: row)
     let at = table.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil)
-    var opened: NSMenu?
-    var image: CGImage?
-    var bounds = CGRect.zero
+    let seen = SeenMenu()
     let began = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
         MainActor.assumeIsolated {
-            guard opened == nil, let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
-            opened = menu
+            guard seen.menu == nil, let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+            seen.menu = menu
             // once it's drawn: the window server's picture of it, then closed
             let later = Timer(timeInterval: 0.45, repeats: false) { _ in
                 MainActor.assumeIsolated {
-                    if let w = menuWindow() { image = w.image; bounds = w.bounds }
+                    if let w = menuWindow() { seen.image = w.image; seen.bounds = w.bounds }
                     menu.cancelTracking()
                 }
             }
@@ -91,10 +96,10 @@ private struct NeedsMenuTransport: ClientTransport {
             NSApp.postEvent(e, atStart: false)
         }
     }
-    for _ in 0..<20 where opened == nil || image == nil && bounds == .zero { await settle(0.15) }
+    for _ in 0..<20 where seen.menu == nil || (seen.image == nil && seen.bounds == .zero) { await settle(0.15) }
     await settle(0.3)
-    let items = (opened?.items ?? []).map { (title: $0.isSeparatorItem ? "—" : $0.title, enabled: $0.isEnabled) }
-    return OpenedMenu(items: items, image: image, bounds: bounds, menu: opened)
+    let items = (seen.menu?.items ?? []).map { (title: $0.isSeparatorItem ? "—" : $0.title, enabled: $0.isEnabled) }
+    return OpenedMenu(items: items, image: seen.image, bounds: seen.bounds, menu: seen.menu)
 }
 
 /// This app's open menu's window (the pop-up menu's level), as the window server draws it, and where it is.
