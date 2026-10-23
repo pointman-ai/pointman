@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
-                        "In the Thread List", "In Needs You", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
+                        "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 

@@ -110,7 +110,7 @@ default = ["rings", "needs_you", "todos", "done"]
 doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos` and `done` (done today), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config set app.today.sections todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."
 
 # James, thread 9921 [12920], [12928]: the sidebar's items are yours to pick and order, by default Today, Needs you,
-# Extensions, Pinned (MB-624, James 649 [19387]: "a new Pinned panel") and Board (Board: what was Channels)
+# Extensions, Pinned (MB-624: "a new Pinned panel", 649 [19387]) and Board (Board: what was Channels)
 [[setting]]
 key = "app.sidebar.items"
 type = "enums"
