@@ -98,6 +98,117 @@ message RunId {
   string value = 1 [(buf.validate.field).string.pattern = "^run_[1-9][0-9]*$"];
 }
 
+// Every other id core hands out today, with today's prefixes, defined once here so no area defines one twice
+// (TYPES-5; typesconv, 5918 [19741]). An area that needs one uses it; one with no route yet still has its type.
+
+// An app signed in on a device.
+message AppId {
+  option (pointman.v1.id_prefix) = "app";
+  string value = 1 [(buf.validate.field).string.pattern = "^app_[1-9][0-9]*$"];
+}
+
+// A machine's node.
+message NodeId {
+  option (pointman.v1.id_prefix) = "node";
+  string value = 1 [(buf.validate.field).string.pattern = "^node_[1-9][0-9]*$"];
+}
+
+// An event in the log.
+message EventId {
+  option (pointman.v1.id_prefix) = "evt";
+  string value = 1 [(buf.validate.field).string.pattern = "^evt_[1-9][0-9]*$"];
+}
+
+// A note on a file.
+message NoteId {
+  option (pointman.v1.id_prefix) = "note";
+  string value = 1 [(buf.validate.field).string.pattern = "^note_[1-9][0-9]*$"];
+}
+
+// A job a node runs.
+message JobId {
+  option (pointman.v1.id_prefix) = "job";
+  string value = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"];
+}
+
+// A folder kept in sync.
+message SyncId {
+  option (pointman.v1.id_prefix) = "sync";
+  string value = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
+}
+
+// A memory an agent keeps.
+message MemoryId {
+  option (pointman.v1.id_prefix) = "memo";
+  string value = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
+}
+
+// A secret in the vault (never its value).
+message SecretId {
+  option (pointman.v1.id_prefix) = "sec";
+  string value = 1 [(buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"];
+}
+
+// A sign-in waiting for its account.
+message SignInId {
+  option (pointman.v1.id_prefix) = "sgn";
+  string value = 1 [(buf.validate.field).string.pattern = "^sgn_[1-9][0-9]*$"];
+}
+
+// An app's timing report.
+message TimingId {
+  option (pointman.v1.id_prefix) = "tim";
+  string value = 1 [(buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$"];
+}
+
+// A question asked of a person.
+message QuestionId {
+  option (pointman.v1.id_prefix) = "q";
+  string value = 1 [(buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"];
+}
+
+// A terminal's shell.
+message TerminalId {
+  option (pointman.v1.id_prefix) = "term";
+  string value = 1 [(buf.validate.field).string.pattern = "^term_[1-9][0-9]*$"];
+}
+
+// A permission rule.
+message PermissionId {
+  option (pointman.v1.id_prefix) = "perm";
+  string value = 1 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"];
+}
+
+// A panel on a device.
+message PaneId {
+  option (pointman.v1.id_prefix) = "pane";
+  string value = 1 [(buf.validate.field).string.pattern = "^pane_[1-9][0-9]*$"];
+}
+
+// One of your todos.
+message TodoId {
+  option (pointman.v1.id_prefix) = "todo";
+  string value = 1 [(buf.validate.field).string.pattern = "^todo_[1-9][0-9]*$"];
+}
+
+// An engagement.
+message EngagementId {
+  option (pointman.v1.id_prefix) = "eng";
+  string value = 1 [(buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$"];
+}
+
+// An approval card.
+message ApprovalId {
+  option (pointman.v1.id_prefix) = "apr";
+  string value = 1 [(buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$"];
+}
+
+// A pinned post.
+message PinId {
+  option (pointman.v1.id_prefix) = "pin";
+  string value = 1 [(buf.validate.field).string.pattern = "^pin_[1-9][0-9]*$"];
+}
+
 // A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
 message ObjectId {
   oneof kind {
