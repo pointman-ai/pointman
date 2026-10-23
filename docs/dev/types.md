@@ -90,6 +90,10 @@ message Task {
   ("MB-12 · Voice picker", In review) come once, beside the message, as the linked object's summary, so the app draws
   it with no second request. A link to any object (a reference in text, "waiting on") is a oneof of the typed ids,
   replacing today's Ref kind and id strings.
+- **An id and a ref** (James, [19405], [19407]): `TaskId` is core's number and never changes; the ref (`MB-12`) is the
+  task's name: shown on the pill, typed by people and agents, and accepted wherever a TaskId is (core turns it into
+  the id on the way in). Refs can change (a Linear mirror renames one; a move across projects, MB-625, makes MB-12 into
+  GTM-7), so core keeps a task's past refs and old text still resolves.
 - **Ids in messages, summaries beside them** (James, [19400]: "what would be faster when rendering for the UI"):
   each object type has its full message (`Task`, when you open it) and a summary (`TaskSummary`: id, ref, title,
   state: what a pill draws). A response carries the summary of everything its messages link, once each. That's
