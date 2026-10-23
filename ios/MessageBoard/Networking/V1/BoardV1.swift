@@ -11,6 +11,8 @@ import OpenAPIURLSession
 // generated ones change. Shared with the Mac.
 
 struct BoardV1 {
+    typealias Me = OldComponents.Schemas.MeOut
+    typealias Workspace = OldComponents.Schemas.WorkspaceOut
     typealias Node = OldComponents.Schemas.NodeOut
     typealias Extension = OldComponents.Schemas.WorkspaceExtensionOut
     typealias Agent = OldComponents.Schemas.AgentOut
@@ -117,32 +119,6 @@ struct BoardV1 {
 
     // MARK: you
 
-    /// You, as GetMe answers (and launch's `me`): your workspaces, each with your role there.
-    struct Me: Equatable {
-        /// `mem_3`
-        let id: String
-        let handle: String
-        let name: String
-        /// `person` or `agent`
-        let kind: String
-        let description: String?
-        let avatarUrl: String?
-        let workspaces: [Workspace]
-
-        /// your role in this app's workspace (its first)
-        var role: String { workspaces.first?.role ?? "member" }
-    }
-
-    /// A workspace you're in, and your role there (`owner`, `admin`, `member`, `guest`). Kept on this device as JSON
-    /// (`workspace()`), with the keys /v1's WorkspaceOut had, so a kept one still reads.
-    struct Workspace: Codable, Equatable {
-        /// `ws_1`
-        let id: String
-        let name: String
-        let role: String
-        let slug: String
-    }
-
     /// An app signed in as you (Settings › Apps).
     struct App: Equatable {
         /// `app_12`
@@ -156,9 +132,10 @@ struct BoardV1 {
     }
 
     /// Who this app is signed in as, their workspaces, and this app.
+    // TYPES-11: on /v1 until typesapps moves it (with workspace()) in one commit across the suite: every stand-in answers /v1/me
     func me() async throws -> Me {
-        switch try await client.getMe() {
-        case .ok(let ok): return Me(try ok.body.json.me ?? .init())
+        switch try await old.me() {
+        case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -623,25 +600,6 @@ struct BoardV1 {
         return f
     }()
     private static let whole = ISO8601DateFormatter()
-}
-
-extension BoardV1.Me {
-    init(_ m: Components.Schemas.Me) {
-        self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
-                  description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
-    }
-
-    /// launch's `me`, /v1's until launch is typed (TYPES-11)
-    init(_ m: OldComponents.Schemas.MeOut) {
-        self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, avatarUrl: m.avatarUrl,
-                  workspaces: m.workspaces.map { .init(id: $0.id, name: $0.name, role: $0.role, slug: $0.slug) })
-    }
-}
-
-extension BoardV1.Workspace {
-    init(_ w: Components.Schemas.Workspace) {
-        self.init(id: w.id?.value ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
-    }
 }
 
 extension BoardV1.App {

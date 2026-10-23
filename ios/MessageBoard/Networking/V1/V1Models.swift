@@ -134,11 +134,11 @@ enum V1Models {
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
     }
 
-    /// You, as GET /me (and editing yourself) gives you; when you were last seen, as the members list had it.
+    /// You, as GET /me (and editing yourself) gives you.
     static func member(_ m: BoardV1.Me) -> Member {
         let known = Directory.shared.member(m.handle)
         return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
-                      lastSeen: known?.lastSeen, wake: known?.wake, session: known?.session,
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: known?.wake, session: known?.session,
                       avatar: avatar(m.avatarUrl))
     }
 

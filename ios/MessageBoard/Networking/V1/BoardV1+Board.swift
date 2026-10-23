@@ -693,13 +693,14 @@ extension BoardV1 {
 
     // MARK: you
 
-    /// Changes your name, handle or description: only what's given.
-    func editMe(name: String? = nil, handle: String? = nil, description: String? = nil) async throws -> Me {
+    /// Changes your name, handle or description: only what's given. You as you are now.
+    @discardableResult
+    func editMe(name: String? = nil, handle: String? = nil, description: String? = nil) async throws -> Components.Schemas.Me {
         let mask = [("name", name), ("handle", handle), ("description", description)].filter { $0.1 != nil }.map(\.0)
         let body = Components.Schemas.UpdateMeRequest(changes: .init(description: description, handle: handle, name: name),
                                                       updateMask: mask.joined(separator: ","))
         switch try await client.updateMe(body: .json(body)) {
-        case .ok(let ok): return Me(try ok.body.json.me ?? .init())
+        case .ok(let ok): return try ok.body.json.me ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

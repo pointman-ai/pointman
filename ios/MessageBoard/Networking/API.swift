@@ -73,7 +73,7 @@ struct API {
 
     func me() async throws -> Me {
         let me = try await v1.me()
-        return Me(name: me.name, role: me.role)
+        return Me(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member")
     }
 
     // MARK: the first screen
@@ -85,12 +85,11 @@ struct API {
     func launch(since: Date) async throws -> Launch {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
-        let me = got.me.map(BoardV1.Me.init)
-        if let me { await v1.learn(me) }          // first: channels are titled by who you are
+        if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
         let agents = got.agents.map { Dictionary($0.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
         return Launch(
             cursor: got.cursor,
-            me: me.map { WhoAmI(name: $0.name, role: $0.role, member: V1Models.member($0)) },
+            me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
             members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
             inbox: got.inbox.map(V1Models.inbox),
@@ -500,21 +499,54 @@ struct API {
     /// held a single part to ~300 KB/s, and sometimes stalled it outright (a pasted screenshot "stuck").
     static let throughBoard = 16 * 1024 * 1024
 
-    private typealias Upload = OldComponents.Schemas.UploadOut
+    /// How an upload goes on, as core says: done, or the rest through core from `received`, or in the bucket's parts.
+    private struct Upload {
+        var id: String?
+        var done = false
+        var bucket = false
+        var received = 0
+        var partSize: Int?
+        var parts: [(number: Int, url: String)]?
 
-    /// Upload bytes; returns the sha256. Core says how: through itself (in one request up to 16 MiB,
-    /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. These
-    /// are plain requests rather than the generated client's, so each can report the bytes it's sent.
+        /// CreateUpload's and CompleteUpload's
+        init(_ u: Components.Schemas.Upload?) {
+            id = u?.id?.value
+            done = u?.done ?? false
+            bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
+            received = u?.received.flatMap { Int($0) } ?? 0
+            partSize = u?.partSize.flatMap { Int($0) }
+            parts = u?.parts?.map { (Int($0.number ?? 0), $0.url ?? "") }
+        }
+
+        /// what a piece of bytes sent through core comes back with: that route takes bytes, so it stays /v1's (TYPES-11)
+        init(_ u: OldComponents.Schemas.UploadOut) {
+            id = u.id
+            done = u.done
+            bucket = u.via == "bucket"
+            received = u.received
+            partSize = u.partSize
+            parts = u.parts?.map { ($0.number, $0.url) }
+        }
+    }
+
+    /// Upload bytes; returns the sha256. Core says how (CreateUpload): through itself (in one request up to 16 MiB,
+    /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. The bytes go as plain
+    /// requests rather than the generated client's, so each can report the bytes it's sent.
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
-        let base = "/v1/workspaces/\(try await ws())/uploads"
-        let ask = try JSONEncoder().encode(OldComponents.Schemas.StartUpload(mime: mime, sha256: sha, size: data.count))
+        let ws = try await ws()
+        let base = "/v1/workspaces/\(ws)/uploads"
+        let ask = Components.Schemas.CreateUploadRequest(mime: mime, sha256: sha, size: String(data.count))
         for _ in 0..<5 {
-            let up: Upload = try await v1Call(request("POST", base, body: ask))
+            let up: Upload
+            switch try await v1.client.createUpload(path: .init(workspace: ws), body: .json(ask)) {
+            case .created(let created): up = Upload(try created.body.json.upload)
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
             if up.done { progress(1); return sha }
             guard let uid = up.id else { throw APIError.http(0, "core didn't start the upload") }
-            if up.via == "bucket" {
-                if try await uploadParts(data, up, at: "\(base)/\(uid)", progress: progress) { return sha }
+            if up.bucket {
+                if try await uploadParts(data, up, ws: ws, progress: progress) { return sha }
                 try await Task.sleep(for: .seconds(2))      // then fresh URLs for whatever is missing
                 continue
             }
@@ -531,7 +563,7 @@ struct API {
                     delegate: SentBytes { progress(min(Double(sent + Int($0)) / total, 1)) })
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
-                let now = try JSONDecoder().decode(Upload.self, from: body)
+                let now = Upload(try JSONDecoder().decode(OldComponents.Schemas.UploadOut.self, from: body))
                 if now.done { progress(1); return sha }
                 offset = now.received
             }
@@ -543,7 +575,7 @@ struct API {
     /// PUT the missing parts in parallel, then have core stitch and check them. False: try again.
     /// Progress counts the bytes each part has sent so far, not just finished parts: a screenshot is a
     /// single part, so counting parts left the ring at zero until the very end.
-    private func uploadParts(_ data: Data, _ up: Upload, at path: String, progress: @escaping (Double) -> Void) async throws -> Bool {
+    private func uploadParts(_ data: Data, _ up: Upload, ws: String, progress: @escaping (Double) -> Void) async throws -> Bool {
         guard let partSize = up.partSize, let parts = up.parts else { return false }
         let meter = UploadMeter(done: up.received, total: data.count, report: progress)
         let ok = await withTaskGroup(of: Bool.self) { group -> Bool in
@@ -576,8 +608,12 @@ struct API {
             }
             return allOK
         }
-        guard ok else { return false }
-        var req = request("POST", "\(path)/complete", body: Data("{}".utf8))
+        guard ok, let uid = up.id else { return false }
+        // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
+        // the client's transport waits for a write
+        let typed = BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed
+        var req = request("POST", "\(typed)/v1/workspaces/\(ws)/uploads/\(uid):complete",
+                          body: try BoardV1.protoEncoder.encode(Components.Schemas.CompleteUploadRequest(upload: .init(uid))))
         req.timeoutInterval = 600
         let (body, response) = try await API.session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -643,7 +679,7 @@ struct API {
     /// Who you are, with your picture and description.
     func whoami() async throws -> WhoAmI {
         let me = try await v1.me()
-        return WhoAmI(name: me.name, role: me.role, member: V1Models.member(me))
+        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member", member: V1Models.member(me))
     }
 
     /// Everyone in the workspace, with their pictures and descriptions; which agents wake when
