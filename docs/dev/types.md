@@ -335,6 +335,23 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
 
+## Posts' blocks in their own table (TYPES-13)
+
+A post is only its blocks, so they're kept as rows, not inside the post:
+
+| Kept | How |
+|---|---|
+| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent (a stack's children), its position, its family and its family message as protobuf JSON |
+| Ids | never reused, kept through edits and moves; nested blocks have their own |
+| `messages.text` | the post's words, worked out from its text blocks in order whenever they change: a cache for search, notifications and agents' prompts, never written another way |
+| `messages.blocks` | today's JSON list: read until the switch, gone at it |
+
+- **Before the switch** (on `shipwright/types`): /next's CreatePost and BlockService write rows and the words cache;
+  /v1 keeps reading `messages`. A post made through /v1 has no rows yet, and /next shows its words as block 1 with
+  a placeholder id and says what else it has.
+- **At the switch:** every post moves in, its text becoming its first text block and each of its v1 blocks the
+  matching family, tested first on a copy of production's posts. Then `messages.blocks` is dropped.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
