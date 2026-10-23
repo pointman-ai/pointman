@@ -90,7 +90,7 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(try message(2, pinned: "side").pinned, .side)
         XCTAssertNil(try message(3).pinned)
         var live = try message(4)
-        V1Models.answers(try decoded(BoardV1.Post.self, #"{"id": "post_4", "thread": "thr_649", "channel": "ch_3", "text": "x", "created_at": "2026-10-24T06:30:00Z", "pinned": "post"}"#),
+        V1Models.answers(try decoded(BoardV1.Post.self, #"{"id": "post_4", "thread": "thr_649", "channel": "ch_3", "author": {"id": "mem_4", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "x", "created_at": "2026-10-24T06:30:00Z", "pinned": "post"}"#),
                          into: &live)
         XCTAssertEqual(live.pinned, .post, "a post drawn from an event says so too (LivePosts)")
     }

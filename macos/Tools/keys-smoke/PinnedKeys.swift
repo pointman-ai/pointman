@@ -22,7 +22,7 @@ enum PinnedCore {
             #"{"kind": "\#(kind)", "id": "\#(id)", "label": "\#(label)", "url": "\#(url)", "state": "open"}"#
         }
         let by = post % 2 == 0 ? ref("person", "mem_9", "@james", "pointman://member/james") : ref("agent", "mem_5", "@configurate", "pointman://member/configurate")
-        return #"{"post": \#(ref("post", "post_\#(post)", "[\#(post)] in Pins", "pointman://thread/7600?post=\#(post)")), "thread": \#(ref("thread", "thr_7600", "Pins", "pointman://thread/7600")), "channel": \#(ref("channel", "ch_3", "#c3", "pointman://channel/3")), "side": \#(side), "pinned_at": "2026-10-24T06:\#(String(format: "%02d", minute)):00Z", "author": \#(by), "excerpt": "\#(PinnedCore.text(post))"}"#
+        return #"{"post": \#(ref("post", "post_\(post)", "[\(post)] in Pins", "pointman://thread/7600?post=\(post)")), "thread": \#(ref("thread", "thr_7600", "Pins", "pointman://thread/7600")), "channel": \#(ref("channel", "ch_3", "#c3", "pointman://channel/3")), "side": \#(side), "pinned_at": "2026-10-24T06:\#(String(format: "%02d", minute)):00Z", "author": \#(by), "excerpt": "\#(PinnedCore.text(post))"}"#
     }
 
     static func text(_ id: Int) -> String { id >= 7700 ? "Reply \(id) in the side thread." : "Post \(id) of the pinned thread." }
@@ -204,7 +204,7 @@ enum PinnedCore {
     func event(_ type: String, _ post: Int) -> BoardV1.Event {
         var e: [String: Any] = ["type": type, "at": "2026-10-24T06:50:00Z", "cursor": "ev_\(post)", "workspace": "ws_1",
                                 "post_id": "post_\(post)", "thread": "thr_7600"]
-        if type == "pin.added" { e["pin"] = (try? JSONSerialization.jsonObject(with: Data(PinnedCore.pin(post, side: false, minute: 55).utf8))) ?? [:] }
+        if type == "pin.added" { e["pin"] = (try? JSONSerialization.jsonObject(with: Data(PinnedCore.pin(post, side: false, minute: 55).utf8))) ?? [String: Any]() }
         guard let data = try? JSONSerialization.data(withJSONObject: e),
               let decoded = try? JSONDecoder().decode(BoardV1.Event.self, from: data) else { stop("pinned: an event wouldn't decode") }
         return decoded

@@ -150,6 +150,11 @@ final class KeysTests: XCTestCase {
             // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
             // ⌘⌫ deletes the selected message
             "needs.complete": ["cmd+enter"], "needs.dismiss": ["cmd+delete"],
+            // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
+            // its side thread; and Pinned's own list keys, as the other lists', ⌫ or ⇧P unpinning
+            "post.pin": ["shift+p"], "post.pin_side": ["opt+shift+p"],
+            "pinned.next": ["j", "down"], "pinned.previous": ["k", "up"], "pinned.first": ["g>g", "home"], "pinned.last": ["shift+g", "end"],
+            "pinned.open": ["enter", "l"], "pinned.unpin": ["delete", "shift+p"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
