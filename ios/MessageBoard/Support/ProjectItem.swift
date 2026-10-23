@@ -186,7 +186,7 @@ struct ProjectItemView: View {
         }
     }
 
-    /// Its ⋯: Close as and Delete… (MB-576), and its ref to copy.
+    /// Its ⋯: Move to Project… (MB-627), Close as and Delete… (MB-576), and its ref to copy.
     private func more(_ item: BoardV1.Item) -> some View {
         Menu {
             TaskCloseItems(item: item)
@@ -205,7 +205,7 @@ struct ProjectItemView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         #if os(macOS)
-        .help("Close or delete \(item.ref ?? "this task")")
+        .help("Move, close or delete \(item.ref ?? "this task")")
         #endif
         .accessibilityLabel("More for \(item.ref ?? "this task")")
         .accessibilityIdentifier("task-more")
