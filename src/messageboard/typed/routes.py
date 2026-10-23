@@ -175,15 +175,21 @@ def served(path: str) -> str:
     return re.sub(r"\{(\w+)\.(\w+)\}", r"{\1__\2}", path)
 
 
+def nobody():
+    """The principal of a call for anyone: none, whatever token comes with it."""
+    return None
+
+
 def endpoint(desc, door: dict, fn: Callable):
     req_cls, callers = message(desc.input_type), door["callers"]
     fields = {f.name: f for f in req_cls.DESCRIPTOR.fields}
-    if "anyone" in callers:   # (no token: sign-in's calls, served once their limits are reviewed: options.proto)
-        raise RuntimeError(f"{door['method']} is for anyone, which /next doesn't serve yet")
-    allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers}
+    # a call for anyone (a new device's sign-in) takes no token, and its call is /v1's own, so its wrong codes count
+    # against the address there as /v1's do; it's called with no principal (Call.p None)
+    anyone = "anyone" in callers
+    allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers if c != "anyone"}
 
-    async def handle(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
-        if kind_of(p) not in allowed:
+    async def handle(request: Request, p=Depends(nobody if anyone else caller), c: sqlite3.Connection = Depends(conn)):
+        if not anyone and kind_of(p) not in allowed:
             raise ApiError(403, "forbidden", f"{door['method']} is for {' and '.join(callers)}")
         if door["http"] in ("POST", "PATCH"):
             try:

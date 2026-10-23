@@ -18,6 +18,14 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::socketwire::{self, Wired};
+use crate::types::pointman::node::v1::{
+    SocketAgentMoveCancelAnswer, SocketAgentMoveCheckAnswer, SocketAgentMoveRequest, SocketAgentMoveStatusAnswer,
+    SocketAgentRestartAnswer, SocketAgentRestartCancelAnswer, SocketAgentRestartCancelRequest,
+    SocketAgentRestartRequest, SocketAgentRestartStatusAnswer, SocketGcItem, SocketHandleRequest, SocketNodeGcAnswer,
+    SocketNodeGcRequest,
+};
+
 /// Core as the command needs it (a test's own stands in).
 pub trait Registry {
     /// `GET /v1/workspaces/{ws}/agents/unregistered`.
@@ -186,6 +194,12 @@ pub trait Node {
     fn ask(&self, line: &Value) -> Result<Value>;
 }
 
+/// What `agent.move.check` answered: the node's own session found (`in_node`), or where the conversation is.
+fn ask_found(node: &dyn Node, ask: &SocketAgentMoveRequest) -> Result<SocketAgentMoveCheckAnswer> {
+    let got = node.ask(&socketwire::request(Some("agent.move.check"), None, ask).to_value())?;
+    socketwire::read(&got.to_string()).map_err(|e| anyhow!("the node's answer: {e}"))
+}
+
 /// This machine's node, on its socket.
 pub struct Socket(pub PathBuf);
 
@@ -193,6 +207,12 @@ impl Node for Socket {
     fn ask(&self, line: &Value) -> Result<Value> {
         self.ask_within(line, Duration::from_secs(120))
     }
+}
+
+/// An op asked of the node as its message, its answer as the message the op has.
+fn ask_op<A: Wired>(node: &dyn Node, op: &str, request: &impl Wired) -> Result<A> {
+    let got = node.ask(&socketwire::request(Some(op), None, request).to_value())?;
+    socketwire::read::<A>(&got.to_string()).map_err(|e| anyhow!("the node's answer: {e}"))
 }
 
 impl Socket {
@@ -240,79 +260,88 @@ const GC_KINDS: [(&str, &str, &str); 5] = [
 /// `uv cache prune`. With `dry_run`, what it would collect, per kind with how many and their size, then each with
 /// why, and the worktrees it keeps.
 pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
-    let v = node.ask(&json!({"op": "node.gc", "dry_run": dry_run})).map_err(|e| match e.to_string() {
-        s if s.contains("no op \"node.gc") => {
-            anyhow!("this machine's node is older than this command (`pointman upgrade`, then try again)")
-        }
-        _ => e,
-    })?;
-    let plan = v["plan"].as_array().cloned().unwrap_or_default();
+    let v: SocketNodeGcAnswer = ask_op(node, "node.gc", &SocketNodeGcRequest { dry_run: Some(dry_run), ..Default::default() })
+        .map_err(|e| match e.to_string() {
+            s if s.contains("no op \"node.gc") => {
+                anyhow!("this machine's node is older than this command (`pointman upgrade`, then try again)")
+            }
+            _ => e,
+        })?;
+    let plan = &v.plan;
     // (a node from before MB-408 says no kinds: its stops are processes, the rest builds)
-    let kind = |c: &Value| c["kind"].as_str().unwrap_or(if c.get("stop").is_some() { "processes" } else { "builds" }).to_string();
-    let kept = plan.iter().filter(|c| c.get("keep").is_some()).count();
-    if v["despawned_known"] == json!(false) {
+    let kind = |c: &SocketGcItem| -> String {
+        if !c.kind.is_empty() {
+            c.kind.clone()
+        } else if c.stop.is_some() {
+            "processes".into()
+        } else {
+            "builds".into()
+        }
+    };
+    let kept = plan.iter().filter(|c| c.keep.is_some()).count();
+    if v.despawned_known == Some(false) {
         writeln!(out, "Core didn't say who's despawned, so nothing goes for being a despawned agent's.")?;
     }
     if dry_run {
         if plan.is_empty() {
             writeln!(out, "Nothing to collect.")?;
         } else {
-            let mb: f64 = plan.iter().filter(|c| c.get("keep").is_none()).filter_map(|c| c["mb"].as_f64()).sum();
+            let mb: f64 = plan.iter().filter(|c| c.keep.is_none()).filter_map(|c| c.mb).sum();
             writeln!(out, "Would collect {} in all:", size(mb))?;
             for (k, _, what) in GC_KINDS {
-                let of: Vec<&Value> = plan.iter().filter(|c| kind(*c) == k).collect();
-                let going: Vec<&&Value> = of.iter().filter(|c| c.get("keep").is_none()).collect();
+                let of: Vec<&SocketGcItem> = plan.iter().filter(|c| kind(c) == k).collect();
+                let going: Vec<&&SocketGcItem> = of.iter().filter(|c| c.keep.is_none()).collect();
                 let kept = of.len() - going.len();
                 if of.is_empty() {
                     continue;
                 }
-                let mb: f64 = going.iter().filter_map(|c| c["mb"].as_f64()).sum();
+                let mb: f64 = going.iter().filter_map(|c| c.mb).sum();
                 let kept = if kept > 0 { format!(", and {kept} kept") } else { String::new() };
                 writeln!(out, "  {} {what}, {}{kept}", going.len(), size(mb))?;
             }
             for (k, heading, _) in GC_KINDS {
-                let of: Vec<&Value> = plan.iter().filter(|c| kind(*c) == k).collect();
+                let of: Vec<&SocketGcItem> = plan.iter().filter(|c| kind(c) == k).collect();
                 if !of.is_empty() {
                     writeln!(out, "{heading}:")?;
                 }
                 for c in of {
-                    let (why, mb) = (field(c, "why"), size(c["mb"].as_f64().unwrap_or(0.0)));
-                    if let Some(name) = c["stop"].as_str() {
-                        writeln!(out, "  stop {name} ({}, {mb}): {why}", c["pid"].as_i64().unwrap_or(0))?;
-                    } else if let Some(path) = c["keep"].as_str() {
+                    let (why, mb) = (c.why.as_str(), size(c.mb.unwrap_or(0.0)));
+                    if let Some(name) = &c.stop {
+                        writeln!(out, "  stop {name} ({}, {mb}): {why}", c.pid.unwrap_or(0))?;
+                    } else if let Some(path) = &c.keep {
                         writeln!(out, "  keep {path}: {why}")?;
-                    } else if let Some(name) = c["delete"].as_str() {
-                        writeln!(out, "  delete {name} ({}, {mb}): {why}", field(c, "udid"))?;
+                    } else if let Some(name) = &c.delete {
+                        writeln!(out, "  delete {name} ({}, {mb}): {why}", c.udid.as_deref().unwrap_or_default())?;
                     } else {
-                        writeln!(out, "  remove {} ({mb}): {why}", c["remove"].as_str().unwrap_or("?"))?;
+                        writeln!(out, "  remove {} ({mb}): {why}", c.remove.as_deref().unwrap_or("?"))?;
                     }
                 }
             }
         }
-        if v["uv"].is_string() {
+        if v.uv.is_some() {
             writeln!(out, "Then `uv cache prune`.")?;
         }
         writeln!(out, "Dry run: nothing changed.")?;
         return Ok(());
     }
-    let (stopped, removed) = (v["stopped"].as_u64().unwrap_or(0), v["removed"].as_u64().unwrap_or(0));
+    let (stopped, removed) = (u64::from(v.stopped), u64::from(v.removed));
     if plan.is_empty() {
         writeln!(out, "Nothing to collect.")?;
-    } else if v["kinds"].is_object() {
+    } else if plan.iter().any(|c| !c.kind.is_empty()) {
         let mut parts = vec![];
         for (k, _, what) in GC_KINDS.iter().filter(|(k, ..)| *k != "processes") {
-            if let Some(n) = v["kinds"][k]["n"].as_u64() {
-                parts.push(format!("{n} {what} ({})", size(v["kinds"][k]["mb"].as_f64().unwrap_or(0.0))));
+            if let Some(total) = v.kinds.get(*k) {
+                parts.push(format!("{} {what} ({})", total.n, size(total.mb)));
             }
         }
         let removed = if parts.is_empty() { "nothing".to_string() } else { parts.join(", ") };
-        writeln!(out, "Removed {removed}; stopped {stopped} process(es) ({}).", size(v["stopped_mb"].as_f64().unwrap_or(0.0)))?;
+        writeln!(out, "Removed {removed}; stopped {stopped} process(es) ({}).", size(v.stopped_mb))?;
     } else {
         writeln!(
             out,
             "Stopped {stopped} process(es) ({}) and removed {removed} folder(s) ({}).",
-            size(v["stopped_mb"].as_f64().unwrap_or(0.0)),
-            size(v["removed_mb"].as_f64().unwrap_or(0.0))
+            size(v.stopped_mb),
+            size(v.removed_mb)
         )?;
     }
     if kept > 0 {
@@ -322,7 +351,7 @@ pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
     if left > 0 {
         writeln!(out, "{left} left: in use or changed since it looked. The node's log says why.")?;
     }
-    if let Some(uv) = v["uv"].as_str() {
+    if let Some(uv) = &v.uv {
         writeln!(out, "uv cache prune: {uv}")?;
     }
     Ok(())
@@ -356,12 +385,11 @@ pub struct Move<'a> {
 }
 
 /// A move's steps from `seen` on, one per line; how many it has.
-fn steps(status: &Value, seen: usize, out: &mut dyn Write) -> Result<usize> {
-    let all = status["steps"].as_array().cloned().unwrap_or_default();
-    for s in all.iter().skip(seen) {
-        writeln!(out, "  {}", s["text"].as_str().unwrap_or_default())?;
+fn steps(status: &SocketAgentMoveStatusAnswer, seen: usize, out: &mut dyn Write) -> Result<usize> {
+    for s in status.steps.iter().skip(seen) {
+        writeln!(out, "  {}", s.text)?;
     }
-    Ok(all.len().max(seen))
+    Ok(status.steps.len().max(seen))
 }
 
 /// Core as you, as `agents move` needs it (a test's own stands in).
@@ -387,23 +415,27 @@ fn field(v: &Value, k: &str) -> String {
 /// The move as the node is asked for it, from what the command was given: the conversation `--session` names,
 /// else the agent's conversation core knows, which the node finds wherever it is, else a new one in the agent's
 /// folder.
-fn target(a: &Move, h: &str, known: Option<&Value>) -> Result<Value> {
-    let base = |more: Value| {
-        let mut v = json!({"op": "agent.move.check", "handle": h});
-        v.as_object_mut().expect("an object").extend(more.as_object().cloned().unwrap_or_default());
-        v
+fn target(a: &Move, h: &str, known: Option<&Value>) -> Result<SocketAgentMoveRequest> {
+    let base = |more: &dyn Fn(&mut SocketAgentMoveRequest)| {
+        let mut r = SocketAgentMoveRequest { handle: h.to_string(), ..Default::default() };
+        more(&mut r);
+        r
     };
     if let Some(id) = a.session {
-        return Ok(base(json!({"session_id": id})));
+        return Ok(base(&|r| r.session_id = Some(id.to_string())));
     }
     let known = known.cloned().unwrap_or_default();
     match known["session_id"].as_str().filter(|s| !s.is_empty()) {
-        Some(id) => Ok(base(json!({"session_id": id}))),
+        Some(id) => Ok(base(&|r| r.session_id = Some(id.to_string()))),
         None => {
             let folder = known["folder"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| {
                 anyhow!("@{h} not moved: core doesn't know where it runs (pointman agents register {h} --machine M --folder F)")
             })?;
-            Ok(base(json!({"session_id": super::setup::uuid4(), "fresh": true, "folder": folder})))
+            Ok(base(&|r| {
+                r.session_id = Some(super::setup::uuid4());
+                r.fresh = Some(true);
+                r.folder = Some(folder.to_string());
+            }))
         }
     }
 }
@@ -412,20 +444,23 @@ fn target(a: &Move, h: &str, known: Option<&Value>) -> Result<Value> {
 /// allow it) and `node` this machine's.
 pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Duration, out: &mut dyn Write) -> Result<()> {
     let h = a.name.trim_start_matches('@').to_lowercase();
-    let op = |op: &str| json!({"op": op, "handle": h});
+    let named = SocketHandleRequest { handle: h.clone(), ..Default::default() };
+    let status = || ask_op::<SocketAgentMoveStatusAnswer>(node, "agent.move.status", &named);
+    let cancel = || ask_op::<SocketAgentMoveCancelAnswer>(node, "agent.move.cancel", &named);
     if a.status {
-        let s = node.ask(&op("agent.move.status"))?;
-        if s["state"] == "none" {
+        let s = status()?;
+        if s.state == "none" {
             writeln!(out, "This node hasn't moved @{h} since it started.")?;
             return Ok(());
         }
-        writeln!(out, "Moving @{h}: {}", s["state"].as_str().unwrap_or("?"))?;
+        writeln!(out, "Moving @{h}: {}", if s.state.is_empty() { "?" } else { &s.state })?;
         steps(&s, 0, out)?;
         return Ok(());
     }
     if a.cancel {
-        let s = node.ask(&op("agent.move.cancel"))?;
-        match (s["cancelled"] == true, s["state"].as_str().unwrap_or("none")) {
+        let s = cancel()?;
+        let state = if s.state.is_empty() { "none" } else { s.state.as_str() };
+        match (s.cancelled, state) {
             (true, _) => writeln!(out, "Stopped moving @{h}: nothing was moved.")?,
             (false, "none") => writeln!(out, "This node isn't moving @{h}.")?,
             (false, state) => bail!("@{h}'s move is {state}: past the point it can stop"),
@@ -448,15 +483,14 @@ pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Durati
         }
         if let Some(m) = from {
             // this node's machine (none without a node here)
-            let here_machine =
-                node.ask(&op("agent.move.status")).ok().and_then(|s| s["machine"].as_str().map(str::to_string));
+            let here_machine = status().ok().map(|s| s.machine).filter(|m| !m.is_empty());
             if here_machine.as_deref() != Some(m.as_str()) {
                 return move_there(a, &h, Some(&m), None, k, core, poll, out);
             }
         }
     }
     let mut ask = target(a, &h, known.as_ref())?;
-    let found = node.ask(&ask).map_err(|e| match e.to_string() {
+    let found = ask_found(node, &ask).map_err(|e| match e.to_string() {
         // a node from before `agents move` takes the line as a session op it doesn't know
         s if s.contains("no op \"agent.move") => {
             anyhow!(
@@ -465,7 +499,7 @@ pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Durati
         }
         _ => anyhow!("@{h} not moved: {e:#}"),
     })?;
-    let (machine, folder, state) = (field(&found, "machine"), field(&found, "folder"), field(&found, "state"));
+    let (machine, folder, state) = (found.machine.clone(), found.folder.clone(), found.state.clone());
     let dry = |out: &mut dyn Write| -> Result<()> {
         if a.dry_run {
             writeln!(out, "Dry run: nothing changed.")?;
@@ -485,7 +519,7 @@ pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Durati
     }
     match state.as_str() {
         "new" => writeln!(out, "@{h} has never run.")?,
-        "suspended" => writeln!(out, "@{h} is suspended (pid {}).", found["pid"])?,
+        "suspended" => writeln!(out, "@{h} is suspended (pid {}).", found.pid.map_or("null".to_string(), |p| p.to_string()))?,
         _ => writeln!(out, "@{h} isn't running.")?,
     }
     if a.dry_run {
@@ -494,18 +528,22 @@ pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Durati
     // the move first: from now the node holds core's wakes for the agent until it's moved, so registering it
     // can't start its conversation a second time while it's open where it is (thread 8162 [8297])
     let settings = registered.unwrap_or_default();
-    ask["op"] = json!("agent.move");
     // what the registry gives; an agent that isn't registered gives nothing, and the node's own defaults apply
-    for k in ["model", "mcp", "mcp_servers", "mcp_records", "permissions"] {
-        if !settings[k].is_null() {
-            ask[k] = settings[k].clone();
-        }
-    }
-    node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let text = |k: &str| settings[k].as_str().map(str::to_string);
+    let strings = |k: &str| -> Vec<String> {
+        settings[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
+    ask.model = text("model");
+    ask.mcp = text("mcp");
+    ask.mcp_servers = strings("mcp_servers");
+    ask.mcp_records = settings["mcp_records"].is_array().then(|| socketwire::pb_list(&settings["mcp_records"])).into();
+    ask.permissions = strings("permissions");
+    node.ask(&socketwire::request(Some("agent.move"), None, &ask).to_value())
+        .map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
     let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true,
-                      "session_id": field(&found, "session_id")});
+                      "session_id": found.session_id});
     if let Err(e) = core.register(&h, &body) {
-        let stopped = node.ask(&op("agent.move.cancel")).is_ok_and(|c| c["cancelled"] == true);
+        let stopped = cancel().is_ok_and(|c| c.cancelled);
         if stopped {
             bail!("@{h} not moved: registering it with core: {e:#}");
         }
@@ -513,13 +551,13 @@ pub fn move_agent(a: &Move, node: &dyn Node, core: &mut dyn Person, poll: Durati
     }
     loop {
         std::thread::sleep(poll);
-        let s = node.ask(&op("agent.move.status"))?;
-        match s["state"].as_str() {
-            Some("done") => {
+        let s = status()?;
+        match s.state.as_str() {
+            "done" => {
                 writeln!(out, "@{h} lives in the node now.")?;
                 return Ok(());
             }
-            Some("failed" | "cancelled") => bail!("@{h} not moved: {}", s["why"].as_str().unwrap_or("it stopped")),
+            "failed" | "cancelled" => bail!("@{h} not moved: {}", s.why.as_deref().unwrap_or("it stopped")),
             _ => {}
         }
     }
@@ -681,8 +719,8 @@ fn older(e: anyhow::Error) -> anyhow::Error {
 }
 
 /// `@handle` padded, so what's said of each lines up.
-fn who(s: &Value) -> String {
-    format!("@{:<14}", s["handle"].as_str().unwrap_or("?"))
+fn who(handle: &str) -> String {
+    format!("@{:<14}", if handle.is_empty() { "?" } else { handle })
 }
 
 /// How long ago, as a person says it.
@@ -702,10 +740,11 @@ fn ago(at: f64, now: f64) -> String {
 pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
     let handles: Vec<String> = a.names.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect();
     if a.status {
-        let s = node.ask(&json!({"op": "agent.restart.status"})).map_err(older)?;
-        let list = s["restarts"].as_array().cloned().unwrap_or_default();
-        let list: Vec<&Value> =
-            list.iter().filter(|r| handles.is_empty() || handles.contains(&field(r, "handle"))).collect();
+        let s: SocketAgentRestartStatusAnswer =
+            ask_op(node, "agent.restart.status", &crate::types::pointman::node::v1::SocketEmptyRequest::default())
+                .map_err(older)?;
+        let list: Vec<_> =
+            s.restarts.iter().filter(|r| handles.is_empty() || handles.contains(&r.handle)).collect();
         if list.is_empty() {
             writeln!(out, "This node hasn't restarted any agent's session since it started.")?;
             return Ok(());
@@ -713,30 +752,29 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         writeln!(out, "Restarts since the node started:")?;
         for r in list {
-            let when = r["at"].as_f64().map(|t| ago(t, now)).unwrap_or_default();
-            let said = match r["state"].as_str().unwrap_or("?") {
-                "waiting" => match r["waiting_on"].as_str() {
+            let when = r.at.map(|t| ago(t, now)).unwrap_or_default();
+            let said = match if r.state.is_empty() { "?" } else { r.state.as_str() } {
+                "waiting" => match &r.waiting_on {
                     Some(on) => format!("waiting: {on}"),
                     None => "waiting".into(),
                 },
                 "restarting" => "restarting now".into(),
-                "restarted" => format!("restarted {when}, in pane {}", field(r, "pane")),
+                "restarted" => format!("restarted {when}, in pane {}", r.pane.as_deref().unwrap_or_default()),
                 "cancelled" => format!("cancelled {when}"),
-                state => format!("{state} {when}: {}", field(r, "why")),
+                state => format!("{state} {when}: {}", r.why.as_deref().unwrap_or_default()),
             };
-            writeln!(out, "  {}{said}", who(r))?;
+            writeln!(out, "  {}{said}", who(&r.handle))?;
         }
         return Ok(());
     }
     if a.cancel {
-        let s = node.ask(&json!({"op": "agent.restart.cancel", "handles": handles})).map_err(older)?;
-        let gone: Vec<String> = s["cancelled"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|h| format!("@{h}"))
-            .collect();
+        let s: SocketAgentRestartCancelAnswer = ask_op(
+            node,
+            "agent.restart.cancel",
+            &SocketAgentRestartCancelRequest { handles: handles.clone(), ..Default::default() },
+        )
+        .map_err(older)?;
+        let gone: Vec<String> = s.cancelled.iter().map(|h| format!("@{h}")).collect();
         if gone.is_empty() {
             writeln!(out, "Nothing was waiting to restart.")?;
         } else {
@@ -744,13 +782,21 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
         }
         return Ok(());
     }
-    let s = node
-        .ask(&json!({"op": "agent.restart", "handles": handles, "dry_run": a.dry_run, "outdated": a.outdated}))
+    // the names are sent even when there are none: that is every session
+    let ask = SocketAgentRestartRequest {
+        handles: handles.clone(),
+        dry_run: Some(a.dry_run),
+        outdated: Some(a.outdated),
+        ..Default::default()
+    };
+    let line = socketwire::request_keeping(Some("agent.restart"), None, &ask, &["handles"]).to_value();
+    let s: SocketAgentRestartAnswer = node
+        .ask(&line)
+        .and_then(|got| socketwire::read(&got.to_string()).map_err(|e| anyhow!("the node's answer: {e}")))
         .map_err(older)?;
-    let all = s["sessions"].as_array().cloned().unwrap_or_default();
-    let (going, left): (Vec<&Value>, Vec<&Value>) = all.iter().partition(|x| x["will"] != "none");
-    for x in left.iter().filter(|x| x["state"] == "missing") {
-        writeln!(out, "@{} has no session in this node.", field(x, "handle"))?;
+    let (going, left): (Vec<_>, Vec<_>) = s.sessions.iter().partition(|x| x.will != "none");
+    for x in left.iter().filter(|x| x.state == "missing") {
+        writeln!(out, "@{} has no session in this node.", x.handle)?;
     }
     if going.is_empty() {
         let said = if !handles.is_empty() {
@@ -761,7 +807,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
             "No agent sessions in this node to restart."
         };
         writeln!(out, "{said}")?;
-        if !handles.is_empty() && left.iter().any(|x| x["state"] == "missing") {
+        if !handles.is_empty() && left.iter().any(|x| x.state == "missing") {
             bail!("no session in this node to restart");
         }
         return Ok(());
@@ -777,9 +823,9 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
         )?;
     }
     for x in &going {
-        let state = field(x, "state");
-        let said = match (x["will"].as_str(), state.as_str()) {
-            (Some("put away"), _) => format!(
+        let state = x.state.clone();
+        let said = match (x.will.as_str(), state.as_str()) {
+            ("put away", _) => format!(
                 "{state}: put away once it's idle (the node didn't start it), then core starts it at its next post"
             ),
             (_, "idle") if a.dry_run => "idle".into(),
@@ -787,7 +833,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
             (_, _) if a.dry_run => state,
             _ => format!("{state}: once it's idle"),
         };
-        writeln!(out, "  {}{said}", who(x))?;
+        writeln!(out, "  {}{said}", who(&x.handle))?;
     }
     if a.dry_run {
         writeln!(out, "Dry run: nothing changed.")?;
@@ -814,10 +860,10 @@ pub fn restart_after_upgrade(
     out: &mut dyn Write,
 ) -> Result<()> {
     let until = std::time::Instant::now() + wait;
-    let look = json!({"op": "agent.restart", "outdated": true, "dry_run": true});
+    let look = SocketAgentRestartRequest { outdated: Some(true), dry_run: Some(true), ..Default::default() };
     loop {
-        let why = match node.ask(&look) {
-            Ok(v) if build.is_none_or(|b| v["build"] == b) => break,
+        let why = match ask_op::<SocketAgentRestartAnswer>(node, "agent.restart", &look) {
+            Ok(v) if build.is_none_or(|b| v.build == b) => break,
             Ok(_) => "the node isn't back on its new build yet".to_string(),
             Err(e) => format!("{:#}", older(e)),
         };
@@ -831,14 +877,13 @@ pub fn restart_after_upgrade(
         }
         std::thread::sleep(poll);
     }
-    let v = node.ask(&json!({"op": "agent.restart", "outdated": true})).map_err(older)?;
-    let going: Vec<String> = v["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|x| x["will"] != "none")
-        .map(|x| format!("@{}", field(x, "handle")))
-        .collect();
+    let v: SocketAgentRestartAnswer = ask_op(
+        node,
+        "agent.restart",
+        &SocketAgentRestartRequest { outdated: Some(true), ..Default::default() },
+    )
+    .map_err(older)?;
+    let going: Vec<String> = v.sessions.iter().filter(|x| x.will != "none").map(|x| format!("@{}", x.handle)).collect();
     if going.is_empty() {
         writeln!(out, "  Agents' sessions: every one runs this build's settings.")?;
     } else {
@@ -1024,7 +1069,7 @@ mod tests {
                 }
                 "agent.move" => {
                     // read as the node reads it, so what the CLI sends is what a node takes
-                    let ask: crate::moves::Ask = serde_json::from_value(line.clone())?;
+                    let ask: SocketAgentMoveRequest = socketwire::read(&line.to_string()).map_err(|e| anyhow!(e))?;
                     assert!(!ask.handle.is_empty());
                     Ok(json!({"ok": true, "state": "waiting", "steps": [step("found it"), step("it can start")]}))
                 }
