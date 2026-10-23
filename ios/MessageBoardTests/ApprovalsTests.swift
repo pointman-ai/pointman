@@ -759,8 +759,9 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
         }
         if path.contains("/approvals"), method == "GET", !path.contains("/approvals/") { return try ok(["items": pending]) }
         if path.contains("/approvals/"), method == "GET", let one { return try ok(one) }
-        if path.hasSuffix("/inbox") { return try ok(["items": [Any](), "unread": 0]) }
-        if path.hasSuffix("/needs-you") || path.hasSuffix("/needs-you/records") { return try ok([Any]()) }
+        if path.hasSuffix("/inbox") || path.hasSuffix("/needsYou") || path.hasSuffix("/needRecords") {   // the typed lists, empty
+            return try ok([String: Any]())
+        }
         if path.hasSuffix("/approve") || path.hasSuffix("/deny"), let refuse {
             let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "conflict", "message": refuse]])
             return (HTTPResponse(status: .conflict, headerFields: [.contentType: "application/json"]), HTTPBody(body))
