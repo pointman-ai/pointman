@@ -276,12 +276,17 @@ final class RefPostsTests: XCTestCase {
                        ["pointman://item/MB-610", "pointman://item/MB-611", "pointman://item/MB-612"])
     }
 
-    /// five: three chips, and "+2" with the last two
-    func testFiveTasksAreThreeChipsAndTwoMore() throws {
-        let m = try post(item: nil, items: [611, 612, 613, 614, 615])
-        let split = PostTaskChips.split(PostTask.chips(on: m, threadTask: nil))
-        XCTAssertEqual(split.shown.map(\.ref), ["MB-611", "MB-612", "MB-613"])
-        XCTAssertEqual(split.more.map(\.ref), ["MB-614", "MB-615"])
+    /// five: four chips at most and "+1"; on a line that holds three, "+2" with the last two; never none
+    func testFiveTasksAreAtMostFourChipsAndTheRestMore() throws {
+        let chips = PostTask.chips(on: try post(item: nil, items: [611, 612, 613, 614, 615]), threadTask: nil)
+        let wide = PostTaskChips.split(chips)
+        XCTAssertEqual(wide.shown.map(\.ref), ["MB-611", "MB-612", "MB-613", "MB-614"])
+        XCTAssertEqual(wide.more.map(\.ref), ["MB-615"])
+        let narrow = PostTaskChips.split(chips, fitting: 3)
+        XCTAssertEqual(narrow.shown.map(\.ref), ["MB-611", "MB-612", "MB-613"])
+        XCTAssertEqual(narrow.more.map(\.ref), ["MB-614", "MB-615"])
+        XCTAssertEqual(PostTaskChips.split(chips, fitting: 0).shown.map(\.ref), ["MB-611"], "one chip, however narrow")
+        XCTAssertEqual(PostTaskChip.fullWords(chips[1]), "MB-612 · Done · Task 612", "the state in words, for its help and the popover")
     }
 
     /// none: no chips
@@ -376,7 +381,7 @@ final class RefPostsTests: XCTestCase {
             .navigationTitle("Projects UI design")
             .navigationBarTitleDisplayMode(.inline)
         })
-        // a post naming two tasks (MB-618), one of them done, and one naming five: three chips and "+2"
+        // a post naming two tasks (MB-618), one of them done, and one naming five: as many as the line holds, then "+N"
         var two = message(19164, by: loupe, "MB-618's apps half: the chips for MB-611 and MB-612, as core's items list them.", ago: 300)
         two.items = [PostTask(id: "item_618", ref: "MB-618", title: "A post is about every task it names", state: "In progress", category: "active"),
                      PostTask(id: "item_611", ref: "MB-611", title: "Every reference carries its object", state: "In review", category: "review"),
