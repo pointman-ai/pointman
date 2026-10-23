@@ -389,6 +389,58 @@ def test_a_prompt_refused_because_its_run_ended_wakes_the_agent_at_once(core):
         assert jobs_after(prompt["id"]) == [("agent.wake", again["params"]["run_id"])]
 
 
+def test_a_wake_refused_while_its_folder_didnt_answer_wakes_the_agent_once_it_does(core):
+    """MB-612 (James, thread 1018 [19036]): a Mac whose agent's folder doesn't answer (macOS asking, with nobody there
+    to click) refuses the wake in 3 s and says so in Needs you, `<machine>/health/folders`. The wake's posts came
+    back to the agent's inbox, but nothing woke it for them until its next new post. Once the folder answers, the
+    node's next set leaves the record out, and that wakes the agent with them, once."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
+                        SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac' ON CONFLICT DO NOTHING""")
+    finally:
+        conn.close()
+    out = {"id": "studio/health/folders", "state": "blocked", "kind": "permission", "app": "pointman",
+           "title": "~/scene doesn't answer", "msg": "Allow Pointman in Files & Folders", "for": ["james"]}
+    revs = iter(range(1, 100))
+
+    def report(*records):
+        r = c.put("/v1/node/needs", headers=mac, json={"incarnation": 1, "rev": next(revs), "records": list(records)})
+        assert r.status_code == 200 and not r.json()["refused"], r.text
+
+    def jobs_after(rid: int) -> list[str]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [r[0] for r in conn.execute("SELECT kind FROM requests WHERE id > ? ORDER BY id", (rid,))]
+        finally:
+            conn.close()
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        report(out)
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        why = "~/scene didn't answer in 3 s: macOS is asking whether Pointman may open it"
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "failed", "message": why})
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
+        report(out)                                     # still out: nothing
+        time.sleep(1.0)
+        assert jobs_after(wake["id"]) == []
+        report()                                        # it answers: the record's gone
+        again = command(ws)
+        assert again["kind"] == "agent.wake" and "relight the loft" in again["params"]["prompt"], queue(core, again)
+        c.patch(f"/api/requests/{again['id']}", headers=mac, json={"status": "done", "message": "started"})
+        report()                                        # gone already: no second wake
+        time.sleep(1.0)
+        assert jobs_after(again["id"]) == []
+
+
 def test_posts_given_back_dont_hide_new_ones(core):
     """James, thread 1018 [10709]: one refused wake (13 Oct) gave @rtx-render's posts back, and its waker read its
     inbox from before them, 50 at a time: the same 50 old posts every look, so nothing new ever woke it, 85 posts

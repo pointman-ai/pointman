@@ -276,6 +276,24 @@ def wake_again(conn, request) -> None:
                  (run, request["member_id"]))
 
 
+FOLDERS = "health/folders"      # a node's record of agents' folders that don't answer (node/src/guarded.rs)
+
+
+def folders_answer(conn, machine: str) -> list[str]:
+    """The agents' folders on `machine` answer again: its node's set left out `<machine>/health/folders` (MB-612;
+    James, thread 1018 [19036]). A wake it refused while an agent's folder didn't answer (macOS asking, with nobody
+    there to click) gave its posts back, and they waited for that agent's next new post. Now they wake it, once, as
+    run_ended does. Inside the caller's transaction. The agents it wakes."""
+    handles = [a["handle"] for a in resident_agents(conn, every=True) if a["machine"] == machine]
+    if not handles:
+        return []
+    marks = ",".join("?" * len(handles))
+    return [r[0] for r in conn.execute(f"""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1),
+                                                   given_back = NULL
+                                           WHERE given_back IS NOT NULL AND handle IN ({marks}) RETURNING handle""",
+                                       handles).fetchall()]
+
+
 def _root(i: dict) -> int:
     return i.get("root") or i["thread_id"] or i["id"]
 
