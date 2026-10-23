@@ -1,5 +1,6 @@
 import HTTPTypes
 import OpenAPIRuntime
+import SwiftUI
 import XCTest
 @testable import MessageBoard
 
@@ -8,12 +9,12 @@ import XCTest
 /// from your other devices, a deleted post's pin, and the links.
 @MainActor
 final class PostPinsTests: XCTestCase {
-    private static func ref(_ kind: String, _ id: String, _ label: String, _ url: String = "", state: String = "open") -> String {
+    nonisolated private static func ref(_ kind: String, _ id: String, _ label: String, _ url: String = "", state: String = "open") -> String {
         #"{"kind": "\#(kind)", "id": "\#(id)", "label": "\#(label)", "url": "\#(url)", "state": "\#(state)"}"#
     }
 
     /// One of core's pins (PostPinOut).
-    static func pin(_ post: Int, side: Bool = false, at: String = "2026-10-24T06:40:00Z", text: String = "Ship it on Friday",
+    nonisolated static func pin(_ post: Int, side: Bool = false, at: String = "2026-10-24T06:40:00Z", text: String = "Ship it on Friday",
                     gone: Bool = false) -> String {
         let p = gone ? ref("post", "post_\(post)", "[\(post)]", state: "missing")
             : ref("post", "post_\(post)", "[\(post)] in UI/UX", "pointman://thread/649?post=\(post)")
