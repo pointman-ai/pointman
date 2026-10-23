@@ -1215,6 +1215,29 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/decline`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/decline/post(declinePermission)`.
     func declinePermission(_ input: Operations.DeclinePermission.Input) async throws -> Operations.DeclinePermission.Output
+    /// List Post Pins
+    ///
+    /// Your pinned posts here, the newest pin first. One whose post was deleted since stays, as a missing Ref; one in
+    /// a channel you can no longer see is left out until you can.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/pins`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/get(listPostPins)`.
+    func listPostPins(_ input: Operations.ListPostPins.Input) async throws -> Operations.ListPostPins.Output
+    /// Pin Post
+    ///
+    /// Pin a post you can see, with its side thread if `side`. Again: only `side` changes. 404 for one you can't
+    /// see.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/pins/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/{post}/put(pinPost)`.
+    func pinPost(_ input: Operations.PinPost.Input) async throws -> Operations.PinPost.Output
+    /// Unpin Post
+    ///
+    /// Unpin it: 404 if you hadn't pinned it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/pins/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/{post}/delete(unpinPost)`.
+    func unpinPost(_ input: Operations.UnpinPost.Input) async throws -> Operations.UnpinPost.Output
     /// Get Post
     ///
     /// One post by its id, with its thread (a permalink, or a reply's number).
@@ -4155,6 +4178,57 @@ extension APIProtocol {
         headers: Operations.DeclinePermission.Input.Headers = .init()
     ) async throws -> Operations.DeclinePermission.Output {
         try await declinePermission(Operations.DeclinePermission.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List Post Pins
+    ///
+    /// Your pinned posts here, the newest pin first. One whose post was deleted since stays, as a missing Ref; one in
+    /// a channel you can no longer see is left out until you can.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/pins`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/get(listPostPins)`.
+    internal func listPostPins(
+        path: Operations.ListPostPins.Input.Path,
+        query: Operations.ListPostPins.Input.Query = .init(),
+        headers: Operations.ListPostPins.Input.Headers = .init()
+    ) async throws -> Operations.ListPostPins.Output {
+        try await listPostPins(Operations.ListPostPins.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Pin Post
+    ///
+    /// Pin a post you can see, with its side thread if `side`. Again: only `side` changes. 404 for one you can't
+    /// see.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/pins/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/{post}/put(pinPost)`.
+    internal func pinPost(
+        path: Operations.PinPost.Input.Path,
+        headers: Operations.PinPost.Input.Headers = .init(),
+        body: Operations.PinPost.Input.Body? = nil
+    ) async throws -> Operations.PinPost.Output {
+        try await pinPost(Operations.PinPost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Unpin Post
+    ///
+    /// Unpin it: 404 if you hadn't pinned it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/pins/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/pins/{post}/delete(unpinPost)`.
+    internal func unpinPost(
+        path: Operations.UnpinPost.Input.Path,
+        headers: Operations.UnpinPost.Input.Headers = .init()
+    ) async throws -> Operations.UnpinPost.Output {
+        try await unpinPost(Operations.UnpinPost.Input(
             path: path,
             headers: headers
         ))

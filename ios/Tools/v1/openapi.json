@@ -2016,6 +2016,10 @@
       "$ref": "#/components/schemas/Permission",
       "description": "permission.updated: the request as it is now (also in `post`)"
      },
+     "pin": {
+      "$ref": "#/components/schemas/PostPinOut",
+      "description": "pin.added (yours): the pin as GET \u2026/pins lists it now (null: unpinned since, a pin.removed follows)"
+     },
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
@@ -2083,7 +2087,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`) | pin.added (yours: a post pinned, or its side changed: `pin`, `post_id`) | pin.removed (yours: unpinned: `post_id`)",
       "examples": [
        "post.created"
       ],
@@ -5759,6 +5763,18 @@
     "title": "NewPost",
     "type": "object"
    },
+   "NewPostPin": {
+    "properties": {
+     "side": {
+      "default": false,
+      "description": "pin it with its side thread: it opens there",
+      "title": "Side",
+      "type": "boolean"
+     }
+    },
+    "title": "NewPostPin",
+    "type": "object"
+   },
    "NewRendition": {
     "properties": {
      "duration": {
@@ -6622,6 +6638,26 @@
     "title": "Page[PostOut]",
     "type": "object"
    },
+   "Page_PostPinOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PostPinOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[PostPinOut]",
+    "type": "object"
+   },
    "Page_RunOut_": {
     "properties": {
      "items": {
@@ -7262,6 +7298,15 @@
       "$ref": "#/components/schemas/Permission",
       "description": "a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed"
      },
+     "pinned": {
+      "description": "whether you pinned it (docs/dev/pins.md, MB-624): post, or side with its side thread; null: not pinned (or an older core)",
+      "enum": [
+       "post",
+       "side"
+      ],
+      "title": "Pinned",
+      "type": "string"
+     },
      "question": {
       "$ref": "#/components/schemas/QuestionOut",
       "description": "a question an agent's session is waiting on (kind question): the apps draw it as a card with its options"
@@ -7324,6 +7369,48 @@
      "created_at"
     ],
     "title": "PostOut",
+    "type": "object"
+   },
+   "PostPinOut": {
+    "description": "A post you pinned (docs/dev/pins.md, MB-624): yours alone, like a bookmark, one per post. Not a thread's pinned\nlink (PinOut). One whose post was deleted since stays, its `post` a missing Ref and its excerpt empty.",
+    "properties": {
+     "author": {
+      "$ref": "#/components/schemas/Ref"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/Ref"
+     },
+     "excerpt": {
+      "description": "the post's text on one line, at most 200 characters; empty once it's deleted",
+      "title": "Excerpt",
+      "type": "string"
+     },
+     "pinned_at": {
+      "title": "Pinned At",
+      "type": "string"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Ref"
+     },
+     "side": {
+      "description": "pinned with its side thread: it opens there",
+      "title": "Side",
+      "type": "boolean"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/Ref"
+     }
+    },
+    "required": [
+     "post",
+     "thread",
+     "channel",
+     "side",
+     "pinned_at",
+     "author",
+     "excerpt"
+    ],
+    "title": "PostPinOut",
     "type": "object"
    },
    "PresentOut": {
@@ -7886,6 +7973,62 @@
      "at"
     ],
     "title": "RecentOut",
+    "type": "object"
+   },
+   "Ref": {
+    "description": "Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):\nresolved for whoever reads it.",
+    "properties": {
+     "id": {
+      "description": "stable, while refs, handles and titles change",
+      "examples": [
+       "mem_7"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "image": {
+      "description": "a person's or agent's picture, signed",
+      "title": "Image",
+      "type": "string"
+     },
+     "kind": {
+      "description": "person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link",
+      "examples": [
+       "agent"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "description": "what to show, as it is now; for no_access, only what was written, never a title",
+      "examples": [
+       "@loupe"
+      ],
+      "title": "Label",
+      "type": "string"
+     },
+     "state": {
+      "default": "open",
+      "description": "open | done (closed, ended, despawned, archived) | missing (deleted) | no_access",
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "description": "its address",
+      "examples": [
+       "pointman://member/loupe"
+      ],
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "id",
+     "label",
+     "url"
+    ],
+    "title": "Ref",
     "type": "object"
    },
    "RelayIn": {
@@ -19344,6 +19487,190 @@
     "summary": "Decline Permission",
     "tags": [
      "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/pins": {
+   "get": {
+    "description": "Your pinned posts here, the newest pin first. One whose post was deleted since stays, as a missing Ref; one in\na channel you can no longer see is left out until you can.",
+    "operationId": "listPostPins",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_PostPinOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Post Pins",
+    "tags": [
+     "pins"
+    ]
+   }
+  },
+  "/workspaces/{ws}/pins/{post}": {
+   "delete": {
+    "description": "Unpin it: 404 if you hadn't pinned it.",
+    "operationId": "unpinPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unpin Post",
+    "tags": [
+     "pins"
+    ]
+   },
+   "put": {
+    "description": "Pin a post you can see, with its side thread if `side`. Again: only `side` changes. 404 for one you can't\nsee.",
+    "operationId": "pinPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPostPin",
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostPinOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Pin Post",
+    "tags": [
+     "pins"
     ]
    }
   },

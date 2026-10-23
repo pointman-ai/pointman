@@ -2860,6 +2860,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/permission`.
             internal var permission: Components.Schemas.Permission?
+            /// pin.added (yours): the pin as GET …/pins lists it now (null: unpinned since, a pin.removed follows)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/pin`.
+            internal var pin: Components.Schemas.PostPinOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/post`.
             internal var post: Components.Schemas.PostOut?
             /// the post it's about (thread.read: none)
@@ -2908,7 +2912,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`) | pin.added (yours: a post pinned, or its side changed: `pin`, `post_id`) | pin.removed (yours: unpinned: `post_id`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2941,6 +2945,7 @@ extension Components {
             ///   - node: node.updated: the node as GET …/nodes lists it now
             ///   - paneControl: pane.controlled (yours): who controls one of your panes now, or that nobody does (`until` null). A Mac app on `machine` shows it's being controlled
             ///   - permission: permission.updated: the request as it is now (also in `post`)
+            ///   - pin: pin.added (yours): the pin as GET …/pins lists it now (null: unpinned since, a pin.removed follows)
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - present: thread.present: who's in the thread now
@@ -2954,7 +2959,7 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who controls one of your panes now, or that nobody does: `pane_control`) | pin.added (yours: a post pinned, or its side changed: `pin`, `post_id`) | pin.removed (yours: unpinned: `post_id`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -2978,6 +2983,7 @@ extension Components {
                 node: Components.Schemas.NodeOut? = nil,
                 paneControl: Components.Schemas.PaneControl? = nil,
                 permission: Components.Schemas.Permission? = nil,
+                pin: Components.Schemas.PostPinOut? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
@@ -3015,6 +3021,7 @@ extension Components {
                 self.node = node
                 self.paneControl = paneControl
                 self.permission = permission
+                self.pin = pin
                 self.post = post
                 self.postId = postId
                 self.present = present
@@ -3053,6 +3060,7 @@ extension Components {
                 case node
                 case paneControl = "pane_control"
                 case permission
+                case pin
                 case post
                 case postId = "post_id"
                 case present
@@ -8228,6 +8236,23 @@ extension Components {
                 case text
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NewPostPin`.
+        internal struct NewPostPin: Codable, Hashable, Sendable {
+            /// pin it with its side thread: it opens there
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPostPin/side`.
+            internal var side: Swift.Bool?
+            /// Creates a new `NewPostPin`.
+            ///
+            /// - Parameters:
+            ///   - side: pin it with its side thread: it opens there
+            internal init(side: Swift.Bool? = nil) {
+                self.side = side
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case side
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewRendition`.
         internal struct NewRendition: Codable, Hashable, Sendable {
             /// seconds
@@ -9292,6 +9317,29 @@ extension Components {
                 case next
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Page_PostPinOut_`.
+        internal struct PagePostPinOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_PostPinOut_/items`.
+            internal var items: [Components.Schemas.PostPinOut]
+            /// - Remark: Generated from `#/components/schemas/Page_PostPinOut_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PagePostPinOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.PostPinOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Page_RunOut_`.
         internal struct PageRunOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Page_RunOut_/items`.
@@ -10150,6 +10198,17 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/permission`.
             internal var permission: Components.Schemas.Permission?
+            /// whether you pinned it (docs/dev/pins.md, MB-624): post, or side with its side thread; null: not pinned (or an older core)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/pinned`.
+            internal enum PinnedPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case post = "post"
+                case side = "side"
+            }
+            /// whether you pinned it (docs/dev/pins.md, MB-624): post, or side with its side thread; null: not pinned (or an older core)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/pinned`.
+            internal var pinned: Components.Schemas.PostOut.PinnedPayload?
             /// a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/question`.
@@ -10226,6 +10285,7 @@ extension Components {
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
             ///   - permission: a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed
+            ///   - pinned: whether you pinned it (docs/dev/pins.md, MB-624): post, or side with its side thread; null: not pinned (or an older core)
             ///   - question: a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///   - reactions: in the order they were first added
             ///   - replyQuote: what `reply_to` says, so the quote draws without another fetch
@@ -10254,6 +10314,7 @@ extension Components {
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
                 permission: Components.Schemas.Permission? = nil,
+                pinned: Components.Schemas.PostOut.PinnedPayload? = nil,
                 question: Components.Schemas.QuestionOut? = nil,
                 reactions: [Components.Schemas.ReactionOut]? = nil,
                 replyQuote: Components.Schemas.ReplyQuoteOut? = nil,
@@ -10282,6 +10343,7 @@ extension Components {
                 self.machine = machine
                 self.mentions = mentions
                 self.permission = permission
+                self.pinned = pinned
                 self.question = question
                 self.reactions = reactions
                 self.replyQuote = replyQuote
@@ -10311,6 +10373,7 @@ extension Components {
                 case machine
                 case mentions
                 case permission
+                case pinned
                 case question
                 case reactions
                 case replyQuote = "reply_quote"
@@ -10320,6 +10383,66 @@ extension Components {
                 case sideOf = "side_of"
                 case spawn
                 case text
+                case thread
+            }
+        }
+        /// A post you pinned (docs/dev/pins.md, MB-624): yours alone, like a bookmark, one per post. Not a thread's pinned
+        /// link (PinOut). One whose post was deleted since stays, its `post` a missing Ref and its excerpt empty.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PostPinOut`.
+        internal struct PostPinOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/author`.
+            internal var author: Components.Schemas.Ref
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/channel`.
+            internal var channel: Components.Schemas.Ref
+            /// the post's text on one line, at most 200 characters; empty once it's deleted
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/excerpt`.
+            internal var excerpt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/pinned_at`.
+            internal var pinnedAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/post`.
+            internal var post: Components.Schemas.Ref
+            /// pinned with its side thread: it opens there
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/side`.
+            internal var side: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PostPinOut/thread`.
+            internal var thread: Components.Schemas.Ref
+            /// Creates a new `PostPinOut`.
+            ///
+            /// - Parameters:
+            ///   - author:
+            ///   - channel:
+            ///   - excerpt: the post's text on one line, at most 200 characters; empty once it's deleted
+            ///   - pinnedAt:
+            ///   - post:
+            ///   - side: pinned with its side thread: it opens there
+            ///   - thread:
+            internal init(
+                author: Components.Schemas.Ref,
+                channel: Components.Schemas.Ref,
+                excerpt: Swift.String,
+                pinnedAt: Swift.String,
+                post: Components.Schemas.Ref,
+                side: Swift.Bool,
+                thread: Components.Schemas.Ref
+            ) {
+                self.author = author
+                self.channel = channel
+                self.excerpt = excerpt
+                self.pinnedAt = pinnedAt
+                self.post = post
+                self.side = side
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case author
+                case channel
+                case excerpt
+                case pinnedAt = "pinned_at"
+                case post
+                case side
                 case thread
             }
         }
@@ -11093,6 +11216,68 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case at
                 case text
+            }
+        }
+        /// Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):
+        /// resolved for whoever reads it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Ref`.
+        internal struct Ref: Codable, Hashable, Sendable {
+            /// stable, while refs, handles and titles change
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/id`.
+            internal var id: Swift.String
+            /// a person's or agent's picture, signed
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/image`.
+            internal var image: Swift.String?
+            /// person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/kind`.
+            internal var kind: Swift.String
+            /// what to show, as it is now; for no_access, only what was written, never a title
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/label`.
+            internal var label: Swift.String
+            /// open | done (closed, ended, despawned, archived) | missing (deleted) | no_access
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/state`.
+            internal var state: Swift.String?
+            /// its address
+            ///
+            /// - Remark: Generated from `#/components/schemas/Ref/url`.
+            internal var url: Swift.String
+            /// Creates a new `Ref`.
+            ///
+            /// - Parameters:
+            ///   - id: stable, while refs, handles and titles change
+            ///   - image: a person's or agent's picture, signed
+            ///   - kind: person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link
+            ///   - label: what to show, as it is now; for no_access, only what was written, never a title
+            ///   - state: open | done (closed, ended, despawned, archived) | missing (deleted) | no_access
+            ///   - url: its address
+            internal init(
+                id: Swift.String,
+                image: Swift.String? = nil,
+                kind: Swift.String,
+                label: Swift.String,
+                state: Swift.String? = nil,
+                url: Swift.String
+            ) {
+                self.id = id
+                self.image = image
+                self.kind = kind
+                self.label = label
+                self.state = state
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case image
+                case kind
+                case label
+                case state
+                case url
             }
         }
         /// An iroh endpoint registering for our relays: the app's own (`endpoint.id()`).
