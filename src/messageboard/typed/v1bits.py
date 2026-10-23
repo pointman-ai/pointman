@@ -11,6 +11,7 @@ from google.protobuf import json_format, struct_pb2, timestamp_pb2
 from pointman.v1 import ids_pb2, people_pb2
 
 from ..server.v1.common import ApiError
+from .jsonout import as_json
 
 
 def stamp(at: str | float | None) -> timestamp_pb2.Timestamp | None:
@@ -104,16 +105,8 @@ def json_value(v) -> struct_pb2.Value:
 
 
 def plain(v: struct_pb2.Value):
-    """A google.protobuf.Value as plain JSON, a whole number as an int (Value keeps every number as a double)."""
-    def ints(x):
-        if isinstance(x, float) and x.is_integer() and abs(x) <= 2 ** 53:
-            return int(x)
-        if isinstance(x, list):
-            return [ints(y) for y in x]
-        if isinstance(x, dict):
-            return {k: ints(y) for k, y in x.items()}
-        return x
-    return ints(json_format.MessageToDict(v))
+    """A google.protobuf.Value as plain JSON, a whole number as an int (jsonout.py)."""
+    return as_json(v)
 
 
 def paged_in_order(items: list, id_of, req_page, default: int, most: int) -> tuple[list, str | None]:
