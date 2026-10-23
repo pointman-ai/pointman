@@ -255,7 +255,10 @@ cover those.
 4. **Skip the unknown.** Readers skip an unknown message, op or field. Inputs marked strict (approvals, agent changes,
    charts, manifests) refuse one, as today.
 
-## Steps (TYPES-4 to TYPES-10, in Backlog until James approves)
+## Steps (TYPES-4 to TYPES-12, approved: James, 5918 [19551])
+
+They build on one branch, `shipwright/types`, merged from main daily, and ship together in the switch: nothing
+changes on the wire for anyone until then.
 
 1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buffa, buf lint and breaking in CI; posts'
    web calls, MCP tools and CLI commands from .proto, posts typed (PostId, ThreadId, Timestamp, Mention) and
@@ -267,6 +270,9 @@ cover those.
 5. **The CLI and slash commands (TYPES-8).** Both read from the .proto through buffa, so they stay mirrored. Three days.
 6. **Extensions (TYPES-9).** The 42 methods; one typed SDK and host. Two days.
 7. **Node and CLI internals (TYPES-10).** The socket's 21 ops typed from the same files. One day.
+8. **The apps (TYPES-11, loupe).** The v1 client regenerated from step 2's OpenAPI, with the standard JSON.
+9. **The switch (TYPES-12).** Core, the nodes, the CLI, the apps and every extension in one release; buf breaking
+   checks against it from then on.
 
 ## Later
 
