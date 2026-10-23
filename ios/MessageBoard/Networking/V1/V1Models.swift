@@ -49,6 +49,178 @@ enum V1Models {
         return m
     }
 
+    // MARK: typed posts (TYPES-11)
+
+    typealias TypedPost = Components.Schemas.Post
+    typealias Activity = Components.Schemas.PostActivity
+
+    /// A typed post as the apps draw it, with what's around it (`activity`) and the summaries its answer linked; nil
+    /// if its ids aren't ones the apps can follow. Its blocks become what a /v1 post had: the first, plain text, is its
+    /// words; a Files block its attachments; an Ask its decision, permission, question or secret request; a Spawn its
+    /// card; one chart alone its chart; the rest its components (blocks version 2, TypedBlocks). A thread's first
+    /// post carries the thread's title and reply count.
+    static func message(_ p: TypedPost, activity a: Activity?, linked: Linked, title: String? = nil, replies: Int = 0,
+                        lastReplyAt: Double? = nil) -> Message? {
+        guard let id = p.id?.number, let thread = p.thread?.number, let at = BoardV1.seconds(p.createdAt),
+              let channel = linked.thread(p.thread)?.channel?.number else { return nil }
+        let first = id == thread
+        var blocks = p.blocks ?? []
+        var body = ""
+        if let t = blocks.first?.text, t.heading == nil {
+            body = t.markdown ?? ""
+            blocks.removeFirst()
+        }
+        var kind = "message", meta: [String: JSONValue] = [:], files: [Components.Schemas.FilesFileRef] = []
+        var asks: [Components.Schemas.Ask] = [], shown: [Components.Schemas.Block] = []
+        for b in blocks {
+            if let f = b.files { files += f.files ?? [] }
+            else if let ask = b.ask { asks.append(ask) }
+            else if let s = b.spawn, let card = spawn(s, linked: linked) { kind = "spawn"; meta["spawn"] = card }
+            else { shown.append(b) }
+        }
+        // a chart post: one chart (it says its palette) and nothing else to draw
+        if shown.count == 1, let c = shown[0].chart, c.palette != nil, c.palette != "PALETTE_UNSPECIFIED" {
+            kind = "chart"
+            meta["chart"] = TypedBlocks.spec(c)
+            shown = []
+        }
+        let author = linked.member(p.author)
+        var m = Message(id: id, channelId: channel, threadId: first ? nil : thread, author: author.map(member),
+                        body: body, kind: kind, meta: meta, createdAt: at, editedAt: BoardV1.seconds(p.editedAt), deleted: false,
+                        replyCount: first ? replies : 0, lastReplyAt: first ? lastReplyAt : nil,
+                        attachments: files.compactMap { attachment($0, linked: linked, at: at) }, attachmentCount: files.count,
+                        reactions: (a?.reactions ?? []).map { reaction($0, linked: linked) },
+                        mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
+        m.machine = p.machine?.value
+        for ask in asks {
+            if ask.choice != nil { m.decision = decision(ask, linked: linked) }
+            else if let q = ask.question { m.question = question(q, ask, linked: linked) }
+            else if let r = ask.permission { m.permission = permission(r, ask, linked: linked) }
+            else if let r = ask.secret { m.secretRequest = secretRequest(r, ask, linked: linked) }
+        }
+        let display = shown.compactMap { TypedBlocks.dict($0, linked: linked) }
+        if !display.isEmpty { m.components = PostComponents(.array(display)) }
+        m.replyTo = p.replyTo?.number
+        if let q = linked.post(p.replyTo), let qid = q.id?.number, let who = linked.member(q.author) {
+            m.replyQuote = ReplyQuote(id: qid, handle: who.handle ?? "", name: who.name ?? who.handle ?? "", text: q.preview ?? "")
+        }
+        m.sideOf = p.sideOf?.number
+        m.alsoInThread = p.alsoInThread == true ? true : nil
+        m.side = a?.side.flatMap { side($0, linked: linked) }
+        // its own task first, then those its words name (MB-618), as core lists them
+        let tasks = (p.about ?? []).compactMap { linked.task($0.task) }.map(task)
+        m.task = tasks.first
+        m.items = tasks.isEmpty ? nil : tasks
+        if first { m.title = title }
+        return m
+    }
+
+    /// A typed post in a thread the app has (an earlier page): its first post with the thread's title and replies.
+    static func message(_ p: TypedPost, activity a: Activity?, linked: Linked, in t: ForumThread) -> Message? {
+        message(p, activity: a, linked: linked, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt)
+    }
+
+    /// A page of typed posts with their activity (matched by post) and what they link.
+    static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, thread t: Components.Schemas.Thread? = nil)
+        -> [Message] {
+        let around = Dictionary((activity ?? []).compactMap { a in a.post?.value.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
+        return posts.compactMap { p in
+            message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: Int(t?.replies ?? 0),
+                    lastReplyAt: BoardV1.seconds(t?.lastPostAt))
+        }
+    }
+
+    /// Someone a typed answer names, as the app knows them (with their picture), else from their summary.
+    static func member(_ s: Components.Schemas.MemberSummary) -> Member {
+        let handle = s.handle ?? ""
+        return Directory.shared.member(handle)
+            ?? Member(id: s.id?.number ?? 0, handle: handle, name: s.name ?? handle, kind: BoardV1.word(s.kind, "KIND_") ?? "person",
+                      description: nil, lastSeen: nil, wake: nil, avatar: avatar(s.avatarUrl))
+    }
+
+    static func reaction(_ r: Components.Schemas.Reaction, linked: Linked) -> Reaction {
+        let handles = (r.by ?? []).compactMap { linked.member($0)?.handle }
+        return Reaction(emoji: r.emoji ?? "", count: r.by?.count ?? 0, handles: handles,
+                        mine: Directory.shared.me.map { handles.contains($0) } ?? false)
+    }
+
+    /// A root's side thread; nil before its first reply.
+    static func side(_ s: Components.Schemas.SideThread, linked: Linked) -> SideInfo? {
+        guard let count = s.count, count > 0 else { return nil }
+        return SideInfo(count: Int(count), lastAt: BoardV1.seconds(s.lastAt), lastId: s.last?.number,
+                        people: (s.people ?? []).compactMap { linked.member($0)?.handle }, unread: Int(s.unread ?? 0))
+    }
+
+    /// A task a post or a thread is about, as its chip draws it (MB-526): its summary's ref, title, state and category.
+    static func task(_ t: Components.Schemas.TaskSummary) -> PostTask {
+        PostTask(id: t.id?.value ?? "", ref: t.ref, title: t.title ?? "", state: t.state?.name ?? "",
+                 category: BoardV1.word(t.state?.category, "CATEGORY_") ?? "")
+    }
+
+    /// A file a post carries: its summary (name, kind, thumbnail). TYPES-11: the summary has no renditions yet, so
+    /// the thumbnail stands for the file until core's Linked carries them (listed for shipwright).
+    static func attachment(_ f: Components.Schemas.FilesFileRef, linked: Linked, at: Double) -> Attachment? {
+        guard let assetId = f.file?.number, let s = linked.file(f.file) else { return nil }
+        let versionId = (f.version ?? s.version)?.number ?? 0
+        let thumb = s.thumbUrl.flatMap(URL.init(string:)).map { url in
+            FileRef(role: "thumb", name: url.lastPathComponent, path: nil, mime: nil, size: nil, width: f.width.map { Int($0) },
+                    height: f.height.map { Int($0) }, duration: nil, sha256: sha256Hex(Data(url.path.utf8)), url: url.absoluteString)
+        }
+        let version = Version(id: versionId, assetId: assetId, number: 1, createdAt: at, caption: nil, publishedBy: nil, source: nil,
+                              meta: [:], timeline: nil, noteCount: 0, files: thumb.map { [$0] } ?? [], pageUrl: nil)
+        let asset = Asset(id: assetId, path: s.name ?? "", title: s.name ?? "", kind: s.kind ?? "other",
+                          project: ProjectRef(slug: "", name: ""), createdAt: at, updatedAt: at, versionCount: 1, openNotes: 0,
+                          latest: version)
+        return Attachment(asset: asset, version: version)
+    }
+
+    /// A decision (an Ask with options): who decides as member numbers, the asker's handle, and the answer.
+    static func decision(_ ask: Components.Schemas.Ask, linked: Linked) -> Decision? {
+        guard let c = ask.choice else { return nil }
+        let answer = ask.answer.map { a in
+            DecisionAnswer(memberId: a.by?.number, handle: linked.member(a.by)?.handle, choice: a.choice.map(Int.init), text: a.text,
+                           at: BoardV1.seconds(a.at), messageId: a.post?.number,
+                           how: ask.state == "STATE_SETTLED" ? "marked" : "answer")
+        }
+        return Decision(options: c.options ?? [], pick: c.pick.map(Int.init), for: (ask.decides ?? []).compactMap(\.number),
+                        asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer)
+    }
+
+    /// A session's question (an Ask with a question). TYPES-11: the Ask has no QuestionId, kind, machine or pane yet,
+    /// so the card can't be answered from it (listed for shipwright).
+    static func question(_ q: Components.Schemas.AskQuestion, _ ask: Components.Schemas.Ask, linked: Linked) -> SessionQuestion {
+        SessionQuestion(id: "", text: q.text ?? "", kind: "question",
+                        options: (q.options ?? []).map { .init(key: $0.key ?? "", label: $0.label ?? "") },
+                        state: BoardV1.word(ask.state, "STATE_") ?? "open", answeredBy: linked.member(ask.answer?.by)?.handle,
+                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at))
+    }
+
+    /// A permission rule asked for (an Ask with a permission). TYPES-11: the Ask has no PermissionId or file yet, so the
+    /// card can't be approved from it (listed for shipwright).
+    static func permission(_ r: Components.Schemas.AskPermission, _ ask: Components.Schemas.Ask, linked: Linked) -> PermissionRequest {
+        PermissionRequest(id: "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.value ?? "",
+                          file: "~/.claude/settings.json", why: r.why, askedBy: linked.member(ask.asker)?.handle,
+                          state: BoardV1.word(ask.state, "STATE_") ?? "open", decidedBy: linked.member(ask.answer?.by)?.handle,
+                          result: r.result)
+    }
+
+    /// An agent's request for a secret (an Ask with a secret): open until someone stores it.
+    static func secretRequest(_ r: Components.Schemas.AskSecret, _ ask: Components.Schemas.Ask, linked: Linked) -> SecretRequest {
+        let open = ask.state == nil || ask.state == "STATE_OPEN"
+        return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
+                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
+    }
+
+    /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block.
+    static func spawn(_ s: Components.Schemas.Spawn, linked: Linked) -> JSONValue? {
+        guard let handle = linked.member(s.agent)?.handle else { return nil }
+        var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
+        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task)] {
+            if let value { card[key] = .string(value) }
+        }
+        return .object(card)
+    }
+
     /// What a post answers and where it is (docs/dev/replies.md): its quote, its side thread, and on a
     /// root, that side thread's replies; and the task it's about (MB-526). Posts drawn from events take them too (LivePosts).
     static func answers(_ p: BoardV1.Post, into m: inout Message) {
