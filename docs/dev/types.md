@@ -41,10 +41,16 @@ service Posts {
   // Post in a thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (PostResponse);
   rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
-  rpc EditBlock(EditBlockRequest) returns (PostResponse);
   rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
+}
+
+service Blocks {   // a block is a resource inside its post (James, [19446])
+  rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
+  rpc UpdateBlock(UpdateBlockRequest) returns (PostResponse);
+  rpc DeleteBlock(DeleteBlockRequest) returns (PostResponse);
+  rpc MoveBlock(MoveBlockRequest) returns (PostResponse);   // the one custom verb: …/blocks/{block}:move
 }
 ```
 
@@ -52,7 +58,8 @@ service Posts {
 |---|---|---|---|
 | CreatePost | POST /v1/workspaces/{workspace}/threads/{thread}/posts | create_post | pointman posts create, /posts create |
 | ListPosts | GET …/threads/{thread}/posts | list_posts | pointman posts list |
-| EditBlock | POST …/posts/{post}:editBlock | edit_block | pointman posts edit-block |
+| UpdateBlock | PATCH …/posts/{post}/blocks/{block} | update_block | pointman blocks update |
+| MoveBlock (custom) | POST …/blocks/{block}:move | move_block | pointman blocks move |
 | a request field | body or query | a tool input | a flag or argument |
 
 Today's tool names change with the conventions (`post_message` becomes `create_post`); pre-release, without aliases.
@@ -150,7 +157,7 @@ message Task {
   block - especially for agents as it means less token usage for edits"): core gives it when the block is made, and
   it's kept through edits. Position is the block's place in the list, with no field of its own. Edits by id: replace
   X, insert after X (or first), remove X, move X after Y; an agent sends only the block it changes. The MCP tools and
-  the CLI get `edit_block` beside today's whole-post edit. Panels work the same way, but an extension names its own
+  the CLI get create_block, update_block, delete_block and move_block beside today's whole-post edit. Panels work the same way, but an extension names its own
   blocks, since panels aren't stored in core. (This replaces the optional `key` of [19362].)
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
