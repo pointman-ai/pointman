@@ -145,7 +145,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <p class="kicker">Pointman · TYPES · design for review · <time datetime="2026-10-23">23 Oct 2026</time></p>
 <h1 data-ss-id="top-h1">Pointman's API, MCP tools and CLI, generated from the schema</h1>
 <p class="lead" data-ss-id="top-p">Everything here comes from the .proto drafts, made by a first version of our generator. Nothing was written by hand: every web route, MCP tool and CLI command is derived from a method, its resource and its request.</p>
-<p class="lead" data-ss-id="top-p2">What I need from you: whether the names and shapes read right, and a yes to step 1.</p>
+<p class="lead" data-ss-id="top-p2">Approved on 23 Oct. Step 1 is being built on its own branch; nothing changes for anyone until the switch.</p>
 <div class="kpis" data-ss-id="top-kpis">
 <div class="kpi"><div class="v">{n_services}</div><div class="l">Services drafted so far</div></div>
 <div class="kpi"><div class="v">{len(calls)}</div><div class="l">Calls, each with all its doors</div></div>
