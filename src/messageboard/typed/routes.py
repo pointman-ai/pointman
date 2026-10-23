@@ -10,6 +10,7 @@ method's response message. A request with no `workspace` is the caller's own (yo
 
 from __future__ import annotations
 
+import inspect
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -32,7 +33,8 @@ PREFIX = "/next"
 
 @dataclass
 class Call:
-    """What an implementation gets beside its request: the HTTP request, the connection, the workspace and its caller."""
+    """What an implementation gets beside its request: the HTTP request, the connection, the workspace (None for a call
+    outside one, whose request has no `workspace`) and its caller."""
     request: Request
     c: sqlite3.Connection
     w: Workspace | None   # None for a request with no workspace (your own todos: /me)
@@ -140,6 +142,8 @@ def router(impls: dict[str, Callable]) -> APIRouter:
 def endpoint(desc, door: dict, fn: Callable):
     req_cls, callers = message(desc.input_type), door["callers"]
     fields = {f.name: f for f in req_cls.DESCRIPTOR.fields}
+    if "anyone" in callers:   # (no token: sign-in's calls, served once their limits are reviewed: options.proto)
+        raise RuntimeError(f"{door['method']} is for anyone, which /next doesn't serve yet")
     allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers}
 
     async def handle(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
@@ -176,8 +180,11 @@ def endpoint(desc, door: dict, fn: Callable):
         except protovalidate.ValidationError as e:
             raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                            more={"violations": violations(e)}) from None
+        # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field: Call.w is None
         w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
         out = fn(req, Call(request, c, w, p))
+        if inspect.isawaitable(out):   # an implementation may be async (a long poll)
+            out = await out
         return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
 
     handle.__name__ = door["method"]

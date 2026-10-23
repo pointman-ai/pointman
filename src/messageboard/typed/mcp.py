@@ -83,16 +83,17 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
         async with session(context) as (conn, p, _):
-            row = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
-                               "LIMIT 1", (p.member_id,)).fetchone()
-            if row is None:
-                raise ToolError("you're not in a workspace")
-            req.workspace.value = v1_common.encode("workspace", row[0])
+            if "workspace" in fields:   # (a call outside one, `me/…`, has none)
+                row = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
+                                   "LIMIT 1", (p.member_id,)).fetchone()
+                if row is None:
+                    raise ToolError("you're not in a workspace")
+                req.workspace.value = v1_common.encode("workspace", row[0])
             try:
                 protovalidate.validate(req)
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
-            w = v1_common.workspace(req.workspace.value, p=p, c=conn)
+            w = v1_common.workspace(req.workspace.value, p=p, c=conn) if "workspace" in fields else None
             request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ctx=core)))   # what the routes read
             try:
                 out = impl(req, Call(request, conn, w, p))

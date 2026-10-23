@@ -89,16 +89,24 @@ pub fn kebab(name: &str) -> String {
     snake(name).replace('_', "-")
 }
 
+/// Memory -> Memories, Process -> Processes, Post -> Posts (doors.py has the same).
 fn plural(word: &str) -> String {
-    if ["s", "sh", "ch"].iter().any(|e| word.ends_with(e)) {
+    let before_y = word.strip_suffix('y').and_then(|w| w.chars().last());
+    if before_y.is_some_and(|c| !"aeiouAEIOU".contains(c)) {
+        format!("{}ies", &word[..word.len() - 1])
+    } else if ["s", "sh", "ch", "x"].iter().any(|e| word.ends_with(e)) {
         format!("{word}es")
     } else {
         format!("{word}s")
     }
 }
 
-fn singular(word: &str) -> &str {
-    word.strip_suffix('s').unwrap_or(word)
+/// Memories -> Memory, Posts -> Post.
+fn singular(word: &str) -> String {
+    match word.strip_suffix("ies") {
+        Some(stem) => format!("{stem}y"),
+        None => word.strip_suffix('s').unwrap_or(word).to_string(),
+    }
 }
 
 /// `{a}` and `{a.id}` in a path: their names (`a`, `a.id`).
@@ -206,12 +214,21 @@ struct Schema<'a> {
     enums: HashMap<String, Vec<String>>,
     /// a resource's short name -> its address
     resources: HashMap<String, String>,
+    /// a resource's short name -> its declared plural (google.api.resource's `plural`: me, memories)
+    plurals: HashMap<String, String>,
 }
 
 impl<'a> Schema<'a> {
     fn new(pool: &'a Arc<DescriptorPool>) -> Schema<'a> {
         let mut s =
-            Schema { pool, messages: HashMap::new(), notes: vec![], enums: HashMap::new(), resources: HashMap::new() };
+            Schema {
+                pool,
+                messages: HashMap::new(),
+                notes: vec![],
+                enums: HashMap::new(),
+                resources: HashMap::new(),
+                plurals: HashMap::new(),
+            };
         for (fi, f) in pool.files().iter().enumerate() {
             s.notes.push(comments(f));
             let prefix = format!(".{}", f.package.as_deref().unwrap_or(""));
@@ -225,6 +242,12 @@ impl<'a> Schema<'a> {
         s
     }
 
+    /// The resource a plural names: by its declared plural, else by the rule (Memories -> Memory).
+    fn one(&self, word: &str) -> Option<String> {
+        let named = self.plurals.iter().find(|(_, pl)| pl.eq_ignore_ascii_case(word)).map(|(r, _)| r.clone());
+        named.or_else(|| Some(singular(word)).filter(|w| self.resources.contains_key(w)))
+    }
+
     fn walk(&mut self, msg: &'a DescriptorProto, prefix: &str, path: Vec<i32>, file: usize) {
         let full = format!("{prefix}.{}", msg.name.as_deref().unwrap_or(""));
         if let Some(Value::Message(r)) =
@@ -233,6 +256,11 @@ impl<'a> Schema<'a> {
             if let Some(Value::List(patterns)) = get(&r, "pattern") {
                 if let Some(Value::String(p)) = patterns.first() {
                     self.resources.insert(msg.name.clone().unwrap_or_default(), p.clone());
+                }
+            }
+            if let Some(Value::String(pl)) = get(&r, "plural") {
+                if !pl.is_empty() {
+                    self.plurals.insert(msg.name.clone().unwrap_or_default(), pl.clone());
                 }
             }
         }
@@ -420,7 +448,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                 let (verb, noun) = match STANDARD.iter().find(|v| mname.starts_with(*v)) {
                     Some(v) => {
                         let noun = &mname[v.len()..];
-                        (v.to_string(), if *v == "List" { singular(noun) } else { noun }.to_string())
+                        (v.to_string(), if *v == "List" { s.one(noun).unwrap_or_else(|| singular(noun)) } else { noun.to_string() })
                     }
                     None => {
                         // the custom verb: its first word (MoveBlock's Move)
@@ -432,16 +460,30 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         (mname[..end].to_string(), mname[end..].to_string())
                     }
                 };
+                let custom = !STANDARD.contains(&verb.as_str());
+                // (named in the plural: RecallMemories, SearchPosts)
+                let noun = if custom && !s.resources.contains_key(&noun) { s.one(&noun).unwrap_or(noun) } else { noun };
                 let req_full = m.input_type.clone().unwrap_or_default();
                 let req = s.messages[&req_full].0;
                 let fields: HashMap<&str, &FieldDescriptorProto> = req.field.iter().map(|f| (name(f), f)).collect();
+                // a custom verb acts on an item when its request names it (a field of the resource's name, or its id:
+                // ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
+                // …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
+                let own = snake(&noun);
+                let on_collection =
+                    custom && !fields.contains_key(own.as_str()) && !fields.contains_key(format!("{own}_id").as_str());
                 let path = s.resources.get(&noun).map(|pattern| {
                     let item = format!("/v1/{pattern}");
                     let collection = item.rsplit_once('/').map_or(item.as_str(), |(c, _)| c).to_string();
                     let mut path = match verb.as_str() {
                         "Create" | "List" => collection,
                         "Get" | "Update" | "Delete" => item.clone(),
-                        _ => format!("{item}:{}{}", verb[..1].to_lowercase(), &verb[1..]),
+                        _ => format!(
+                            "{}:{}{}",
+                            if on_collection { &collection } else { &item },
+                            verb[..1].to_lowercase(),
+                            &verb[1..]
+                        ),
                     };
                     // a path variable is the request's field of that name, or the resource inside it (its id)
                     for var in vars(&path.clone()) {
@@ -569,7 +611,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                 let flags: Vec<&Field> = docs.iter().filter(|d| !positional.contains(&d.name)).collect();
                 let command = format!(
                     "{} {}",
-                    kebab(&plural(&noun)),
+                    kebab(&s.plurals.get(&noun).cloned().unwrap_or_else(|| plural(&noun))), // a singleton's own: `me`
                     if STANDARD.contains(&verb.as_str()) { verb.to_lowercase() } else { kebab(&verb) }
                 );
                 let mut usage = format!("pointman {command}");

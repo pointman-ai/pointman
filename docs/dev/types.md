@@ -320,8 +320,13 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 1. **Resources first.** What the area's calls act on becomes a resource message with `google.api.resource` and its
    pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type in ids.proto, and field behaviors
    (OUTPUT_ONLY for what core sets, IDENTIFIER for its id). Reuse a resource another file has; never redefine one.
+   A resource outside any workspace (yours: your config, your themes, your devices) has a `me/…` pattern
+   (`me/themes/{theme}`), and its requests have no `workspace` field (typesfiles, 5918 [19696]).
 2. **Calls by convention.** Standard names where they fit (List, Get, Create, Update, Delete: the route follows from
-   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). Each call answers `<Call>Response` with the
+   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). A verb acts on an item when its request
+   names it (a field of the resource's name, or its id), else on the whole collection (`RecallMemories`, `OpenDm`:
+   `POST …/dms:open`, AIP-136). A resource's declared `plural` (`me`, `memories`) names its group; else the rule does
+   (Memory, Memories). Each call answers `<Call>Response` with the
    resource and `Linked`. Lists take `PageRequest page` and answer `PageInfo page`.
 3. **Real types for every field.** Ids as their messages, refs as `<Kind>Ref`, times as Timestamps, kinds and states as
    prefixed enums, Markdown and titles with `(pointman.v1.text)`, every limit and format as a protovalidate rule. A
@@ -334,6 +339,23 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
    does, and its tests go through `/next`, the MCP tools and the CLI's doors.
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
+
+## Posts' blocks in their own table (TYPES-13)
+
+A post is only its blocks, so they're kept as rows, not inside the post:
+
+| Kept | How |
+|---|---|
+| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent (a stack's children), its position, its family and its family message as protobuf JSON |
+| Ids | never reused, kept through edits and moves; nested blocks have their own |
+| `messages.text` | the post's words, worked out from its text blocks in order whenever they change: a cache for search, notifications and agents' prompts, never written another way |
+| `messages.blocks` | today's JSON list: read until the switch, gone at it |
+
+- **Before the switch** (on `shipwright/types`): /next's CreatePost and BlockService write rows and the words cache;
+  /v1 keeps reading `messages`. A post made through /v1 has no rows yet, and /next shows its words as block 1 with
+  a placeholder id and says what else it has.
+- **At the switch:** every post moves in, its text becoming its first text block and each of its v1 blocks the
+  matching family, tested first on a copy of production's posts. Then `messages.blocks` is dropped.
 
 ## Later
 
