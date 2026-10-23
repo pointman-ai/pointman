@@ -74,7 +74,10 @@ def test_what_the_inbox_and_read_states_refuse(env):  # noqa: F811
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "through", r.text
     r = c.patch(f"{NEXT}/inbox/readState", json={"through": {"value": "thr_1"}}, headers=scene)
     assert r.status_code == 422 and "through" in r.text
-    assert c.get(f"{NEXT}/inbox", headers=env["mac"]).status_code == 403   # a node has no inbox of its own
+    # a node reads as its machine's own member, as /v1 lets it (MB-549): its own inbox, never another's
+    mac = env["mac"]
+    assert ok(c.get(f"{NEXT}/inbox", headers=mac)).get("items", []) == []
+    assert c.get(f"{V1}/inbox", headers=mac).json()["items"] == []
     assert c.get("/next/v1/workspaces/ws_9/inbox", headers=scene).status_code == 404
     assert c.patch(f"{NEXT}/threads/thr_999999/readState", json={}, headers=james).status_code == 404
 
@@ -108,7 +111,10 @@ def test_unread_mentions_and_marking_threads_and_channels_read(env):  # noqa: F8
     assert c.get(f"{NEXT}/channels/ch_999999/mentions", headers=scene).status_code == 404
     assert c.patch(f"{NEXT}/channels/{ch}/readState", json={"through": {"value": "post_1"}},
                    headers=scene).status_code == 422
-    assert c.patch(f"{NEXT}/threads/{thr}/readState", json={}, headers=env["mac"]).status_code == 403
+    assert c.patch(f"{NEXT}/threads/{thr}/readState", json={}, headers=env["mac"]).status_code == 403   # writes: never
+    # a node reads its machine's own member's mentions, as /v1 lets it (MB-549): none of scene's
+    assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=env["mac"])) == {}
+    assert c.get(f"{V1}/channels/{ch}/mentions", headers=env["mac"]).json()["items"] == []
 
 
 def test_needs_you_and_clearing_it(env):  # noqa: F811
@@ -132,7 +138,7 @@ def test_needs_you_and_clearing_it(env):  # noqa: F811
     assert c.post(f"{NEXT}/needsYou:clear", json={}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/needsYou:clear", json={"post": {"value": q}, "reason": 7}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/needsYou:clear", json={"post": {"value": "post_999999"}}, headers=james).status_code == 404
-    assert c.get(f"{NEXT}/needsYou", headers=env["mac"]).status_code == 403
+    assert ok(c.get(f"{NEXT}/needsYou", headers=env["mac"])) == {"linked": {}}   # a node's own, as /v1: none
 
 
 def test_needs_you_records_are_a_persons(env):  # noqa: F811
@@ -227,6 +233,8 @@ def test_following_side_threads(env):  # noqa: F811
     assert c.delete(f"{NEXT}/follows/post_999999", headers=scene).status_code == 404
     assert c.delete(f"{NEXT}/follows/thr_1", headers=scene).status_code == 422
     assert c.post(f"{NEXT}/follows", json={"post": {"value": root}}, headers=env["mac"]).status_code == 403
+    assert ok(c.get(f"{NEXT}/follows", headers=env["mac"])) == {"linked": {}}   # a node's own follows, as /v1: none
+    assert c.get(f"{V1}/follows", headers=env["mac"]).json() == []
 
 
 def test_visits_are_a_persons(env):  # noqa: F811
