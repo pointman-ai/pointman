@@ -100,13 +100,9 @@ enum Cmd {
     Node(NodeArgs),
     /// Post a message: to '#channel' or '@handle', the text or stdin
     Post(PostArgs),
-    /// What each node runs that's outdated, needs signing in or a restart; check again; fix it
-    Health(HealthArgs),
-    /// The vault: add, list or remove a secret, allow or disallow who uses one (as you); agents run one without seeing it
+    /// The vault: add a secret, sealed here, or share one's chip in a thread (as you); agents run one without seeing it
     #[command(name = "secrets")]
     Vault(VaultArgs),
-    /// The nodes core knows: how each reaches it, its jobs, its resident sessions
-    Nodes,
     /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
     Machine(MachineArgs),
     /// People and agents on the board
@@ -136,13 +132,13 @@ enum Cmd {
     Update(UpdateArgs),
     /// What this machine's node allows: agents' questions to the apps, and what needs a device's signature
     Allow(AllowArgs),
-    /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
+    /// Claude Code permission rules in ~/.claude/settings.json: add one (approved in the app), remove one
     Permissions(cli::permissions::PermissionsArgs),
-    /// Your app settings, which follow you to every device (--on: a group's or a device's): list (--docs, --default), get, set, unset, edit app.toml
+    /// Your app settings: edit app.toml (--on: a group's or a device's); this machine's node.* settings: set, unset
     Config(cli::settings::ConfigArgs),
-    /// Themes: list the built-in ones and yours, make one of yours from another, check a file
+    /// Themes: make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
-    /// Your devices and machines, in or waiting: list them, let one in from here (sudo), unpin one
+    /// Your devices and machines: let one in from here (sudo), unpin one
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
     #[command(hide = true)]
@@ -246,8 +242,7 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         rest: Vec<String>,
     },
-    /// Agents: register the ones that post under a name nothing wakes (as you); move one here, restart, export
-    /// one; this node's wake.toml: add, list, remove
+    /// Agents: restart this node's sessions, export one; this node's wake.toml: add, remove
     Agents(AgentsArgs),
     /// This node: connected?, its agents and runs, the queue (--nodes: others', or all)
     Status {
@@ -258,11 +253,9 @@ enum Cmd {
     // P3 (MB-332): the board and file verbs (cli/board.rs)
     /// Publish files or folders now; --watch keeps one published into a thread
     Push(cli::board::PushArgs),
-    /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
+    /// Projects as TOML files: export, apply, check (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
-    /// Find tasks: by number as typed (286, MB-28) or by words, best match first
-    Tasks(cli::board::TasksArgs),
-    /// Workflows: list, show, edit (a file here), test (a dry run), runs (docs/dev/workflows.md)
+    /// Workflows: edit one's file here (docs/dev/workflows.md)
     Workflows(cli::workflows::WorkflowsArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
@@ -361,51 +354,6 @@ struct AgentsArgs {
 
 #[derive(Subcommand)]
 enum AgentsCmd {
-    /// Agents that post under a name nothing wakes, registered where they run so a mention wakes them there
-    /// (as you; no handle: list them and ask before registering them all)
-    Register {
-        handles: Vec<String>,
-        /// The machine it runs on, for one agent [default: where core saw it]
-        #[arg(long)]
-        machine: Option<String>,
-        /// Its folder there, for one agent [default: its session's]
-        #[arg(long)]
-        folder: Option<String>,
-        /// Register every one listed without asking
-        #[arg(long, short)]
-        yes: bool,
-    },
-    /// An agent brought into this node, so the board detects, wakes and opens it (MB-418): its conversation as
-    /// core knows it, closed or suspended (^Z) here, resumed in a terminal of the node's own, its name and
-    /// conversation kept; an agent with none starts afresh in its folder. It's registered with core as you
-    Move {
-        /// Its name on the board
-        name: String,
-        /// This conversation, by its id, rather than the one core knows of the agent
-        #[arg(long)]
-        session: Option<String>,
-        /// The node it moves to, on any machine [default: the node of the machine it's on]
-        #[arg(long, conflicts_with = "session")]
-        node: Option<String>,
-        /// The machine it's on, when core doesn't know
-        #[arg(long, conflicts_with = "session")]
-        from: Option<String>,
-        /// Its folder on the node it moves to [default: its folder there, with that machine's home]
-        #[arg(long, requires = "node")]
-        folder: Option<String>,
-        /// Check it and say what would happen, changing nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// How this node's last move of it went
-        #[arg(long, conflicts_with_all = ["session", "dry_run", "cancel"])]
-        status: bool,
-        /// Stop a move that's still waiting for the session to be idle
-        #[arg(long, conflicts_with_all = ["session", "dry_run"])]
-        cancel: bool,
-        /// The node's socket [default: this machine's node's]
-        #[arg(long, hide = true)]
-        socket: Option<PathBuf>,
-    },
     /// Agents' sessions in this node restarted, each when it's next idle (never mid-turn): ended in its pane
     /// with /exit and its conversation resumed there, with the node's settings as they are now (a session keeps
     /// those it started with). Every one, or those named
@@ -428,8 +376,6 @@ enum AgentsCmd {
         #[arg(long, hide = true)]
         socket: Option<PathBuf>,
     },
-    /// This node's wake.toml
-    List,
     /// Into this node's wake.toml: HANDLE --dir FOLDER [--model M]
     Add {
         handle: Option<String>,
@@ -495,25 +441,6 @@ struct PostArgs {
     /// Post as this token's member, not this machine
     #[arg(long)]
     token: Option<String>,
-}
-
-#[derive(Args)]
-struct HealthArgs {
-    #[arg(value_enum, default_value = "show")]
-    action: cli::health::Action,
-    /// One node [default: every one]
-    machine: Option<String>,
-    /// fix: one part, like client/claude or mcp/linear [default: all it needs]
-    part: Option<String>,
-    /// fix: only this
-    #[arg(long, value_parser = ["update", "auth", "restart"])]
-    what: Option<String>,
-    /// fix: restart even with an agent's run going
-    #[arg(long)]
-    force: bool,
-    /// show: every part, not only what needs something
-    #[arg(long)]
-    all: bool,
 }
 
 #[derive(Args)]
@@ -605,22 +532,14 @@ enum VaultCmd {
     // P4 (MB-333): the vault as you, in cli/secrets.rs
     /// Store a secret, sealed here: pointman secrets add NAME "$VALUE" (no value: it asks, or reads a pipe)
     Add(cli::secrets::AddArgs),
-    /// Names, versions, who may use each (never a value)
-    List,
     /// Same as /secrets get: one that's stored already, its chip posted in a thread as you, to reveal and copy in
     /// the apps (never its value)
-    Get {
+    Share {
         name: String,
         /// The thread's number
         #[arg(long)]
         thread: String,
     },
-    /// Nothing can use it any more
-    Remove { name: String },
-    /// Let them use a secret that's stored already: pointman secrets allow NAME @handle …
-    Allow(cli::secrets::WhoArgs),
-    /// Take them off a secret's list: pointman secrets disallow NAME @handle …
-    Disallow(cli::secrets::WhoArgs),
     // end P4
     /// For agents: run one command with a secret: pointman secrets run TICKET -- cmd …
     Run {
@@ -878,47 +797,18 @@ fn main() -> Result<()> {
                 a.blocks.as_deref(),
             )
         }
-        Cmd::Health(a) => {
-            let core = cli::board()?.as_person(cli::health::card(a.action, a.machine.as_deref()))?;
-            cli::health::run(
-                &core,
-                cli::health::Args {
-                    action: a.action,
-                    machine: a.machine.as_deref(),
-                    part: a.part.as_deref(),
-                    what: a.what.as_deref(),
-                    force: a.force,
-                    all: a.all,
-                },
-            )
-        }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Run { ticket, file_var, key_file, command } }) => {
             let board = cli::board()?;
             let key = key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
-        // P4 (MB-333): secrets add | list | get | remove | allow | disallow, as you
+        // P4 (MB-333): secrets add | share, as you
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => {
-            cli::secrets::list(&cli::board()?.as_person(cli::secrets::list_card())?)
-        }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Get { name, thread } }) => {
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Share { name, thread } }) => {
             cli::slash::run_here(cli::slash::secrets_get(&name, &thread))
         }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Remove { name } }) => {
-            cli::secrets::remove(&cli::board()?.as_person(cli::secrets::remove_card(&name))?, &name)
-        }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Allow(a) }) => {
-            let card = cli::secrets::access_card(&a.name, &a.who, true);
-            cli::secrets::access(&cli::board()?.as_person(card)?, &a.name, &a.who, true)
-        }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Disallow(a) }) => {
-            let card = cli::secrets::access_card(&a.name, &a.who, false);
-            cli::secrets::access(&cli::board()?.as_person(card)?, &a.name, &a.who, false)
-        }
         // end P4
-        Cmd::Nodes => cli::admin::nodes(&cli::board()?.core(None)?),
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
             MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
                 &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),
@@ -962,7 +852,7 @@ fn main() -> Result<()> {
                 no_service: a.no_service,
                 trust_device: &a.trust_device,
             };
-            // each device trusted is pinned as `pointman devices` lists them
+            // each device trusted is pinned here, as `pointman devices remove` unpins one
             cli::setup::init_here(&init, &mut |fp| {
                 cli::devices::pin(&wakes::default_allow_file(), fp)
                     .map(|said| println!("{said}"))
@@ -974,30 +864,6 @@ fn main() -> Result<()> {
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
         Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
-        Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Register { handles, machine, folder, yes } }) => {
-            cli::agents::register_here(&cli::agents::Register {
-                handles: &handles,
-                machine: machine.as_deref(),
-                folder: folder.as_deref(),
-                yes,
-            })
-        }
-        Cmd::Agents(AgentsArgs {
-            cmd:
-                AgentsCmd::Move { name, session, node, from, folder, dry_run, status, cancel, socket },
-        }) => cli::agents::move_here(
-            &cli::agents::Move {
-                name: &name,
-                session: session.as_deref(),
-                node: node.as_deref(),
-                from: from.as_deref(),
-                folder: folder.as_deref(),
-                dry_run,
-                status,
-                cancel,
-            },
-            socket.as_deref(),
-        ),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Export { name, folder, publisher, id } }) => {
             cli::profile::export(&name, folder.as_deref(), publisher.as_deref(), id.as_deref())
         }
@@ -1009,15 +875,9 @@ fn main() -> Result<()> {
         }
         Cmd::Agents(AgentsArgs { cmd }) => {
             let (action, handle, dir, model) = match &cmd {
-                AgentsCmd::List => ("list", None, None, None),
                 AgentsCmd::Add { handle, dir, model } => ("add", handle.as_deref(), dir.as_deref(), model.as_deref()),
                 AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None),
-                AgentsCmd::Register { .. }
-                | AgentsCmd::Move { .. }
-                | AgentsCmd::Restart { .. }
-                | AgentsCmd::Export { .. } => {
-                    unreachable!("matched above")
-                }
+                AgentsCmd::Restart { .. } | AgentsCmd::Export { .. } => unreachable!("matched above"),
             };
             cli::setup::agents_here(&cli::setup::Agents { action, handle, dir, model })
         }
@@ -1038,7 +898,6 @@ fn main() -> Result<()> {
         Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Projects(a) => cli::board::projects(a),
-        Cmd::Tasks(a) => cli::board::tasks(a),
         Cmd::Workflows(a) => cli::workflows::run(a),
         Cmd::Channel(a) => cli::board::channel(a),
         // end P3

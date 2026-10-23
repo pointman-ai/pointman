@@ -1152,7 +1152,7 @@ impl WakeConfig {
         let q = |s: &str| py_json(&json!(s));
         let mut lines = vec![
             "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,".to_string(),
-            "# or replied to on Pointman. Managed with `pointman agents add|remove|list`.".to_string(),
+            "# or replied to on Pointman. Managed with `pointman agents add|remove`.".to_string(),
             format!("claude = {}", q(&self.claude)),
             format!("allowed_tools = {}   # skip the permission check for these", py_json(&json!(self.allowed_tools))),
             format!(
@@ -1188,21 +1188,6 @@ impl WakeConfig {
             lines.push(String::new());
         }
         lines.join("\n")
-    }
-
-    /// `pointman agents list`'s lines.
-    pub fn list_lines(&self, path: &Path) -> Vec<String> {
-        let mut out = vec![format!("claude: {}", self.claude)];
-        for a in &self.agents {
-            let model =
-                a.model.as_deref().filter(|m| !m.is_empty()).map(|m| format!("  (model {m})")).unwrap_or_default();
-            out.push(format!("  @{:<12} {}{model}", a.handle, a.dir.display()));
-        }
-        if self.agents.is_empty() {
-            out.push("  no agents wake yet: pointman agents add <handle> --dir <folder>".into());
-        }
-        out.push(format!("config: {}", path.display()));
-        out
     }
 }
 
@@ -1304,16 +1289,11 @@ pub struct Agents<'a> {
     pub model: Option<&'a str>,
 }
 
-/// `pointman agents add|list|remove` (cmd_wake): which agents this machine starts a session for when they're
-/// mentioned, in wake.toml. What an agent gets is `pointman agent <name> add` (thread 7431 [13773]).
+/// `pointman agents add|remove` (cmd_wake): which agents this machine starts a session for when they're mentioned,
+/// in wake.toml (`pointman status` shows this node's agents). What an agent gets is `pointman agent <name> add`
+/// (thread 7431 [13773]).
 pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Result<()> {
     let mut cfg = load_wake(path, home)?;
-    if a.action == "list" {
-        for line in cfg.list_lines(path) {
-            writeln!(out, "{line}")?;
-        }
-        return Ok(());
-    }
     let Some(handle) = a.handle.filter(|h| !h.is_empty()) else {
         bail!("which agent? e.g. pointman agents add scene --dir ~/Documents/youtube/scene")
     };
@@ -2005,25 +1985,19 @@ mod tests {
     }
 
     // wake.py's `save` of a config with two agents: the keys only wake.py used drop out of what's written
-    const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in the node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
-    // what `pointman agents` writes of it, and `pointman agents list`
-    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
-    const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
-    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
-    const DEFAULTS_LIST: &str =
-        "claude: claude\n  no agents wake yet: pointman agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
-
+    const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in the node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    // what `pointman agents` writes of it
+    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
     #[test]
     fn wake_toml_reads_and_writes_as_wake_py() {
         let cfg = WakeConfig::parse(WAKE_TOML, "/elsewhere/claude", Path::new("/h")).unwrap();
         assert_eq!(cfg.text(), WAKE_TOML);
-        assert_eq!(cfg.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", WAKE_LIST);
         let thumbs = cfg.agent("thumbs").unwrap();
         assert_eq!((thumbs.kind.as_str(), thumbs.mcp.as_str()), ("codex", "all"));
         assert_eq!(WakeConfig::parse(WAKE_PY_TOML, "/elsewhere/claude", Path::new("/h")).unwrap().text(), WAKE_TOML);
         let none = WakeConfig::defaults("claude");
         assert_eq!(none.text(), WAKE_DEFAULTS);
-        assert_eq!(none.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", DEFAULTS_LIST);
         // a hand-written file: `~`, an @ and capitals in the handle, the machine's claude when it names none
         let cfg =
             WakeConfig::parse("[[agents]]\nhandle = \"@Scene\"\ndir = \"~/x/\"\n", "/c", Path::new("/h")).unwrap();
@@ -2092,9 +2066,8 @@ mod tests {
             run("remove", Some("scene"), None, None).unwrap(),
             "@scene no longer wakes by itself.\nThe Mac agent picks this up within a few seconds.\n"
         );
-        let listed = run("list", None, None, None).unwrap();
-        assert!(listed.contains("  @thumbs ") && !listed.contains("@scene"), "{listed}");
-        assert!(listed.ends_with(&format!("config: {}\n", path.display())));
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(left.contains("handle = \"thumbs\"") && !left.contains("handle = \"scene\""), "{left}");
     }
 
     // install-macos.sh --alone's job as plistlib writes it, and install-linux.sh --alone's unit

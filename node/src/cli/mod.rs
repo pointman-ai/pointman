@@ -11,7 +11,6 @@ pub mod core; // MB-379
 pub mod devices; // James, 4551 [5364]
 pub mod doors; // TYPES-4: each method's doors, from the .proto files
 pub mod extensions;
-pub mod health;
 pub mod machine;
 pub mod mcp_servers; // James, thread 9927 [10559]: the workspace's MCP servers
 pub mod member;
