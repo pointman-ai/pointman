@@ -323,7 +323,10 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
    A resource outside any workspace (yours: your config, your themes, your devices) has a `me/…` pattern
    (`me/themes/{theme}`), and its requests have no `workspace` field (typesfiles, 5918 [19696]).
 2. **Calls by convention.** Standard names where they fit (List, Get, Create, Update, Delete: the route follows from
-   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). Each call answers `<Call>Response` with the
+   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). A verb acts on an item when its request
+   names it (a field of the resource's name, or its id), else on the whole collection (`RecallMemories`, `OpenDm`:
+   `POST …/dms:open`, AIP-136). A resource's declared `plural` (`me`, `memories`) names its group; else the rule does
+   (Memory, Memories). Each call answers `<Call>Response` with the
    resource and `Linked`. Lists take `PageRequest page` and answer `PageInfo page`.
 3. **Real types for every field.** Ids as their messages, refs as `<Kind>Ref`, times as Timestamps, kinds and states as
    prefixed enums, Markdown and titles with `(pointman.v1.text)`, every limit and format as a protovalidate rule. A
