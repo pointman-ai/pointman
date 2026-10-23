@@ -5,7 +5,6 @@ from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import agents_pb2 as _agents_pb2
 from pointman.v1 import github_pb2 as _github_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from google.protobuf.internal import containers as _containers
