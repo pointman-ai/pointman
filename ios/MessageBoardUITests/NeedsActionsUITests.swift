@@ -60,7 +60,7 @@ final class NeedsActionsUITests: XCTestCase {
         undo.tap()
         XCTAssertTrue(has("Keep the old sidebar order").waitForExistence(timeout: 3), "back with Undo")
         Thread.sleep(forTimeInterval: 6)
-        XCTAssertTrue(needs(server, token).contains("Keep the old sidebar order"), "undone: core never heard")
+        XCTAssertTrue(needs(server, token, has: "Keep the old sidebar order"), "undone: core never heard")
 
         guard env["NEEDS_CALLS"] != nil else { return }
         // the calls: the question marked complete by its full swipe, the done build dismissed from its menu
@@ -74,18 +74,19 @@ final class NeedsActionsUITests: XCTestCase {
         app.buttons["Dismiss"].tap()
         XCTAssertTrue(has("cargo build --release").waitForNonExistence(timeout: 3))
         let end = Date().addingTimeInterval(15)
-        while Date() < end, needs(server, token).contains("Keep the old sidebar order") || records(server, token).contains("mac-m4/health/build") {
+        while Date() < end, needs(server, token, has: "Keep the old sidebar order") || records(server, token).contains("mac-m4/health/build") {
             Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTAssertFalse(needs(server, token).contains("Keep the old sidebar order"), "core took the done")
+        XCTAssertFalse(needs(server, token, has: "Keep the old sidebar order"), "core took the done")
         XCTAssertFalse(records(server, token).contains("mac-m4/health/build"), "core took the seen")
         XCTAssertTrue(has("can I ship it tonight").exists, "the rest stay")
         shot(app, "needs-after-calls")
     }
 
-    /// What's in your Needs you on core now: each post's words (GET …/needs-you, as the app asks).
-    private func needs(_ server: String, _ token: String) -> [String] {
-        get(server + "/v1/workspaces/ws_1/needs-you", token).compactMap { ($0["post"] as? [String: Any])?["text"] as? String }
+    /// Whether a post in your Needs you on core now says `words` (GET …/needs-you, as the app asks).
+    private func needs(_ server: String, _ token: String, has words: String) -> Bool {
+        get(server + "/v1/workspaces/ws_1/needs-you", token)
+            .compactMap { ($0["post"] as? [String: Any])?["text"] as? String }.contains { $0.contains(words) }
     }
 
     /// The ids of the records core lists for you now.
