@@ -302,3 +302,34 @@ def test_a_task_moves_to_another_project(env):  # noqa: F811
     assert moved["epic"] == epic["id"] and moved["project"] == ok(c.get(f"{NEXT}/projects/GTM", headers=james))[
         "project"]["id"]
     assert ok(c.get(f"{NEXT}/tasks/MB-1", headers=james))["task"]["id"] == task["id"]
+
+
+def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
+    """Linked follows convert.linked's one rule (shipwright, 5918 [19789], [19809]): a member of the workspace, or one
+    taken out of it who wrote a post the reader can see, keeps their summary; an outsider an id names gets none."""
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    project(c, james)
+    task = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "Linked", "reviewers": [{"value": member(env, "editor")}]}}}), 201)["task"]
+    general = next(ch for ch in c.get(f"{V1}/channels", headers=james).json() if ch["name"] == "general")
+    ok(c.post(f"{V1}/channels/{general['id']}/threads", headers=editor, json={"title": "Hi", "text": "Hello"}), 201)
+    conn = db.connect(env["data"] / "board.db")
+    try:   # editor is taken out of the workspace; an outsider is made a doer behind /v1's back
+        gone = number(member(env, "editor"))
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (gone,))
+        stray = conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('stray', 'Stray', 'agent', 0) "
+                             "RETURNING id").fetchone()[0]
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (stray,))
+        conn.execute("INSERT INTO item_people (item_id, member_id, role) VALUES (?, ?, 'doer')",
+                     (number(task["id"]["value"]), stray))
+    finally:
+        conn.close()
+    got = ok(c.get(f"{NEXT}/tasks/{task['ref']}", headers=james))
+    work = got["task"]["work"]
+    assert work["doers"] == [{"value": f"mem_{stray}"}] and work["reviewers"] == [{"value": f"mem_{gone}"}]
+    handles = {m["handle"] for m in got["linked"]["members"]}
+    assert "editor" in handles and "stray" not in handles
+
+
+def number(value: str) -> int:
+    return int(value.rsplit("_", 1)[1])

@@ -160,7 +160,9 @@ message ProposeWorkflowRequest {
 message ProposeWorkflowResponse {
   // The decision card the person was sent.
   PostId post = 1;
-  Linked linked = 2;  // the person
+  Linked linked = 2;  // the person's summary, and the card's where you can see it
+  // The person asked.
+  MemberId person = 3;
 }
 
 message RekeyWorkflowRequest {

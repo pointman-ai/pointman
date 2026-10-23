@@ -13,7 +13,7 @@ from ..server.v1.common import decode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
 from .permissions import signed
 from .routes import Call
-from .v1bits import checked, handle_of, members, paged_in_order, stamp, value
+from .v1bits import link, checked, handle_of, members, paged_in_order, stamp, value
 
 Secret, SecretVersion, SignIn = secrets_pb2.Secret, secrets_pb2.SecretVersion, secrets_pb2.SignIn
 
@@ -94,13 +94,13 @@ def ListSecrets(req: secrets_service_pb2.ListSecretsRequest, x: Call):
     out = secrets_service_pb2.ListSecretsResponse(secrets=secrets, linked=linked)
     if more:
         out.page.next = more
-    return out
+    return link(x, out)
 
 
 def GetSecret(req: secrets_service_pb2.GetSecretRequest, x: Call):
     s, linked = one(x.c, v1_sec.get_secret(req.secret, req.log_limit if req.HasField("log_limit") else 200,
                                            w=x.w, p=x.p, c=x.c))
-    return secrets_service_pb2.GetSecretResponse(secret=s, linked=linked)
+    return link(x, secrets_service_pb2.GetSecretResponse(secret=s, linked=linked))
 
 
 def UpdateSecret(req: secrets_service_pb2.UpdateSecretRequest, x: Call):
@@ -110,7 +110,7 @@ def UpdateSecret(req: secrets_service_pb2.UpdateSecretRequest, x: Call):
     for ref in req.access_remove:
         v1_sec.remove_access(req.secret, handle(x.c, ref), w=x.w, p=x.p, c=x.c)
     s, linked = one(x.c, v1_sec.get_secret(req.secret, 200, w=x.w, p=x.p, c=x.c))
-    return secrets_service_pb2.UpdateSecretResponse(secret=s, linked=linked)
+    return link(x, secrets_service_pb2.UpdateSecretResponse(secret=s, linked=linked))
 
 
 def RevokeSecret(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
@@ -143,7 +143,7 @@ def SealSecretVersion(req: secrets_service_pb2.SealSecretVersionRequest, x: Call
         raise not_found("secret")
     body = checked(Seals, seals=[Seal(machine=x_.machine.value, sealed=x_.sealed) for x_ in req.seals])
     secret, linked = one(x.c, v1_sec.store_seals(req.secret_version.value, body, w=x.w, p=x.p, c=x.c))
-    return secrets_service_pb2.SealSecretVersionResponse(secret=secret, linked=linked)
+    return link(x, secrets_service_pb2.SealSecretVersionResponse(secret=secret, linked=linked))
 
 
 def GetSignIn(req: secrets_service_pb2.GetSignInRequest, x: Call):

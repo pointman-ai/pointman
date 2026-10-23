@@ -5,7 +5,8 @@ milestones and files, each call today's /v1 route underneath (server/v1/items.py
 /v1 has one item type for all four levels, named by handles, refs, keys, sprint names and milestone slugs; the typed
 calls have a resource per level, named by ids. A level's calls refuse another level's item as not there (GetTask on
 an epic is a 404). Ids share their number with /v1's (task_412 is item_412), and what an item links comes back as
-ids, read from its rows, with the summaries pills draw in `linked`."""
+ids, read from its rows, with the summaries pills draw in `linked`: convert.linked's one rule for every area, only
+what the reader may see."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from fastapi import Response
 from google.protobuf import field_mask_pb2, json_format, timestamp_pb2
 from google.type import date_pb2
 
-from pointman.v1 import common_pb2, conversations_pb2, ids_pb2, people_pb2, projects_pb2 as pr
+from pointman.v1 import common_pb2, ids_pb2, projects_pb2 as pr
 from pointman.v1 import projects_service_pb2 as ps
 from pointman.v1 import text_pb2
 
@@ -27,6 +28,7 @@ from ..server.v1 import items as v1_items, project_files as v1_files
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.models import (ConnectProject, ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone,
                                 NewMove, NewSprint, ProjectFileIn, RankChange, SprintOut)
+from .convert import linked as summaries
 from .routes import Call
 
 LEVELS = ("task", "epic", "project", "initiative")
@@ -182,21 +184,14 @@ class Typed:
         self.levels = {r[0]: r[1] for r in c.execute(
             f"SELECT id, level FROM items WHERE id IN ({marks(linked)})", list(linked))} if linked else {}
         self.levels.update({n: r["level"] for n, r in self.rows.items()})
-        self.wanted_members: set[int] = set()
-        self.wanted_items: set[int] = set()
-        self.wanted_threads: set[int] = set()
-        self.wanted_channels: set[int] = set()
 
-    # what each message links, kept for `linked()`
     def member(self, mid: int | None) -> ids_pb2.MemberId | None:
         if mid is None:
             return None
-        self.wanted_members.add(mid)
         return ids_pb2.MemberId(value=f"mem_{mid}")
 
     def item_id(self, iid: int, level: str | None = None):
         level = level or self.levels.get(iid)
-        self.wanted_items.add(iid)
         return getattr(ids_pb2, {"task": "TaskId", "epic": "EpicId", "project": "ProjectId",
                                  "initiative": "InitiativeId"}[level])(value=f"{PREFIX[level]}_{iid}")
 
@@ -240,8 +235,6 @@ class Typed:
                     working=[ids_pb2.MemberId(value=f"mem_{self.handle_ids[h]}") for h in i.working
                              if h in self.handle_ids],
                     body_refs=[self.text_ref(f) for f in i.body_refs])
-        for m in w.working:
-            self.wanted_members.add(number(m.value))
         for name in ("body", "why", "held", "slug", "appetite"):
             if getattr(i, name) is not None:
                 setattr(w, name, getattr(i, name))
@@ -261,7 +254,6 @@ class Typed:
                 getattr(w, name).CopyFrom(stamp(getattr(i, name)))
         if row["thread_id"]:
             w.thread.value = f"thr_{row['thread_id']}"
-            self.wanted_threads.add(row["thread_id"])
         return w
 
     def progress(self, i: ItemOut) -> pr.Progress:
@@ -321,7 +313,6 @@ class Typed:
             p.lead.CopyFrom(self.member(row["lead_id"]))
         if row["channel_id"]:
             p.channel.value = f"ch_{row['channel_id']}"
-            self.wanted_channels.add(row["channel_id"])
         level, parent = self.under(i)
         if level == "initiative":
             p.initiative.CopyFrom(self.item_id(parent, "initiative"))
@@ -352,49 +343,11 @@ class Typed:
     def of(self, i: ItemOut):
         return getattr(self, i.level)(i)
 
-    def linked(self) -> common_pb2.Linked:
-        """The summaries of what the messages made so far link, once each."""
-        out = common_pb2.Linked()
-        c = self.c
-        if ms := sorted(self.wanted_members):
-            for r in c.execute(f"SELECT id, kind, handle, name FROM members WHERE id IN ({marks(ms)})", ms):
-                out.members.append(people_pb2.MemberSummary(
-                    id=ids_pb2.MemberId(value=f"mem_{r[0]}"), handle=r[2], name=r[3],
-                    kind=people_pb2.Member.KIND_PERSON if r[1] == "human" else people_pb2.Member.KIND_AGENT))
-        if its := sorted(self.wanted_items):
-            for r in c.execute(f"""SELECT id, level, ref, title, kind, state, category FROM items
-                                   WHERE id IN ({marks(its)})""", its):
-                state = pr.State(kind=r[4], name=r[5], category=enum_of(r[6], pr.Category, "CATEGORY"))
-                if r[1] == "task":
-                    out.tasks.append(pr.TaskSummary(id=ids_pb2.TaskId(value=f"task_{r[0]}"), ref=r[2] or "",
-                                                    title=r[3], state=state))
-                elif r[1] == "epic":
-                    out.epics.append(pr.EpicSummary(id=ids_pb2.EpicId(value=f"epic_{r[0]}"), ref=r[2] or "",
-                                                    title=r[3], state=state))
-                elif r[1] == "project":
-                    out.projects.append(pr.ProjectSummary(id=ids_pb2.ProjectId(value=f"project_{r[0]}"),
-                                                          key=r[2] or "", title=r[3]))
-        if ts := sorted(self.wanted_threads):
-            for r in c.execute(f"SELECT id, title, channel_id FROM messages WHERE id IN ({marks(ts)})", ts):
-                out.threads.append(conversations_pb2.ThreadSummary(
-                    id=ids_pb2.ThreadId(value=f"thr_{r[0]}"), title=r[1] or "",
-                    channel=ids_pb2.ChannelId(value=f"ch_{r[2]}")))
-                self.wanted_channels.add(r[2])
-        if chs := sorted(self.wanted_channels):
-            for r in c.execute(f"SELECT id, kind, name FROM channels WHERE id IN ({marks(chs)})", chs):
-                s = conversations_pb2.ChannelSummary(id=ids_pb2.ChannelId(value=f"ch_{r[0]}"),
-                                                     kind=conversations_pb2.Channel.KIND_DM if r[1] == "dm"
-                                                     else conversations_pb2.Channel.KIND_CHANNEL)
-                if r[2]:
-                    s.name = r[2]
-                out.channels.append(s)
-        return out
-
 
 def one(x: Call, level: str, it: ItemOut):
     """A level's resource and what it links."""
-    t = Typed(x.c, [it])
-    return t.of(it), t.linked()
+    res = Typed(x.c, [it]).of(it)
+    return res, summaries(x, res)
 
 
 def again(x: Call, level: str, iid: int):
@@ -581,7 +534,7 @@ def listed(level: str) -> Callable:
         rows = rows[:limit]
         t = Typed(x.c, rows)
         getattr(resp, LIST_FIELDS[level]).extend(t.of(i) for i in rows)
-        resp.linked.CopyFrom(t.linked())
+        resp.linked.CopyFrom(summaries(x, *getattr(resp, LIST_FIELDS[level])))
         if more and rows and q["q"] is None:
             resp.page.next = rows[-1].id
         return resp
@@ -680,12 +633,10 @@ def transitioned(level: str) -> Callable:
                 x.c.execute("UPDATE item_moves SET evidence = ? WHERE id = ?",
                             (core_db.dumps({"url": req.evidence}), number(move.id)))
             move.evidence = {"url": req.evidence}
-        res, linked = again(x, level, number(it.id))
-        moves = Moves(x.c, [move])
-        out = getattr(ps, f"Transition{NAME[level]}Response")(**{REF_FIELD[level]: res}, move=moves.move(move))
-        linked.MergeFrom(moves.linked())
-        out.linked.CopyFrom(linked)
-        return out
+        res, _ = again(x, level, number(it.id))
+        made = Moves(x.c, [move]).move(move)
+        return getattr(ps, f"Transition{NAME[level]}Response")(**{REF_FIELD[level]: res}, move=made,
+                                                                linked=summaries(x, res, made))
     return call
 
 
@@ -745,7 +696,8 @@ def ListProjects(req: ps.ListProjectsRequest, x: Call) -> ps.ListProjectsRespons
     rows = [v1_items.item_row(x.c, x.w, k) for k in keys]
     items = v1_items.items_out(x.c, rows, x.p.member_id)
     t = Typed(x.c, items)
-    return ps.ListProjectsResponse(projects=[t.project(i) for i in items], linked=t.linked())
+    projects = [t.project(i) for i in items]
+    return ps.ListProjectsResponse(projects=projects, linked=summaries(x, *projects))
 
 
 # ---------------------------------------------------------------- moves
@@ -792,22 +744,21 @@ class Moves:
             out.undo_of.value = m.undo_of
         return out
 
-    def linked(self) -> common_pb2.Linked:
-        return self.typed.linked()
-
 
 def ListMoves(req: ps.ListMovesRequest, x: Call) -> ps.ListMovesResponse:
     which = req.WhichOneof("item")
     it = found(x, which, Names(x.c, x.w.id).item(getattr(req, which)))
     moves = v1_items.evidence(it.id, w=x.w, p=x.p, c=x.c)
     m = Moves(x.c, moves)
-    return ps.ListMovesResponse(moves=[m.move(o) for o in moves], linked=m.linked())
+    out = [m.move(o) for o in moves]
+    return ps.ListMovesResponse(moves=out, linked=summaries(x, *out))
 
 
 def UndoMove(req: ps.UndoMoveRequest, x: Call) -> ps.UndoMoveResponse:
     out = v1_items.undo_move(req.move.value, w=x.w, p=x.p, c=x.c)
     m = Moves(x.c, [out])
-    return ps.UndoMoveResponse(move=m.move(out), linked=m.linked())
+    back = m.move(out)
+    return ps.UndoMoveResponse(move=back, linked=summaries(x, back))
 
 
 # ---------------------------------------------------------------- sprints and milestones
@@ -851,7 +802,7 @@ def milestones(x: Call, got: list[MilestoneOut]) -> tuple[list[pr.Milestone], co
             if getattr(m, name) is not None:
                 setattr(ms, name, getattr(m, name))
         out.append(ms)
-    return out, t.linked()
+    return out, summaries(x, *out)
 
 
 def ListMilestones(req: ps.ListMilestonesRequest, x: Call) -> ps.ListMilestonesResponse:

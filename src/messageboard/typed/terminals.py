@@ -10,7 +10,7 @@ from ..server.v1 import terminals as v1_term
 from ..server.v1.models import NewTerminal, QuestionAnswer
 from .permissions import signed
 from .routes import Call
-from .v1bits import checked, handle_of, members, paged, stamp, value, word
+from .v1bits import link, checked, handle_of, members, paged, stamp, value, word
 
 Question, Terminal = terminals_pb2.Question, terminals_pb2.Terminal
 
@@ -48,13 +48,13 @@ def terminal_pb(t, ids) -> terminals_pb2.Terminal:
 
 def GetQuestion(req: terminals_service_pb2.GetQuestionRequest, x: Call):
     q, linked = question_pb(x.c, v1_term.get_question(req.question.value, w=x.w, p=x.p, c=x.c))
-    return terminals_service_pb2.GetQuestionResponse(question=q, linked=linked)
+    return link(x, terminals_service_pb2.GetQuestionResponse(question=q, linked=linked))
 
 
 def AnswerQuestion(req: terminals_service_pb2.AnswerQuestionRequest, x: Call):
     body = checked(QuestionAnswer, key=req.key, signed=signed(req.signed) if req.HasField("signed") else None)
     q, linked = question_pb(x.c, v1_term.answer_question(req.question.value, body, x.request, w=x.w, p=x.p, c=x.c))
-    return terminals_service_pb2.AnswerQuestionResponse(question=q, linked=linked)
+    return link(x, terminals_service_pb2.AnswerQuestionResponse(question=q, linked=linked))
 
 
 def CreateTerminal(req: terminals_service_pb2.CreateTerminalRequest, x: Call):
@@ -71,8 +71,8 @@ def CreateTerminal(req: terminals_service_pb2.CreateTerminalRequest, x: Call):
                    pane_ref=one("pane_ref"))
     t = v1_term.open_terminal(body, x.request, w=x.w, p=x.p, c=x.c)
     ids, summaries = members(x.c, [t.handle])
-    return terminals_service_pb2.CreateTerminalResponse(terminal=terminal_pb(t, ids),
-                                                        linked=common_pb2.Linked(members=summaries))
+    return link(x, terminals_service_pb2.CreateTerminalResponse(terminal=terminal_pb(t, ids),
+                                                        linked=common_pb2.Linked(members=summaries)))
 
 
 def ListTerminals(req: terminals_service_pb2.ListTerminalsRequest, x: Call):
@@ -83,7 +83,7 @@ def ListTerminals(req: terminals_service_pb2.ListTerminalsRequest, x: Call):
                                                       linked=common_pb2.Linked(members=summaries))
     if more:
         out.page.next = more
-    return out
+    return link(x, out)
 
 
 def DeleteTerminal(req: terminals_service_pb2.DeleteTerminalRequest, x: Call):

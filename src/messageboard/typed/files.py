@@ -13,7 +13,7 @@ from ..server.v1 import files as v1_files
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
 from .posts import post_pb
 from .routes import Call
-from .v1bits import checked, duration, json_value, members, page, paged, paged_in_order, seconds, stamp, word
+from .v1bits import link, checked, duration, json_value, members, page, paged, paged_in_order, seconds, stamp, word
 
 File, Kind = files_pb2.File, files_pb2.FileKind
 
@@ -144,12 +144,12 @@ def ListFiles(req: files_service_pb2.ListFilesRequest, x: Call) -> files_service
     out = files_service_pb2.ListFilesResponse(files=files, linked=linked)
     if got.next:
         out.page.next = got.next
-    return out
+    return link(x, out)
 
 
 def GetFile(req: files_service_pb2.GetFileRequest, x: Call) -> files_service_pb2.GetFileResponse:
     f, linked = one(x.c, v1_files.get_file(req.file.value, x.request, w=x.w, p=x.p, c=x.c))
-    return files_service_pb2.GetFileResponse(file=f, linked=linked)
+    return link(x, files_service_pb2.GetFileResponse(file=f, linked=linked))
 
 
 def CreateFile(req: files_service_pb2.CreateFileRequest, x: Call) -> files_service_pb2.CreateFileResponse:
@@ -159,7 +159,7 @@ def CreateFile(req: files_service_pb2.CreateFileRequest, x: Call) -> files_servi
     q = v1_files.new_file(body, x.request, req.request_id if req.HasField("request_id") else None,
                           w=x.w, p=x.p, c=x.c)
     f, linked = one(x.c, q)
-    return files_service_pb2.CreateFileResponse(file=f, linked=linked)
+    return link(x, files_service_pb2.CreateFileResponse(file=f, linked=linked))
 
 
 def DeleteFile(req: files_service_pb2.DeleteFileRequest, x: Call) -> files_service_pb2.DeleteFileResponse:
@@ -172,7 +172,7 @@ def CreateFileVersion(req: files_service_pb2.CreateFileVersionRequest, x: Call):
     q = v1_files.new_version(req.file.value, body, x.request, req.request_id if req.HasField("request_id") else None,
                              w=x.w, p=x.p, c=x.c)
     f, linked = one(x.c, q)
-    return files_service_pb2.CreateFileVersionResponse(file=f, linked=linked)
+    return link(x, files_service_pb2.CreateFileVersionResponse(file=f, linked=linked))
 
 
 def ListFilePosts(req: files_service_pb2.ListFilePostsRequest, x: Call) -> files_service_pb2.ListFilePostsResponse:
@@ -205,7 +205,7 @@ def ListNotes(req: files_service_pb2.ListNotesRequest, x: Call) -> files_service
     out = files_service_pb2.ListNotesResponse(notes=notes, linked=linked)
     if more:
         out.page.next = more
-    return out
+    return link(x, out)
 
 
 def CreateNote(req: files_service_pb2.CreateNoteRequest, x: Call) -> files_service_pb2.CreateNoteResponse:
@@ -213,14 +213,14 @@ def CreateNote(req: files_service_pb2.CreateNoteRequest, x: Call) -> files_servi
                    timecode=seconds(req.timecode) if req.HasField("timecode") else None,
                    x=req.x if req.HasField("x") else None, y=req.y if req.HasField("y") else None)
     (note,), linked = notes_pb(x.c, [v1_files.new_note(req.file.value, body, x.request, w=x.w, p=x.p, c=x.c)])
-    return files_service_pb2.CreateNoteResponse(note=note, linked=linked)
+    return link(x, files_service_pb2.CreateNoteResponse(note=note, linked=linked))
 
 
 def UpdateNote(req: files_service_pb2.UpdateNoteRequest, x: Call) -> files_service_pb2.UpdateNoteResponse:
     body = checked(NoteChanges, text=req.text if req.HasField("text") else None,
                    resolved=req.resolved if req.HasField("resolved") else None)
     (note,), linked = notes_pb(x.c, [v1_files.edit_note(req.note.value, body, x.request, w=x.w, p=x.p, c=x.c)])
-    return files_service_pb2.UpdateNoteResponse(note=note, linked=linked)
+    return link(x, files_service_pb2.UpdateNoteResponse(note=note, linked=linked))
 
 
 def DeleteNote(req: files_service_pb2.DeleteNoteRequest, x: Call) -> files_service_pb2.DeleteNoteResponse:
