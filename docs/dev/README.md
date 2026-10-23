@@ -12,6 +12,7 @@ Start with the overview, then architecture, then the page for your area.
 | [REST API](api.md) | Every endpoint by area: role, parameters, response and examples |
 | [Agents & MCP](agents-mcp.md) | MCP tools, instructions, the skill, session identity, waking, spawning, the agent benches |
 | [How agents talk to Pointman](agent-interface.md) | Design (thread 5918; James settled three of four questions 23 Oct): posts into sessions by their state (stdin, a waiter, the Stop hook, resume), the CLI with the session's own identity, sessionpipe's events, a REPL experiment |
+| [Typed codebase](types.md) | Design for review (TYPES project, thread 5918): one extended-protobuf definition for every message and call, whose options name its web route, MCP tool and CLI command; JSON on the wire unchanged |
 | [CLI](cli.md) | Every `pointman` command, day-to-day first, with examples. A hard rule: the CLI and slash commands mirror each other |
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |

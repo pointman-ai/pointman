@@ -1,0 +1,376 @@
+// What posts and panels are made of (TYPES, docs/dev/types.md; James, thread 5918 [19342]-[19368]). DRAFT for
+// review: 11 families, each with its kinds inside, from today's 28 display and post kinds.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/resource.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+// A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its
+// post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
+// through the pane's own updates, not through these routes, since panels aren't stored in core.
+message Block {
+  option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
+  BlockId id = 1;
+  oneof family {
+    Text text = 10;
+    Chart chart = 11;
+    List list = 12;
+    Files files = 13;
+    Code code = 14;
+    Layout layout = 15;
+    Ask ask = 16;
+    Spawn spawn = 17;
+    Input input = 18;  // panels only
+    View view = 19;    // panels only
+    Custom custom = 21;
+    Empty empty = 20;
+  }
+}
+
+enum Tone {
+  TONE_UNSPECIFIED = 0;
+  TONE_NEUTRAL = 1;
+  TONE_GOOD = 2;
+  TONE_WARN = 3;
+  TONE_BAD = 4;
+  TONE_INFO = 5;
+}
+
+// ---- Text: words, with Markdown's own headings and the references core finds.
+
+message Text {
+  string markdown = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+}
+
+// ---- Chart: every data-centric visual, on one model of rows (chart/v1, charts.py). Today's separate `stat`,
+// `meter`, `ring` and `table` blocks are its stat and table types; a renderer that can't draw a type draws the
+// table from the same rows.
+
+message Chart {
+  Type type = 1;
+  string title = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  optional string description = 3;  // what VoiceOver reads, and what an agent reading the thread sees
+  Data data = 4;
+  Encoding encoding = 5;
+  Palette palette = 6;
+  Options options = 7;
+  repeated string focus = 8;              // the marks the answer is about
+  map<string, Valence> valence = 9;       // mark name to good or bad news
+  repeated google.protobuf.Struct annotations = 10;  // typed with the rest of charts.py in step 2
+
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    TYPE_TABLE = 1;  // the fallback every renderer draws
+    TYPE_LINE = 2;
+    TYPE_AREA = 3;
+    TYPE_BAR = 4;
+    TYPE_SCATTER = 5;
+    TYPE_PIE = 6;
+    TYPE_STAT = 7;
+    TYPE_HEATMAP = 8;
+  }
+  message Data {
+    repeated string columns = 1;
+    repeated google.protobuf.ListValue rows = 2;  // cells: text, numbers, times
+  }
+  message Channel {
+    string field = 1;  // a column of data
+    FieldType type = 2;
+    optional string label = 3;
+    optional string format = 4;
+    optional string timezone = 5;
+  }
+  enum FieldType {
+    FIELD_TYPE_UNSPECIFIED = 0;
+    FIELD_TYPE_NOMINAL = 1;
+    FIELD_TYPE_ORDINAL = 2;
+    FIELD_TYPE_QUANTITATIVE = 3;
+    FIELD_TYPE_TEMPORAL = 4;
+  }
+  message Encoding {
+    optional Channel x = 1;
+    optional Channel y = 2;
+    optional Channel series = 3;
+    optional Channel size = 4;
+    optional Channel label = 5;
+    optional Channel x2 = 6;
+  }
+  enum Palette {
+    PALETTE_UNSPECIFIED = 0;
+    PALETTE_CATEGORICAL = 1;
+    PALETTE_SEQUENTIAL = 2;
+    PALETTE_DIVERGING = 3;
+  }
+  enum Valence {
+    VALENCE_UNSPECIFIED = 0;
+    VALENCE_POSITIVE = 1;
+    VALENCE_NEGATIVE = 2;
+  }
+  message Options {
+    bool stacked = 1;
+    bool normalized = 2;
+    bool grouped = 3;
+    bool legend = 4;
+    optional string sorted_by = 5;
+    bool descending = 6;
+    optional double max = 7;  // stat: drawn as a bar against it (today's meter)
+    bool ring = 8;            // stat with max: drawn as a ring (today's ring)
+  }
+}
+
+// ---- List: items about people, times and links. Today's `timeline` is its timeline style.
+
+message List {
+  Style style = 1;
+  repeated Item items = 2;
+  optional int32 limit = 3;  // show that many, then "Show all N"
+  enum Style {
+    STYLE_UNSPECIFIED = 0;
+    STYLE_ROWS = 1;
+    STYLE_CARDS = 2;
+    STYLE_LINES = 3;
+    STYLE_TIMELINE = 4;
+  }
+  message Item {
+    string id = 1;
+    string title = 2;
+    optional string subtitle = 3;
+    optional string markdown = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+    optional MemberId who = 5;
+    optional google.protobuf.Timestamp at = 6;
+    optional string link = 7;
+    optional string badge = 8;
+    optional string icon = 9;
+    Tone tone = 10;
+  }
+}
+
+// ---- Files: one or more, drawn as a strip; a single image is drawn large (today's `image` block). The File
+// objects live once, on their own: reading a post brings the ones it names beside it.
+
+message Files {
+  repeated FileRef files = 1;
+  message FileRef {
+    FileId file = 1;
+    optional FileVersionId version = 2;  // pinned; the latest when unset
+    optional string alt = 3;
+  }
+}
+
+// ---- Code: a file's lines, or a diff.
+
+message Code {
+  oneof kind {
+    Source source = 1;
+    Diff diff = 2;
+  }
+  message Source {
+    string text = 1;
+    optional string language = 2;
+    optional string path = 3;
+    optional int32 first_line = 4;
+    optional int32 from_line = 5;  // scrolled to
+    optional int32 to_line = 6;
+  }
+  message Diff {
+    repeated FileDiff files = 1;
+    message FileDiff {
+      string path = 1;
+      optional string previous_path = 2;
+      string status = 3;
+      int32 additions = 4;
+      int32 deletions = 5;
+      string patch = 6;
+    }
+  }
+}
+
+// ---- Layout: blocks inside a block.
+
+message Layout {
+  oneof kind {
+    Stack stack = 1;
+    Tabs tabs = 2;
+  }
+  message Stack {
+    repeated Block children = 1;
+    bool horizontal = 2;
+  }
+  message Tabs {
+    repeated Tab tabs = 1;
+    message Tab {
+      string id = 1;
+      string title = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
+      repeated Block children = 3;
+    }
+  }
+}
+
+// ---- Ask: something waiting on someone. State, who decides and the answer are written once here. Today a
+// permission ask is a decision plus a permission on the same post.
+
+message Ask {
+  State state = 1;
+  MemberId asker = 2;
+  repeated MemberId decides = 3;  // empty: anyone who can see it
+  optional Answer answer = 4;
+  oneof kind {
+    Choice choice = 10;
+    Permission permission = 11;
+    Secret secret = 12;
+    Question question = 13;
+  }
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPEN = 1;
+    STATE_ANSWERED = 2;
+    STATE_SETTLED = 3;   // decided in the conversation, not by a tap
+    STATE_DECLINED = 4;
+    STATE_GONE = 5;      // what it asked about moved on without an answer
+  }
+  message Answer {
+    MemberId by = 1;
+    optional int32 choice = 2;  // from 1; unset when they wrote their own words
+    optional string text = 3;
+    google.protobuf.Timestamp at = 4;
+    optional PostId post = 5;
+  }
+  // Options for people to pick from (today's decision).
+  message Choice {
+    repeated string options = 1;
+    optional int32 pick = 2;  // the asker's recommendation, from 1
+  }
+  // A permission rule for a machine's settings, approved signed.
+  message Permission {
+    string rule = 1;
+    string list = 2;
+    MachineId machine = 3;
+    string why = 4;
+    optional string result = 5;  // what the node said: added, or why it couldn't
+  }
+  // A secret an agent needs; it never passes through the post.
+  message Secret {
+    string name = 1;
+    string why = 2;
+  }
+  // A question an agent's session is waiting on.
+  message Question {
+    string text = 1;
+    repeated Option options = 2;
+    message Option {
+      string key = 1;
+      string label = 2;
+    }
+  }
+}
+
+// ---- Spawn: an agent's /spawn or /despawn, following its state.
+
+message Spawn {
+  MemberId agent = 1;
+  optional string client = 2;
+  optional MachineId machine = 3;
+  optional string folder = 4;
+  State state = 5;
+  optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  optional string note = 7;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_SPAWNING = 1;
+    STATE_READY = 2;
+    STATE_FAILED = 3;
+    STATE_DESPAWNED = 4;
+  }
+}
+
+// ---- Input (panels only): things a person fills in or taps; what they do is sent back to the pane.
+
+message Input {
+  option (pointman.v1.place) = BLOCK_PLACE_PANEL_ONLY;
+  oneof kind {
+    Checklist checklist = 1;
+    Actions actions = 2;
+    Form form = 3;
+    Credential credential = 4;
+  }
+  message Checklist {
+    repeated Item items = 1;
+    bool add = 2;
+    bool reorder = 3;
+    message Item {
+      string id = 1;
+      string text = 2;
+      bool done = 3;
+      optional string link = 4;
+    }
+  }
+  message Actions {
+    repeated Button buttons = 1;  // at most 6
+    message Button {
+      string id = 1;
+      string title = 2;
+      Tone tone = 3;
+      optional string confirm = 4;
+    }
+  }
+  message Form {
+    repeated Field fields = 1;
+    string submit = 2;
+    message Field {
+      string id = 1;
+      Kind kind = 2;
+      string label = 3;
+      optional string value = 4;
+      repeated string choices = 5;
+      enum Kind {
+        KIND_UNSPECIFIED = 0;
+        KIND_TEXT = 1;
+        KIND_SECRET_REF = 2;  // names a vault item; a secret is never a field
+        KIND_SELECT = 3;
+        KIND_TOGGLE = 4;
+        KIND_NUMBER = 5;
+      }
+    }
+  }
+  // The extension's credentials form, opened in place; no secret passes through the pane.
+  message Credential {
+    string form = 1;
+    string title = 2;
+    string label = 3;
+  }
+}
+
+// ---- View (panels only): a pane's own view. Each is typed in its own file in step 6.
+
+message View {
+  option (pointman.v1.place) = BLOCK_PLACE_PANEL_ONLY;
+  oneof kind {
+    google.protobuf.Struct review = 1;     // review.md, EXT-15
+    google.protobuf.Struct waterfall = 2;  // EXT-54
+    google.protobuf.Struct traces = 3;     // EXT-70
+  }
+}
+
+// ---- Custom: an extension's own kind, added without touching core or app code (James, [19372]). The extension
+// ships its .proto and a renderer page in its package; core and the node check `value` against that .proto as data;
+// the apps draw it with the renderer page in a sandboxed web view, or the fallback blocks where a page doesn't fit.
+
+message Custom {
+  string type = 1;                // the extension's message, e.g. "resolve.timeline"
+  google.protobuf.Any value = 2;
+  repeated Block fallback = 3;    // standard blocks
+}
+
+// ---- Empty: nothing yet, or what went wrong.
+
+message Empty {
+  string title = 1;
+  optional string note = 2;
+}

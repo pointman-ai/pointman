@@ -1,0 +1,136 @@
+// Projects and tasks. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/projects.proto";
+
+service ProjectService {
+  // Every live project, or the archived ones.
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // One project, by id or key (MB).
+  rpc GetProject(GetProjectRequest) returns (Project);
+}
+
+service TaskService {
+  // Tasks, best match first: by words, ref, project, owner or state.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  // One task, by id or ref (MB-12).
+  rpc GetTask(GetTaskRequest) returns (Task);
+  // A new task in a project.
+  rpc CreateTask(CreateTaskRequest) returns (Task);
+  // Change a task's fields. Its state changes by a transition, and its project by a move.
+  rpc UpdateTask(UpdateTaskRequest) returns (Task);
+  // Move a task to another state, with why and on what evidence.
+  rpc TransitionTask(TransitionTaskRequest) returns (Task);
+  // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+  rpc MoveTask(MoveTaskRequest) returns (Task);
+  // Put a task just before or after another, in the one manual order boards and backlogs use.
+  rpc RankTask(RankTaskRequest) returns (Task);
+}
+
+message ListProjectsRequest {
+  WorkspaceId workspace = 1;
+  // The archived ones instead.
+  bool archived = 2;
+}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+}
+message GetProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+message ListTasksRequest {
+  WorkspaceId workspace = 1;
+  // Words, a ref or a number.
+  optional string query = 2;
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 3;
+  // Only tasks this member owns or does: an id or a handle.
+  optional MemberRef member = 4;
+  // Only tasks in this category.
+  optional Category category = 5;
+  // Closed ones too.
+  bool closed = 6;
+  PageRequest page = 7;
+}
+message ListTasksResponse {
+  repeated TaskSummary tasks = 1;
+  PageInfo page = 2;
+}
+message GetTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+}
+// The task to make: every field it can be given, as for an update (cairn, [19459]).
+message CreateTaskRequest {
+  WorkspaceId workspace = 1;
+  // The project it goes in: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The task: its title and whatever else it starts with.
+  Task task = 3;
+}
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  Task changes = 3;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 4;
+  // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
+  repeated string links_add = 10;
+  repeated string links_remove = 11;
+  repeated string labels_add = 12;
+  repeated string labels_remove = 13;
+  repeated MemberRef doers_add = 14;
+  repeated MemberRef doers_remove = 15;
+  repeated MemberRef reviewers_add = 16;
+  repeated MemberRef reviewers_remove = 17;
+  repeated ItemRef needs_add = 18;
+  repeated ItemRef needs_remove = 19;
+  repeated ItemRef relates_add = 20;
+  repeated ItemRef relates_remove = 21;
+}
+message TransitionTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // The state to move it to: its name, or a category.
+  string to = 3 [(buf.validate.field).string.min_len = 1];
+  // Why, in a line.
+  optional string reason = 4;
+  // What shows it: a commit, a PR or a post, as a link.
+  optional string evidence = 5;
+  // When closing: completed, not planned or duplicate.
+  optional Outcome outcome = 6;
+}
+
+message MoveTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // The project to move it to: its id or key (GTM).
+  ProjectRef to = 3 [(buf.validate.field).required = true];
+  // An epic in that project to put it under: its id or ref.
+  optional EpicRef epic = 4;
+}
+
+message RankTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // Put it just before this task.
+  optional TaskRef before = 3;
+  // Or just after this one.
+  optional TaskRef after = 4;
+}
