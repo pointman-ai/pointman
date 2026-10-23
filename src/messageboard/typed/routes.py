@@ -9,6 +9,7 @@ request to its implementation, whose answer is the method's response message."""
 
 from __future__ import annotations
 
+import inspect
 import sqlite3
 from dataclasses import dataclass
 from typing import Callable
@@ -145,6 +146,8 @@ def endpoint(desc, door: dict, fn: Callable):
         # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field: Call.w is None
         w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
         out = fn(req, Call(request, c, w, p))
+        if inspect.isawaitable(out):   # an implementation may be async (a long poll)
+            out = await out
         return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
 
     handle.__name__ = door["method"]
