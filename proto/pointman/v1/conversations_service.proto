@@ -5,6 +5,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
@@ -171,6 +172,10 @@ message GetThreadRequest {
   bool include_pins = 4;
   // With include_posts: how many, 1 to 200 (50 when unset).
   optional int32 limit = 5 [(buf.validate.field).int32 = {gte: 1, lte: 200}];
+  // Agents' runs going on in it too, newest first.
+  bool include_runs = 6;
+  // Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
+  bool include_available = 7;
 }
 message CreateThreadRequest {
   WorkspaceId workspace = 1;
@@ -305,6 +310,8 @@ message GetThreadResponse {
   repeated PostActivity activity = 6;
   optional string earlier = 7;        // include_posts: ListPosts' `after` for the posts before those, with order newest
   repeated ThreadPin pins = 8;        // include_pins: links pinned to it, first first
+  repeated Run runs = 9;              // include_runs: agents' runs going on in it, newest first
+  repeated Available available = 10;  // include_available: whom the reply box suggests for @, best first
 }
 
 // What CreateThread answers: the thread, with the summaries of what it links.

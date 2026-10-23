@@ -12,6 +12,7 @@ from ..server.v1.common import ApiError, decode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
                                 ThreadChanges, ThreadOut)
 from . import blockrows, convert
+from .agents import available_pb, run_pb
 from .v1bits import checked
 from .convert import number, stamp
 from .posts import item_key, posts_pb
@@ -129,7 +130,8 @@ def pins_pb(c, pins) -> list[conversations_pb2.ThreadPin]:
 
 
 def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
-    include = ",".join(k for k, on in (("posts", req.include_posts), ("pins", req.include_pins)) if on) or None
+    include = ",".join(k for k, on in (("posts", req.include_posts), ("pins", req.include_pins),
+                                        ("runs", req.include_runs), ("available", req.include_available)) if on) or None
     t = v1_conv.get_thread(req.thread.value, include, req.limit if req.HasField("limit") else 50,
                            w=x.w, p=x.p, c=x.c, x=x.ctx)
     [thread] = convert.threads_pb(x.c, [t])
@@ -143,6 +145,8 @@ def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
             out.earlier = t.earlier
     if req.include_pins:
         out.pins.extend(pins_pb(x.c, t.pins or []))
+    out.runs.extend(run_pb(x.c, r) for r in t.runs or [])
+    out.available.extend(available_pb(a) for a in t.available or [])
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 
