@@ -893,7 +893,8 @@ internal protocol APIProtocol: Sendable {
     /// Edit Item
     ///
     /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
-    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
+    /// nobody changed it since; a stale one is 409 conflict, with the current revision. `project` (or a `parent` in
+    /// another project) moves a task or epic there with everything under it, keeping its id (MB-625).
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.
@@ -3588,7 +3589,8 @@ extension APIProtocol {
     /// Edit Item
     ///
     /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
-    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
+    /// nobody changed it since; a stale one is 409 conflict, with the current revision. `project` (or a `parent` in
+    /// another project) moves a task or epic there with everything under it, keeping its id (MB-625).
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.

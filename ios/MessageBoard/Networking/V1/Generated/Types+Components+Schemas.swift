@@ -5157,6 +5157,10 @@ extension Components {
             internal var parent: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/priority`.
             internal var priority: Swift.String?
+            /// move a task or epic to this project (its key, GTM), with everything under it: it keeps its id, history and posts, and gets a ref there; its old ref still opens it. parent: an epic there, else the project
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/project`.
+            internal var project: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/relates`.
             internal var relates: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/reviewers`.
@@ -5223,6 +5227,7 @@ extension Components {
             ///   - owner:
             ///   - parent:
             ///   - priority:
+            ///   - project: move a task or epic to this project (its key, GTM), with everything under it: it keeps its id, history and posts, and gets a ref there; its old ref still opens it. parent: an epic there, else the project
             ///   - relates:
             ///   - reviewers:
             ///   - slug:
@@ -5257,6 +5262,7 @@ extension Components {
                 owner: Swift.String? = nil,
                 parent: Swift.String? = nil,
                 priority: Swift.String? = nil,
+                project: Swift.String? = nil,
                 relates: [Swift.String]? = nil,
                 reviewers: [Swift.String]? = nil,
                 slug: Swift.String? = nil,
@@ -5291,6 +5297,7 @@ extension Components {
                 self.owner = owner
                 self.parent = parent
                 self.priority = priority
+                self.project = project
                 self.relates = relates
                 self.reviewers = reviewers
                 self.slug = slug
@@ -5326,6 +5333,7 @@ extension Components {
                 case owner
                 case parent
                 case priority
+                case project
                 case relates
                 case reviewers
                 case slug
@@ -7921,6 +7929,10 @@ extension Components {
             internal var evidence: Components.Schemas.MoveOut.EvidencePayload?
             /// - Remark: Generated from `#/components/schemas/MoveOut/from_category`.
             internal var fromCategory: Swift.String?
+            /// a move to another project (MB-625): its ref before (MB-12); its state didn't change
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveOut/from_ref`.
+            internal var fromRef: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MoveOut/from_state`.
             internal var fromState: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MoveOut/id`.
@@ -7931,6 +7943,10 @@ extension Components {
             internal var reason: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MoveOut/to_category`.
             internal var toCategory: Swift.String
+            /// and its ref there (GTM-7)
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveOut/to_ref`.
+            internal var toRef: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MoveOut/to_state`.
             internal var toState: Swift.String
             /// - Remark: Generated from `#/components/schemas/MoveOut/undo_of`.
@@ -7944,11 +7960,13 @@ extension Components {
             ///   - by: who moved it (handle); none: an automation
             ///   - evidence: what moved it (a merged PR, an approved version…)
             ///   - fromCategory:
+            ///   - fromRef: a move to another project (MB-625): its ref before (MB-12); its state didn't change
             ///   - fromState:
             ///   - id:
             ///   - item:
             ///   - reason:
             ///   - toCategory:
+            ///   - toRef: and its ref there (GTM-7)
             ///   - toState:
             ///   - undoOf:
             ///   - undoneAt:
@@ -7957,11 +7975,13 @@ extension Components {
                 by: Swift.String? = nil,
                 evidence: Components.Schemas.MoveOut.EvidencePayload? = nil,
                 fromCategory: Swift.String? = nil,
+                fromRef: Swift.String? = nil,
                 fromState: Swift.String? = nil,
                 id: Swift.String,
                 item: Swift.String,
                 reason: Swift.String? = nil,
                 toCategory: Swift.String,
+                toRef: Swift.String? = nil,
                 toState: Swift.String,
                 undoOf: Swift.String? = nil,
                 undoneAt: Swift.String? = nil
@@ -7970,11 +7990,13 @@ extension Components {
                 self.by = by
                 self.evidence = evidence
                 self.fromCategory = fromCategory
+                self.fromRef = fromRef
                 self.fromState = fromState
                 self.id = id
                 self.item = item
                 self.reason = reason
                 self.toCategory = toCategory
+                self.toRef = toRef
                 self.toState = toState
                 self.undoOf = undoOf
                 self.undoneAt = undoneAt
@@ -7984,11 +8006,13 @@ extension Components {
                 case by
                 case evidence
                 case fromCategory = "from_category"
+                case fromRef = "from_ref"
                 case fromState = "from_state"
                 case id
                 case item
                 case reason
                 case toCategory = "to_category"
+                case toRef = "to_ref"
                 case toState = "to_state"
                 case undoOf = "undo_of"
                 case undoneAt = "undone_at"

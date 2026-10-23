@@ -3680,6 +3680,11 @@
       "title": "Priority",
       "type": "string"
      },
+     "project": {
+      "description": "move a task or epic to this project (its key, GTM), with everything under it: it keeps its id, history and posts, and gets a ref there; its old ref still opens it. parent: an epic there, else the project",
+      "title": "Project",
+      "type": "string"
+     },
      "relates": {
       "items": {
        "type": "string"
@@ -5108,6 +5113,11 @@
       "title": "From Category",
       "type": "string"
      },
+     "from_ref": {
+      "description": "a move to another project (MB-625): its ref before (MB-12); its state didn't change",
+      "title": "From Ref",
+      "type": "string"
+     },
      "from_state": {
       "title": "From State",
       "type": "string"
@@ -5129,6 +5139,11 @@
      },
      "to_category": {
       "title": "To Category",
+      "type": "string"
+     },
+     "to_ref": {
+      "description": "and its ref there (GTM-7)",
+      "title": "To Ref",
       "type": "string"
      },
      "to_state": {
@@ -17676,7 +17691,7 @@
     ]
    },
    "patch": {
-    "description": "Change an item's fields (never its state: that's a move). With If-Match (its revision), only if\nnobody changed it since; a stale one is 409 conflict, with the current revision.",
+    "description": "Change an item's fields (never its state: that's a move). With If-Match (its revision), only if\nnobody changed it since; a stale one is 409 conflict, with the current revision. `project` (or a `parent` in\nanother project) moves a task or epic there with everything under it, keeping its id (MB-625).",
     "operationId": "editItem",
     "parameters": [
      {
