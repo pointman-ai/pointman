@@ -313,6 +313,8 @@
 		45A58D240EA399D9E0BF5417 /* OldTypes+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E2F66D27F2E4D9C549D2299 /* OldTypes+Components.swift */; };
 		5670C3EDD5D6EB4B8D4DC340 /* OldTypes+Operations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 019651AAD312312E541E9058 /* OldTypes+Operations.swift */; };
 		6FA92FB1FB2EB8A5E97C62EC /* OldTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B9CB5890A2AACEE4564B52 /* OldTypes.swift */; };
+		C9CDD61C7C5A2F4B319F8FD8 /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01D5825A6E3D104F5FEED4AB /* Typed.swift */; };
+		DB30F76D729851C498F03983 /* TypedIds.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4864737EE2B1B943E19163 /* TypedIds.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -640,6 +642,8 @@
 		3E2F66D27F2E4D9C549D2299 /* OldTypes+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components.swift"; sourceTree = "<group>"; };
 		019651AAD312312E541E9058 /* OldTypes+Operations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Operations.swift"; sourceTree = "<group>"; };
 		74B9CB5890A2AACEE4564B52 /* OldTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldTypes.swift; sourceTree = "<group>"; };
+		01D5825A6E3D104F5FEED4AB /* Typed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typed.swift; sourceTree = "<group>"; };
+		DA4864737EE2B1B943E19163 /* TypedIds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedIds.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -854,6 +858,8 @@
 				8D624F808049CD265EEC23ED /* V1Models.swift */,
 				FE1E7BF7624F68EA76B0D811 /* Generated */,
 				AD802D8A1EAF10A5025B7319 /* Old */,
+				01D5825A6E3D104F5FEED4AB /* Typed.swift */,
+				DA4864737EE2B1B943E19163 /* TypedIds.swift */,
 			);
 			path = V1;
 			sourceTree = "<group>";
@@ -1526,6 +1532,8 @@
 				225F757540114304BAF7F604 /* Types.swift in Sources */,
 				5CE150CDF446E86C8CDFAF2E /* Uploader.swift in Sources */,
 				C8C560315204F532EC5F9927 /* V1Models.swift in Sources */,
+				DB30F76D729851C498F03983 /* TypedIds.swift in Sources */,
+				C9CDD61C7C5A2F4B319F8FD8 /* Typed.swift in Sources */,
 				98E4DDA9083F0819B3DC6E81 /* Vault.swift in Sources */,
 				268EB96923EE197B38556D34 /* VignetteRow.swift in Sources */,
 				C2A762793436654AC13293E5 /* WorkflowEditor.swift in Sources */,

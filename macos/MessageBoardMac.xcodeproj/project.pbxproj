@@ -308,6 +308,8 @@
 		370C1FD2E709F43B3C2CE21B /* OldTypes+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978E128CB849D3E79DDED20F /* OldTypes+Components.swift */; };
 		8DF6894708B9D48120DB9347 /* OldTypes+Operations.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4DEA4ECDA7EDA06D77C6B90 /* OldTypes+Operations.swift */; };
 		ABEF2AA56841B5369240D1B6 /* OldTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7622C80C349DFE1844A83EF8 /* OldTypes.swift */; };
+		2E4717BE97DC85F3926DAC14 /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CEF9BA1A8D990AA4705F1A /* Typed.swift */; };
+		46C1E32E46F66C149A40FDDB /* TypedIds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278EFA0563F6342096AC3780 /* TypedIds.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -622,6 +624,8 @@
 		978E128CB849D3E79DDED20F /* OldTypes+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components.swift"; sourceTree = "<group>"; };
 		F4DEA4ECDA7EDA06D77C6B90 /* OldTypes+Operations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Operations.swift"; sourceTree = "<group>"; };
 		7622C80C349DFE1844A83EF8 /* OldTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldTypes.swift; sourceTree = "<group>"; };
+		A1CEF9BA1A8D990AA4705F1A /* Typed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typed.swift; sourceTree = "<group>"; };
+		278EFA0563F6342096AC3780 /* TypedIds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedIds.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -736,6 +740,8 @@
 				302B008306C4CC35B48A9957 /* V1Models.swift */,
 				A387BA6ED8B34D279E3BC5A6 /* Generated */,
 				B24F103F19657203F664E96B /* Old */,
+				A1CEF9BA1A8D990AA4705F1A /* Typed.swift */,
+				278EFA0563F6342096AC3780 /* TypedIds.swift */,
 			);
 			name = V1;
 			path = ../ios/MessageBoard/Networking/V1;
@@ -1568,6 +1574,8 @@
 				1E907B40310D3F5DD9A74843 /* UpdatePrompt.swift in Sources */,
 				1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */,
 				C02E0AEB4442E3BFADBB396F /* V1Models.swift in Sources */,
+				46C1E32E46F66C149A40FDDB /* TypedIds.swift in Sources */,
+				2E4717BE97DC85F3926DAC14 /* Typed.swift in Sources */,
 				086A1B877B44B2C1E9221977 /* Vault.swift in Sources */,
 				3B189AA15C0D680817782960 /* VignetteRow.swift in Sources */,
 				A691F471F07746DC4CFC1DC3 /* VimKeys.swift in Sources */,
