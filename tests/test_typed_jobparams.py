@@ -90,7 +90,7 @@ def test_core_builds_only_what_fits():
         jobparams.params("agent.stop", {"handle": "scene", "reason": "renewed"})       # a field it hasn't got
     with pytest.raises(jobparams.Unfit, match="spawn"):
         jobparams.params("spawn", {"handle": "scene", "dir": "~/a", "thread_id": "five"})  # a wrong type
-    with pytest.raises(jobparams.Unfit, match="built-in"):
+    with pytest.raises(jobparams.Unfit, match="extension.s command"):
         jobparams.params("rota.status", {})
     # nulls and empties are as good as left out, and come back as they were
     p = {"secret_id": 7, "path": "a", "cwd": None, "keys": [], "machines": ["m"]}

@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
+from ...typed import jobparams
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
                mcp_servers, node_binding, oauth, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
@@ -685,7 +686,7 @@ def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at)
                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (core_db.dumps({"extension": ext, "person": p.handle, "started_by": p.handle}),
+                        (core_db.dumps(jobparams.params("oauth_start", {"extension": ext, "person": p.handle, "started_by": p.handle})),
                          p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
     return rid

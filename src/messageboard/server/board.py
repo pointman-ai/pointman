@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 
+from ..typed import jobparams
 from . import agentrank, charts, db, otel, replies, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
@@ -721,7 +722,7 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             t = db.now()
             conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
                             VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
-                         (db.dumps({"old": old, "new": new}), new, member_id, woken_on, t, t))
+                         (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id, woken_on, t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)

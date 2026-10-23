@@ -282,18 +282,19 @@ class Unfit(ValueError):
 
 
 def params(kind: str, d: dict) -> dict:
-    """A built-in kind's params, as core makes them: through the kind's message, then today's JSON, unchanged. Ones
-    that don't come back the same don't fit: refused under test, logged and sent as they are otherwise (the wire
-    doesn't change before the switch)."""
+    """A built-in kind's params, as core makes them: through the kind's message and its rules, then today's JSON,
+    unchanged. Ones that don't come back the same don't fit: refused under test, logged and sent as they are otherwise
+    (the wire doesn't change before the switch)."""
     if not built_in(kind):
-        raise Unfit(f"{kind} isn't a built-in job kind")
-    try:
-        typed = params_pb(kind, d)
-        protovalidate.validate(typed)
-        back = params_dict(typed)
-        fits = bare(back) == bare(d)
-    except (json_format.ParseError, protovalidate.ValidationError, ValueError, TypeError) as e:
-        back, fits = repr(e), False
+        back, fits = "an extension's command, not a built-in kind", False
+    else:
+        try:
+            typed = params_pb(kind, d)
+            protovalidate.validate(typed)
+            back = params_dict(typed)
+            fits = bare(back) == bare(d)
+        except (json_format.ParseError, protovalidate.ValidationError, ValueError, TypeError) as e:
+            back, fits = repr(e), False
     if not fits:
         if os.environ.get("PYTEST_CURRENT_TEST"):
             raise Unfit(f"{kind}'s params don't fit {member(kind)}: {bare(d)!r} came back as {back!r}")

@@ -22,6 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
+from ..typed import jobparams
 from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, post_blocks, projects, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
@@ -1312,7 +1313,7 @@ def build(ctx) -> MCPServer:
                       **({"link": opens} if opens else {})}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                                   VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
-                               (db.dumps(params), p.handle, p.member_id, t, t)).fetchone()[0]
+                               (db.dumps(jobparams.params("publish", params)), p.handle, p.member_id, t, t)).fetchone()[0]
             agent = conn.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
             mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
             label = channel_label(conn, ch, p.member_id)
@@ -1435,7 +1436,7 @@ def build(ctx) -> MCPServer:
         t = db.now()
         return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
                                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (kind, db.dumps(params), p.handle, p.member_id, machine, t, t)).fetchone()[0]
+                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, t, t)).fetchone()[0]
 
     async def finished(rid: int, wait_seconds: int):
         """The request once its Mac has finished it, or as it stands after wait_seconds."""

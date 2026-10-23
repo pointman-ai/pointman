@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 
+from ..typed import jobparams
 from . import admin, db
 
 KIND = "agents.move"
@@ -113,7 +114,7 @@ def _back(conn, job, params: dict) -> None:
     t = db.now()
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
                                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (KIND, db.dumps(back), job["created_by"], job["member_id"], source, job["workspace_id"], t, t))
+                 (KIND, db.dumps(jobparams.params(KIND, back)), job["created_by"], job["member_id"], source, job["workspace_id"], t, t))
 
 
 def _offered(result: dict) -> tuple[dict | None, str | None]:
@@ -150,7 +151,7 @@ def _next(conn, job, params: dict) -> None:
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                           RETURNING id""",
-                       (KIND, db.dumps(nxt), job["created_by"], job["member_id"], params.get("to"),
+                       (KIND, db.dumps(jobparams.params(KIND, nxt)), job["created_by"], job["member_id"], params.get("to"),
                         job["workspace_id"], t, t)).fetchone()[0]
     from .v1.common import encode      # (v1's routers import this module)
     conn.execute("UPDATE requests SET result = ? WHERE id = ?",

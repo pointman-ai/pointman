@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import re
 
+from ..typed import jobparams
 from . import board, db, sessions
 
 CLIENTS = ("claude", "codex")
@@ -389,7 +390,8 @@ def unregistered_records(agents: list[dict]) -> list[dict]:
         out.append({"key": f"{UNREGISTERED_KEY}/{_segment(machine)}", "state": "blocked", "kind": "setup",
                     "app": "pointman", "title": title[:192], "msg": msg[:2048],
                     "actions": [{"title": "Register", "type": "job", "kind": "agents.register", "machine": machine,
-                                 "params": {"handles": handles, "folders": {a["handle"]: a["folder"] for a in now}}}]})
+                                 "params": jobparams.params("agents.register", {
+                                     "handles": handles, "folders": {a["handle"]: a["folder"] for a in now}})}]})
     if unplaced:
         handles = [a["handle"] for a in unplaced]
         one = len(handles) == 1

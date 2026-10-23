@@ -16,6 +16,7 @@ MCP servers are extensions, and an extension is on every node unless it says whi
 
 from __future__ import annotations
 
+from ..typed import jobparams
 from . import db
 
 ALL = "all"
@@ -177,7 +178,7 @@ def queue(conn, workspace_id: int, machine: str, extension: str, kind: str, want
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), by[0], by[1], machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1], machine, workspace_id, t, t)).fetchone()[0]
 
 
 def connected(conn, workspace_id: int | None, machine: str | None, has: set[str],
