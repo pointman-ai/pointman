@@ -54,14 +54,12 @@ message CreatePostRequest {
   WorkspaceId workspace = 1;
   // The thread.
   ThreadId thread = 2 [(buf.validate.field).required = true];
-  // The post's words: they become its first text block.
-  string text = 3 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-  // Blocks under the text: tables, charts, a decision…
-  repeated Block blocks = 4;
+  // What it says, in order, at least one block: its words are a text block, then tables, charts, a decision…
+  repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
-  optional PostId reply_to = 5;
-  // The task it's about: its id or ref (MB-12). Tasks its text names are found by themselves.
-  optional TaskRef task = 6;
+  optional PostId reply_to = 4;
+  // The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
+  optional TaskRef task = 5;
 }
 
 message ListPostsRequest {

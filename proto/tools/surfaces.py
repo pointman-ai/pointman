@@ -123,9 +123,15 @@ def main(pb_path: str, gen: str) -> dict:
                     limits.append(f"at most {rules.string.max_len:,} characters")
                 if rules.string.pattern:
                     limits.append(f"matches {rules.string.pattern}")
+            if rules.HasField("repeated") and rules.repeated.min_items:
+                required = True
+                if rules.repeated.min_items > 1:
+                    limits.append(f"at least {rules.repeated.min_items}")
         repeated = field.label == 3
         return {"name": field.name, "type": ("list of " + typ) if repeated else typ, "required": required,
-                "optional": field.proto3_optional, "doc": doc, "limits": limits}
+                "optional": field.proto3_optional, "doc": doc, "limits": limits,
+                # the doors' one shorthand (5918 [19472]): plain words where a block goes are a text block
+                "words": field.type_name == ".pointman.v1.Block"}
 
     PLAIN = (".google.protobuf.Timestamp", ".google.type.Date", ".google.protobuf.Duration")
 
@@ -196,7 +202,7 @@ def main(pb_path: str, gen: str) -> dict:
                     if fl.name in IMPLIED or fl.type_name == ".google.protobuf.FieldMask":
                         continue   # the change list: the fields given
                     held = messages.get(fl.type_name)
-                    if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11:
+                    if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11 and fl.label != 3:
                         if real_oneof(held[0]):
                             whole = fl.name
                             d = field_doc(req_full, fl)
@@ -234,7 +240,8 @@ def main(pb_path: str, gen: str) -> dict:
                 if verb == "Create":   # what it's called or says: a required title or text first, else its words
                     words = ("Markdown", "a title", "text")
                     positional = ([d["name"] for d in docs if d["required"] and d["type"] in words][:1]
-                                  or [d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1])
+                                  or [d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1]
+                                  or [d["name"] for d in docs if d.get("words") and d["type"].startswith("list of")][:1])
                 flags = [d for d in docs if d["name"] not in positional]
                 group = kebab(plural(noun))
                 command = f"{group} {kebab(verb) if verb not in STANDARD else verb.lower()}"
@@ -248,7 +255,9 @@ def main(pb_path: str, gen: str) -> dict:
                     "mcp": snake(m.name) if 2 in callers else None,
                     "cli": f"pointman {command}",
                     "slash": f"/{command}",
-                    "usage": "pointman " + command + "".join(f" <{p}>" for p in positional)
+                    "usage": "pointman " + command
+                             + "".join(" <words>" if any(d["name"] == p and d.get("words") for d in docs) else f" <{p}>"
+                                       for p in positional)
                              + "".join(f" --{kebab(d['name'])} <{d['type']}>" for d in flags if d["required"])
                              + (" [flags]" if any(not d["required"] for d in flags) else ""),
                     "callers": ["people" if c == 1 else "agents" if c == 2 else "nodes" for c in callers],

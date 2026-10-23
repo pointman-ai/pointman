@@ -130,7 +130,10 @@ message Task {
   [19345]): a text block holds a `Text`, and words can sit between a table and a chart. A decision, a chart, a
   permission ask, a spawn card and files are each a block type; a new feature adds a block type, never a post field
   (today's PostOut has 30). What needs "the post's words" (notifications, search, previews, an agent's prompt) reads
-  its text blocks in order; a `TextRef` names the block it's in; `post_message(text=…)` makes one text block. Reading a post also brings what others did to it, beside it:
+  its text blocks in order; a `TextRef` names the block it's in. Creating a post takes only blocks, at least one (James, [19472]: "should
+  text not be inside blocks?", "isn't blocks required too?"); at the MCP and CLI doors, plain words where a
+  post's blocks go are a text block: `pointman posts create "Release 48 is live."`,
+  `create_post(blocks=["Release 48 is live."])`. Reading a post also brings what others did to it, beside it:
   reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
   times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
   (dailies, note, folder, sync) become block types or go.

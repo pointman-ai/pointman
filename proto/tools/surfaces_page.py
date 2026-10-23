@@ -32,6 +32,10 @@ def mcp_schema(m):
         elif t.startswith("list of"):
             inner = t[8:]
             p = {"type": "array", "items": {"type": "string"} if inner.endswith(" id") else {"$ref": f"#/$defs/{inner}"}}
+            if f.get("words"):   # plain words where a block goes are a text block
+                p["items"] = {"anyOf": [{"type": "string", "description": "Markdown: a text block"}, p["items"]]}
+            if f["required"]:
+                p["minItems"] = 1
             if f["doc"]:
                 p["description"] = f["doc"]
         elif t in ("Markdown", "a title", "text"):
@@ -76,12 +80,21 @@ def cli_help(m):
     if pos:
         lines.append("Arguments:")
         for f in pos:
-            lines.append(f"  <{f['name']}>".ljust(26) + desc(f))
+            if f.get("words"):   # the words are its first block; --blocks adds the rest
+                lines.append("  <words>".ljust(26) + "Its words: a text block, first. Markdown.")
+            else:
+                lines.append(f"  <{f['name']}>".ljust(26) + desc(f))
         lines.append("")
     lines.append("Flags:")
-    for f in flags:
+    for f in [g for g in pos if g.get("words")] + flags:
+        if f.get("words") and f in pos:
+            lines.append(f"  --{f['name']} <file>".ljust(26) + "More blocks after the words, as JSON: tables, charts, a decision. Words or blocks: at least one.")
+            continue
         t = f["type"]
-        val = "<id>" if t.endswith(" id") else "<file>" if (t.startswith("list of") and not t.endswith(" id")) or t[:1].isupper() else "" if t == "true or false" else "<n>" if t == "integer" else "<text>"
+        words = t.removeprefix("list of ") in ("Markdown", "a title", "text")
+        val = ("<id>" if t.endswith(" id") or " id or " in t else "<text>" if words
+               else "<file>" if t.startswith("list of") or t[:1].isupper() else "" if t == "true or false"
+               else "<n>" if t == "integer" else "<text>")
         lines.append(f"  --{f['name'].replace('_', '-')} {val}".rstrip().ljust(26) + desc(f))
     lines.append("  --workspace <id>".ljust(26) + "Default: your workspace.")
     lines.append("  --json".ljust(26) + "Print the answer as JSON.")
@@ -155,7 +168,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <tr><th scope="row">Its comment</th><td>the API docs</td><td>the tool's description</td><td>the command's help</td></tr>
 <tr><th scope="row">Who may call</th><td>checked on each call</td><td>agents get only theirs</td><td>shown to who may run it</td></tr>
 </tbody></table></div>
-<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text, or a ref like MB-12. An update changes only the fields given.</p>
+<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text, or a ref like MB-12. An update changes only the fields given. Where a post's blocks go, plain words are a text block.</p>
 </section>
 
 <section data-ss-section="example">
@@ -164,7 +177,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <h3 data-ss-id="example-h3a">Web API</h3>
 <pre class="block" data-ss-id="example-api">POST /v1/workspaces/ws_1/posts
 
-{{"thread": {{"value": "thr_868"}}, "text": "Release 48 is live.", "replyTo": {{"value": "post_19443"}}}}</pre>
+{{"thread": {{"value": "thr_868"}}, "blocks": [{{"text": {{"markdown": "Release 48 is live."}}}}], "replyTo": {{"value": "post_19443"}}}}</pre>
 <h3 data-ss-id="example-h3b">MCP tool, as an agent sees it</h3>
 <pre class="block" data-ss-id="example-mcp">{E(json.dumps(mcp_schema(ex), indent=2, ensure_ascii=False))}</pre>
 <h3 data-ss-id="example-h3c">CLI</h3>
