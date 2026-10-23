@@ -217,42 +217,48 @@ enum JumpBoard {
         ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_300_000 + Double(id % 1000) * 60))
     }
 
-    nonisolated static func post(_ id: Int) -> String {
+    /// A post as the typed calls give it (TYPES-11): 5400 in 5290's side thread.
+    nonisolated static func post(_ id: Int) -> [String: Any] {
         let side = id == 5400 ? 5290 : nil
-        let by = id % 2 == 0 ? #"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person"}"#
-            : #"{"id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"}"#
-        let text = side == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread."
-        var extra = side.map { #", "side_of": "post_\#($0)", "reply_to": "post_\#($0)""# } ?? ""
-        if id == 5290 { extra = #", "side": {"count": 1, "last_at": "\#(at(5400))", "last_id": "post_5400", "people": ["james"], "unread": 0}"# }
-        return #"{"id": "post_\#(id)", "thread": "thr_5000", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at(id))"\#(extra)}"#
+        var extra: [String: Any] = [:]
+        if let side { extra = ["sideOf": Typed.id("post", side), "replyTo": Typed.id("post", side)] }
+        return Typed.post(id, thread: 5000, author: id % 2 == 0 ? 1 : 2,
+                          text: side == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread.", at: at(id), extra: extra)
     }
+
+    /// what the thread's answers link: the two people, and thread 5000 in #3
+    nonisolated static var linked: [String: Any] { Typed.linked(threads: [Typed.threadSummary(5000, title: "Jumps")]) }
 
     static func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://jumps-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let head = #"{"id": "thr_5000", "channel": "ch_3", "title": "Jumps", "created_at": "\#(at(5000))", "replies": 299, "last_post_at": "\#(at(5299))", "posts": [\#((5250...5299).map(post).joined(separator: ", "))], "earlier": "c5250"}"#
+        let head: [String: Any] = [
+            "thread": Typed.thread(5000, title: "Jumps", replies: 299, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
+            "posts": (5250...5299).map(post), "earlier": "c5250", "linked": linked,
+            "activity": [["post": Typed.id("post", 5290),
+                          "side": ["count": 1, "lastAt": at(5400), "last": Typed.id("post", 5400), "people": [Typed.id("mem", 1)]]]]]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             let query = Dictionary((URLComponents(string: "https://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                                    uniquingKeysWith: { a, _ in a })
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/threads/thr_5000/posts") {
-                if query["side_of"] == "post_5290" { return (200, Data(#"{"items": [\#(post(5290)), \#(post(5400))]}"#.utf8)) }
+            if method == "GET", path.contains("/posts?"), query["thread"] == "thr_5000" {
+                if query["side_of"] == "post_5290" { return (200, Typed.json(["posts": [post(5290), post(5400)], "linked": linked])) }
                 guard let cursor = query["after"], cursor.hasPrefix("c"), let before = Int(cursor.dropFirst()) else {
-                    return (200, Data(#"{"items": []}"#.utf8))
+                    return (200, Data("{}".utf8))
                 }
                 let limit = Int(query["limit"] ?? "") ?? 200, from = max(5000, before - limit)
-                let next = from > 5000 ? #", "next": "c\#(from)""# : ""
-                return (200, Data(#"{"items": [\#((from..<before).reversed().map(post).joined(separator: ", "))]\#(next)}"#.utf8))
+                var page: [String: Any] = ["posts": (from..<before).reversed().map(post), "linked": linked]
+                if from > 5000 { page["page"] = ["next": "c\(from)"] }
+                return (200, Typed.json(page))
             }
-            if method == "GET", path.contains("/threads/thr_5000") { return (200, Data(head.utf8)) }
+            if method == "GET", path.contains("/threads/thr_5000") { return (200, Typed.json(head)) }
             if method == "GET", path.contains("/posts/post_5401") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
             if method == "GET", let r = path.range(of: "/posts/post_"), let id = Int(path[r.upperBound...].prefix { $0.isNumber }) {
-                let thread = #"{"id": "thr_5000", "channel": "ch_3", "title": "Jumps", "created_at": "\#(at(5000))", "replies": 299}"#
-                return (200, Data(#"{"post": \#(post(id)), "thread": \#(thread)}"#.utf8))   // a post and its thread, as core answers getPost
+                return (200, Typed.json(["post": post(id), "linked": linked]))   // GetPost: the post, its thread in Linked
             }
-            if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-            if method == "POST" { return (204, Data()) }
+            if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+            if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let people = [("james", "James", "person"), ("loupe", "Loupe", "agent")]
@@ -608,6 +614,11 @@ final class TaskLinkTests: XCTestCase {
     }
 }
 
+/// Tasks in the board's search (James, thread 9495 [16508]: typing AGC-16 found the threads that talk about it, never the
+/// task): core's `items` become search's tasks in core's order; an answer with none has none; a task found opens as its
+/// ref does.
+@MainActor
+final class SearchTaskTests: XCTestCase {
     /// SearchPosts' answers as core gives them for two searches of the same board (two threads in ch_1, posts naming
     /// AGC-16 and AGC-8): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first.
     private func found(posts: [Int], items: [(Int, String, String)]) -> [String: Any] {
@@ -619,6 +630,9 @@ final class TaskLinkTests: XCTestCase {
                 "linked": Typed.linked(threads: posts.map { Typed.threadSummary($0, channel: 1, title: titles[$0] ?? "") },
                                        channels: [Typed.channelSummary(1, name: "agc")],
                                        tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]
+    }
+    private func summary(_ n: Int, _ ref: String, _ title: String, _ state: String, _ category: String) -> [String: Any] {
+        ["id": Typed.id("task", n), "ref": ref, "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
     }
     private var exact: [String: Any] { found(posts: [2, 1], items: [(17, "AGC-16", "Node: one ClientSpec per client")]) }
     private var words: [String: Any] {

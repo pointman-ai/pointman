@@ -75,7 +75,7 @@ struct SideLongStub: ClientTransport {
         if let body, let data = try? await Data(collecting: body, upTo: 1 << 20) {
             json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }
-        if operationID == "reply" { try? await Task.sleep(for: delay) }
+        if operationID == "createPost" { try? await Task.sleep(for: delay) }
         let (status, data) = answer(request.method.rawValue, path, json)
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
@@ -126,40 +126,48 @@ struct SideReading {
     model.threadCache[108] = ThreadDetail(thread: thread, posts: [root])
 
     let posted = Locked<String?>(nil), sent = Locked<[String]>([])
+    // the typed calls' answers (TYPES-11): posts by their ids, the root's side thread in its activity, the people in Linked
     @Sendable func out(_ id: Int, _ text: String, james: Bool, side: Bool) -> [String: Any] {
-        let by: [String: Any] = james ? ["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"]
-            : ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"]
-        var p: [String: Any] = ["id": "post_\(id)", "thread": "thr_108", "channel": "ch_3", "author": by, "text": text,
-                                "created_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 600 + Double(id - 1890) * 60))]
-        if side { p["side_of"] = "post_1890"; p["reply_to"] = "post_1890" }
+        var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_108"], "author": ["value": james ? "mem_9" : "mem_6"],
+                                "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 600 + Double(id - 1890) * 60)),
+                                "blocks": [["text": ["markdown": text]]]]
+        if side { p["sideOf"] = ["value": "post_1890"]; p["replyTo"] = ["value": "post_1890"] }
         return p
     }
+    let linked: [String: Any] = [
+        "members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                    ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+        "threads": [["id": ["value": "thr_108"], "channel": ["value": "ch_3"], "title": "Bug reports"]]]
     @Sendable func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
     BoardV1.answer(api, with: SideLongStub(delay: .milliseconds(400), sent: sent) { method, path, body in
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.contains("/threads/thr_108/posts"), path.contains("side_of=post_1890") {
-            var items = [out(1890, rootText, james: false, side: false)]
-            items += replies.map { out($0.0, $0.2, james: $0.1, side: true) }
-            if let mine = posted.withLock({ $0 }) { items.append(out(1899, mine, james: true, side: true)) }
-            return (200, json(["items": items]))
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_108"), path.contains("side_of=post_1890") {
+            var posts = [out(1890, rootText, james: false, side: false)]
+            posts += replies.map { out($0.0, $0.2, james: $0.1, side: true) }
+            if let mine = posted.withLock({ $0 }) { posts.append(out(1899, mine, james: true, side: true)) }
+            return (200, json(["posts": posts, "linked": linked]))
         }
-        if method == "POST", path.hasSuffix("/threads/thr_108/posts") {
-            let text = body?["text"] as? String ?? ""
+        if method == "POST", path.hasSuffix("/next/v1/workspaces/ws_1/posts") {   // its words are its first block's
+            let blocks = body?["blocks"] as? [[String: Any]] ?? []
+            let text = (blocks.first?["text"] as? [String: Any])?["markdown"] as? String ?? ""
             posted.withLock { $0 = text }
-            return (201, json(out(1899, text, james: true, side: true)))
+            return (201, json(["post": out(1899, text, james: true, side: true), "linked": linked]))
         }
-        if method == "GET", path.contains("/threads/thr_108/posts") { return (200, Data(#"{"items": []}"#.utf8)) }   // nothing newer
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_108") { return (200, Data("{}".utf8)) }   // nothing newer
         if method == "GET", path.contains("/threads/thr_108") {               // the thread, its root's side thread on it
-            var head = out(1890, rootText, james: false, side: false)
-            head["side"] = ["count": 3, "last_at": "2026-10-21T07:09:00Z", "last_id": "post_1893", "people": ["james", "loupe"], "unread": 0]
-            return (200, json(["id": "thr_108", "channel": "ch_3", "title": "Bug reports", "created_at": "2026-10-21T06:00:00Z",
-                               "replies": 0, "posts": [head]]))
+            return (200, json(["thread": ["id": ["value": "thr_108"], "channel": ["value": "ch_3"], "title": "Bug reports",
+                                          "createdAt": "2026-10-21T06:00:00Z"],
+                               "posts": [out(1890, rootText, james: false, side: false)],
+                               "activity": [["post": ["value": "post_1890"],
+                                             "side": ["count": 3, "lastAt": "2026-10-21T07:09:00Z", "last": ["value": "post_1893"],
+                                                      "people": [["value": "mem_9"], ["value": "mem_6"]]]]],
+                               "linked": linked]))
         }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "PUT", path.contains("/follow") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        if method == "POST", path.hasSuffix("/follows") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))

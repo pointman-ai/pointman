@@ -493,7 +493,7 @@ final class TaskRenderTests: XCTestCase {
             if method == "GET", path.contains("/items/PFE-12/evidence") || path.contains("/items/item_12/evidence") { return (200, Data("[]".utf8)) }
             if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
             if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
-            if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+            if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
             if method == "POST" { return (204, Data()) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
