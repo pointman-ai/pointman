@@ -343,6 +343,22 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
 
+## Step 7 as built (TYPES-10, on `typessocket/step7`)
+
+- **Where:** proto/pointman/node/v1/node_socket.proto, package `pointman.node.v1` (the node's own, apart from the
+  API's `pointman.v1`: the doors serve only `pointman.v1`). gen.sh and the node's build.rs take both.
+- **Both sides:** the node reads each request and writes each answer as the message (sessions.rs, moves.rs,
+  restarts.rs, health, reports.rs' gc, extensions/local.rs, approvals.rs, status.rs, socket.rs), and the CLI sends
+  and reads them (cli/agents.rs, cli/api.rs, hooks.rs, relay.rs, main.rs' `update`). `sessions::Request` and `LocalRequest`
+  / `LocalReply` are gone; the waker asks the sessions through typed methods.
+- **The same wire:** node/src/socketwire.rs writes a message in today's shape (the .proto names, every field of an
+  answer, `null` where the caller says, 64-bit numbers as numbers) and reads either name; socketwire's goldens hold
+  each op's line to what it was. A `Value`, `Struct` or `ListValue` writes a whole number within 2^53 as an integer
+  and its keys in order, so free-form JSON (core's body, an extension's result) comes out the same value, not the
+  same key order.
+- **Not typed:** `update` (the stream's offer, typed with the stream) and the extensions' status and parts, which
+  core's own report shares (extensions/mod.rs).
+
 ## Posts' blocks in their own table (TYPES-13)
 
 A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py):
