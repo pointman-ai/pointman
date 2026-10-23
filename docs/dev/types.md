@@ -297,8 +297,10 @@ changes on the wire for anyone until then.
   doors, each message as its standard JSON's schema (camelCase, ids as `{value}` objects, 64-bit numbers as strings,
   Timestamps as date-time), the .proto's comments as descriptions, protovalidate's required fields as `required`.
   The apps' Swift client comes from it (TYPES-11).
-- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its block 1
-  (`block_<post × 100 + 1>`; step 2 numbers a post's blocks post × 100 + n, never reusing one), and what /v1 has of it
+- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its block 1,
+  `block_<post × 100 + 1>` for now: a placeholder, since nothing keeps it before the switch. Step 2 keeps blocks in
+  their own table, ids from its own sequence (a post may have any number, nested in stacks too: cairn, [19679]),
+  and a post made before then gets real block ids when it's moved in. What /v1 has of it
   beyond words (its blocks, a chart, files…) is said in an Empty block, not dropped, until step 2 (cairn, [19677]). A post's words are its text blocks;
   other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
 - **Rust types:** node/build.rs runs buffa over src/pointman/descriptors.pb (no protoc on any build), so the node

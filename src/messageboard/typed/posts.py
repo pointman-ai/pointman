@@ -34,7 +34,7 @@ def post_pb(q) -> conversations_pb2.Post:
         out.side_of.value = q.side_of
     out.also_in_thread = bool(getattr(q, "also_in_thread", False))
     number = int(q.id.split("_", 1)[1])
-    if q.text:   # its words, block 1 of the post: a post's blocks are block_<post × 100 + n>, n from 1, never reused
+    if q.text:   # its words; the id is a placeholder until step 2 keeps blocks with their own sequence (types.md)
         out.blocks.append(blocks_pb2.Block(id=ids_pb2.BlockId(value=f"block_{number * 100 + 1}"),
                                            text=blocks_pb2.Text(markdown=q.text)))
     left = [k for k, here in (("blocks", q.blocks), ("a chart", q.chart), ("a decision", q.decision),
