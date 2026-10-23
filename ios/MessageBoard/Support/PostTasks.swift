@@ -2,8 +2,8 @@ import SwiftUI
 
 // A post is about every task it names (MB-618; James, thread 1018 [19146]: agents name tasks in their words more often
 // than they pass task_id): core's `items` lists them once each, its task_id's first, then each its text names in the
-// order written. A post shows a chip for each, up to three, then "+N" with the rest in a popover; each opens its task as
-// any reference does (RefLink). A post from an older core, without `items`, shows its one `item` as before. Shared with
+// order written. A post shows a chip for each on one line, as many as fit up to four, then "+N" with the rest in a
+// popover; each opens its task as any reference does (RefLink). A post from an older core, without `items`, shows its one `item` as before. Shared with
 // the Mac.
 
 extension Message {
@@ -22,64 +22,94 @@ extension PostTask {
     var isDone: Bool { category == "done" }
 }
 
-/// A post's task chips: up to `shown` of them, then "+N", which lists the rest.
+/// A post's task chips, on one line: as many as it holds, at most `most`, then "+N", which lists the rest with their
+/// words (loupe, thread 2141 [19196]: two rows of chips outweighed the post on a phone).
 struct PostTaskChips: View {
     let tasks: [PostTask]
     @State private var more = false
 
-    static let shown = 3
+    static let most = 4
 
-    /// the chips drawn and those behind "+N"
-    static func split(_ tasks: [PostTask]) -> (shown: [PostTask], more: [PostTask]) {
-        tasks.count <= shown ? (tasks, []) : (Array(tasks.prefix(shown)), Array(tasks.dropFirst(shown)))
+    /// the chips drawn when `fit` of them fit on the line (at most `most`, and always one), and those behind "+N"
+    static func split(_ tasks: [PostTask], fitting fit: Int = most) -> (shown: [PostTask], more: [PostTask]) {
+        let k = max(1, min(fit, most))
+        return tasks.count <= k ? (tasks, []) : (Array(tasks.prefix(k)), Array(tasks.dropFirst(k)))
     }
 
     var body: some View {
-        let parts = Self.split(tasks)
-        FlowRow(spacing: 4) {                           // onto a second line where a narrow column hasn't room
+        ViewThatFits(in: .horizontal) {                 // the most the line holds: four, three, two, else one and "+N"
+            row(4)
+            row(3)
+            row(2)
+            row(1)
+        }
+    }
+
+    private func row(_ fit: Int) -> some View {
+        let parts = Self.split(tasks, fitting: fit)
+        return HStack(spacing: 4) {
             ForEach(parts.shown, id: \.id) { PostTaskChip(task: $0) }
-            if !parts.more.isEmpty {
-                Button { more = true } label: {
-                    Text("+\(parts.more.count)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
-                        .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .clickable()
-                .help(parts.more.compactMap(\.ref).joined(separator: ", "))
-                .accessibilityLabel("\(parts.more.count) more task\(parts.more.count == 1 ? "" : "s")")
-                .accessibilityIdentifier("task-chips-more")
-                .popover(isPresented: $more) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ForEach(parts.more, id: \.id) { task in
-                            PostTaskChip(task: task)
-                            Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    .padding(Space.m)
-                    .frame(minWidth: 220, alignment: .leading)
-                    .presentationCompactAdaptation(.popover)
+            if !parts.more.isEmpty { moreButton(parts.more) }
+        }
+        .fixedSize()
+    }
+
+    private func moreButton(_ rest: [PostTask]) -> some View {
+        Button { more = true } label: {
+            Text("+\(rest.count)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+        }
+        .buttonStyle(.plain)
+        .clickable()
+        .help(rest.map(PostTaskChip.fullWords).joined(separator: "\n"))
+        .accessibilityLabel("\(rest.count) more task\(rest.count == 1 ? "" : "s")")
+        .accessibilityIdentifier("task-chips-more")
+        .popover(isPresented: $more) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ForEach(rest, id: \.id) { task in
+                    PostTaskChip(task: task, words: true)
+                    Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
+            .padding(Space.m)
+            .frame(minWidth: 220, alignment: .leading)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }
 
-/// One task's chip on a post: `PFE-12 · In progress`, opening its card as any reference does; dimmed once it's done.
+/// One task's chip on a post: its state's icon and its ref (`◑ MB-611`), the state in words only in its help and the
+/// popover (`words`); opening its card as any reference does, and dimmed once it's done.
 struct PostTaskChip: View {
     let task: PostTask
+    var words = false
+
+    /// "MB-611 · In review · Every reference carries its object"
+    static func fullWords(_ task: PostTask) -> String { "\(task.ref ?? "Task") · \(task.state) · \(task.title)" }
 
     var body: some View {
         RefLink(Ref.item(task.ref ?? task.id)) {
-            TaskChipLabel(task: task).contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+            Group {
+                if words {
+                    TaskChipLabel(task: task)
+                } else {
+                    HStack(spacing: 4) {
+                        if let column = ProjectColumn(rawValue: task.category) { ColumnDot(column: column, size: 9) }
+                        Text(task.ref ?? "Task").fontWeight(.semibold).monospacedDigit().foregroundStyle(Tone.new)
+                    }
+                    .lineLimit(1)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
         }
         .opacity(task.isDone ? 0.55 : 1)
         .fixedSize()
-        #if os(macOS)
-        .help("\(task.ref ?? "Task") · \(task.title): open its card (T on the selected post)")
-        #endif
+        .help(Self.fullWords(task) + (words ? "" : ": open its card"))
         .accessibilityLabel(TaskChip.words(task))
         .accessibilityHint("Opens the task")
         .accessibilityIdentifier("task-chip")
