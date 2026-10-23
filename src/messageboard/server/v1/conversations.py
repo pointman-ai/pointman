@@ -210,8 +210,12 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
 
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
-    items = projects.linked(c, [r["item_id"] for r in rows])
     found = text_refs.load(c, "post", ids)
+    # the items each is about: its own, then those its text names (MB-618), once each
+    about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *(int(f["target"]) for f in found.get(r["id"], [])
+                                                                       if f["kind"] == "item")] if i))
+             for r in rows}
+    items = projects.linked(c, [i for each in about.values() for i in each])
     named: dict[int, refs_.Refs] = {}     # by workspace: a page's posts are almost always in one
     chans = list({r["channel_id"] for r in rows})
     spaces = {r[0]: r[1] for r in c.execute(f"SELECT id, workspace_id FROM channels WHERE id IN ({marks(chans)})",
@@ -248,7 +252,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                                                      text=q["text"])
                            if (q := quoted.get(r["id"])) and q["author_id"] in authors else None,
                            side=side_out(sides[r["id"]]) if r["id"] in sides else None,
-                           item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None))
+                           item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None,
+                           items=[PostItemOut(**items[i]) for i in about[r["id"]] if i in items]))
     return out
 
 

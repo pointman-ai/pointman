@@ -558,10 +558,21 @@ def linked(conn, item_ids) -> dict[int, dict]:
                       "category": r["category"]} for r in rows}
 
 
-# a task's posts, as its card lists and counts them: in channels (a DM's can carry it, but the card is the
-# workspace's) and, `elsewhere`, outside its own thread. `m` is messages, `i` the item
-LISTED = """m.item_id = i.id AND m.deleted = 0
-            AND m.channel_id IN (SELECT id FROM channels WHERE kind = 'channel' AND deleted_at IS NULL)"""
+def about(ids: list[int]) -> tuple[str, list]:
+    """The posts about these items, as (item_id, post_id) rows and their arguments: each post that carries one
+    (post_message's task_id, /v1's `item`, its own thread's) or names one in its text (text_refs; MB-618, James,
+    thread 1018 [19146]: agents name tasks in their words more often than they pass task_id). A post that does
+    both is there once. A post only names an item of its own workspace (text_refs.find), so of its poster's."""
+    marks = ",".join("?" * len(ids))
+    return (f"""SELECT item_id, id AS post_id FROM messages WHERE item_id IN ({marks})
+                UNION SELECT CAST(target AS BIGINT), owner_id FROM text_refs
+                      WHERE owner = 'post' AND field = 'body' AND kind = 'item' AND target IN ({marks})""",
+            [*ids, *map(str, ids)])
+
+
+# a task's posts, as its card lists and counts them (`about`): in channels (a DM's can carry or name it, but the
+# card is the workspace's) and, `elsewhere`, outside its own thread. `m` is messages, `i` the item
+LISTED = """m.deleted = 0 AND m.channel_id IN (SELECT id FROM channels WHERE kind = 'channel' AND deleted_at IS NULL)"""
 ELSEWHERE = "COALESCE(m.thread_id, m.id) IS DISTINCT FROM i.thread_id"
 
 
@@ -570,8 +581,10 @@ def post_counts(conn, item_ids) -> dict[int, int]:
     ids = sorted({i for i in item_ids if i})
     if not ids:
         return {}
-    return dict(conn.execute(f"""SELECT i.id, COUNT(*) FROM items i JOIN messages m ON {LISTED} AND {ELSEWHERE}
-                                 WHERE i.id IN ({','.join('?' * len(ids))}) GROUP BY i.id""", ids).fetchall())
+    pairs, args = about(ids)
+    return dict(conn.execute(f"""SELECT i.id, COUNT(*) FROM ({pairs}) a JOIN messages m ON m.id = a.post_id
+                                 JOIN items i ON i.id = a.item_id WHERE {LISTED} AND {ELSEWHERE} GROUP BY i.id""",
+                             args).fetchall())
 
 
 # ---------------------------------------------------------------- what the board works out
