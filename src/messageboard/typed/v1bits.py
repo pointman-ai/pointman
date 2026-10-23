@@ -114,3 +114,30 @@ def plain(v: struct_pb2.Value):
             return {k: ints(y) for k, y in x.items()}
         return x
     return ints(json_format.MessageToDict(v))
+
+
+def paged_in_order(items: list, id_of, req_page, default: int, most: int) -> tuple[list, str | None]:
+    """A page of a list /v1 answers whole in an order of its own (the latest used first, time order): those after
+    the one `after` names (the last page's `next`), at most `limit`, and the next page's `after` when there's more."""
+    after, limit = page(req_page, default, most)
+    if after is not None:
+        names = [id_of(x) for x in items]
+        if after not in names:
+            raise ApiError(422, "invalid_request", "page.after: the `next` of the last page")
+        items = items[names.index(after) + 1:]
+    return items[:limit], (id_of(items[limit - 1]) if len(items) > limit else None)
+
+
+def seconds(d) -> float:
+    """A Duration as /v1's seconds."""
+    return d.ToTimedelta().total_seconds()
+
+
+def duration(s: float | None):
+    """/v1's seconds as a Duration; None for none."""
+    if s is None:
+        return None
+    from google.protobuf import duration_pb2
+    d = duration_pb2.Duration()
+    d.FromNanoseconds(int(round(s * 1e9)))
+    return d

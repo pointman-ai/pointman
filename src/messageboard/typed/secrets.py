@@ -9,11 +9,11 @@ from pointman.v1 import common_pb2, ids_pb2, secrets_pb2, secrets_service_pb2
 
 from ..server import vault
 from ..server.v1 import secrets as v1_sec
-from ..server.v1.common import ApiError, decode, not_found
+from ..server.v1.common import decode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
 from .permissions import signed
 from .routes import Call
-from .v1bits import checked, handle_of, members, page, stamp, value
+from .v1bits import checked, handle_of, members, paged_in_order, stamp, value
 
 Secret, SecretVersion, SignIn = secrets_pb2.Secret, secrets_pb2.SecretVersion, secrets_pb2.SignIn
 
@@ -86,18 +86,11 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
 
 
 def ListSecrets(req: secrets_service_pb2.ListSecretsRequest, x: Call):
-    every = v1_sec.list_secrets(w=x.w, p=x.p, c=x.c)
-    after, limit = page(req.page, 200, 200)
-    if after is not None:   # the latest used first, so a page goes on after the item named `after`
-        names = [q.name for q in every]
-        if after not in names:
-            raise ApiError(422, "invalid_request", "page.after: the `next` of the last page")
-        every = every[names.index(after) + 1:]
-    some = every[:limit]
+    some, more = paged_in_order(v1_sec.list_secrets(w=x.w, p=x.p, c=x.c), lambda q: q.name, req.page, 200, 200)
     secrets, linked = secrets_pb(x.c, some)
     out = secrets_service_pb2.ListSecretsResponse(secrets=secrets, linked=linked)
-    if len(every) > limit:
-        out.page.next = some[-1].name
+    if more:
+        out.page.next = more
     return out
 
 
