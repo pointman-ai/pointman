@@ -90,6 +90,11 @@ message Task {
   ("MB-12 · Voice picker", In review) come once, beside the message, as the linked object's summary, so the app draws
   it with no second request. A link to any object (a reference in text, "waiting on") is a oneof of the typed ids,
   replacing today's Ref kind and id strings.
+- **Ids in messages, summaries beside them** (James, [19400]: "what would be faster when rendering for the UI"):
+  each object type has its full message (`Task`, when you open it) and a summary (`TaskSummary`: id, ref, title,
+  state: what a pill draws). A response carries the summary of everything its messages link, once each. That's
+  faster than embedding whole objects: a page naming one task 50 times carries one summary, the app keeps summaries
+  by id so a state change updates one entry and every pill follows, and objects it already holds don't come again.
 - **People and agents are both members** (James, 5918 [19332]; core's one `members` table): a mention is a
   `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One id type
   for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
