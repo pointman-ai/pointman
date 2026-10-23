@@ -1,0 +1,356 @@
+// What happened in a workspace, in order, for apps to follow live (TYPES-6; docs/dev/core.md). The database writes
+// the log itself, so a change made through any door shows up. An Event is the same on ListEvents and on the stream's
+// `event` frame (stream.proto): its id, when, where, and one payload per kind of change, each holding what changed as
+// it is now, as step 2's resources (ids inside, their summaries in the Linked beside it).
+//
+// Kinds stay open: a reader skips an Event whose payload it doesn't know (none of the oneof's fields it has is set).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/agents.proto";
+import "pointman/v1/approvals.proto";
+import "pointman/v1/attention.proto";
+import "pointman/v1/config.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/nodes.proto";
+import "pointman/v1/panes.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/permissions.proto";
+import "pointman/v1/projects.proto";
+import "pointman/v1/terminals.proto";
+
+// Something that happened: pass its id back as `after` to follow on from it.
+message Event {
+  option (google.api.resource) = { type: "pointman.ai/Event" pattern: "workspaces/{workspace}/events/{event}" };
+  EventId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  google.protobuf.Timestamp time = 2;
+  WorkspaceId workspace = 3;
+  // The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
+  optional ChannelId channel = 4;
+  // The thread it's about, when it's one's.
+  optional ThreadId thread = 5;
+
+  oneof payload {
+    ThreadCreated thread_created = 10;
+    PostCreated post_created = 11;
+    PostEdited post_edited = 12;
+    PostDeleted post_deleted = 13;
+    ReactionChanged reaction_changed = 14;
+    ThreadRead thread_read = 15;
+    ThreadPresent thread_present = 16;
+    ThreadStatus thread_status = 17;
+    QuestionUpdated question_updated = 18;
+    PermissionUpdated permission_updated = 19;
+    SideUpdated side_updated = 20;
+    FollowUpdated follow_updated = 21;
+    PinAdded pin_added = 22;
+    PinRemoved pin_removed = 23;
+    ChannelUpdated channel_updated = 24;
+    ChannelDeleted channel_deleted = 25;
+    ChannelRestored channel_restored = 26;
+    MemberCreated member_created = 27;
+    MemberUpdated member_updated = 28;
+    RunUpdated run_updated = 29;
+    AgentUpdated agent_updated = 30;
+    JobUpdated job_updated = 31;
+    WorkUpdated work_updated = 32;
+    NodeUpdated node_updated = 33;
+    ExtensionUpdated extension_updated = 34;
+    ItemCreated item_created = 35;
+    ItemUpdated item_updated = 36;
+    ItemMoved item_moved = 37;
+    ProjectUpdated project_updated = 38;
+    ProjectArchived project_archived = 39;
+    ProjectRestored project_restored = 40;
+    NeedsYouChanged needs_you_changed = 41;
+    TodayUpdated today_updated = 42;
+    ApprovalCreated approval_created = 43;
+    ApprovalUpdated approval_updated = 44;
+    LayoutUpdated layout_updated = 45;
+    PaneControlled pane_controlled = 46;
+    ConfigUpdated config_updated = 47;
+    ThemesUpdated themes_updated = 48;
+    DeviceUpdated device_updated = 49;
+  }
+
+  // Your badges after a post came, went or was read, so an app needn't ask.
+  message Counts {
+    int32 unread = 1;     // the event's channel: threads with new posts from someone else
+    int32 mentions = 2;   // the event's channel: unread posts that @mention you
+    int32 inbox = 3;      // your inbox: posts waiting for you
+    int32 needs_you = 4;  // what's waiting on you in the workspace (needs_you_changed brings the list)
+  }
+
+  // ---------------------------------------------------------------- posts and threads
+
+  // A thread started: its first post, as it is now.
+  message ThreadCreated {
+    Post post = 1;
+    PostActivity activity = 2;
+    Counts counts = 3;
+  }
+
+  // A post in a thread (or a side thread), as it is now.
+  message PostCreated {
+    Post post = 1;
+    PostActivity activity = 2;
+    Counts counts = 3;
+  }
+
+  // A post's words or blocks changed: the post as it is now.
+  message PostEdited {
+    Post post = 1;
+    PostActivity activity = 2;
+  }
+
+  // A post deleted: take it away.
+  message PostDeleted {
+    PostId post = 1;
+    Counts counts = 2;
+  }
+
+  // Someone reacted to a post, or took a reaction back: the post and its reactions now.
+  message ReactionChanged {
+    Post post = 1;
+    PostActivity activity = 2;
+  }
+
+  // Yours: you read the thread in another app.
+  message ThreadRead {
+    optional PostId read_through = 1;  // read up to this post
+    Counts counts = 2;
+  }
+
+  // Who's in the thread changed: who's there now.
+  message ThreadPresent {
+    repeated Presence present = 1;
+  }
+
+  // What's going on in the thread changed: one line per member at work in it now.
+  message ThreadStatus {
+    repeated StatusLine status = 1;
+  }
+
+  // A terminal's question card answered, or gone: its post and the question as they are now.
+  message QuestionUpdated {
+    Post post = 1;
+    Question question = 2;
+  }
+
+  // A permission card approved, added, failed or declined: its post and the request as they are now.
+  message PermissionUpdated {
+    Post post = 1;
+    Permission permission = 2;
+  }
+
+  // A side thread's count or newest reply changed: its root post's side thread now (unread: yours).
+  message SideUpdated {
+    PostId root = 1;
+    SideThread side = 2;
+  }
+
+  // Yours: a side thread you follow, read, marked done, or followed or unfollowed.
+  message FollowUpdated {
+    PostId root = 1;
+    optional Follow follow = 2;  // unset: you don't follow it any more
+  }
+
+  // Yours: a post pinned, or its side changed.
+  message PinAdded {
+    PostId post = 1;
+    optional PostPin pin = 2;  // unset: unpinned since (a pin_removed follows)
+  }
+
+  // Yours: a post unpinned.
+  message PinRemoved {
+    PostId post = 1;
+  }
+
+  // ---------------------------------------------------------------- channels and members
+
+  // A channel made, renamed, given a topic or archived: as your list has it now.
+  message ChannelUpdated {
+    optional Channel channel = 1;  // unset: archived, deleted, or not one you see
+  }
+
+  // A channel deleted (Event.channel): take it and its threads away.
+  message ChannelDeleted {}
+
+  // A deleted channel brought back: as your list has it now.
+  message ChannelRestored {
+    optional Channel channel = 1;
+  }
+
+  // Someone joined the workspace.
+  message MemberCreated {
+    MemberId id = 1;
+    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed
+  }
+
+  // A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.
+  message MemberUpdated {
+    MemberId id = 1;
+    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed (an agent taken away)
+  }
+
+  // ---------------------------------------------------------------- agents, machines and extensions
+
+  // An agent's run started, changed or finished: as it is now.
+  message RunUpdated {
+    Run run = 1;
+  }
+
+  // An agent's settings changed: as they are now.
+  message AgentUpdated {
+    Agent agent = 1;
+  }
+
+  // A job for a machine queued, moved on or finished: as it is now.
+  message JobUpdated {
+    Job job = 1;
+  }
+
+  // An agent at work started, changed or stopped: where it's at work now, as ListAtWork shows it.
+  message WorkUpdated {
+    MemberId agent = 1;
+    repeated AtWork work = 2;  // empty: it's stopped
+  }
+
+  // A node came or went, or its version, disk or extensions' states changed.
+  message NodeUpdated {
+    NodeId id = 1;
+    optional Node node = 2;  // as the workspace's list has it now
+  }
+
+  // One of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed,
+  // uninstalled or signed in to (ListExtensions has them).
+  message ExtensionUpdated {
+    ExtensionId extension = 1;
+    Change change = 2;
+    optional MemberId by = 3;  // who installed or uninstalled it; unset for a change nobody made by hand
+    enum Change {
+      CHANGE_UNSPECIFIED = 0;
+      CHANGE_ADDED = 1;
+      CHANGE_CHANGED = 2;
+      CHANGE_REMOVED = 3;
+      CHANGE_GRANTED = 4;
+      CHANGE_REVOKED = 5;
+      CHANGE_INSTALLED = 6;
+      CHANGE_UNINSTALLED = 7;
+      CHANGE_SIGNED_IN = 8;
+    }
+  }
+
+  // ---------------------------------------------------------------- projects
+
+  // An item made: as it is now.
+  message ItemCreated {
+    oneof item {
+      Initiative initiative = 1;
+      Project project = 2;
+      Epic epic = 3;
+      Task task = 4;
+    }
+  }
+
+  // An item changed: as it is now.
+  message ItemUpdated {
+    oneof item {
+      Initiative initiative = 1;
+      Project project = 2;
+      Epic epic = 3;
+      Task task = 4;
+    }
+  }
+
+  // An item moved to another state: the move, and the item as it is now.
+  message ItemMoved {
+    Move move = 1;
+    oneof item {
+      Initiative initiative = 2;
+      Project project = 3;
+      Epic epic = 4;
+      Task task = 5;
+    }
+  }
+
+  // A project made, connected or gone: the workspace's projects now, as ListProjects lists them.
+  message ProjectUpdated {
+    repeated Project projects = 1;
+  }
+
+  // A project archived: it, and the workspace's projects now.
+  message ProjectArchived {
+    Project project = 1;
+    repeated Project projects = 2;
+  }
+
+  // An archived project brought back: it, and the workspace's projects now.
+  message ProjectRestored {
+    Project project = 1;
+    repeated Project projects = 2;
+  }
+
+  // ---------------------------------------------------------------- yours
+
+  // Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.
+  message NeedsYouChanged {
+    repeated NeedsYouItem items = 1;
+    repeated NeedRecord records = 2;
+  }
+
+  // Today's sections changed: read just those again. Today's version is now this event's id.
+  message TodayUpdated {
+    repeated string sections = 1;  // rings, needs_you, todos, done or pinned
+  }
+
+  // Yours: a command on a machine asking to act as you.
+  message ApprovalCreated {
+    Approval approval = 1;
+  }
+
+  // Yours: a change to a command asking to act as you, as it is now.
+  message ApprovalUpdated {
+    Approval approval = 1;
+  }
+
+  // This device's panes' layout, saved from another device that shares it or by an agent of yours: as it is now.
+  // Only the apps that use that layout get it.
+  message LayoutUpdated {
+    PaneLayout layout = 1;
+  }
+
+  // Yours: who controls one of your panes now, or that nobody does. A Mac app on its machine shows it's being
+  // controlled.
+  message PaneControlled {
+    PaneId pane = 1;
+    MachineId machine = 2;
+    ExtensionId extension = 3;
+    optional MemberId by = 4;                      // whose device controls it
+    optional string device = 5;                    // that device's name, as it joined
+    optional google.protobuf.Timestamp until = 6;  // unset: nobody controls it now
+    optional string reason = 7;                    // why control ended or was refused, as the node said
+  }
+
+  // Yours: your settings, changed on another device, by the CLI or in app.toml: as they are now.
+  message ConfigUpdated {
+    Config config = 1;
+  }
+
+  // Yours: a theme of yours added, changed or deleted: their version now (ListThemes has them).
+  message ThemesUpdated {
+    int32 version = 1;
+  }
+
+  // Yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned
+  // it (ListDevices has them).
+  message DeviceUpdated {
+    DeviceId device = 1;
+  }
+}

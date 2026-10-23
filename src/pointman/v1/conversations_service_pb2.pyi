@@ -1,4 +1,5 @@
 from buf.validate import validate_pb2 as _validate_pb2
+from pointman.v1 import agents_pb2 as _agents_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
@@ -112,18 +113,22 @@ class ListThreadsResponse(_message.Message):
     def __init__(self, threads: _Optional[_Iterable[_Union[_conversations_pb2.Thread, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class GetThreadRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "include_posts", "include_pins", "limit")
+    __slots__ = ("workspace", "thread", "include_posts", "include_pins", "limit", "include_runs", "include_available")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_POSTS_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_PINS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_RUNS_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_AVAILABLE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     thread: _ids_pb2.ThreadId
     include_posts: bool
     include_pins: bool
     limit: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., include_posts: _Optional[bool] = ..., include_pins: _Optional[bool] = ..., limit: _Optional[int] = ...) -> None: ...
+    include_runs: bool
+    include_available: bool
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., include_posts: _Optional[bool] = ..., include_pins: _Optional[bool] = ..., limit: _Optional[int] = ..., include_runs: _Optional[bool] = ..., include_available: _Optional[bool] = ...) -> None: ...
 
 class CreateThreadRequest(_message.Message):
     __slots__ = ("workspace", "channel", "title", "blocks", "task", "request_id")
@@ -220,6 +225,58 @@ class ListThreadFilesResponse(_message.Message):
     linked: _common_pb2.Linked
     def __init__(self, thread_files: _Optional[_Iterable[_Union[_conversations_pb2.ThreadFile, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
+class CreateGithubWatchRequest(_message.Message):
+    __slots__ = ("workspace", "thread", "pr")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    PR_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    thread: _ids_pb2.ThreadId
+    pr: str
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., pr: _Optional[str] = ...) -> None: ...
+
+class CreateGithubWatchResponse(_message.Message):
+    __slots__ = ("github_watch", "post", "linked")
+    GITHUB_WATCH_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    github_watch: _conversations_pb2.GithubWatch
+    post: _ids_pb2.PostId
+    linked: _common_pb2.Linked
+    def __init__(self, github_watch: _Optional[_Union[_conversations_pb2.GithubWatch, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class ListGithubWatchesRequest(_message.Message):
+    __slots__ = ("workspace", "thread")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    thread: _ids_pb2.ThreadId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+
+class ListGithubWatchesResponse(_message.Message):
+    __slots__ = ("github_watches", "linked")
+    GITHUB_WATCHES_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    github_watches: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.GithubWatch]
+    linked: _common_pb2.Linked
+    def __init__(self, github_watches: _Optional[_Iterable[_Union[_conversations_pb2.GithubWatch, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class DeleteGithubWatchRequest(_message.Message):
+    __slots__ = ("workspace", "thread", "github_watch")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    GITHUB_WATCH_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    thread: _ids_pb2.ThreadId
+    github_watch: _ids_pb2.GithubWatchId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., github_watch: _Optional[_Union[_ids_pb2.GithubWatchId, _Mapping]] = ...) -> None: ...
+
+class DeleteGithubWatchResponse(_message.Message):
+    __slots__ = ("post",)
+    POST_FIELD_NUMBER: _ClassVar[int]
+    post: _ids_pb2.PostId
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+
 class ListCommandsRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
@@ -302,7 +359,7 @@ class OpenDmResponse(_message.Message):
     def __init__(self, channel: _Optional[_Union[_conversations_pb2.Channel, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class GetThreadResponse(_message.Message):
-    __slots__ = ("thread", "linked", "present", "status", "posts", "activity", "earlier", "pins")
+    __slots__ = ("thread", "linked", "present", "status", "posts", "activity", "earlier", "pins", "runs", "available")
     THREAD_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     PRESENT_FIELD_NUMBER: _ClassVar[int]
@@ -311,6 +368,8 @@ class GetThreadResponse(_message.Message):
     ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     EARLIER_FIELD_NUMBER: _ClassVar[int]
     PINS_FIELD_NUMBER: _ClassVar[int]
+    RUNS_FIELD_NUMBER: _ClassVar[int]
+    AVAILABLE_FIELD_NUMBER: _ClassVar[int]
     thread: _conversations_pb2.Thread
     linked: _common_pb2.Linked
     present: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Presence]
@@ -319,7 +378,9 @@ class GetThreadResponse(_message.Message):
     activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
     earlier: str
     pins: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.ThreadPin]
-    def __init__(self, thread: _Optional[_Union[_conversations_pb2.Thread, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., present: _Optional[_Iterable[_Union[_conversations_pb2.Presence, _Mapping]]] = ..., status: _Optional[_Iterable[_Union[_conversations_pb2.StatusLine, _Mapping]]] = ..., posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., earlier: _Optional[str] = ..., pins: _Optional[_Iterable[_Union[_conversations_pb2.ThreadPin, _Mapping]]] = ...) -> None: ...
+    runs: _containers.RepeatedCompositeFieldContainer[_agents_pb2.Run]
+    available: _containers.RepeatedCompositeFieldContainer[_agents_pb2.Available]
+    def __init__(self, thread: _Optional[_Union[_conversations_pb2.Thread, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., present: _Optional[_Iterable[_Union[_conversations_pb2.Presence, _Mapping]]] = ..., status: _Optional[_Iterable[_Union[_conversations_pb2.StatusLine, _Mapping]]] = ..., posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., earlier: _Optional[str] = ..., pins: _Optional[_Iterable[_Union[_conversations_pb2.ThreadPin, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[_agents_pb2.Run, _Mapping]]] = ..., available: _Optional[_Iterable[_Union[_agents_pb2.Available, _Mapping]]] = ...) -> None: ...
 
 class CreateThreadResponse(_message.Message):
     __slots__ = ("thread", "linked")

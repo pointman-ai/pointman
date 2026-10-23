@@ -382,14 +382,38 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   references, files and audit follow.
 - **Before the switch** (on `shipwright/types`): /v1 reads a /next post's words and files, not its other blocks, and
   refuses to edit it (`board.edit`: it changes through its blocks). A post made through /v1 has no rows: /next shows
-  its words and files as blocks with placeholder ids (its post's number × 100 + 1 and + 2, and + 99 for an Empty
-  saying what else it has). One with only words and files moves in on its first change, those ids taken as new rows;
+  its words and files as blocks with placeholder ids (10^15 + its post's number × 100 + 1 and + 2, and + 99 for an
+  Empty saying what else it has: above every row's id, so none is ever both). One with only words and files moves in on its first change, those ids taken as new rows;
   any other is changed through /v1 until the switch (409).
 - **What a post's words name** (PostActivity.refs) is found in its body, then given back in the text block it's in,
-  counted from that block's start in UTF-16.
+  counted from that block's start in UTF-16. A heading isn't in the body, so a mention or reference in one isn't
+  found (yet).
+- **Two changes at once** can't lose one: each reads the post's blocks inside the write transaction that saves them
+  (`blockrows.change`), and those run one at a time.
+- **UpdateBlock** replaces the block; a layout or custom block sent with no children keeps the ones it has.
 - **At the switch:** every post moves in, its text becoming its first text block, its files a files block and each
   of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
   Then the meta's blocks are dropped.
+
+## Events (TYPES-6)
+
+/v1's one wide EventOut (36 optional fields, its kind a free string) becomes `Event` (events.proto): its EventId,
+time, workspace, and the channel and thread it's in, with a oneof `payload`, one message per kind (40: the
+inventory's 38 and pins' two). Each payload holds what changed as it is now, as step 2's resources (Post with its
+PostActivity, Task, Member, Run…), with the summaries of what they link in the Linked beside it.
+
+| | /v1 | /next |
+|---|---|---|
+| Kind | `"type": "post.created"` | the payload that's set: `postCreated` |
+| Cursor | `after=evt_9` | `after=evt_9`, an EventId; `next` likewise |
+| Left out, gathered | `except=work.updated`, `batch=…` | `skip=work_updated`, `batch=…`, by payload name |
+| Waits | seconds | Durations (`wait=10s`, `batchWait=20s`) |
+| A member, node or device gone | `null` | its id, the resource unset |
+
+- **Served:** EventService.ListEvents (typed/events.py) answers over /v1's long poll, so who sees what stays its rule.
+  The stream's `event` frame carries the same Event (stream.proto's EventFrame), made by the same `event_pb`.
+- **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
+  a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
 
 ## Later
 
