@@ -13,7 +13,7 @@ service FileService {
   // A project's files, newest first.
   rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
   // One file, with its versions and where to fetch each.
-  rpc GetFile(GetFileRequest) returns (File);
+  rpc GetFile(GetFileRequest) returns (GetFileResponse);
   // Start a file's upload: where to send its bytes. It becomes a version once they're in.
   rpc CreateFile(CreateFileRequest) returns (CreateFileResponse);
 }
@@ -47,4 +47,10 @@ message CreateFileRequest {
 message CreateFileResponse {
   FileId file = 1;
   string upload_url = 2;  // PUT the bytes here, signed for an hour
+}
+
+// What GetFile answers: the file, with the summaries of what it links.
+message GetFileResponse {
+  File file = 1;
+  Linked linked = 2;
 }

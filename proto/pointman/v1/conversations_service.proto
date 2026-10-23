@@ -13,18 +13,18 @@ service ChannelService {
   // Every channel you can read, and your DMs.
   rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
   // One channel.
-  rpc GetChannel(GetChannelRequest) returns (Channel);
+  rpc GetChannel(GetChannelRequest) returns (GetChannelResponse);
   // A new channel, open to the workspace.
-  rpc CreateChannel(CreateChannelRequest) returns (Channel);
+  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
 }
 
 service ThreadService {
   // A channel's threads, the latest activity first.
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
   // One thread: its title, and who's in it.
-  rpc GetThread(GetThreadRequest) returns (Thread);
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
   // Start a thread: a title, and the first post's words.
-  rpc CreateThread(CreateThreadRequest) returns (Thread);
+  rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse);
 }
 
 message ListChannelsRequest {
@@ -71,4 +71,28 @@ message CreateThreadRequest {
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.min_len = 1];
   // The first post's words.
   string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+}
+
+// What GetChannel answers: the channel, with the summaries of what it links.
+message GetChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+
+// What CreateChannel answers: the channel, with the summaries of what it links.
+message CreateChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+
+// What GetThread answers: the thread, with the summaries of what it links.
+message GetThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
+}
+
+// What CreateThread answers: the thread, with the summaries of what it links.
+message CreateThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
 }

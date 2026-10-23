@@ -12,7 +12,7 @@ service MemberService {
   // Everyone in the workspace: people and agents.
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
   // One member, by id or handle.
-  rpc GetMember(GetMemberRequest) returns (Member);
+  rpc GetMember(GetMemberRequest) returns (GetMemberResponse);
 }
 
 message ListMembersRequest {
@@ -29,4 +29,10 @@ message GetMemberRequest {
   WorkspaceId workspace = 1;
   // The member: an id or a handle.
   MemberRef member = 2 [(buf.validate.field).required = true];
+}
+
+// What GetMember answers: the member, with the summaries of what it links.
+message GetMemberResponse {
+  Member member = 1;
+  Linked linked = 2;
 }

@@ -23,13 +23,13 @@ import "pointman/v1/projects.proto";
 
 service PostService {
   // Post in a thread: the answer first, then the blocks.
-  rpc CreatePost(CreatePostRequest) returns (PostResponse);
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse);
 
   // A thread's posts, newest last, with what they link.
   rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
 
   // One post, with what it links.
-  rpc GetPost(GetPostRequest) returns (PostResponse);
+  rpc GetPost(GetPostRequest) returns (GetPostResponse);
 
   // Delete a post. Only a person: an agent edits its own posts instead.
   rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
@@ -41,13 +41,13 @@ service PostService {
 // One block of a post: an agent sends only the block it changes.
 service BlockService {
   // Insert a block, after another or first.
-  rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
+  rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
   // Replace a block's content.
-  rpc UpdateBlock(UpdateBlockRequest) returns (PostResponse);
+  rpc UpdateBlock(UpdateBlockRequest) returns (UpdateBlockResponse);
   // Remove a block.
-  rpc DeleteBlock(DeleteBlockRequest) returns (PostResponse);
+  rpc DeleteBlock(DeleteBlockRequest) returns (DeleteBlockResponse);
   // Move a block after another, or first.
-  rpc MoveBlock(MoveBlockRequest) returns (PostResponse);
+  rpc MoveBlock(MoveBlockRequest) returns (MoveBlockResponse);
 }
 
 message CreatePostRequest {
@@ -82,10 +82,6 @@ message GetPostRequest {
   PostId post = 2;
 }
 
-message PostResponse {
-  Post post = 1;
-  Linked linked = 2;
-}
 
 message DeletePostRequest {
   WorkspaceId workspace = 1;
@@ -127,4 +123,40 @@ message MoveBlockRequest {
   // The block.
   BlockId block = 4;
   optional BlockId after = 5;  // unset: first
+}
+
+// What CreatePost answers: the post, with the summaries of what it links.
+message CreatePostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+// What GetPost answers: the post, with the summaries of what it links.
+message GetPostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+// What CreateBlock answers: the post, with the summaries of what it links.
+message CreateBlockResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+// What UpdateBlock answers: the post, with the summaries of what it links.
+message UpdateBlockResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+// What DeleteBlock answers: the post, with the summaries of what it links.
+message DeleteBlockResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+// What MoveBlock answers: the post, with the summaries of what it links.
+message MoveBlockResponse {
+  Post post = 1;
+  Linked linked = 2;
 }

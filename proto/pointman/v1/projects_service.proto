@@ -14,24 +14,24 @@ service ProjectService {
   // Every live project, or the archived ones.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
   // One project, by id or key (MB).
-  rpc GetProject(GetProjectRequest) returns (Project);
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
 }
 
 service TaskService {
   // Tasks, best match first: by words, ref, project, owner or state.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // One task, by id or ref (MB-12).
-  rpc GetTask(GetTaskRequest) returns (Task);
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   // A new task in a project.
-  rpc CreateTask(CreateTaskRequest) returns (Task);
+  rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   // Change a task's fields. Its state changes by a transition, and its project by a move.
-  rpc UpdateTask(UpdateTaskRequest) returns (Task);
+  rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse);
   // Move a task to another state, with why and on what evidence.
-  rpc TransitionTask(TransitionTaskRequest) returns (Task);
+  rpc TransitionTask(TransitionTaskRequest) returns (TransitionTaskResponse);
   // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
-  rpc MoveTask(MoveTaskRequest) returns (Task);
+  rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse);
   // Put a task just before or after another, in the one manual order boards and backlogs use.
-  rpc RankTask(RankTaskRequest) returns (Task);
+  rpc RankTask(RankTaskRequest) returns (RankTaskResponse);
 }
 
 message ListProjectsRequest {
@@ -133,4 +133,46 @@ message RankTaskRequest {
   optional TaskRef before = 3;
   // Or just after this one.
   optional TaskRef after = 4;
+}
+
+// What GetProject answers: the project, with the summaries of what it links.
+message GetProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What GetTask answers: the task, with the summaries of what it links.
+message GetTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What CreateTask answers: the task, with the summaries of what it links.
+message CreateTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What UpdateTask answers: the task, with the summaries of what it links.
+message UpdateTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What TransitionTask answers: the task, with the summaries of what it links.
+message TransitionTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What MoveTask answers: the task, with the summaries of what it links.
+message MoveTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What RankTask answers: the task, with the summaries of what it links.
+message RankTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
 }
