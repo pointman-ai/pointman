@@ -102,19 +102,19 @@ message Task {
   reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
   times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
   (dailies, note, folder, sync) become block types or go.
-- **`Block` is one type with ~20 kinds** (James, [19351]): `Block { key; oneof kind { Text, Table, Chart, Decision,
+- **`Block` is one type with ~20 kinds** (James, [19351]): `Block { id: BlockId; oneof kind { Text, Table, Chart, Decision,
   Files, Stat, List, Code, Diff, Image, Timeline, Spawn, PermissionAsk, SecretRequest, Question, … } }`, the same
   blocks custom panels draw (panes.md). A oneof is a closed set in every language (Rust and Swift enums, a Python
   union), so drawing code must handle every kind. `PostText` is renamed `Text`: task bodies and panels use it too;
   `Title` stays separate. `Files` holds one or more files, drawn as a strip as attachments are today.
 - **Blocks hold ids, never copies** (James, [19355]): `Files` is `repeated FileId` (each optionally pinned to a
   `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
-  a post brings the File objects it names beside it, as references come. A block's own name is `string key`, not an id
-  type: it names its place inside one post or panel (what a live update replaces), and "Id" is kept for things that
-  point at real objects. It's optional (James, [19361]): panels need it (Trace's "replace the items of `recent`"),
-  as do posts that change in place (an extension's updating answer, `update_chart`, a decision filled in); other
-  post blocks are numbered by core. Today's rule that every post block carries an id only came from reusing the
-  panels' checks, and goes.
+  a post brings the File objects it names beside it, as references come. Every block has a `BlockId` (James, [19363]: "swap out a specific
+  block - especially for agents as it means less token usage for edits"): core gives it when the block is made, and
+  it's kept through edits. Position is the block's place in the list, with no field of its own. Edits by id: replace
+  X, insert after X (or first), remove X, move X after Y; an agent sends only the block it changes. The MCP tools and
+  the CLI get `edit_block` beside today's whole-post edit. Panels work the same way, but an extension names its own
+  blocks, since panels aren't stored in core. (This replaces the optional `key` of [19362].)
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
