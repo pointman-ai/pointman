@@ -107,6 +107,8 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
             elif short.endswith("Ref"):   # an id, or the name people use
                 base = short[:-3].lower()
                 typ = f"{base} id or " + {"project": "key", "member": "handle"}.get(base, "ref")
+            elif map_entry(field):   # a map: its entries as people type them
+                typ = "key=value"
             else:
                 typ = f"{short[:-2].lower()} id" if short.endswith("Id") else short
         elif field.type == 14:   # an enum: its values as people type them
@@ -150,6 +152,19 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 "at": at or [field.name]}
 
 
+    def map_entry(field) -> bool:
+        held = messages.get(field.type_name)
+        return field.type == 11 and held is not None and held[0].options.map_entry
+
+    def removal(field, at: list[str]) -> list[dict]:
+        """An update's way to take keys off a map of Values (a config's values): `<map>_remove`, each key sent as null,
+        which removes it (pm-cli, 5918 [19978])."""
+        if not map_entry(field) or not any(v.name == "value" and v.type_name == ".google.protobuf.Value"
+                                           for v in messages[field.type_name][0].field):
+            return []
+        return [{"name": f"{field.name}_remove", "type": "list of text", "required": False, "optional": False,
+                 "doc": "Take these keys off.", "limits": [], "words": False, "at": at}]
+
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
         return any(f.HasField("oneof_index") and not f.proto3_optional for f in msg.field)
@@ -175,6 +190,8 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
             if update:
                 d["required"] = False
             out.append(d)
+            if update:
+                out += removal(g, here)
         return out
 
     services = []
@@ -261,13 +278,16 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                   "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
                         continue
                     docs.append(field_doc(req_full, fl))
+                    if verb == "Update":
+                        docs += removal(fl, [fl.name])
                 for d in docs:
                     if d["name"] in in_path:
                         d["required"] = True
                 rest = [d["name"] for d in docs if d["name"] not in in_path]
                 callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
                 own = noun.lower()
-                positional = [own] if own in fields and verb not in ("Create", "List") and own != whole else []
+                inputs = {d["name"] for d in docs}   # (an implied field isn't one: `workspaces get` reads your own)
+                positional = [own] if own in inputs and verb not in ("Create", "List") and own != whole else []
                 if whole and verb == "Update":   # the id from the path is the argument; the block itself a file
                     positional = [f"{own}_id"]
                     docs.insert(0, {"name": f"{own}_id", "type": f"{own} id", "required": True, "optional": False,

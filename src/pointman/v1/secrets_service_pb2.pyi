@@ -73,12 +73,14 @@ class UpdateSecretResponse(_message.Message):
     def __init__(self, secret: _Optional[_Union[_secrets_pb2.Secret, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class RevokeSecretRequest(_message.Message):
-    __slots__ = ("workspace", "secret")
+    __slots__ = ("workspace", "secret", "member")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     secret: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., secret: _Optional[str] = ...) -> None: ...
+    member: _people_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., secret: _Optional[str] = ..., member: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class RevokeSecretResponse(_message.Message):
     __slots__ = ("saved",)
@@ -103,6 +105,26 @@ class RevealSecretResponse(_message.Message):
     sealed: str
     machine: _ids_pb2.MachineId
     def __init__(self, sealed: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+
+class AskSecretRequest(_message.Message):
+    __slots__ = ("workspace", "secret", "why", "thread")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    SECRET_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    secret: str
+    why: str
+    thread: _ids_pb2.ThreadId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., secret: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+
+class AskSecretResponse(_message.Message):
+    __slots__ = ("post", "stored")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    STORED_FIELD_NUMBER: _ClassVar[int]
+    post: _ids_pb2.PostId
+    stored: bool
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., stored: _Optional[bool] = ...) -> None: ...
 
 class CreateSecretVersionRequest(_message.Message):
     __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "thread")

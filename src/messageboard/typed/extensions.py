@@ -1,15 +1,16 @@
 """extensions_service.proto's calls in core (TYPES-5): the catalogue's packages, the workspace's extensions, its MCP
 servers, sign-ins and agents' grants, each over today's /v1 route functions (server/v1/extensions.py). /v1 keeps an
 MCP server at …/extensions/{name}, beside the extensions; here it's its own resource, so a call for one refuses the
-other. An extension's settings and its nodes' events stay free-form: they're the extension's own."""
+other. An extension's settings and its nodes' events stay free-form: they're the extension's own. An agent asks for
+an MCP server (AskMcpServer: TYPES-7) as request_access does, through mcp_access.request."""
 
 from __future__ import annotations
 
 from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, ids_pb2, secrets_pb2
 
-from ..server import agent_extensions
+from ..server import agent_extensions, board, db, mcp_access
 from ..server.v1 import extensions as v1_ext
-from ..server.v1.common import ApiError, not_found
+from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.extensions import ReleaseIn
 from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSignInStart, McpExtensionIn
 from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
@@ -321,6 +322,18 @@ def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpSe
     return svc.DeleteMcpServerResponse()
 
 
+def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerResponse:
+    """request_access's: mcp_access.request posts the decision in the thread, the server by its full name."""
+    try:
+        with db.transaction(x.c):
+            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.value))
+            board.in_thread(x.c, x.p.member_id, mid, "posting")
+            server = db.loads(board.message(x.c, mid)["meta"], {})["access"]["server"]
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return svc.AskMcpServerResponse(post=ids_pb2.PostId(value=encode("post", mid)), server=server)
+
+
 # ---------------------------------------------------------------- sign-ins and grants
 
 def sign_in_pb(s) -> secrets_pb2.SignIn:
@@ -367,7 +380,7 @@ IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
     ("PackageService", (ListPackages, ListPackageVersions)),
     ("ExtensionService", (ListExtensions, CreateExtension, DeleteExtension, InstallExtension, UninstallExtension,
                           ApproveExtension)),
-    ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer)),
+    ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer, AskMcpServer)),
     ("ExtensionSignInService", (CreateSignIn,)),
     ("AgentExtensionService", (GrantAgentExtension, RevokeAgentExtension))) for fn in fns}
 

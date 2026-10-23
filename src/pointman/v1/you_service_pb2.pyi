@@ -58,6 +58,18 @@ class DeleteAvatarResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class GenerateAvatarRequest(_message.Message):
+    __slots__ = ("description",)
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    description: str
+    def __init__(self, description: _Optional[str] = ...) -> None: ...
+
+class GenerateAvatarResponse(_message.Message):
+    __slots__ = ("avatar",)
+    AVATAR_FIELD_NUMBER: _ClassVar[int]
+    avatar: _you_pb2.Avatar
+    def __init__(self, avatar: _Optional[_Union[_you_pb2.Avatar, _Mapping]] = ...) -> None: ...
+
 class GetMyProgressRequest(_message.Message):
     __slots__ = ("utc_offset_minutes",)
     UTC_OFFSET_MINUTES_FIELD_NUMBER: _ClassVar[int]

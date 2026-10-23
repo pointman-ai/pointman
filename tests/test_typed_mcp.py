@@ -7,6 +7,7 @@ import re
 from messageboard.typed.doors import descriptors, doors, snake
 from messageboard.typed.routes import all_impls, message
 from tests.test_board import env, mcp  # noqa: F401  (a fixture)
+from tests.test_terminals import core  # noqa: F401  (a fixture: a node and James's device, for a read card)
 
 TIMES = ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date")
 
@@ -41,9 +42,12 @@ def field_at(method: str, at: list[str]):
     return f
 
 
-def json_type(f) -> dict:
-    """What a tool's input schema says of a field, from its .proto type alone."""
+def json_type(d: dict, f) -> dict:
+    """What a tool's input schema says of a door's input, from its field's .proto type alone."""
     m = f.message_type
+    if m is not None and m.GetOptions().map_entry:   # a map: its entries, or (`_remove`) the keys to take off
+        return ({"type": "array", "items": {"type": "string"}} if d["name"] == f"{f.name}_remove"
+                else {"type": "object", "additionalProperties": True})
     if m is None:
         if f.enum_type is not None:
             prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", f.enum_type.name).upper() + "_"
@@ -101,7 +105,7 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
         assert set(schema.get("required", [])) == {d["name"] for d in m["fields"] if d["required"]}, name
         for d in m["fields"]:
             p = props[d["name"]]
-            assert plain(p) == json_type(field_at(m["method"], d["at"])), (name, d["name"], p)
+            assert plain(p) == json_type(d, field_at(m["method"], d["at"])), (name, d["name"], p)
             assert p["description"].startswith(d["doc"]), (name, d["name"])
             assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
 
@@ -151,3 +155,15 @@ def test_calls_through_the_tools(env):  # noqa: F811
     # a node's token doesn't post (node_binding.is_node), as through /next
     text, err = call(c, env["mac"], "create_post", thread=thread, blocks=["From the machine"])
     assert err and "people and agents" in text
+
+
+def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
+    """A read card's token (PT-3) is its person's, for reading: no tool writes with it (PT-11: /mcp's session refuses
+    it whole; the typed tools refuse it anything but a GET, as /next does)."""
+    from messageboard.server import approvals
+    from tests.test_approvals import approved_read
+
+    a = approved_read(core)
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
+    text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
+    assert err and "only reads" in text
