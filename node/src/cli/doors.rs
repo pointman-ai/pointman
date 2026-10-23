@@ -348,12 +348,15 @@ impl<'a> Schema<'a> {
             limits.push("one line, at most 200 characters".to_string());
         }
         let mut required = self.behaviors(field).contains(&REQUIRED);
+        // a field that can be left out (proto3 `optional`, or one of a oneof's) is checked only when it's given, so its
+        // own min_len or min_items doesn't make it required; a oneof's `required` says one of them is (doors.py too)
+        let present = field.proto3_optional.unwrap_or(false) || field.oneof_index.is_some();
         if let Some(rules) = &rules {
             if matches!(get(rules, "required"), Some(Value::Bool(true))) {
                 required = true;
             }
             if let Some(Value::Message(s)) = get(rules, "string") {
-                if number(get(s, "min_len")) > 0 {
+                if number(get(s, "min_len")) > 0 && !present {
                     required = true;
                 }
                 let max = number(get(s, "max_len"));
@@ -369,7 +372,7 @@ impl<'a> Schema<'a> {
             if let Some(Value::Message(r)) = get(rules, "repeated") {
                 let min = number(get(r, "min_items"));
                 if min > 0 {
-                    required = true;
+                    required = required || !present;
                     if min > 1 {
                         limits.push(format!("at least {min}"));
                     }

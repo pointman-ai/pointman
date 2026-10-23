@@ -9,10 +9,12 @@ import "google/api/resource.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/text.proto";
 
 // The workflow category every state belongs to.
 enum Category {
@@ -32,6 +34,24 @@ enum Outcome {
   OUTCOME_COMPLETED = 1;
   OUTCOME_NOT_PLANNED = 2;
   OUTCOME_DUPLICATE = 3;
+}
+
+// Where it is on the hill (Shape Up): still working out how, sure of the way, or just doing it.
+enum Hill {
+  HILL_UNSPECIFIED = 0;
+  HILL_UPHILL = 1;
+  HILL_CREST = 2;
+  HILL_DOWNHILL = 3;
+}
+
+// What needs a look, worked out by the board.
+enum Attention {
+  ATTENTION_UNSPECIFIED = 0;
+  ATTENTION_HELD = 1;     // paused on purpose
+  ATTENTION_BLOCKED = 2;  // something it needs is open
+  ATTENTION_WAITING = 3;  // in review, on its reviewers
+  ATTENTION_STALE = 4;    // open and untouched for longer than its kind allows
+  ATTENTION_WORKING = 5;  // an agent is at it now
 }
 
 // A kind of item, defined per workspace (the `kinds` table), or one of the built-ins it can be `like`.
@@ -134,25 +154,89 @@ message Work {
   optional google.protobuf.Timestamp closed_at = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional ThreadId thread = 21 [(google.api.field_behavior) = OUTPUT_ONLY];  // its own thread
   int32 revision = 22 [(google.api.field_behavior) = OUTPUT_ONLY];           // send back as If-Match
+  // Paused on purpose, and why: nothing wakes anyone about it until it's cleared.
+  optional string held = 23;
+  // Its name in its file (core-model); made from the title when not given.
+  optional string slug = 24 [(buf.validate.field).string = {pattern: "^[a-z0-9][a-z0-9_-]*$", max_len: 64}];
+  // How much time it's worth (Shape Up's appetite): 2w, 6w.
+  optional string appetite = 25;
+  // Where it is on the hill.
+  optional Hill hill = 26;
+  // Other tools' fields that aren't mapped (x.<tool>.*), kept as they came: each tool's own, so free-form.
+  google.protobuf.Struct x = 27;
+  // What needs a look: held, blocked, waiting, stale, working.
+  repeated Attention attention = 28 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Open, not held, and nothing it needs is open.
+  bool ready = 29 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Agents at work on it now: a live run in its thread, or one that changed it.
+  repeated MemberId working = 30 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Posts about it outside its own thread, carrying it or naming it (MB-618).
+  int32 post_count = 31 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When work on it actually began: its first move to active, review or done that wasn't undone.
+  optional google.protobuf.Timestamp started_at = 32 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What its body names, each a span and what it names (MB-613).
+  repeated TextRef body_refs = 33 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// How far an epic, project or initiative has got: the tasks under it by category (an initiative's: its projects).
+message Progress {
+  int32 triage = 1;
+  int32 backlog = 2;
+  int32 todo = 3;
+  int32 active = 4;
+  int32 review = 5;
+  int32 done = 6;
+  int32 dropped = 7;
 }
 
 message Initiative {
-  InitiativeId id = 1;
+  option (google.api.resource) = { type: "pointman.ai/Initiative" pattern: "workspaces/{workspace}/initiatives/{initiative}" };
+  InitiativeId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   Work work = 2;
-  repeated ProjectId projects = 3;
+  repeated ProjectId projects = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // the projects under it
+  // What it's for, in a sentence.
+  optional string goal = 4 [(buf.validate.field).string.max_len = 2000];
+  // How urgent it is.
+  optional Task.Priority priority = 5;
+  string rank = 6 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
+  Progress progress = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 message Project {
   option (google.api.resource) = { type: "pointman.ai/Project" pattern: "workspaces/{workspace}/projects/{project}" };
-  ProjectId id = 1;
-  string key = 2;  // MB: the start of its items' refs
+  ProjectId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its key, the start of its items' refs: 2 to 10 capitals and digits (MB).
+  string key = 2 [(google.api.field_behavior) = REQUIRED, (google.api.field_behavior) = IMMUTABLE];
   Work work = 3;
+  // Who leads it.
   optional MemberId lead = 4;
+  // The channel its items' threads go in (else #projects).
   optional ChannelId channel = 5;
-  optional string goal = 6;
-  bool auto = 7;   // tell agents when their task is ready
+  // What it's for, in a sentence.
+  optional string goal = 6 [(buf.validate.field).string.max_len = 2000];
+  // Auto mode: when an item's last open need closes, its agents are told in its thread.
+  bool auto = 7;
+  // The initiative it's under.
   optional InitiativeId initiative = 8;
-  optional google.protobuf.Timestamp archived_at = 9;
+  optional google.protobuf.Timestamp archived_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];  // unset: live
+  // Its team: whose sprints its tasks are planned in.
+  optional string team = 10;
+  // How urgent it is.
+  optional Task.Priority priority = 11;
+  string rank = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
+  Progress progress = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Where its board comes from: unset, core's own; else the extension that serves it (Linear).
+  optional ProjectSource source = 14 [(google.api.field_behavior) = IMMUTABLE];
+}
+
+// A project an extension serves: its items live in that tracker, and the Project pane opens the extension's own pane.
+message ProjectSource {
+  // The extension: linear.
+  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,40}$"];
+  // Its pane that shows the board: board when not given.
+  optional string open = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,40}$"];
+  // What that pane is opened on ({"team": "ALA"}): the extension's own, so free-form.
+  google.protobuf.Struct target = 3;
 }
 
 message ProjectSummary {
@@ -162,12 +246,24 @@ message ProjectSummary {
 }
 
 message Epic {
-  EpicId id = 1;
-  string ref = 2;                  // MB-541
-  repeated string past_refs = 3;   // still resolve to it (MB-625)
-  ProjectId project = 4;
+  option (google.api.resource) = { type: "pointman.ai/Epic" pattern: "workspaces/{workspace}/epics/{epic}" };
+  EpicId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-541
+  repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
+  ProjectId project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create
   Work work = 5;
+  // The milestone it counts toward.
   optional MilestoneId milestone = 6;
+  // The epic it sits under, for an epic of epics.
+  optional EpicId parent_epic = 7;
+  // The sprint it's planned in.
+  optional SprintId sprint = 8;
+  // How urgent it is.
+  optional Task.Priority priority = 9;
+  // Its size, in points or hours: 0 to 1,000.
+  optional double estimate = 10 [(buf.validate.field).double = {gte: 0, lte: 1000}];
+  string rank = 11 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
+  Progress progress = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // the tasks under it, however deep
 }
 
 message EpicSummary {
@@ -195,8 +291,10 @@ message Task {
   // How urgent it is.
   optional Priority priority = 10;
   // Its size, in points or hours: 0 to 1,000.
-  optional double estimate = 11;
+  optional double estimate = 11 [(buf.validate.field).double = {gte: 0, lte: 1000}];
   string rank = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
+  // The task it's a subtask of.
+  optional TaskId parent_task = 13;
   enum Priority {
     PRIORITY_UNSPECIFIED = 0;
     PRIORITY_URGENT = 1;
@@ -214,24 +312,43 @@ message TaskSummary {
   State state = 4;
 }
 
+// A dated goal in a project, that its tasks and epics count toward.
 message Milestone {
-  MilestoneId id = 1;
-  ProjectId project = 2;
-  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  option (google.api.resource) = { type: "pointman.ai/Milestone" pattern: "workspaces/{workspace}/milestones/{milestone}" };
+  MilestoneId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ProjectId project = 2 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create
+  // What it is, in a line.
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = REQUIRED];
+  // When it's planned to be reached.
   optional google.type.Date target = 4;
+  // When it must be, and why in `why`.
   optional google.type.Date deadline = 5;
+  // Its name in its project's file: lowercase letters, digits and dashes (beta).
+  string slug = 6 [(google.api.field_behavior) = REQUIRED];
+  // Why the deadline is hard.
+  optional string why = 7 [(buf.validate.field).string.max_len = 2000];
+  // What reaching it means.
+  optional string body = 8 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
 }
 
+// A team's dated stretch of work.
 message Sprint {
-  SprintId id = 1;
-  string name = 2;
-  google.type.Date start = 3;
-  google.type.Date finish = 4;
+  option (google.api.resource) = { type: "pointman.ai/Sprint" pattern: "workspaces/{workspace}/sprints/{sprint}" };
+  SprintId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its name, unique in its team: Sprint 12.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // Its first day.
+  google.type.Date start = 3 [(google.api.field_behavior) = REQUIRED];
+  // Its last day.
+  google.type.Date finish = 4 [(google.api.field_behavior) = REQUIRED];
+  // The team it's for.
+  string team = 5 [(google.api.field_behavior) = REQUIRED];
 }
 
 // A change to an item: of its state, or of its project (MB-625), with who or what made it and on what evidence
 // (a commit that says "Fixes MB-12").
 message Move {
+  option (google.api.resource) = { type: "pointman.ai/Move" pattern: "workspaces/{workspace}/moves/{move}" };
   MoveId id = 1;
   ItemRef item = 2;
   optional State from_state = 3;
@@ -244,4 +361,56 @@ message Move {
   optional string evidence = 10;  // a commit, a PR, a post: its link
   google.protobuf.Timestamp at = 11;
   optional MoveId undo_of = 12;
+  optional google.protobuf.Timestamp undone_at = 13;  // when it was undone
+  optional string event = 14;  // what made it: pr.merged, mirror.moved; unset when a person did
+  // What else its event said (a commit's sha, the tool it came from), as its source sent it: free-form.
+  google.protobuf.Struct detail = 15;
+}
+
+// A project as its file (TOML; docs/dev/projects.md section 2): its settings, milestones and items, as people edit
+// them, with the comments and order of the last one applied.
+message ProjectFile {
+  option (google.api.resource) = { type: "pointman.ai/ProjectFile" pattern: "workspaces/{workspace}/projects/{project}/file" };
+  string key = 1 [(google.api.field_behavior) = OUTPUT_ONLY];  // its project's
+  // The whole file.
+  string text = 2 [(buf.validate.field).string.max_len = 1000000];
+  int32 revision = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // send it back with your edit
+}
+
+// The workspace's own file (TOML): its teams and their sprint cadences, its initiatives, and its kinds.
+message WorkspaceFile {
+  option (google.api.resource) = { type: "pointman.ai/WorkspaceFile" pattern: "workspaces/{workspace}/workspaceFile" };
+  // The whole file.
+  string text = 1 [(buf.validate.field).string.max_len = 1000000];
+  int32 revision = 2 [(google.api.field_behavior) = OUTPUT_ONLY];  // send it back with your edit
+}
+
+// One thing applying a file changed.
+message FileChange {
+  Op op = 1;
+  optional string ref = 2;   // the item's ref (MB-12), or a project's key
+  optional string slug = 3;  // a new item's, a milestone's, a team's or an initiative's name in the file
+  optional string name = 4;  // a kind's
+  optional Kind.Level level = 5;  // a new item's
+  optional string to = 6;    // the state a move took it to
+  optional Outcome outcome = 7;
+  // What it set, in the file's own words (title, owner, x.linear.id): each level and tool has its own, so free-form.
+  google.protobuf.Struct fields = 8;
+  repeated string sprints = 9;  // the team's sprints it moved, by name
+
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    OP_CREATE = 1;
+    OP_UPDATE = 2;
+    OP_MOVE = 3;
+    OP_DROP = 4;             // an open item taken out of the file: dropped, not planned
+    OP_MILESTONE_CREATE = 5;
+    OP_MILESTONE_UPDATE = 6;
+    OP_MILESTONE_DELETE = 7;
+    OP_KIND_SET = 8;
+    OP_KIND_REMOVE = 9;
+    OP_TEAM_SET = 10;
+    OP_TEAM_REMOVE = 11;
+    OP_SPRINTS_REDATE = 12;  // a team's new cadence moved its sprints
+  }
 }

@@ -122,18 +122,22 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
             limits.append("one line, at most 200 characters")
         behaviors = list(field.options.Extensions[behavior_pb2.field_behavior])
         required = REQUIRED in behaviors
+        # a field that can be left out (proto3 `optional`, or one of a oneof's) is checked only when it's given, so its
+        # own min_len or min_items doesn't make it required; a oneof's `required` says one of them is (typesfiles
+        # [19761], typespeople [19763])
+        present = field.proto3_optional or field.HasField("oneof_index")
         if rules is not None:
             if rules.required:
                 required = True
             if rules.HasField("string"):
-                if rules.string.min_len:
+                if rules.string.min_len and not present:
                     required = True
                 if rules.string.max_len:
                     limits.append(f"at most {rules.string.max_len:,} characters")
                 if rules.string.pattern:
                     limits.append(f"matches {rules.string.pattern}")
             if rules.HasField("repeated") and rules.repeated.min_items:
-                required = True
+                required = required or not present
                 if rules.repeated.min_items > 1:
                     limits.append(f"at least {rules.repeated.min_items}")
         repeated = field.label == 3

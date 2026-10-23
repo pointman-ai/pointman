@@ -1,0 +1,286 @@
+"""workflows_service.proto's WorkflowService in core (TYPES-5): each call is today's /v1 route underneath
+(server/v1/workflows.py), answered as the .proto's messages. A workflow is named by its id (flow_12) or its name
+(canary), which /v1's routes take; runs and events are /v1's rows with their own ids, paged newest first."""
+
+from __future__ import annotations
+
+from fastapi import Response
+from google.protobuf import json_format, struct_pb2
+
+from pointman.v1 import common_pb2, ids_pb2, people_pb2, workflows_pb2, workflows_service_pb2 as svc
+
+from ..server import db as core_db
+from ..server import workflows as wf
+from ..server.v1 import workflows as v1
+from ..server.v1.common import ApiError, encode, iso, not_found
+from ..server.v1.models import WorkflowAskOnIn, WorkflowFileIn, WorkflowOut, WorkflowSenderKeyIn, WorkflowTestIn
+from .posts import stamp
+from .routes import PREFIX, Call
+
+Workflow, WorkflowRun = workflows_pb2.Workflow, workflows_pb2.WorkflowRun
+RUNS_PAGE, RUNS_MOST = 50, 200   # /v1's runs: 50 unless you say, at most 200
+
+
+def number(value: str, what: str) -> int:
+    """An id's number (flow_12 -> 12); protovalidate has checked its form, so only its size can be wrong."""
+    n = value.split("_", 1)[1]
+    if len(n) > 18:
+        raise not_found(what)
+    return int(n)
+
+
+def word(enum, prefix: str, text: str | None) -> int:
+    """A word from a file or a row as its enum's value (needs_you -> WORKFLOW_STEP_KIND_NEEDS_YOU); unspecified for
+    one this core doesn't know (a later version's step)."""
+    try:
+        return enum.Value(prefix + (text or "").upper())
+    except ValueError:
+        return 0
+
+
+def trigger(text: str | None) -> int:
+    return word(workflows_pb2.WorkflowTriggerKind, "WORKFLOW_TRIGGER_KIND_", text)
+
+
+def step_kind(text: str | None) -> int:
+    return word(workflows_pb2.WorkflowStepKind, "WORKFLOW_STEP_KIND_", text)
+
+
+def at(t: float | None):
+    """A time core keeps (seconds since the epoch) as a Timestamp."""
+    return stamp(iso(t)) if t is not None else None
+
+
+def struct(value: dict | None) -> struct_pb2.Struct:
+    out = struct_pb2.Struct()
+    out.update(value or {})
+    return out
+
+
+def plain(value):
+    """A Struct's JSON as a sender sent it: a Struct keeps every number as a double, so its whole ones are ints again
+    (`{{ event.pr }}` fills in 42, not 42.0)."""
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    return int(value) if isinstance(value, float) and value.is_integer() and abs(value) <= 2 ** 53 else value
+
+
+def name_of(x: Call, ref) -> str:
+    """A WorkflowRef as /v1's routes take it: its name, an id looked up in the caller's workspace."""
+    if ref.WhichOneof("kind") == "name":
+        return ref.name
+    row = x.c.execute("SELECT name FROM workflows WHERE id = ? AND workspace_id = ?",
+                      (number(ref.id.value, "workflow"), x.w.id)).fetchone()
+    if row is None:
+        raise not_found("workflow")
+    return row[0]
+
+
+def members(x: Call, ids) -> list[people_pb2.MemberSummary]:
+    """The summaries of members, by core's numbers, once each, for Linked."""
+    out, seen = [], set()
+    for mid in ids:
+        if mid is None or mid in seen:
+            continue
+        seen.add(mid)
+        m = x.c.execute("SELECT id, kind, handle, name FROM members WHERE id = ?", (mid,)).fetchone()
+        if m is not None:
+            out.append(people_pb2.MemberSummary(
+                id=ids_pb2.MemberId(value=encode("member", m["id"])), handle=m["handle"], name=m["name"],
+                kind=people_pb2.Member.KIND_PERSON if m["kind"] == "human" else people_pb2.Member.KIND_AGENT))
+    return out
+
+
+def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
+    """/v1's WorkflowOut as a Workflow, with its id and secret from its row (none for a dry run's new one)."""
+    w = Workflow(name=out.name, title=out.title, on=out.on, trigger=trigger(out.trigger), revision=out.revision)
+    if row is not None:
+        w.id.value = f"flow_{row['id']}"
+        w.has_secret = bool(row["secret_salt"])
+    if out.live_revision is not None:
+        w.live_revision = out.live_revision
+    if out.updated_at:
+        w.updated_at.CopyFrom(stamp(out.updated_at))
+    if out.last_run:
+        w.last_run = word(WorkflowRun.State, "STATE_", out.last_run)
+        w.last_run_at.CopyFrom(stamp(out.last_run_at))
+    return w
+
+
+def run_pb(r) -> workflows_pb2.WorkflowRun:
+    """A workflow_runs row as a WorkflowRun: /v1's run_out, its wait and log as messages."""
+    q = v1.run_out(r)
+    run = WorkflowRun(id=ids_pb2.WorkflowRunId(value=f"flowrun_{q.id}"),
+                      state=word(WorkflowRun.State, "STATE_", q.state), step=q.step, revision=q.revision,
+                      started_at=stamp(q.started_at), updated_at=stamp(q.updated_at), skipped=q.skipped,
+                      event=struct(q.event))
+    if q.error:
+        run.error = q.error
+    if q.waiting:   # {ask, step}, {reply, from, after, until, step} or {until, step}: workflow_runs.do
+        wait = run.waiting
+        wait.step = str(q.waiting.get("step") or "")
+        if q.waiting.get("ask") is not None:
+            wait.ask.value = encode("post", q.waiting["ask"])
+        elif q.waiting.get("reply") is not None:
+            wait.reply.value = encode("post", q.waiting["reply"])
+        if q.waiting.get("from") is not None:
+            getattr(wait, "from").value = encode("member", q.waiting["from"])
+        if q.waiting.get("until") is not None:
+            wait.until.CopyFrom(at(q.waiting["until"]))
+    for e in q.log:
+        ran = run.log.add(step=str(e.get("id") or ""), kind=step_kind(e.get("kind")))
+        if e.get("at") is not None:
+            ran.at.CopyFrom(at(e["at"]))
+        if e.get("did"):
+            ran.did = e["did"]
+        if e.get("error"):
+            ran.error = e["error"]
+    return run
+
+
+def page_of(page, prefix: str, default: int, most: int) -> tuple[int, int | None]:
+    """A list's page: how many (refused outside 1..most, as /v1 refuses) and the id it goes on before."""
+    limit = page.limit if page.HasField("limit") else default
+    if not 1 <= limit <= most:
+        raise ApiError(422, "invalid_request", f"page.limit: 1 to {most}")
+    if not page.HasField("after"):
+        return limit, None
+    head, _, n = page.after.partition("_")
+    if head != prefix or not (n.isascii() and n.isdigit()) or len(n) > 18:
+        raise ApiError(400, "invalid_request", "page.after: the `next` of the page before")
+    return limit, int(n)
+
+
+def ListWorkflows(req: svc.ListWorkflowsRequest, x: Call) -> svc.ListWorkflowsResponse:
+    # (v1.list_workflows is this, without the rows' ids)
+    return svc.ListWorkflowsResponse(workflows=[workflow_pb(v1.workflow_out(x.c, r), r)
+                                                for r in wf.listed(x.c, x.w.id)])
+
+
+def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse:
+    name = name_of(x, req.workflow)
+    f = v1.get_workflow_file(name, Response(), req.revision if req.HasField("revision") else None,
+                             w=x.w, p=x.p, c=x.c)
+    row = v1.named(x.c, x.w, name)
+    out = svc.GetWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row),
+                                  file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text),
+                                  linked=common_pb2.Linked())
+    saver = x.c.execute("SELECT saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+                        (row["id"], f.revision)).fetchone()
+    if saver and saver[0] is not None:
+        out.file.saved_by.value = encode("member", saver[0])
+        out.linked.members.extend(members(x, [saver[0]]))
+    return out
+
+
+def SaveWorkflow(req: svc.SaveWorkflowRequest, x: Call) -> svc.SaveWorkflowResponse:
+    name = name_of(x, req.workflow)
+    saved = v1.put_workflow_file(name, WorkflowFileIn(text=req.text), Response(),
+                                 if_match=str(req.revision) if req.HasField("revision") else None, dry_run=req.dry_run,
+                                 w=x.w, p=x.p, c=x.c)
+    row = wf.get(x.c, x.w.id, name)
+    w = workflow_pb(v1.workflow_out(x.c, row), row) if row is not None else Workflow(name=name)
+    if not saved.saved:   # a dry run: as the save would leave it, its title and trigger from the file it checked
+        flow = wf.parse(req.text)
+        w.title, w.trigger, w.revision, w.on = flow.name, trigger(flow.trigger.get("kind")), saved.revision, saved.on
+        if saved.live_revision is None:
+            w.ClearField("live_revision")
+        else:
+            w.live_revision = saved.live_revision
+    return svc.SaveWorkflowResponse(workflow=w, draft=saved.draft, saved=saved.saved)
+
+
+def DeleteWorkflow(req: svc.DeleteWorkflowRequest, x: Call) -> svc.DeleteWorkflowResponse:
+    v1.delete_workflow(name_of(x, req.workflow), w=x.w, p=x.p, c=x.c)
+    return svc.DeleteWorkflowResponse()
+
+
+def TestWorkflow(req: svc.TestWorkflowRequest, x: Call) -> svc.TestWorkflowResponse:
+    body = WorkflowTestIn(event=plain(json_format.MessageToDict(req.event)) if req.HasField("event") else None,
+                          text=req.text if req.HasField("text") else None)
+    got = v1.test_workflow(name_of(x, req.workflow), body, w=x.w, p=x.p, c=x.c)
+    return svc.TestWorkflowResponse(event=struct(got["event"]), steps=[
+        svc.TestWorkflowResponse.StepPreview(step=s["id"], kind=step_kind(s["kind"]), would=s["would"])
+        for s in got["steps"]])
+
+
+def ProposeWorkflow(req: svc.ProposeWorkflowRequest, x: Call) -> svc.ProposeWorkflowResponse:
+    name = name_of(x, req.workflow)
+    if req.person.WhichOneof("kind") == "handle":
+        handle = req.person.handle.removeprefix("@")
+    else:
+        m = x.c.execute("""SELECT m.handle FROM members m JOIN workspace_members wm ON wm.member_id = m.id
+                           WHERE m.id = ? AND wm.workspace_id = ?""",
+                        (number(req.person.id.value, "member"), x.w.id)).fetchone()
+        if m is None:
+            raise ApiError(422, "invalid_request", f"person: {req.person.id.value} isn't a member here")
+        handle = m["handle"]
+    got = v1.ask_on(name, WorkflowAskOnIn(person=handle), w=x.w, p=x.p, c=x.c)
+    person = x.c.execute("SELECT id FROM members WHERE handle = ?", (handle.lower(),)).fetchone()
+    return svc.ProposeWorkflowResponse(post=ids_pb2.PostId(value=encode("post", got["post"])),
+                                       linked=common_pb2.Linked(members=members(x, [person[0]] if person else [])))
+
+
+def RekeyWorkflow(req: svc.RekeyWorkflowRequest, x: Call) -> svc.RekeyWorkflowResponse:
+    s = v1.new_workflow_secret(name_of(x, req.workflow), x.request, w=x.w, p=x.p, c=x.c)
+    # deliveries go to /v1's hook, not under /next: this request's base address has the mount in it
+    url = s.url.replace(f"{PREFIX}/v1/hooks/", "/v1/hooks/", 1)
+    return svc.RekeyWorkflowResponse(workflow_secret=workflows_pb2.WorkflowSecret(secret=s.secret, url=url))
+
+
+def UpdateWorkflowSenderKey(req: svc.UpdateWorkflowSenderKeyRequest,
+                            x: Call) -> svc.UpdateWorkflowSenderKeyResponse:
+    key = req.sender_key.key if req.sender_key.HasField("key") else None
+    v1.put_sender_key(name_of(x, req.workflow), WorkflowSenderKeyIn(key=key), x.request, w=x.w, p=x.p, c=x.c)
+    return svc.UpdateWorkflowSenderKeyResponse(sender_key=workflows_pb2.WorkflowSenderKey(set=key is not None))
+
+
+def ListWorkflowEvents(req: svc.ListWorkflowEventsRequest, x: Call) -> svc.ListWorkflowEventsResponse:
+    # (v1.workflow_events, with each row's id and a page: core keeps the last KEEP_EVENTS)
+    row = v1.named(x.c, x.w, name_of(x, req.workflow))
+    limit, before = page_of(req.page, "flowevt", wf.KEEP_EVENTS, wf.KEEP_EVENTS)
+    rows = x.c.execute("""SELECT * FROM workflow_events WHERE workflow_id = ? AND id < ? ORDER BY id DESC LIMIT ?""",
+                       (row["id"], before or 2 ** 62, limit + 1)).fetchall()
+    out = svc.ListWorkflowEventsResponse()
+    for r in rows[:limit]:
+        e = out.events.add(id=ids_pb2.WorkflowEventId(value=f"flowevt_{r['id']}"), at=at(r["at"]),
+                           matched=bool(r["matched"]), event=struct(core_db.loads(r["event"], {})))
+        if r["run_id"] is not None:
+            e.run.value = f"flowrun_{r['run_id']}"
+    if len(rows) > limit:
+        out.page.next = out.events[-1].id.value
+    return out
+
+
+def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkflowRunsResponse:
+    # (v1.workflow_runs, with a page)
+    row = v1.named(x.c, x.w, name_of(x, req.workflow))
+    limit, before = page_of(req.page, "flowrun", RUNS_PAGE, RUNS_MOST)
+    rows = x.c.execute("SELECT * FROM workflow_runs WHERE workflow_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+                       (row["id"], before or 2 ** 62, limit + 1)).fetchall()
+    out = svc.ListWorkflowRunsResponse(runs=[run_pb(r) for r in rows[:limit]], linked=common_pb2.Linked())
+    out.linked.members.extend(members(x, [(core_db.loads(r["waiting"], None) or {}).get("from") for r in rows[:limit]]))
+    if len(rows) > limit:
+        out.page.next = out.runs[-1].id.value
+    return out
+
+
+def GetWorkflowSchema(req: svc.GetWorkflowSchemaRequest, x: Call) -> svc.GetWorkflowSchemaResponse:
+    s = v1.workflow_schema(w=x.w, p=x.p)
+    Schema = workflows_pb2.WorkflowSchema
+
+    def fields(given: dict) -> list:   # {"text*": "the post, Markdown"}: a * marks a required one
+        return [Schema.Field(name=k.rstrip("*"), required=k.endswith("*"), help=h) for k, h in given.items()]
+    return svc.GetWorkflowSchemaResponse(workflow_schema=Schema(
+        triggers=[Schema.Trigger(kind=trigger(k), fields=fields(t["fields"]), gives=t["gives"])
+                  for k, t in s["triggers"].items()],
+        steps=[Schema.Step(kind=step_kind(k), fields=fields(t["fields"]), gives=t["gives"])
+               for k, t in s["steps"].items()],
+        tests=s["tests"], board_events=s["board_events"]))
+
+
+IMPLS = {f"WorkflowService.{fn.__name__}": fn for fn in (
+    ListWorkflows, GetWorkflow, SaveWorkflow, DeleteWorkflow, TestWorkflow, ProposeWorkflow, RekeyWorkflow,
+    UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema)}

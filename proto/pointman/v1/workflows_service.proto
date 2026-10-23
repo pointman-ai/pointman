@@ -1,0 +1,220 @@
+// Workflows' calls (docs/dev/workflows.md). Routes, MCP tools and CLI commands come from each call's name and its
+// resource's address (docs/dev/types.md):
+//
+//   ListWorkflows            GET    /v1/workspaces/{workspace}/workflows
+//   GetWorkflow              GET    /v1/workspaces/{workspace}/workflows/{workflow}            (?revision=)
+//   SaveWorkflow             POST   /v1/workspaces/{workspace}/workflows/{workflow}:save
+//   DeleteWorkflow           DELETE /v1/workspaces/{workspace}/workflows/{workflow}            (a person's)
+//   TestWorkflow             POST   /v1/workspaces/{workspace}/workflows/{workflow}:test
+//   ProposeWorkflow          POST   /v1/workspaces/{workspace}/workflows/{workflow}:propose
+//   RekeyWorkflow            POST   /v1/workspaces/{workspace}/workflows/{workflow}:rekey
+//   UpdateWorkflowSenderKey  PATCH  /v1/workspaces/{workspace}/workflows/{workflow}/senderKey  (a person's)
+//   ListWorkflowEvents       GET    /v1/workspaces/{workspace}/workflows/{workflow}/events
+//   ListWorkflowRuns         GET    /v1/workspaces/{workspace}/workflows/{workflow}/runs
+//   GetWorkflowSchema        GET    /v1/workspaces/{workspace}/workflowSchema
+//
+// Webhooks still deliver to /v1/hooks/w/…, the address RekeyWorkflow gives: a sender's body is its own.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/workflows.proto";
+
+service WorkflowService {
+  // The workspace's workflows, by name: whether each is on, what starts it, its last run.
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+
+  // A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
+  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
+
+  // Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a
+  // person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a
+  // draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse);
+
+  // Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
+  rpc DeleteWorkflow(DeleteWorkflowRequest) returns (DeleteWorkflowResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+
+  // A dry run: what each step would do with an event, doing none of it.
+  rpc TestWorkflow(TestWorkflowRequest) returns (TestWorkflowResponse);
+
+  // Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do,
+  // and their "Switch it on" runs it as them. The file must say `on = true`.
+  rpc ProposeWorkflow(ProposeWorkflowRequest) returns (ProposeWorkflowResponse);
+
+  // A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one
+  // stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
+  rpc RekeyWorkflow(RekeyWorkflowRequest) returns (RekeyWorkflowResponse);
+
+  // Give or take away the sender's own signing key (Stripe's whsec_…), which then checks its deliveries. Only a
+  // person.
+  rpc UpdateWorkflowSenderKey(UpdateWorkflowSenderKeyRequest) returns (UpdateWorkflowSenderKeyResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+
+  // What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each
+  // started.
+  rpc ListWorkflowEvents(ListWorkflowEventsRequest) returns (ListWorkflowEventsResponse);
+
+  // A workflow's runs, newest first, each with where it is and its log.
+  rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse);
+
+  // What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
+  rpc GetWorkflowSchema(GetWorkflowSchemaRequest) returns (GetWorkflowSchemaResponse);
+}
+
+message ListWorkflowsRequest {
+  WorkspaceId workspace = 1;
+}
+
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+}
+
+message GetWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // A kept revision of its file; the newest when left out.
+  optional int32 revision = 3 [(buf.validate.field).int32.gte = 1];
+}
+
+message GetWorkflowResponse {
+  Workflow workflow = 1;
+  // Its file at that revision.
+  WorkflowFile file = 2;
+  Linked linked = 3;  // who saved it
+}
+
+message SaveWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its name (a new one is made), or its id.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The whole file, TOML, at most 64 KB.
+  string text = 3 [(buf.validate.field).string = {min_len: 1, max_bytes: 65536}];
+  // The revision you read (0: only if it's new). Refused if it's changed since.
+  optional int32 revision = 4 [(buf.validate.field).int32.gte = 0];
+  // Check it and say what it would be, saving nothing.
+  bool dry_run = 5;
+}
+
+message SaveWorkflowResponse {
+  // The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
+  Workflow workflow = 1;
+  // An agent saved it: it switches nothing, and it runs only once a person saves it.
+  bool draft = 2;
+  // False for a dry run.
+  bool saved = 3;
+}
+
+message DeleteWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+}
+
+message DeleteWorkflowResponse {}
+
+message TestWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name. With `text`, it needn't be saved yet.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger
+  // saw, else a sample.
+  optional google.protobuf.Struct event = 3;
+  // An unsaved file to try instead of the saved one, TOML.
+  optional string text = 4 [(buf.validate.field).string.max_bytes = 65536];
+}
+
+message TestWorkflowResponse {
+  // The event it tried.
+  google.protobuf.Struct event = 1;
+  // What each step would do, in order.
+  repeated StepPreview steps = 2;
+
+  message StepPreview {
+    // Its id in the file.
+    string step = 1;
+    WorkflowStepKind kind = 2;
+    // What it would do, in a line, or why it's skipped.
+    string would = 3;
+  }
+}
+
+message ProposeWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The person to ask to switch it on: a member's id or handle.
+  MemberRef person = 3 [(buf.validate.field).required = true];
+}
+
+message ProposeWorkflowResponse {
+  // The decision card the person was sent.
+  PostId post = 1;
+  Linked linked = 2;  // the person
+}
+
+message RekeyWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+}
+
+message RekeyWorkflowResponse {
+  WorkflowSecret workflow_secret = 1;
+}
+
+message UpdateWorkflowSenderKeyRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The key, or none to take it away.
+  WorkflowSenderKey sender_key = 3;
+}
+
+message UpdateWorkflowSenderKeyResponse {
+  WorkflowSenderKey sender_key = 1;
+}
+
+message ListWorkflowEventsRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+
+message ListWorkflowEventsResponse {
+  repeated WorkflowEvent events = 1;
+  PageInfo page = 2;
+}
+
+message ListWorkflowRunsRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // At most 200 a page; 50 unless you say.
+  PageRequest page = 3;
+}
+
+message ListWorkflowRunsResponse {
+  repeated WorkflowRun runs = 1;
+  PageInfo page = 2;
+  Linked linked = 3;  // who and what their waits name
+}
+
+message GetWorkflowSchemaRequest {
+  WorkspaceId workspace = 1;
+}
+
+message GetWorkflowSchemaResponse {
+  WorkflowSchema workflow_schema = 1;
+}
