@@ -69,3 +69,48 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
     # and nowhere else: not in a job, its result or message
     jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
     assert "c0de-c0de" not in jobs and "sk-ant-oat01" not in jobs
+
+
+def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F811
+    # EXT-69 (James, thread 17421 [19057]): GitHub's device flow. The person enters the code shown on GitHub's
+    # page; nothing comes back to paste, so the node waits for the extension and stores the value itself.
+    c = env["client"]
+    conn = db.connect(env["data"] / "board.db")
+    node = Node(env["app"], env["mac"])
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', ?, 'mac', 0, ?)", (node.public, node.public))
+    conn.commit()
+    app = app_token(env["data"], "james", "iphone")
+    gh = json.dumps({"kind": "env", "vars": {"GH_TOKEN": "gho_" + "g" * 36}})
+
+    s = c.post(f"{BASE}/extensions/github/sign-in", json={"nodes": ["studio"], "form": "account", "label": "work"},
+               headers=app).json()
+    req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.sign_in"], "machine": "studio"})
+    node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
+        "status": "done", "message": "Open the link and sign in for github.work",
+        "result": {"url": "https://github.com/login/device", "prompt": "Enter B6A7-33B7 at github.com/login/device",
+                   "code": "B6A7-33B7", "waits": True, "item": "github.work"}})
+    got = c.get(f"{BASE}/sign-ins/{s['id']}", headers=app).json()
+    assert (got["state"], got["code"], got["waits"], got["item"]) == ("waiting", "B6A7-33B7", True, "github.work")
+
+    # nothing to paste: sending one is refused, and the node already has its wait job
+    sent = c.post(f"{BASE}/sign-ins/{s['id']}/code", json={"code": "B6A7-33B7"}, headers=app)
+    assert sent.status_code == 409 and "finishes by itself" in sent.text
+    req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.wait"], "machine": "studio"})
+    assert req["kind"] == "credential.wait" and req["params"]["sign_in"] == s["id"]
+    assert c.get(f"{BASE}/sign-ins/{s['id']}", headers=app).json()["state"] == "waiting"
+
+    # the page said yes: the node stores the value as it does for a pasted code, past the 5-minute code window
+    conn.execute("UPDATE sign_ins SET code_at = code_at - 400 WHERE id = ?", (int(s["id"].rsplit("_", 1)[-1]),))
+    conn.commit()
+    made = node.ask("POST", "/v1/node/secrets", json={"sign_in": s["id"], "name": "github.work"})
+    number = int(made["id"].rsplit("_", 1)[-1])
+    node.ask("PUT", f"/v1/node/secrets/{made['id']}/seals", json={"seals": [
+        {"machine": t["machine"], "sealed": sealing.seal(gh.encode(), t["key"], number)} for t in made["seal_to"]]})
+    node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
+        "status": "done", "message": "github.work is in the vault, version 1",
+        "result": {"item": "github.work", "version": 1}})
+    got = c.get(f"{BASE}/sign-ins/{s['id']}", headers=app).json()
+    assert (got["state"], got["item"], got["version"]) == ("done", "github.work", 1)
+    jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
+    assert "gho_" not in jobs
