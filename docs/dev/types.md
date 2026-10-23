@@ -82,6 +82,13 @@ message Task {
 - **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
   channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
   string type; our plugin makes the Python and Swift ones.
+- **Every object type is its own message with its own id type** (James, 5918 [19398]): `TaskId`, `EpicId`,
+  `ProjectId`, `InitiativeId` (today one `items` table and one item id; a level is fixed when an item is made, so the
+  split is safe), `PostId`, `ThreadId`, `ChannelId`, `MemberId`, `FileId` and the rest. On the wire the id says what it
+  is (`task_412`, `project_3`), so its path comes from the id alone (pointman://task/412). A pill's words and state
+  ("MB-12 · Voice picker", In review) come once, beside the message, as the linked object's summary, so the app draws
+  it with no second request. A link to any object (a reference in text, "waiting on") is a oneof of the typed ids,
+  replacing today's Ref kind and id strings.
 - **People and agents are both members** (James, 5918 [19332]; core's one `members` table): a mention is a
   `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One id type
   for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
