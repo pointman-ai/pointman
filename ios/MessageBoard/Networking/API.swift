@@ -904,7 +904,7 @@ struct API {
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
         let d = try await v1.shareDevicePanes(id, on)
-        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? on)
+        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
