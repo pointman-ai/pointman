@@ -302,40 +302,6 @@ message McpServer {
   }
 }
 
-// A sign-in, for you: one of an extension's accounts, or the extension's own (GitHub's App, an MCP server's OAuth).
-message SignIn {
-  option (google.api.resource) = { type: "pointman.ai/SignIn" pattern: "workspaces/{workspace}/sign-ins/{sign_in}" };
-  // An account's sign-in, to follow and send the code to; unset for an extension's own.
-  optional SignInId id = 1 [(google.api.field_behavior) = IDENTIFIER];
-  State state = 2;
-  // The node's job that starts it.
-  optional JobId job = 3;
-  // The sign-in page, once the node has it.
-  optional string url = 4;
-  // What to tell the person about the code.
-  optional string prompt = 5;
-  // Waiting: the code the person enters on the page, to show large with a Copy button.
-  optional string code = 6;
-  // Nothing is sent back: it finishes once the page says yes.
-  bool waits = 7;
-  // The vault item it stores, like rota.work.
-  optional string item = 8;
-  // The version stored, once done.
-  optional int32 version = 9;
-  optional string error = 10;
-
-  enum State {
-    STATE_UNSPECIFIED = 0;
-    STATE_STARTING = 1;
-    STATE_CODE = 2;      // open `url`, then send the code
-    STATE_WAITING = 3;   // show `code`, open `url`: it finishes by itself
-    STATE_OPEN = 4;      // open `url`; nothing to send
-    STATE_STORING = 5;
-    STATE_DONE = 6;
-    STATE_FAILED = 7;
-  }
-}
-
 // What an agent has been given: a behaviour, one of the workspace's MCP servers, or a claude.ai connector.
 message AgentExtension {
   option (google.api.resource) = { type: "pointman.ai/AgentExtension" pattern: "workspaces/{workspace}/agents/{agent}/extensions/{agent_extension}" };

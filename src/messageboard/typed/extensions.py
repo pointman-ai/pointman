@@ -5,7 +5,7 @@ other. An extension's settings and its nodes' events stay free-form: they're the
 
 from __future__ import annotations
 
-from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, ids_pb2
+from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, ids_pb2, secrets_pb2
 
 from ..server import agent_extensions
 from ..server.v1 import extensions as v1_ext
@@ -323,14 +323,16 @@ def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpSe
 
 # ---------------------------------------------------------------- sign-ins and grants
 
-def sign_in_pb(s) -> extensions_pb2.SignIn:
-    out = extensions_pb2.SignIn(state=enum(extensions_pb2.SignIn.State, s.state), waits=s.waits)
+def sign_in_pb(s) -> secrets_pb2.SignIn:
+    """Today's ExtensionSignInOut as secrets.proto's SignIn (an extension's own sign-in has no id)."""
+    out = secrets_pb2.SignIn(state=enum(secrets_pb2.SignIn.State, s.state), waits=s.waits)
     if s.id:
         out.id.value = s.id
     if s.job:
         out.job.value = s.job
-    for f in ("url", "prompt", "code", "item", "version", "error"):
+    for f in ("url", "prompt", "code", "version", "error"):
         put(out, f, getattr(s, f))
+    put(out, "secret", s.item)
     return out
 
 
@@ -366,6 +368,6 @@ IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
     ("ExtensionService", (ListExtensions, CreateExtension, DeleteExtension, InstallExtension, UninstallExtension,
                           ApproveExtension)),
     ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer)),
-    ("SignInService", (CreateSignIn,)),
+    ("ExtensionSignInService", (CreateSignIn,)),
     ("AgentExtensionService", (GrantAgentExtension, RevokeAgentExtension))) for fn in fns}
 

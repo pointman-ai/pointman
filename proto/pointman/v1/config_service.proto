@@ -1,0 +1,55 @@
+// Your settings' calls (v1/config.py, docs/dev/config.md): a person's, through an app. A node keeps
+// ~/.config/pointman/app.toml in step through its own routes.
+//
+//   GetConfig     GET   /v1/me/config
+//   UpdateConfig  PATCH /v1/me/config
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/config.proto";
+import "pointman/v1/options.proto";
+
+service ConfigService {
+  // Your settings as this device ends up with them, each key with the file it came from. The apps and the CLI know
+  // every setting's default.
+  rpc GetConfig(GetConfigRequest) returns (GetConfigResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Change some of your settings, with the version you read: refused with `current` if another device of yours
+  // changed them since, or for a key that isn't an app.* name, or a value too big or of no kind core keeps. Your
+  // apps hear `config.updated`, each with its own view, and your machines' nodes write their files.
+  rpc UpdateConfig(UpdateConfigRequest) returns (UpdateConfigResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message GetConfigRequest {
+  // A device's or group's view instead of this one's (the CLI's `--on`).
+  optional string on = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Every layer as kept too, and your devices.
+  bool layers = 2;
+}
+
+message GetConfigResponse {
+  Config config = 1;
+  Linked linked = 2;  // who changed them last
+}
+
+message UpdateConfigRequest {
+  // The version you read: 0 for none yet.
+  int32 version = 1 [(buf.validate.field).int32.gte = 0];
+  // Only these keys change, on the layer `on`; null takes one off it. `groups` (app.toml's [groups], a list of
+  // {name, devices}) only with no `on`.
+  map<string, google.protobuf.Value> values = 2 [(buf.validate.field).map = {min_pairs: 1, max_pairs: 1000}];
+  // The layer: unset for every device (app.toml), else mobile, desktop, one of your groups or one of your devices.
+  optional string on = 3 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+}
+
+message UpdateConfigResponse {
+  Config config = 1;
+  Linked linked = 2;
+}

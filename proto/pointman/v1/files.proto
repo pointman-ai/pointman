@@ -1,23 +1,47 @@
-// Files: the variety lives on the File, not the block (James, 5918 [19371]). DRAFT for review.
+// Files: the variety lives on the File, not the block (James, 5918 [19371]). Bytes and files are separate
+// (v1/files.py): an upload sends bytes, named by their sha256; a file is a named thing with versions, each made of
+// one or more of those bytes (the original first, then a poster, a page's files). A post attaches files by id.
 syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
+import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
+
+// What a file is, to filter by.
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_IMAGE = 1;
+  FILE_KIND_VIDEO = 2;
+  FILE_KIND_AUDIO = 3;
+  FILE_KIND_PAGE = 4;
+  FILE_KIND_MODEL = 5;
+  FILE_KIND_DOCUMENT = 6;
+  FILE_KIND_TIMELINE = 7;
+  FILE_KIND_OTHER = 8;
+}
 
 message File {
   option (google.api.resource) = { type: "pointman.ai/File" pattern: "workspaces/{workspace}/files/{file}" };
-  FileId id = 1;
+  FileId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   string name = 2;
-  string path = 3;  // where it sits in its project's files
-  google.protobuf.Timestamp created_at = 4;
-  google.protobuf.Timestamp updated_at = 5;
-  FileVersion latest = 6;
-  int32 version_count = 7;
+  // Its path on the machine it came from (Copy path, Republish).
+  string path = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  FileVersion latest = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  int32 version_count = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The publishing project it's in, by its slug (board, my-video): files' folders, not a task's project.
+  string project = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its notes still open.
+  int32 open_notes = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What it is, with that kind's own details.
   oneof kind {
     Image image = 10;
@@ -30,6 +54,8 @@ message File {
     Custom custom = 17;  // an extension's own file kind, with its preview page
     Other other = 18;
   }
+  // Every version, newest first: reading one file only.
+  repeated FileVersion versions = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   message Image { int32 width = 1; int32 height = 2; }
   message Video { int32 width = 1; int32 height = 2; google.protobuf.Duration duration = 3; }
@@ -46,29 +72,52 @@ message File {
 }
 
 message FileVersion {
+  option (google.api.resource) = {
+    type: "pointman.ai/FileVersion"
+    pattern: "workspaces/{workspace}/files/{file}/versions/{file_version}"
+  };
   FileVersionId id = 1;
   int32 number = 2;
-  MemberId by = 3;
+  // Who published it.
+  optional MemberId by = 3;
   google.protobuf.Timestamp at = 4;
-  repeated Rendition renditions = 5;  // the original, thumbnail, poster, proxy, waveform…
+  repeated Rendition renditions = 5;  // the original first, then the poster, a page's files…
+  // What the publisher said of it.
+  optional string caption = 6;
+  // Its notes.
+  int32 notes = 7;
+  // A page (HTML): where it opens, sandboxed.
+  optional string page_url = 8;
+  // Where it opens elsewhere, for a button on its card (Open in Figma, Open link).
+  optional Link link = 9;
+  // Resolve's tracks and markers, for a timeline's strip: the editor's own shape, kept as it gave it.
+  optional google.protobuf.Value timeline = 10;
+  // Render details and the like: free-form on purpose, as the publisher gave them.
+  google.protobuf.Struct meta = 11;
+  // Where it came from (the project, the render): free-form on purpose, as the publisher gave it.
+  optional google.protobuf.Struct source = 12;
+
+  message Link {
+    string url = 1;
+    // Like Open in Figma.
+    string label = 2;
+  }
 }
 
 message Rendition {
-  Role role = 1;
+  // What it is in its version: image, video, audio, document, page, poster, file… An open list, named by whoever
+  // publishes it.
+  string role = 1;
   string mime = 2;
   int64 size = 3;
   string sha256 = 4;
-  string url = 5;  // signed, good for a day
+  string url = 5;  // signed, good for a day; images take ?w=<pixels> for a screen-sized WebP
   optional int32 width = 6;
   optional int32 height = 7;
-  enum Role {
-    ROLE_UNSPECIFIED = 0;
-    ROLE_ORIGINAL = 1;
-    ROLE_THUMB = 2;
-    ROLE_POSTER = 3;
-    ROLE_PROXY = 4;
-    ROLE_WAVEFORM = 5;
-  }
+  string name = 8;
+  optional google.protobuf.Duration duration = 9;
+  // Big media in the bucket: straight from it, for players.
+  optional string stream_url = 10;
 }
 
 // What a Files block draws for each file.
@@ -78,4 +127,82 @@ message FileSummary {
   string kind = 3;  // the File's kind, by name
   optional string thumb_url = 4;
   optional FileVersionId version = 5;
+}
+
+// One file to put in a new version: bytes this workspace has uploaded.
+message NewRendition {
+  // The bytes' sha256: uploaded to this workspace first.
+  string sha256 = 1 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  string name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
+  // image, video, audio, document, file…: from its type unless you say.
+  optional string role = 3 [(buf.validate.field).string.pattern = "^[a-z_]{1,20}$"];
+  optional string mime = 4 [(buf.validate.field).string.max_len = 200];
+  optional int32 width = 5 [(buf.validate.field).int32 = {gte: 1, lte: 16384}];
+  optional int32 height = 6 [(buf.validate.field).int32 = {gte: 1, lte: 16384}];
+  optional google.protobuf.Duration duration = 7
+      [(buf.validate.field).duration = {gte: {seconds: 0}, lte: {seconds: 604800}}];
+}
+
+// Bytes on their way in. Done: the workspace has them, and files may use them.
+message Upload {
+  option (google.api.resource) = { type: "pointman.ai/Upload" pattern: "workspaces/{workspace}/uploads/{upload}" };
+  // Unset when there's nothing to send.
+  optional UploadId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string sha256 = 2;
+  int64 size = 3;
+  bool done = 4;
+  // Bytes core has (through core), or in finished parts (to the bucket).
+  int64 received = 5;
+  Via via = 6;
+  optional int64 part_size = 7;
+  // To the bucket: the parts still to send.
+  repeated Part parts = 8;
+
+  enum Via {
+    VIA_UNSPECIFIED = 0;
+    VIA_CORE = 1;    // PUT the bytes to /v1's upload at `received`
+    VIA_BUCKET = 2;  // PUT each part to its URL, then complete it
+  }
+  message Part {
+    int32 number = 1;
+    int64 size = 2;
+    // PUT the part's bytes here (signed, good for 12 hours).
+    string url = 3;
+  }
+}
+
+// A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.
+message Note {
+  option (google.api.resource) = { type: "pointman.ai/Note" pattern: "workspaces/{workspace}/notes/{note}" };
+  NoteId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  FileId file = 2;
+  // The version it's about.
+  optional FileVersionId version = 3;
+  string text = 4;
+  // How far into a video or audio.
+  optional google.protobuf.Duration timecode = 5;
+  // 0 to 1 across.
+  optional double x = 6;
+  // 0 to 1 down.
+  optional double y = 7;
+  optional MemberId author = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  bool resolved = 9;
+  google.protobuf.Timestamp created_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The post it made, when it mentioned someone.
+  optional PostId post = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When the machine with the project last applied it (a marker).
+  optional google.protobuf.Timestamp synced_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What that machine said of it: free-form on purpose, the extension's own (Resolve's marker).
+  optional google.protobuf.Struct sync_info = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A post a file is on, with its thread.
+message FilePost {
+  option (google.api.resource) = {
+    type: "pointman.ai/FilePost"
+    pattern: "workspaces/{workspace}/files/{file}/posts/{post}"
+  };
+  Post post = 1;
+  ThreadSummary thread = 2;
 }

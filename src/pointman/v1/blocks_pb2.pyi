@@ -64,13 +64,22 @@ class Block(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ...) -> None: ...
 
 class Text(_message.Message):
-    __slots__ = ("markdown",)
+    __slots__ = ("markdown", "heading")
+    class Heading(_message.Message):
+        __slots__ = ("level", "subtitle")
+        LEVEL_FIELD_NUMBER: _ClassVar[int]
+        SUBTITLE_FIELD_NUMBER: _ClassVar[int]
+        level: int
+        subtitle: str
+        def __init__(self, level: _Optional[int] = ..., subtitle: _Optional[str] = ...) -> None: ...
     MARKDOWN_FIELD_NUMBER: _ClassVar[int]
+    HEADING_FIELD_NUMBER: _ClassVar[int]
     markdown: str
-    def __init__(self, markdown: _Optional[str] = ...) -> None: ...
+    heading: Text.Heading
+    def __init__(self, markdown: _Optional[str] = ..., heading: _Optional[_Union[Text.Heading, _Mapping]] = ...) -> None: ...
 
 class Chart(_message.Message):
-    __slots__ = ("type", "title", "description", "data", "encoding", "palette", "options", "focus", "valence", "annotations", "tone", "link")
+    __slots__ = ("type", "title", "description", "data", "encoding", "palette", "options", "focus", "valence", "annotations", "tone", "link", "tap", "tooltip")
     class Type(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         TYPE_UNSPECIFIED: _ClassVar[Chart.Type]
@@ -91,6 +100,26 @@ class Chart(_message.Message):
     TYPE_PIE: Chart.Type
     TYPE_STAT: Chart.Type
     TYPE_HEATMAP: Chart.Type
+    class TimeUnit(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        TIME_UNIT_UNSPECIFIED: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_YEAR: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_QUARTER: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_MONTH: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_WEEK: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_DAY: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_HOUR: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_MINUTE: _ClassVar[Chart.TimeUnit]
+        TIME_UNIT_SECOND: _ClassVar[Chart.TimeUnit]
+    TIME_UNIT_UNSPECIFIED: Chart.TimeUnit
+    TIME_UNIT_YEAR: Chart.TimeUnit
+    TIME_UNIT_QUARTER: Chart.TimeUnit
+    TIME_UNIT_MONTH: Chart.TimeUnit
+    TIME_UNIT_WEEK: Chart.TimeUnit
+    TIME_UNIT_DAY: Chart.TimeUnit
+    TIME_UNIT_HOUR: Chart.TimeUnit
+    TIME_UNIT_MINUTE: Chart.TimeUnit
+    TIME_UNIT_SECOND: Chart.TimeUnit
     class FieldType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         FIELD_TYPE_UNSPECIFIED: _ClassVar[Chart.FieldType]
@@ -129,40 +158,122 @@ class Chart(_message.Message):
         value: Chart.Valence
         def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[Chart.Valence, str]] = ...) -> None: ...
     class Data(_message.Message):
-        __slots__ = ("columns", "rows")
+        __slots__ = ("columns", "rows", "row_ids")
         COLUMNS_FIELD_NUMBER: _ClassVar[int]
         ROWS_FIELD_NUMBER: _ClassVar[int]
+        ROW_IDS_FIELD_NUMBER: _ClassVar[int]
         columns: _containers.RepeatedScalarFieldContainer[str]
         rows: _containers.RepeatedCompositeFieldContainer[_struct_pb2.ListValue]
-        def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ...) -> None: ...
+        row_ids: _containers.RepeatedScalarFieldContainer[str]
+        def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ..., row_ids: _Optional[_Iterable[str]] = ...) -> None: ...
     class Channel(_message.Message):
-        __slots__ = ("field", "type", "label", "format", "timezone")
+        __slots__ = ("field", "type", "label", "format", "timezone", "time_unit")
         FIELD_FIELD_NUMBER: _ClassVar[int]
         TYPE_FIELD_NUMBER: _ClassVar[int]
         LABEL_FIELD_NUMBER: _ClassVar[int]
         FORMAT_FIELD_NUMBER: _ClassVar[int]
         TIMEZONE_FIELD_NUMBER: _ClassVar[int]
+        TIME_UNIT_FIELD_NUMBER: _ClassVar[int]
         field: str
         type: Chart.FieldType
         label: str
-        format: str
+        format: Chart.NumberFormat
         timezone: str
-        def __init__(self, field: _Optional[str] = ..., type: _Optional[_Union[Chart.FieldType, str]] = ..., label: _Optional[str] = ..., format: _Optional[str] = ..., timezone: _Optional[str] = ...) -> None: ...
+        time_unit: Chart.TimeUnit
+        def __init__(self, field: _Optional[str] = ..., type: _Optional[_Union[Chart.FieldType, str]] = ..., label: _Optional[str] = ..., format: _Optional[_Union[Chart.NumberFormat, _Mapping]] = ..., timezone: _Optional[str] = ..., time_unit: _Optional[_Union[Chart.TimeUnit, str]] = ...) -> None: ...
+    class NumberFormat(_message.Message):
+        __slots__ = ("style", "currency", "notation", "minimum_fraction_digits", "maximum_fraction_digits", "unit")
+        class Style(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            STYLE_UNSPECIFIED: _ClassVar[Chart.NumberFormat.Style]
+            STYLE_DECIMAL: _ClassVar[Chart.NumberFormat.Style]
+            STYLE_CURRENCY: _ClassVar[Chart.NumberFormat.Style]
+            STYLE_PERCENT: _ClassVar[Chart.NumberFormat.Style]
+        STYLE_UNSPECIFIED: Chart.NumberFormat.Style
+        STYLE_DECIMAL: Chart.NumberFormat.Style
+        STYLE_CURRENCY: Chart.NumberFormat.Style
+        STYLE_PERCENT: Chart.NumberFormat.Style
+        class Notation(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            NOTATION_UNSPECIFIED: _ClassVar[Chart.NumberFormat.Notation]
+            NOTATION_STANDARD: _ClassVar[Chart.NumberFormat.Notation]
+            NOTATION_COMPACT: _ClassVar[Chart.NumberFormat.Notation]
+            NOTATION_SCIENTIFIC: _ClassVar[Chart.NumberFormat.Notation]
+        NOTATION_UNSPECIFIED: Chart.NumberFormat.Notation
+        NOTATION_STANDARD: Chart.NumberFormat.Notation
+        NOTATION_COMPACT: Chart.NumberFormat.Notation
+        NOTATION_SCIENTIFIC: Chart.NumberFormat.Notation
+        STYLE_FIELD_NUMBER: _ClassVar[int]
+        CURRENCY_FIELD_NUMBER: _ClassVar[int]
+        NOTATION_FIELD_NUMBER: _ClassVar[int]
+        MINIMUM_FRACTION_DIGITS_FIELD_NUMBER: _ClassVar[int]
+        MAXIMUM_FRACTION_DIGITS_FIELD_NUMBER: _ClassVar[int]
+        UNIT_FIELD_NUMBER: _ClassVar[int]
+        style: Chart.NumberFormat.Style
+        currency: str
+        notation: Chart.NumberFormat.Notation
+        minimum_fraction_digits: int
+        maximum_fraction_digits: int
+        unit: str
+        def __init__(self, style: _Optional[_Union[Chart.NumberFormat.Style, str]] = ..., currency: _Optional[str] = ..., notation: _Optional[_Union[Chart.NumberFormat.Notation, str]] = ..., minimum_fraction_digits: _Optional[int] = ..., maximum_fraction_digits: _Optional[int] = ..., unit: _Optional[str] = ...) -> None: ...
+    class Tooltip(_message.Message):
+        __slots__ = ("enabled", "mode", "fields", "title")
+        class Mode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            MODE_UNSPECIFIED: _ClassVar[Chart.Tooltip.Mode]
+            MODE_POINT: _ClassVar[Chart.Tooltip.Mode]
+            MODE_SHARED: _ClassVar[Chart.Tooltip.Mode]
+        MODE_UNSPECIFIED: Chart.Tooltip.Mode
+        MODE_POINT: Chart.Tooltip.Mode
+        MODE_SHARED: Chart.Tooltip.Mode
+        class Field(_message.Message):
+            __slots__ = ("field", "label", "format")
+            FIELD_FIELD_NUMBER: _ClassVar[int]
+            LABEL_FIELD_NUMBER: _ClassVar[int]
+            FORMAT_FIELD_NUMBER: _ClassVar[int]
+            field: str
+            label: str
+            format: Chart.NumberFormat
+            def __init__(self, field: _Optional[str] = ..., label: _Optional[str] = ..., format: _Optional[_Union[Chart.NumberFormat, _Mapping]] = ...) -> None: ...
+        ENABLED_FIELD_NUMBER: _ClassVar[int]
+        MODE_FIELD_NUMBER: _ClassVar[int]
+        FIELDS_FIELD_NUMBER: _ClassVar[int]
+        TITLE_FIELD_NUMBER: _ClassVar[int]
+        enabled: bool
+        mode: Chart.Tooltip.Mode
+        fields: _containers.RepeatedCompositeFieldContainer[Chart.Tooltip.Field]
+        title: str
+        def __init__(self, enabled: _Optional[bool] = ..., mode: _Optional[_Union[Chart.Tooltip.Mode, str]] = ..., fields: _Optional[_Iterable[_Union[Chart.Tooltip.Field, _Mapping]]] = ..., title: _Optional[str] = ...) -> None: ...
+    class Annotation(_message.Message):
+        __slots__ = ("label", "x", "y", "series", "valence")
+        LABEL_FIELD_NUMBER: _ClassVar[int]
+        X_FIELD_NUMBER: _ClassVar[int]
+        Y_FIELD_NUMBER: _ClassVar[int]
+        SERIES_FIELD_NUMBER: _ClassVar[int]
+        VALENCE_FIELD_NUMBER: _ClassVar[int]
+        label: str
+        x: _struct_pb2.Value
+        y: _struct_pb2.Value
+        series: str
+        valence: Chart.Valence
+        def __init__(self, label: _Optional[str] = ..., x: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., y: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., series: _Optional[str] = ..., valence: _Optional[_Union[Chart.Valence, str]] = ...) -> None: ...
     class Encoding(_message.Message):
-        __slots__ = ("x", "y", "series", "size", "label", "x2")
+        __slots__ = ("x", "y", "series", "size", "label", "x2", "z")
         X_FIELD_NUMBER: _ClassVar[int]
         Y_FIELD_NUMBER: _ClassVar[int]
         SERIES_FIELD_NUMBER: _ClassVar[int]
         SIZE_FIELD_NUMBER: _ClassVar[int]
         LABEL_FIELD_NUMBER: _ClassVar[int]
         X2_FIELD_NUMBER: _ClassVar[int]
+        Z_FIELD_NUMBER: _ClassVar[int]
         x: Chart.Channel
         y: Chart.Channel
         series: Chart.Channel
         size: Chart.Channel
         label: Chart.Channel
         x2: Chart.Channel
-        def __init__(self, x: _Optional[_Union[Chart.Channel, _Mapping]] = ..., y: _Optional[_Union[Chart.Channel, _Mapping]] = ..., series: _Optional[_Union[Chart.Channel, _Mapping]] = ..., size: _Optional[_Union[Chart.Channel, _Mapping]] = ..., label: _Optional[_Union[Chart.Channel, _Mapping]] = ..., x2: _Optional[_Union[Chart.Channel, _Mapping]] = ...) -> None: ...
+        z: Chart.Channel
+        def __init__(self, x: _Optional[_Union[Chart.Channel, _Mapping]] = ..., y: _Optional[_Union[Chart.Channel, _Mapping]] = ..., series: _Optional[_Union[Chart.Channel, _Mapping]] = ..., size: _Optional[_Union[Chart.Channel, _Mapping]] = ..., label: _Optional[_Union[Chart.Channel, _Mapping]] = ..., x2: _Optional[_Union[Chart.Channel, _Mapping]] = ..., z: _Optional[_Union[Chart.Channel, _Mapping]] = ...) -> None: ...
     class Options(_message.Message):
         __slots__ = ("stacked", "normalized", "grouped", "legend", "sorted_by", "descending", "max", "ring", "fill")
         STACKED_FIELD_NUMBER: _ClassVar[int]
@@ -196,6 +307,8 @@ class Chart(_message.Message):
     ANNOTATIONS_FIELD_NUMBER: _ClassVar[int]
     TONE_FIELD_NUMBER: _ClassVar[int]
     LINK_FIELD_NUMBER: _ClassVar[int]
+    TAP_FIELD_NUMBER: _ClassVar[int]
+    TOOLTIP_FIELD_NUMBER: _ClassVar[int]
     type: Chart.Type
     title: str
     description: str
@@ -205,13 +318,15 @@ class Chart(_message.Message):
     options: Chart.Options
     focus: _containers.RepeatedScalarFieldContainer[str]
     valence: _containers.ScalarMap[str, Chart.Valence]
-    annotations: _containers.RepeatedCompositeFieldContainer[_struct_pb2.Struct]
+    annotations: _containers.RepeatedCompositeFieldContainer[Chart.Annotation]
     tone: Tone
     link: str
-    def __init__(self, type: _Optional[_Union[Chart.Type, str]] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., data: _Optional[_Union[Chart.Data, _Mapping]] = ..., encoding: _Optional[_Union[Chart.Encoding, _Mapping]] = ..., palette: _Optional[_Union[Chart.Palette, str]] = ..., options: _Optional[_Union[Chart.Options, _Mapping]] = ..., focus: _Optional[_Iterable[str]] = ..., valence: _Optional[_Mapping[str, Chart.Valence]] = ..., annotations: _Optional[_Iterable[_Union[_struct_pb2.Struct, _Mapping]]] = ..., tone: _Optional[_Union[Tone, str]] = ..., link: _Optional[str] = ...) -> None: ...
+    tap: bool
+    tooltip: Chart.Tooltip
+    def __init__(self, type: _Optional[_Union[Chart.Type, str]] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., data: _Optional[_Union[Chart.Data, _Mapping]] = ..., encoding: _Optional[_Union[Chart.Encoding, _Mapping]] = ..., palette: _Optional[_Union[Chart.Palette, str]] = ..., options: _Optional[_Union[Chart.Options, _Mapping]] = ..., focus: _Optional[_Iterable[str]] = ..., valence: _Optional[_Mapping[str, Chart.Valence]] = ..., annotations: _Optional[_Iterable[_Union[Chart.Annotation, _Mapping]]] = ..., tone: _Optional[_Union[Tone, str]] = ..., link: _Optional[str] = ..., tap: _Optional[bool] = ..., tooltip: _Optional[_Union[Chart.Tooltip, _Mapping]] = ...) -> None: ...
 
 class List(_message.Message):
-    __slots__ = ("style", "items", "limit")
+    __slots__ = ("style", "items", "limit", "tap", "more")
     class Style(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STYLE_UNSPECIFIED: _ClassVar[List.Style]
@@ -256,22 +371,30 @@ class List(_message.Message):
     STYLE_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    TAP_FIELD_NUMBER: _ClassVar[int]
+    MORE_FIELD_NUMBER: _ClassVar[int]
     style: List.Style
     items: _containers.RepeatedCompositeFieldContainer[List.Item]
     limit: int
-    def __init__(self, style: _Optional[_Union[List.Style, str]] = ..., items: _Optional[_Iterable[_Union[List.Item, _Mapping]]] = ..., limit: _Optional[int] = ...) -> None: ...
+    tap: bool
+    more: bool
+    def __init__(self, style: _Optional[_Union[List.Style, str]] = ..., items: _Optional[_Iterable[_Union[List.Item, _Mapping]]] = ..., limit: _Optional[int] = ..., tap: _Optional[bool] = ..., more: _Optional[bool] = ...) -> None: ...
 
 class Files(_message.Message):
     __slots__ = ("files",)
     class FileRef(_message.Message):
-        __slots__ = ("file", "version", "alt")
+        __slots__ = ("file", "version", "alt", "width", "height")
         FILE_FIELD_NUMBER: _ClassVar[int]
         VERSION_FIELD_NUMBER: _ClassVar[int]
         ALT_FIELD_NUMBER: _ClassVar[int]
+        WIDTH_FIELD_NUMBER: _ClassVar[int]
+        HEIGHT_FIELD_NUMBER: _ClassVar[int]
         file: _ids_pb2.FileId
         version: _ids_pb2.FileVersionId
         alt: str
-        def __init__(self, file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., alt: _Optional[str] = ...) -> None: ...
+        width: float
+        height: float
+        def __init__(self, file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., alt: _Optional[str] = ..., width: _Optional[float] = ..., height: _Optional[float] = ...) -> None: ...
     FILES_FIELD_NUMBER: _ClassVar[int]
     files: _containers.RepeatedCompositeFieldContainer[Files.FileRef]
     def __init__(self, files: _Optional[_Iterable[_Union[Files.FileRef, _Mapping]]] = ...) -> None: ...
@@ -322,14 +445,16 @@ class Code(_message.Message):
 class Layout(_message.Message):
     __slots__ = ("stack", "tabs")
     class Stack(_message.Message):
-        __slots__ = ("children", "horizontal")
+        __slots__ = ("children", "horizontal", "gap")
         CHILDREN_FIELD_NUMBER: _ClassVar[int]
         HORIZONTAL_FIELD_NUMBER: _ClassVar[int]
+        GAP_FIELD_NUMBER: _ClassVar[int]
         children: _containers.RepeatedCompositeFieldContainer[Block]
         horizontal: bool
-        def __init__(self, children: _Optional[_Iterable[_Union[Block, _Mapping]]] = ..., horizontal: _Optional[bool] = ...) -> None: ...
+        gap: float
+        def __init__(self, children: _Optional[_Iterable[_Union[Block, _Mapping]]] = ..., horizontal: _Optional[bool] = ..., gap: _Optional[float] = ...) -> None: ...
     class Tabs(_message.Message):
-        __slots__ = ("tabs",)
+        __slots__ = ("tabs", "selected")
         class Tab(_message.Message):
             __slots__ = ("id", "title", "children")
             ID_FIELD_NUMBER: _ClassVar[int]
@@ -340,8 +465,10 @@ class Layout(_message.Message):
             children: _containers.RepeatedCompositeFieldContainer[Block]
             def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., children: _Optional[_Iterable[_Union[Block, _Mapping]]] = ...) -> None: ...
         TABS_FIELD_NUMBER: _ClassVar[int]
+        SELECTED_FIELD_NUMBER: _ClassVar[int]
         tabs: _containers.RepeatedCompositeFieldContainer[Layout.Tabs.Tab]
-        def __init__(self, tabs: _Optional[_Iterable[_Union[Layout.Tabs.Tab, _Mapping]]] = ...) -> None: ...
+        selected: str
+        def __init__(self, tabs: _Optional[_Iterable[_Union[Layout.Tabs.Tab, _Mapping]]] = ..., selected: _Optional[str] = ...) -> None: ...
     STACK_FIELD_NUMBER: _ClassVar[int]
     TABS_FIELD_NUMBER: _ClassVar[int]
     stack: Layout.Stack

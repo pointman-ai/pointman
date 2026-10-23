@@ -13,7 +13,7 @@
 //   CreateMcpServer          POST   /v1/workspaces/{workspace}/mcp-servers
 //   UpdateMcpServer          PATCH  /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
 //   DeleteMcpServer          DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
-//   CreateSignIn             POST   /v1/workspaces/{workspace}/sign-ins
+//   CreateSignIn             POST   /v1/workspaces/{workspace}/signIns
 //   GrantAgentExtension      POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:grant
 //   RevokeAgentExtension     POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke
 syntax = "proto3";
@@ -27,6 +27,7 @@ import "pointman/v1/extensions.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/secrets.proto";
 
 service PackageService {
   // Every extension you can install, from the catalogues of the workspaces you're in: what it adds, its settings.
@@ -101,7 +102,7 @@ service McpServerService {
   }
 }
 
-service SignInService {
+service ExtensionSignInService {
   // Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without,
   // the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
   rpc CreateSignIn(CreateSignInRequest) returns (CreateSignInResponse) {

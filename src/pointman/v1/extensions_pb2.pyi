@@ -408,48 +408,6 @@ class McpServer(_message.Message):
     signed_in: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
     def __init__(self, name: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., transport: _Optional[_Union[McpServer.Transport, str]] = ..., url: _Optional[str] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., oauth: _Optional[bool] = ..., headers: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ..., nodes: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., signed_in: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
 
-class SignIn(_message.Message):
-    __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "item", "version", "error")
-    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
-        __slots__ = ()
-        STATE_UNSPECIFIED: _ClassVar[SignIn.State]
-        STATE_STARTING: _ClassVar[SignIn.State]
-        STATE_CODE: _ClassVar[SignIn.State]
-        STATE_WAITING: _ClassVar[SignIn.State]
-        STATE_OPEN: _ClassVar[SignIn.State]
-        STATE_STORING: _ClassVar[SignIn.State]
-        STATE_DONE: _ClassVar[SignIn.State]
-        STATE_FAILED: _ClassVar[SignIn.State]
-    STATE_UNSPECIFIED: SignIn.State
-    STATE_STARTING: SignIn.State
-    STATE_CODE: SignIn.State
-    STATE_WAITING: SignIn.State
-    STATE_OPEN: SignIn.State
-    STATE_STORING: SignIn.State
-    STATE_DONE: SignIn.State
-    STATE_FAILED: SignIn.State
-    ID_FIELD_NUMBER: _ClassVar[int]
-    STATE_FIELD_NUMBER: _ClassVar[int]
-    JOB_FIELD_NUMBER: _ClassVar[int]
-    URL_FIELD_NUMBER: _ClassVar[int]
-    PROMPT_FIELD_NUMBER: _ClassVar[int]
-    CODE_FIELD_NUMBER: _ClassVar[int]
-    WAITS_FIELD_NUMBER: _ClassVar[int]
-    ITEM_FIELD_NUMBER: _ClassVar[int]
-    VERSION_FIELD_NUMBER: _ClassVar[int]
-    ERROR_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.SignInId
-    state: SignIn.State
-    job: _ids_pb2.JobId
-    url: str
-    prompt: str
-    code: str
-    waits: bool
-    item: str
-    version: int
-    error: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.SignInId, _Mapping]] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., item: _Optional[str] = ..., version: _Optional[int] = ..., error: _Optional[str] = ...) -> None: ...
-
 class AgentExtension(_message.Message):
     __slots__ = ("name", "kind")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):

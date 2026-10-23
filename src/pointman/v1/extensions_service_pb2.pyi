@@ -5,6 +5,7 @@ from pointman.v1 import extensions_pb2 as _extensions_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -229,9 +230,9 @@ class CreateSignInResponse(_message.Message):
     __slots__ = ("sign_in", "linked")
     SIGN_IN_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
-    sign_in: _extensions_pb2.SignIn
+    sign_in: _secrets_pb2.SignIn
     linked: _common_pb2.Linked
-    def __init__(self, sign_in: _Optional[_Union[_extensions_pb2.SignIn, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    def __init__(self, sign_in: _Optional[_Union[_secrets_pb2.SignIn, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class GrantAgentExtensionRequest(_message.Message):
     __slots__ = ("workspace", "agent", "name")

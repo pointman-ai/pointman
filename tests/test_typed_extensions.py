@@ -160,23 +160,23 @@ def test_what_agents_are_given(catalogue):
 
 def test_signing_in(catalogue, fake):  # noqa: F811
     c, james, scene = catalogue["client"], catalogue["james"], catalogue["scene"]
-    assert c.post(f"{NEXT}/sign-ins", headers=scene, json={"extension": {"value": "github"}}).status_code == 403
+    assert c.post(f"{NEXT}/signIns", headers=scene, json={"extension": {"value": "github"}}).status_code == 403
     # GitHub's sign-in is the workspace's App install: none until the App is made
-    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "github"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "github"}})
     assert r.status_code == 503 and "no GitHub App" in r.text
     github_app.save(CONVERSION)
-    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "github"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "github"}})
     assert r.status_code == 201, r.text
     got = r.json()["signIn"]
     assert got["state"] == "STATE_OPEN" and "id" not in got
     assert got["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
     # an MCP server's OAuth is signed in on a machine it's on: sheep is on none
-    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "sheep"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "sheep"}})
     assert r.status_code == 409 and "no machine" in r.text, r.text
     # one of an extension's accounts, on the one machine its nodes come down to
-    r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "sheep"}, "form": "work"})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "sheep"}, "form": "work"})
     assert r.status_code == 400 and "one machine" in r.text, r.text
-    assert c.post(f"{NEXT}/sign-ins", headers=james, json={}).status_code == 422
+    assert c.post(f"{NEXT}/signIns", headers=james, json={}).status_code == 422
 
 
 def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
