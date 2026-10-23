@@ -141,3 +141,12 @@ def duration(s: float | None):
     d = duration_pb2.Duration()
     d.FromNanoseconds(int(round(s * 1e9)))
     return d
+
+
+def link(x, resp):
+    """resp with its Linked: the summaries of everything it links, once each, as the caller may see them
+    (convert.linked, every area's one rule). A call outside a workspace keeps the members it named."""
+    if x.w is not None:
+        from .convert import linked
+        resp.linked.CopyFrom(linked(x, resp))
+    return resp
