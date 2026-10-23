@@ -7,7 +7,8 @@
 //! 1. **The newest build:** GitHub's list of pointman-ai/pointman-releases (public, no token). The newest
 //!    `mac-<marketing>-<build>` release that's published and has `Pointman-<marketing>-<build>.dmg` and its
 //!    `.dmg.sha256`, when its build is newer than the running app's CFBundleVersion, number by number. Health asks at
-//!    most hourly.
+//!    most hourly, and afresh when someone asks for a check (MB-628: `pointman upgrade --nodes`, the apps' Check), so
+//!    a build published a minute ago is offered.
 //! 2. **Fetched and unpacked** in the node's own folder beside the app (`.pointman-node-update`, on its volume; never
 //!    the app's ~/Library/Caches/ai.aurelio.messageboard.mac/Updates, so neither removes the other's copy): the DMG
 //!    checked against its sha-256, mounted where only this sees it, the app copied out with ditto.
@@ -15,8 +16,12 @@
 //!    the running app's team: a local build's is another, and a team change moves the app's Keychain and permissions),
 //!    its bundle id, its build as the tag's, and Gatekeeper's assessment. Again just before the swap.
 //! 4. **Swapped** in one rename with the app (renamex_np's RENAME_SWAP), only while the app there is still the build
-//!    running; the old one is removed after. Then the app is opened, which registers its node again for the new build
-//!    (nodeheal), and the node restarts.
+//!    running; the old one is removed after.
+//! 5. **Restarted** (MB-628: every swap before left the Air's Pointman running the old app, airsetup, thread 649
+//!    [19664]): each Pointman still running from the app swapped out is asked to quit as ⌘Q asks
+//!    (NSRunningApplication's terminate, so its own quit path keeps its drafts), and once they've gone the new app is
+//!    opened, which registers its node again for the new build (nodeheal), and the node restarts. Never forced: one
+//!    that hasn't quit within 20 s (a sheet open) runs on, and health says to quit and reopen it.
 //!
 //! A step that fails leaves the app as it was and says which and why. The web and the programs are a [`World`], which
 //! tests stand in for.
@@ -39,8 +44,19 @@ pub const TEAM: &str = "23RJZS8Y6M";
 pub const BUNDLE_ID: &str = "ai.aurelio.messageboard.mac";
 /// The node's own folder, beside the app.
 pub const STAGE: &str = ".pointman-node-update";
-/// How long the list is kept (GitHub answers 60 an hour without a token).
+/// How long the list is kept (GitHub answers 60 an hour without a token), unless someone asks.
 pub const FEED_KEPT: Duration = Duration::from_secs(3600);
+/// How long a Pointman asked to quit is waited for.
+pub const QUIT_WAIT: Duration = Duration::from_secs(20);
+/// The apps running with a bundle id, by pid (NSRunningApplication's).
+pub const APPS_JS: &str = "ObjC.import('AppKit'); function run(argv) { \
+    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]); const pids = []; \
+    for (let i = 0; i < apps.count; i++) { const a = apps.objectAtIndex(i); \
+    if (!a.terminated) pids.push(a.processIdentifier); } return pids.join(' '); }";
+/// App `pid` asked to quit, as ⌘Q asks: its own quit path runs, and it may say no.
+pub const QUIT_JS: &str = "ObjC.import('AppKit'); function run(argv) { \
+    const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0])); \
+    if (a.isNil()) return 'gone'; return a.terminate ? 'asked' : 'refused'; }";
 
 /// A download build of Pointman for Mac, as release.sh publishes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +152,17 @@ pub fn bundle_version(app: &Path) -> Option<String> {
     plist_string(&bytes, "CFBundleVersion")
 }
 
+/// The CFBundleIdentifier of the app at `app`, from its Info.plist as it is now.
+pub fn bundle_id(app: &Path) -> Option<String> {
+    let bytes = std::fs::read(app.join("Contents/Info.plist")).ok()?;
+    plist_string(&bytes, "CFBundleIdentifier")
+}
+
+/// osascript's answer to [`APPS_JS`], "501 502": None when it isn't pids.
+pub fn pids(text: &str) -> Option<Vec<i32>> {
+    text.split_whitespace().map(|p| p.parse().ok().filter(|&n: &i32| n > 0)).collect()
+}
+
 /// A string at the top of a property list (XML or binary), as CoreFoundation reads it.
 #[cfg(target_os = "macos")]
 fn plist_string(bytes: &[u8], key: &str) -> Option<String> {
@@ -178,13 +205,42 @@ fn rename_swap(_: &Path, _: &Path) -> std::io::Result<()> {
 
 // ------------------------------------------------------------------------------- the world
 
-/// What an update uses of the machine: the web, and hdiutil, ditto, codesign, spctl and open. Tests give their own,
-/// so none reaches the network, the real system or /Applications.
+/// What an update uses of the machine: the web, hdiutil, ditto, codesign, spctl, osascript and open, and where a
+/// program runs from. Tests give their own, so none reaches the network, the real system, /Applications or the apps
+/// running.
 pub trait World: Send + Sync {
     /// `url`'s body into `out`, at most `limit` bytes; why not when it can't be reached or answers other than 2xx.
     fn get(&self, url: &str, accept: &str, limit: u64, out: &mut dyn Write) -> Result<(), String>;
     /// A program's answer (common::Runner's).
     fn run(&self, argv: &[String], timeout: Duration) -> Result<Ran, RunError>;
+    /// Where process `pid`'s program is now: its file, followed through renames (the kernel's proc_pidpath). None
+    /// once that file's removed, or the process is gone.
+    fn program(&self, pid: i32) -> Option<PathBuf>;
+
+    /// The apps running with bundle id `id`, by pid.
+    fn apps(&self, id: &str) -> Result<Vec<i32>, String> {
+        let said = jxa(self, APPS_JS, id)?;
+        pids(&said).ok_or_else(|| format!("listing the apps running answered {:?}", said.trim()))
+    }
+
+    /// App `pid` asked to quit, as ⌘Q asks (NSRunningApplication's terminate): its own quit path runs, so it keeps
+    /// its drafts, and it may say no. Never forced.
+    fn quit(&self, pid: i32) -> Result<(), String> {
+        match jxa(self, QUIT_JS, &pid.to_string())?.trim() {
+            "asked" | "gone" => Ok(()),
+            said => Err(format!("Pointman (pid {pid}) couldn't be asked to quit ({said})")),
+        }
+    }
+}
+
+/// A JavaScript for Automation `script`'s answer, run with `arg`.
+fn jxa<W: World + ?Sized>(world: &W, script: &str, arg: &str) -> Result<String, String> {
+    let argv: Vec<String> = ["/usr/bin/osascript", "-l", "JavaScript", "-e", script, arg].map(String::from).into();
+    let ran = world.run(&argv, Duration::from_secs(30)).map_err(|e| format!("osascript didn't run: {e}"))?;
+    if !ran.ok() {
+        return Err(format!("osascript didn't pass: {}", ran.tail(300)));
+    }
+    Ok(ran.stdout)
 }
 
 /// The real one: GitHub over the node's TLS, and the system's programs.
@@ -220,6 +276,20 @@ impl World for System {
     fn run(&self, argv: &[String], timeout: Duration) -> Result<Ran, RunError> {
         common::System.run(argv, None, timeout)
     }
+
+    #[cfg(target_os = "macos")]
+    fn program(&self, pid: i32) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: proc_pidpath writes at most the buffer's length
+        let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        (n > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&path[..n as usize])))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn program(&self, _: i32) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// A file written through, hashed as it goes.
@@ -253,6 +323,10 @@ pub struct AppSwap {
     feed: Mutex<Option<(Instant, Option<Release>)>>,
     /// One update at a time.
     going: Mutex<()>,
+    /// How long a Pointman asked to quit is waited for ([`QUIT_WAIT`]).
+    pub quit_wait: Duration,
+    /// The build there, while a Pointman runs on from an app swapped out (as last looked).
+    behind: Mutex<Option<String>>,
 }
 
 impl AppSwap {
@@ -264,13 +338,15 @@ impl AppSwap {
 
     pub fn new(app: PathBuf, world: Arc<dyn World>) -> AppSwap {
         let running = bundle_version(&app);
-        AppSwap { app, running, world, feed: Mutex::new(None), going: Mutex::new(()) }
+        let (feed, going, behind) = (Mutex::new(None), Mutex::new(()), Mutex::new(None));
+        AppSwap { app, running, world, feed, going, quit_wait: QUIT_WAIT, behind }
     }
 
-    /// Asks GitHub for the newest build, at most hourly (a blocking call: off the runtime's threads). A list that
-    /// couldn't be read offers nothing until the next.
-    pub fn refresh(&self) {
-        if self.feed.lock().unwrap().as_ref().is_some_and(|(at, _)| at.elapsed() < FEED_KEPT) {
+    /// Asks GitHub for the newest build, unless it did within `kept` (a blocking call: off the runtime's threads):
+    /// [`FEED_KEPT`] for health's hourly check, nothing when someone asks for one. A list that couldn't be read offers
+    /// nothing until the next.
+    pub fn refresh(&self, kept: Duration) {
+        if self.feed.lock().unwrap().as_ref().is_some_and(|(at, _)| at.elapsed() < kept) {
             return;
         }
         let newest = self.newest().unwrap_or_else(|e| {
@@ -326,6 +402,77 @@ impl AppSwap {
     pub fn reopen(&self) -> Result<(), String> {
         let app = self.app.to_string_lossy();
         self.tool(&["/usr/bin/open", "-a", &app], Duration::from_secs(30), "Opening Pointman").map(|_| ())
+    }
+
+    /// The Pointmans running from an app swapped out: their program removed since, or in the node's folder (the old
+    /// app, before it's cleared). One run from anywhere else is a person's, and isn't counted.
+    fn left_running(&self) -> Result<Vec<i32>, String> {
+        let id = bundle_id(&self.app).unwrap_or_else(|| BUNDLE_ID.into());
+        let stage = self.app.parent().and_then(|p| p.canonicalize().ok()).map(|p| p.join(STAGE));
+        let old = |pid: &i32| match self.world.program(*pid) {
+            None => true,
+            Some(p) => stage.as_ref().is_some_and(|s| p.starts_with(s)),
+        };
+        Ok(self.world.apps(&id)?.into_iter().filter(old).collect())
+    }
+
+    /// Looks at the Pointmans running (a blocking call): [`AppSwap::behind`] says whether one runs on from an app
+    /// swapped out.
+    pub fn look(&self) {
+        let behind = match self.left_running() {
+            Ok(old) if !old.is_empty() => bundle_version(&self.app),
+            Ok(_) => None,
+            Err(e) => {
+                warn!("appswap: the Pointmans running couldn't be listed: {e}");
+                None
+            }
+        };
+        *self.behind.lock().unwrap() = behind;
+    }
+
+    /// The build there, while a Pointman runs on from an app swapped out (as last looked): it's to be quit and
+    /// opened again.
+    pub fn behind(&self) -> Option<String> {
+        self.behind.lock().unwrap().clone()
+    }
+
+    /// After a swap (a blocking call): each Pointman still running from the app swapped out asked to quit, as ⌘Q
+    /// asks, and waited for, [`AppSwap::quit_wait`] at most. Never forced. How many quit (none when none ran from
+    /// it), or how many run on: then the new app isn't opened (that would only bring the old one forward), and health
+    /// says to quit and reopen it.
+    pub fn quit_old(&self) -> Result<usize, usize> {
+        let old = match self.left_running() {
+            Ok(old) => old,
+            Err(e) => {
+                warn!("appswap: the Pointmans running couldn't be listed: {e}");
+                return Ok(0);
+            }
+        };
+        if old.is_empty() {
+            return Ok(0);
+        }
+        let asked =
+            old.iter().filter(|&&pid| self.world.quit(pid).inspect_err(|e| warn!("appswap: {e}")).is_ok()).count();
+        let end = Instant::now() + if asked > 0 { self.quit_wait } else { Duration::ZERO };
+        let id = bundle_id(&self.app).unwrap_or_else(|| BUNDLE_ID.into());
+        loop {
+            // one that can't be listed counts as running: it's never opened over
+            let on = match self.world.apps(&id) {
+                Ok(now) => old.iter().filter(|p| now.contains(p)).count(),
+                Err(_) => old.len(),
+            };
+            if on == 0 {
+                info!("appswap: {} Pointman{} quit", old.len(), if old.len() == 1 { "" } else { "s" });
+                *self.behind.lock().unwrap() = None;
+                return Ok(old.len());
+            }
+            if Instant::now() >= end {
+                warn!("appswap: {on} Pointman{} didn't quit when asked, so runs on", if on == 1 { "" } else { "s" });
+                *self.behind.lock().unwrap() = bundle_version(&self.app);
+                return Err(on);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 
     /// The release's app in `stage`, fetched, unpacked and checked.
@@ -459,17 +606,19 @@ fn clear(stage: &Path) {
 // ------------------------------------------------------------------------------- tests' world
 
 /// A stand-in world: GitHub's answers from a table, and programs that act on the folders they're given (hdiutil
-/// "mounts" a Pointman.app of `dmg_build`, ditto copies), each failing when asked to. What ran is kept, with the app's
-/// build at that moment.
+/// "mounts" a Pointman.app of `dmg_build`, ditto copies, open runs the app), each failing when asked to, and the
+/// Pointmans running. What ran is kept, with the app's build at that moment.
 #[cfg(test)]
 pub(crate) struct Fake {
     pub app: PathBuf,
-    pub web: Urls,
+    pub web: Mutex<Urls>,
     /// The build inside the DMG; None: there's no Pointman.app in it.
     pub dmg_build: Option<String>,
     pub identifier: String,
-    /// Steps that fail: attach, detach, ditto, signature, team, spctl, open.
+    /// Steps that fail: attach, detach, ditto, signature, team, spctl, open, apps, quit.
     pub fail: Vec<&'static str>,
+    /// The Pointmans running.
+    pub running: Mutex<Vec<Running>>,
     /// Each step run, as "<step> <the app's build then>", and each argv.
     pub ran: Mutex<Vec<(String, Vec<String>)>>,
     pub gets: Mutex<Vec<String>>,
@@ -478,21 +627,36 @@ pub(crate) struct Fake {
 #[cfg(test)]
 pub(crate) type Urls = std::collections::HashMap<String, Vec<u8>>;
 
+/// A fake app's program, the one a Pointman running runs.
+#[cfg(test)]
+pub(crate) const PROGRAM: &str = "Contents/MacOS/Pointman";
+
+/// A Pointman running in a [`Fake`]: its program's file (where it started, and its inode), and whether it quits when
+/// asked.
+#[cfg(test)]
+pub(crate) struct Running {
+    pub pid: i32,
+    pub from: PathBuf,
+    pub ino: u64,
+    pub quits: bool,
+}
+
 #[cfg(test)]
 impl Fake {
     pub fn new(app: &Path) -> Fake {
         Fake {
             app: app.to_path_buf(),
-            web: Urls::new(),
+            web: Mutex::default(),
             dmg_build: None,
             identifier: BUNDLE_ID.into(),
             fail: vec![],
+            running: Mutex::default(),
             ran: Mutex::default(),
             gets: Mutex::default(),
         }
     }
 
-    /// A fake app of `build` at `app`: its Info.plist and a pointman-node saying `node`.
+    /// A fake app of `build` at `app`: its Info.plist, its program and a pointman-node saying `node`.
     pub fn make_app(app: &Path, build: &str, node: &str) {
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         let plist = format!(
@@ -502,22 +666,50 @@ impl Fake {
              <key>CFBundleVersion</key><string>{build}</string></dict></plist>\n"
         );
         std::fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+        std::fs::write(app.join(PROGRAM), build).unwrap();
         std::fs::write(app.join("Contents/MacOS/pointman-node"), node).unwrap();
+    }
+
+    /// The download URL of release `build`'s file `name`.
+    fn url(build: &str, name: &str) -> String {
+        format!("https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-{build}/{name}")
+    }
+
+    /// GitHub's list with one release of `build` in it.
+    pub fn list(build: &str) -> Vec<u8> {
+        let name = format!("Pointman-0.1.0-{build}.dmg");
+        let sha = format!("{name}.sha256");
+        let list = serde_json::json!([{"tag_name": format!("mac-0.1.0-{build}"), "draft": false, "prerelease": false,
+            "assets": [{"name": name, "browser_download_url": Fake::url(build, &name)},
+                       {"name": sha, "browser_download_url": Fake::url(build, &sha)}]}]);
+        list.to_string().into_bytes()
     }
 
     /// GitHub's list with one release of `build` in it, its DMG `dmg` and a .sha256 saying `sha` of it.
     pub fn publish(&mut self, build: &str, dmg: &[u8], sha: &str) {
         let name = format!("Pointman-0.1.0-{build}.dmg");
-        let url = |n: &str| {
-            format!("https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-{build}/{n}")
-        };
-        let list = serde_json::json!([{"tag_name": format!("mac-0.1.0-{build}"), "draft": false, "prerelease": false,
-            "assets": [{"name": name, "browser_download_url": url(&name)},
-                       {"name": format!("{name}.sha256"), "browser_download_url": url(&format!("{name}.sha256"))}]}]);
-        self.web.insert(FEED.into(), list.to_string().into_bytes());
-        self.web.insert(url(&name), dmg.to_vec());
-        self.web.insert(url(&format!("{name}.sha256")), format!("{sha}  {name}\n").into_bytes());
+        let web = self.web.get_mut().unwrap();
+        web.insert(FEED.into(), Fake::list(build));
+        web.insert(Fake::url(build, &name), dmg.to_vec());
+        web.insert(Fake::url(build, &format!("{name}.sha256")), format!("{sha}  {name}\n").into_bytes());
         self.dmg_build = Some(build.into());
+    }
+
+    /// A Pointman running the app there now, as `pid`; `quits` when asked to.
+    pub fn launch(&self, pid: i32, quits: bool) {
+        self.launch_from(&self.app, pid, quits)
+    }
+
+    /// A Pointman running the app at `app`, as `pid`.
+    pub fn launch_from(&self, app: &Path, pid: i32, quits: bool) {
+        use std::os::unix::fs::MetadataExt;
+        let from = app.join(PROGRAM);
+        let ino = std::fs::metadata(&from).unwrap().ino();
+        self.running.lock().unwrap().push(Running { pid, from, ino, quits });
+    }
+
+    pub fn pids(&self) -> Vec<i32> {
+        self.running.lock().unwrap().iter().map(|r| r.pid).collect()
     }
 
     pub fn steps(&self) -> Vec<String> {
@@ -529,8 +721,19 @@ impl Fake {
 impl World for Fake {
     fn get(&self, url: &str, _: &str, _: u64, out: &mut dyn Write) -> Result<(), String> {
         self.gets.lock().unwrap().push(url.into());
-        let body = self.web.get(url).ok_or("answered 404")?;
-        out.write_all(body).map_err(|e| e.to_string())
+        let body = self.web.lock().unwrap().get(url).cloned().ok_or("answered 404")?;
+        out.write_all(&body).map_err(|e| e.to_string())
+    }
+
+    /// As the kernel says: the program's file followed through renames, where it can be now (where it started, the
+    /// app, or the old one in the node's folder), its whole path, and none once it's removed.
+    fn program(&self, pid: i32) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let running = self.running.lock().unwrap();
+        let r = running.iter().find(|r| r.pid == pid)?;
+        let old = self.app.with_file_name(STAGE).join("Pointman.app").join(PROGRAM);
+        let at = [r.from.clone(), self.app.join(PROGRAM), old];
+        at.into_iter().find(|p| std::fs::metadata(p).is_ok_and(|m| m.ino() == r.ino))?.canonicalize().ok()
     }
 
     fn run(&self, argv: &[String], _: Duration) -> Result<Ran, RunError> {
@@ -544,6 +747,8 @@ impl World for Fake {
             ["/usr/bin/codesign", "--verify", ..] => "signature",
             ["/usr/sbin/spctl", ..] => "spctl",
             ["/usr/bin/open", ..] => "open",
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", js, _] if *js == APPS_JS => "apps",
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", js, _] if *js == QUIT_JS => "quit",
             _ => return Err(RunError::Failed(format!("{}: not a program an update runs", a[0]))),
         };
         let build = bundle_version(&self.app).unwrap_or_default();
@@ -565,6 +770,28 @@ impl World for Fake {
             "display" => {
                 let stderr = format!("Executable={}\nIdentifier={}\nFormat=app bundle\n", a[3], self.identifier);
                 return Ok(Ran { code: Some(0), stdout: String::new(), stderr });
+            }
+            "apps" => {
+                let pids = if a[5] == BUNDLE_ID { self.pids() } else { vec![] };
+                let stdout = pids.iter().map(i32::to_string).collect::<Vec<_>>().join(" ");
+                return Ok(Ran { code: Some(0), stdout, stderr: String::new() });
+            }
+            "quit" => {
+                let mut running = self.running.lock().unwrap();
+                let pid: i32 = a[5].parse().unwrap();
+                let said = match running.iter().position(|r| r.pid == pid) {
+                    Some(i) if running[i].quits => {
+                        running.remove(i);
+                        "asked"
+                    }
+                    Some(_) => "asked", // and it says no: a sheet's open
+                    None => "gone",
+                };
+                return Ok(Ran { code: Some(0), stdout: format!("{said}\n"), stderr: String::new() });
+            }
+            "open" => {
+                let pid = self.pids().into_iter().max().unwrap_or(1000) + 1;
+                self.launch(pid, true);
             }
             _ => {}
         }
@@ -816,23 +1043,237 @@ mod tests {
         let fake = Arc::new(fake);
         let s = AppSwap::new(app.clone(), fake.clone());
         assert_eq!(s.offer(), None, "nothing until it's asked");
-        s.refresh();
-        s.refresh();
+        s.refresh(FEED_KEPT);
+        s.refresh(FEED_KEPT);
         assert_eq!(fake.gets.lock().unwrap().len(), 1, "kept an hour");
         assert_eq!(s.offer().map(|r| r.build), Some("200".into()));
+        // a build published since (11:15, thread 649 [19666]): health's hourly check keeps the list it has, a check
+        // someone asks for reads it afresh
+        fake.web.lock().unwrap().insert(FEED.into(), Fake::list("300"));
+        s.refresh(FEED_KEPT);
+        assert_eq!((fake.gets.lock().unwrap().len(), s.offer().map(|r| r.build)), (1, Some("200".into())));
+        s.refresh(Duration::ZERO);
+        assert_eq!((fake.gets.lock().unwrap().len(), s.offer().map(|r| r.build)), (2, Some("300".into())));
         // the build running is the newest: nothing offered, and an update says so
         let (app, fake) = applications("same");
         Fake::make_app(&app, "200", "old node");
         let s = AppSwap::new(app.clone(), Arc::new(fake));
-        s.refresh();
+        s.refresh(FEED_KEPT);
         assert_eq!(s.offer(), None);
         assert!(s.update().unwrap_err().contains("Pointman 200 is the newest build"));
         // a list that can't be read offers nothing, and an update says why
         let (app, _) = applications("down");
         let s = AppSwap::new(app.clone(), Arc::new(Fake::new(&app)));
-        s.refresh();
+        s.refresh(FEED_KEPT);
         assert_eq!(s.offer(), None);
         assert_eq!(s.update().unwrap_err(), "GitHub's list of releases answered 404");
         assert_eq!(bundle_version(&app).as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn osascript_s_list_is_pids() {
+        assert_eq!(pids("501 502\n"), Some(vec![501, 502]));
+        assert_eq!(pids("\n"), Some(vec![]), "none running");
+        for not in ["501 x", "-1", "0", "501,502", "execution error: Error: ReferenceError"] {
+            assert_eq!(pids(not), None, "{not}");
+        }
+    }
+
+    /// The Pointmans asked to quit (their pids), and what ran after, leaving out each look at the apps running.
+    #[cfg(target_os = "macos")]
+    fn after_the_swap(fake: &Fake) -> Vec<String> {
+        let ran = fake.ran.lock().unwrap();
+        let from = ran.iter().position(|(s, _)| s.starts_with("quit") || s.starts_with("open")).unwrap_or(ran.len());
+        ran[from..]
+            .iter()
+            .filter(|(s, _)| !s.starts_with("apps"))
+            .map(|(s, argv)| if s.starts_with("quit") { format!("{s} pid {}", argv[5]) } else { s.clone() })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_old_pointman_quits_as_q_asks_then_the_new_one_opens() {
+        let (app, fake) = applications("restart");
+        let fake = Arc::new(fake);
+        fake.launch(501, true); // the Pointman running, build 100 (the Air's since 21 Oct, thread 649 [19664])
+        let s = AppSwap::new(app.clone(), fake.clone());
+        s.look();
+        assert_eq!(s.behind(), None, "it runs the app there");
+        s.update().unwrap();
+        // its app swapped out and removed: it's the old one now, which health says until it quits
+        assert_eq!(fake.program(501), None);
+        s.look();
+        assert_eq!(s.behind().as_deref(), Some("200"));
+        assert_eq!(s.quit_old(), Ok(1));
+        s.reopen().unwrap();
+        // asked to quit as ⌘Q asks, by its pid and Info.plist's bundle id, then the new app opened once it had gone
+        assert_eq!(after_the_swap(&fake), ["quit 200 pid 501", "open 200"]);
+        let ran = fake.ran.lock().unwrap();
+        let apps = ran.iter().find(|(s, _)| s.starts_with("apps")).unwrap();
+        assert_eq!(apps.1, ["/usr/bin/osascript", "-l", "JavaScript", "-e", APPS_JS, BUNDLE_ID]);
+        let quit = ran.iter().find(|(s, _)| s.starts_with("quit")).unwrap();
+        assert_eq!(quit.1, ["/usr/bin/osascript", "-l", "JavaScript", "-e", QUIT_JS, "501"]);
+        drop(ran);
+        let new = fake.pids();
+        assert!(new.len() == 1 && new[0] != 501, "the new one runs: {new:?}");
+        assert_eq!(fake.program(new[0]), app.join(PROGRAM).canonicalize().ok());
+        assert_eq!(std::fs::read_to_string(app.join(PROGRAM)).unwrap(), "200");
+        s.look();
+        assert_eq!(s.behind(), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pointman_that_won_t_quit_runs_on_and_health_says_so() {
+        let (app, fake) = applications("refuses");
+        let fake = Arc::new(fake);
+        fake.launch(501, false); // a sheet open: it says no
+        let mut s = AppSwap::new(app.clone(), fake.clone());
+        s.quit_wait = Duration::from_millis(300);
+        s.update().unwrap();
+        let asked = Instant::now();
+        assert_eq!(s.quit_old(), Err(1));
+        assert!(asked.elapsed() >= s.quit_wait, "waited for it");
+        assert_eq!(after_the_swap(&fake), ["quit 200 pid 501"], "asked once, never forced, and nothing opened");
+        assert_eq!(fake.pids(), [501], "it runs on");
+        assert_eq!(s.behind().as_deref(), Some("200"));
+        // a Pointman that can't be listed is never opened over either
+        let (app, mut fake) = applications("unlisted");
+        fake.fail.push("apps");
+        let s = AppSwap::new(app.clone(), Arc::new(fake));
+        s.update().unwrap();
+        s.look();
+        assert_eq!((s.behind(), s.quit_old()), (None, Ok(0)), "as before: nothing known running, the app opens");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_pointman_running_from_an_app_swapped_out_is_asked_to_quit() {
+        // none running: nothing to ask
+        let (app, fake) = applications("none");
+        let fake = Arc::new(fake);
+        let s = AppSwap::new(app.clone(), fake.clone());
+        s.update().unwrap();
+        assert_eq!(s.quit_old(), Ok(0));
+        assert_eq!(after_the_swap(&fake), Vec::<String>::new());
+        // one running the app there now, and one from elsewhere (a build of a person's): neither's the old app's
+        let (app, fake) = applications("current");
+        let fake = Arc::new(fake);
+        let s = AppSwap::new(app.clone(), fake.clone());
+        s.update().unwrap();
+        fake.launch(501, true);
+        let elsewhere = app.parent().unwrap().parent().unwrap().join("Build/Pointman.app");
+        Fake::make_app(&elsewhere, "300", "a person's build");
+        fake.launch_from(&elsewhere, 777, true);
+        s.look();
+        assert_eq!((s.behind(), s.quit_old()), (None, Ok(0)));
+        assert_eq!(fake.pids(), [501, 777]);
+        // the old app still in the node's folder (a DMG that wouldn't detach keeps it): it's the old one all the same
+        let (app, mut fake) = applications("kept");
+        fake.fail.push("detach");
+        let fake = Arc::new(fake);
+        fake.launch(501, true);
+        let s = AppSwap::new(app.clone(), fake.clone());
+        s.update().unwrap();
+        assert_eq!(fake.program(501), s.stage().join("Pointman.app").join(PROGRAM).canonicalize().ok());
+        assert_eq!(s.quit_old(), Ok(1));
+        assert_eq!(fake.pids(), Vec::<i32>::new());
+    }
+
+    /// A stand-in app built here with swiftc (never Pointman): windowless, its own bundle id, build `build`. It quits
+    /// as ⌘Q asks, noting it in `quit-noted` beside it, unless there's a file `refuse` there (a sheet open).
+    #[cfg(target_os = "macos")]
+    fn stand_in(d: &Path, app: &Path, id: &str, build: &str) {
+        let src = d.join("main.swift");
+        let at = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let code = format!(
+            "import AppKit\nfinal class D: NSObject, NSApplicationDelegate {{\n\
+             func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {{\n\
+             FileManager.default.fileExists(atPath: {refuse:?}) ? .terminateCancel : .terminateNow }}\n\
+             func applicationWillTerminate(_ n: Notification) {{\n\
+             try? \"{build}\".write(toFile: {noted:?}, atomically: true, encoding: .utf8) }} }}\n\
+             let d = D()\nNSApplication.shared.delegate = d\nNSApplication.shared.run()\n",
+            refuse = at("refuse"),
+            noted = at("quit-noted"),
+        );
+        std::fs::write(&src, code).unwrap();
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        let exe = app.join("Contents/MacOS/StandIn");
+        let ok = std::process::Command::new("swiftc").arg("-o").arg(&exe).arg(&src).status().unwrap().success();
+        assert!(ok, "swiftc");
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{id}</string><key>CFBundleExecutable</key><string>StandIn</string>\
+             <key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>{build}</string>\
+             <key>LSUIElement</key><true/></dict></plist>\n"
+        );
+        std::fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+        let signed = std::process::Command::new("/usr/bin/codesign").args(["-s", "-", "--force"]).arg(app).status();
+        assert!(signed.unwrap().success(), "codesign");
+    }
+
+    /// The apps running with `id` once `want` says so, 10 s at most.
+    #[cfg(target_os = "macos")]
+    fn until(world: &System, id: &str, want: impl Fn(&[i32]) -> bool) -> Vec<i32> {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let pids = world.apps(id).unwrap();
+            if want(&pids) || Instant::now() > end {
+                return pids;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// The real NSRunningApplication (through osascript), proc_pidpath and open, on a stand-in app: after a swap it
+    /// quits as ⌘Q asks and the new one opens; one that says no runs on, and is never forced. By hand, on a Mac with
+    /// swiftc: `cargo test --bin pointman a_real_app -- --ignored`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "opens a stand-in app on this Mac, built with swiftc"]
+    fn a_real_app_quits_after_a_swap_and_the_new_one_opens() {
+        let d = scratch("real");
+        let (app, id) =
+            (d.join("Applications/StandIn.app"), format!("dev.pointman.appswap-standin-{}", std::process::id()));
+        let swap_in = |build: &str| {
+            let new = d.join(format!("new-{build}/StandIn.app"));
+            stand_in(&d, &new, &id, build);
+            rename_swap(&new, &app).unwrap();
+            std::fs::remove_dir_all(&new).unwrap(); // the old app, removed as update() does
+        };
+        stand_in(&d, &app, &id, "100");
+        let world = System::default();
+        let opened = std::process::Command::new("/usr/bin/open").arg("-g").arg("-a").arg(&app).status().unwrap();
+        assert!(opened.success());
+        let first = until(&world, &id, |p| !p.is_empty());
+        assert_eq!(first.len(), 1, "it runs");
+        let mut s = AppSwap::new(app.clone(), Arc::new(System::default()));
+        s.quit_wait = Duration::from_secs(5);
+        s.look();
+        assert_eq!(s.behind(), None, "it runs the app there");
+        assert_eq!(world.program(first[0]), app.join("Contents/MacOS/StandIn").canonicalize().ok());
+        swap_in("200");
+        assert_eq!(world.program(first[0]), None, "its program's removed");
+        s.look();
+        assert_eq!(s.behind().as_deref(), Some("200"));
+        assert_eq!(s.quit_old(), Ok(1));
+        assert_eq!(std::fs::read_to_string(d.join("quit-noted")).unwrap(), "100", "its own quit path ran");
+        s.reopen().unwrap();
+        let second = until(&world, &id, |p| !p.is_empty());
+        assert_eq!(second.len(), 1, "the new one runs");
+        assert_ne!(second, first);
+        assert_eq!(world.program(second[0]), app.join("Contents/MacOS/StandIn").canonicalize().ok());
+        // swapped again while it says no: asked, waited for, and left running
+        std::fs::write(d.join("refuse"), "").unwrap();
+        swap_in("300");
+        assert_eq!(s.quit_old(), Err(1));
+        assert_eq!(world.apps(&id).unwrap(), second, "never forced");
+        assert_eq!(s.behind().as_deref(), Some("300"));
+        // and it goes once it's let
+        std::fs::remove_file(d.join("refuse")).unwrap();
+        world.quit(second[0]).unwrap();
+        assert!(until(&world, &id, |p| p.is_empty()).is_empty());
+        assert_eq!(std::fs::read_to_string(d.join("quit-noted")).unwrap(), "200");
     }
 }

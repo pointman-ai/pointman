@@ -12,7 +12,9 @@
 //!   behind is updated without anyone asking while nothing is going on, the node itself last; and the node only
 //!   when it runs a build core gave it, so one installed by hand from a branch stays until a person taps Update.
 //! - **An app's own node** (`in_app`) is updated by swapping in the whole new Pointman app (appswap.rs), offered when
-//!   GitHub has a newer build and done when asked; keeping up to date leaves it to the app's in-app updates.
+//!   GitHub has a newer build and done when asked; keeping up to date leaves it to the app's in-app updates. A
+//!   Pointman that runs on from the app swapped out needs a restart, which quits it as ⌘Q does and opens the new one
+//!   (MB-628).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -281,11 +283,19 @@ impl Health {
 
     // ------------------------------------------------------------ checking
 
-    /// Every part this machine runs now, each once.
-    pub async fn check(&self) -> Vec<Value> {
+    /// Every part this machine runs now, each once; `asked` for a check someone asked for (a `health.check` job:
+    /// `pointman upgrade --nodes`, the apps' Check), which reads what it would keep afresh.
+    pub async fn check(&self, asked: bool) -> Vec<Value> {
         let _one = self.checking.lock().await;
         if let Some(s) = self.swap.clone() {
-            let _ = tokio::task::spawn_blocking(move || s.refresh()).await; // GitHub's newest Pointman, hourly
+            // GitHub's newest Pointman, hourly or when asked (MB-628: "up to date" two minutes after a publish,
+            // thread 649 [19666]), and whether a Pointman runs on from an app swapped out
+            let kept = if asked { Duration::ZERO } else { appswap::FEED_KEPT };
+            let _ = tokio::task::spawn_blocking(move || {
+                s.refresh(kept);
+                s.look();
+            })
+            .await;
         }
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
@@ -361,13 +371,21 @@ impl Health {
                 ))),
             _ => p.version(Some(pkg.to_string())),
         };
-        // an app's own node: a newer Pointman is its update, the whole app (appswap.rs)
-        match self.swap.as_ref().and_then(|s| s.offer()) {
-            Some(r) => p
+        // an app's own node: a newer Pointman is its update, the whole app (appswap.rs); one running on from the app
+        // swapped out needs a restart, which quits it and opens the new one (MB-628)
+        let (offer, behind) = (self.swap.as_ref().and_then(|s| s.offer()), self.swap.as_ref().and_then(|s| s.behind()));
+        let mut needs = vec![];
+        needs.extend(offer.is_some().then_some("update"));
+        needs.extend(behind.is_some().then_some("restart"));
+        match (offer, behind) {
+            (Some(r), _) => p
                 .latest(Some(r.build.clone()))
-                .needs(&["update"])
+                .needs(&needs)
                 .why(Some(format!("Pointman {} is out: updating swaps in the whole app", r.build))),
-            None => p,
+            (None, Some(build)) => {
+                p.needs(&needs).why(Some(format!("Pointman {build} is installed: quit and reopen it to use it")))
+            }
+            (None, None) => p,
         }
     }
 
@@ -405,8 +423,13 @@ impl Health {
 
     /// Checks and tells core; learns from its answer which build of the node it has.
     pub async fn report(&self) -> Vec<Value> {
+        self.report_as(false).await
+    }
+
+    /// [`Health::report`], of a check someone asked for or not ([`Health::check`]).
+    async fn report_as(&self, asked: bool) -> Vec<Value> {
         self.hash_self().await;
-        let mut parts = self.check().await;
+        let mut parts = self.check(asked).await;
         match self.send(&parts).await {
             Ok(Some(answer)) => {
                 let before = self.node_part();
@@ -465,7 +488,7 @@ impl Health {
     /// `health.check` (check and report now) or `health.fix` ({part, action, force, person}).
     pub async fn perform(&self, cmd: &Command) -> Outcome {
         if cmd.kind == "health.check" {
-            let parts = self.report().await;
+            let parts = self.report_as(true).await;
             let due = parts.iter().filter(|p| p["needs"].as_array().is_some_and(|n| !n.is_empty())).count();
             return Outcome {
                 status: "done",
@@ -579,12 +602,42 @@ impl Health {
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| format!("{m}'s Pointman wasn't updated, and runs on as it was: {e}"))?;
-            said = format!(
-                "{m}'s Pointman is updated to {} ({}): it opens again, and its node restarts",
-                r.marketing, r.build
-            );
+            // the Pointman running is the old app's: it quits as ⌘Q asks, then the new one opens (MB-628)
+            let s = swap.clone();
+            let quit = tokio::task::spawn_blocking(move || s.quit_old()).await.unwrap_or(Err(1));
+            said = match quit {
+                Ok(0) => format!(
+                    "{m}'s Pointman is updated to {} ({}): it opens, and its node restarts",
+                    r.marketing, r.build
+                ),
+                Ok(_) => format!(
+                    "{m}'s Pointman is updated to {} ({}): it quits and opens again, and its node restarts",
+                    r.marketing, r.build
+                ),
+                Err(_) => format!(
+                    "{m}'s Pointman {} is installed, but the app didn't quit when asked: quit and reopen it to use it. \
+                     Its node restarts",
+                    r.build
+                ),
+            };
             info!("health: {said}");
-            reopen = Some(swap);
+            reopen = quit.is_ok().then_some(swap);
+        } else if let (Some(swap), "restart") = (self.swap.clone(), action) {
+            // a Pointman running on from the app swapped out (it didn't quit then): asked again, then the new one opens
+            let s = swap.clone();
+            let build = appswap::bundle_version(&swap.app).unwrap_or_else(|| "the new build".into());
+            match tokio::task::spawn_blocking(move || s.quit_old()).await.unwrap_or(Err(1)) {
+                Ok(0) => {}
+                Ok(_) => {
+                    said = format!("{m}'s Pointman quits and opens again as {build}, and its node restarts");
+                    reopen = Some(swap);
+                }
+                Err(_) => {
+                    said = format!(
+                        "{m}'s Pointman didn't quit when asked: quit and reopen it to use {build}. Its node restarts"
+                    )
+                }
+            }
         } else if action == "update" {
             let (server, token, exe) = (self.o.server.clone(), self.o.token.clone(), self.o.exe.clone());
             let commit = tokio::task::spawn_blocking(move || install(&server, &token, &exe))
@@ -1003,7 +1056,7 @@ mod tests {
         assert_eq!(p.latest, Some("b".repeat(40)));
         assert_eq!(p.why.as_deref(), Some("the Pointman app's own node: it's updated with the app"));
         // GitHub can't be reached: a check offers nothing
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         assert!(parts[0]["needs"].as_array().unwrap().is_empty(), "{}", parts[0]);
         assert!(h.keep_current(&parts).await.is_empty());
         let e = h.fix("node", "update", true, None, None).await.unwrap_err();
@@ -1022,7 +1075,7 @@ mod tests {
         let h = health_at(&d, exe, None, Arc::new(fake), None);
         h.hash_self().await;
         core_says(&h, &format!("{:x}", Sha256::digest(b"this build"))); // core's build, so one it would keep current
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         assert_eq!((parts[0]["needs"].clone(), parts[0]["latest"].clone()), (json!(["update"]), json!("200")));
         assert_eq!(parts[0]["why"], "Pointman 200 is out: updating swaps in the whole app");
         assert_eq!(h.core_builds().len(), 1);
@@ -1032,6 +1085,69 @@ mod tests {
         let e = h.fix("node", "update", true, None, None).await.unwrap_err();
         assert!(e.contains("isn't run by launchd or systemd"), "{e}");
         assert_eq!(std::fs::read(d.join(exe)).unwrap(), b"this build");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_check_someone_asks_for_reads_github_s_list_afresh() {
+        // 202610231106 published at 11:15, and `pointman upgrade --nodes` said "up to date" at 11:16 and 11:18 (thread
+        // 649 [19666]): the list read before it was kept an hour
+        let d = scratch("appasked");
+        let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
+        let mut fake = appswap::Fake::new(&d.join("Applications/Pointman.app"));
+        fake.publish("200", b"a DMG", &"0".repeat(64));
+        let fake = Arc::new(fake);
+        let h = health_at(&d, exe, None, fake.clone(), None);
+        let latest = |parts: &[Value]| parts[0]["latest"].clone();
+        assert_eq!(latest(&h.check(false).await), json!("200"));
+        fake.web.lock().unwrap().insert(appswap::FEED.into(), appswap::Fake::list("300"));
+        assert_eq!(latest(&h.check(false).await), json!("200"), "the hourly check keeps the list it read");
+        assert_eq!(fake.gets.lock().unwrap().len(), 1);
+        // a health.check job is someone asking: `pointman upgrade --nodes` asks for one before it reads the node's
+        let cmd = Command {
+            id: 7,
+            kind: "health.check".into(),
+            params: json!({}),
+            machine: Some("studio".into()),
+            created_by: Some("loupe".into()),
+        };
+        let out = h.perform(&cmd).await;
+        let parts = out.result.unwrap()["parts"].as_array().unwrap().clone();
+        assert_eq!((parts[0]["needs"].clone(), latest(&parts)), (json!(["update"]), json!("300")));
+        assert_eq!(parts[0]["why"], "Pointman 300 is out: updating swaps in the whole app");
+        assert_eq!(fake.gets.lock().unwrap().len(), 2, "read afresh");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_pointman_running_on_from_the_app_swapped_out_needs_a_restart() {
+        // the Air: Pointman 202610230854 installed, its app running since 21 Oct (thread 649 [19664])
+        let d = scratch("appbehind");
+        let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
+        let app = d.join("Applications/Pointman.app");
+        let fake = Arc::new(appswap::Fake::new(&app));
+        let h = health_at(&d, exe, None, fake.clone(), None);
+        fake.launch(501, false);
+        let parts = h.check(false).await;
+        assert!(parts[0]["needs"].as_array().unwrap().is_empty(), "it runs the app there: {}", parts[0]);
+        // swapped out under it (its program removed): the app there is another build
+        appswap::Fake::make_app(&d.join("new/Pointman.app"), "200", "new node");
+        std::fs::remove_dir_all(&app).unwrap();
+        std::fs::rename(d.join("new/Pointman.app"), &app).unwrap();
+        let parts = h.check(false).await;
+        assert_eq!(parts[0]["needs"], json!(["restart"]));
+        assert_eq!(parts[0]["why"], "Pointman 200 is installed: quit and reopen it to use it");
+        assert!(h.keep_current(&parts).await.is_empty(), "never quit without someone asking");
+        assert_eq!(fake.pids(), [501]);
+        // and a newer build out besides: its update quits the old one too
+        fake.web.lock().unwrap().insert(appswap::FEED.into(), appswap::Fake::list("300"));
+        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_by: None };
+        let parts = h.perform(&cmd).await.result.unwrap()["parts"].as_array().unwrap().clone();
+        assert_eq!(
+            (parts[0]["needs"].clone(), parts[0]["latest"].clone()),
+            (json!(["update", "restart"]), json!("300"))
+        );
+        assert_eq!(parts[0]["why"], "Pointman 300 is out: updating swaps in the whole app");
     }
 
     #[tokio::test]
@@ -1143,7 +1259,7 @@ mod tests {
         assert_eq!((got[3]["state"].clone(), got[3]["needs"].clone()), (json!("failing"), json!(["update"])));
         assert_eq!(got[3]["why"], "the profile of @ux2, @ux3, but not installed on studio");
         // in a check, beside the behaviours, and never a behaviour part of its own
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         assert!(parts.iter().any(|p| p["id"] == "extension/shipwright" && p["kind"] == "profile"), "{parts:?}");
         assert!(!parts.iter().any(|p| p["kind"] == "behavior"), "{parts:?}");
     }
@@ -1159,7 +1275,7 @@ mod tests {
             "[extension]\nid = \"karpathy\"\nversion = \"0.1.0\"\n\n[behavior]\n",
         )
         .unwrap();
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         let ids: Vec<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["node", "node/sessions", "extension/karpathy"]);
     }
@@ -1176,9 +1292,9 @@ mod tests {
         let w = Watch::new("studio".into(), Arc::new(Nowhere));
         let h = health_with(&d, Some(w.clone()));
         let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(ids(&h.check().await), ["node", "node/sessions"]);
+        assert_eq!(ids(&h.check(false).await), ["node", "node/sessions"]);
         w.take(Ok(Reading { pid: 41831, kb: 13_841_152, cpu: 140.0 }));
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         assert_eq!(ids(&parts), ["node", "node/sessions", "fseventsd"]);
         assert_eq!((parts[2]["kind"].as_str(), parts[2]["state"].as_str()), (Some("service"), Some("failing")));
         assert!(parts[2]["why"].as_str().unwrap().starts_with("13.2 GB, 140% CPU"), "{}", parts[2]);
@@ -1199,10 +1315,10 @@ mod tests {
         let h = health_at(&d, "pointman-node", None, Arc::new(appswap::Fake::new(&d)), Some(k.clone()));
         let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         k.look();
-        assert_eq!(ids(&h.check().await), ["node", "node/sessions"], "off: no part");
+        assert_eq!(ids(&h.check(false).await), ["node", "node/sessions"], "off: no part");
         crate::awake::write(&file, Some(true)).unwrap();
         k.look();
-        let parts = h.check().await;
+        let parts = h.check(false).await;
         assert_eq!(ids(&parts), ["node", "node/sessions", "node/awake"]);
         assert_eq!(parts[2]["why"], "keeps this Mac awake (node.keep_awake)");
     }
