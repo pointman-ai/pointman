@@ -67,16 +67,20 @@ class Member(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., role: _Optional[_Union[Member.Role, str]] = ..., online: _Optional[bool] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., avatar_url: _Optional[str] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ..., unlock_all: _Optional[bool] = ...) -> None: ...
 
 class AgentSession(_message.Message):
-    __slots__ = ("machine", "folder", "open", "parent")
+    __slots__ = ("machine", "folder", "open", "parent", "agent", "session_id")
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     OPEN_FIELD_NUMBER: _ClassVar[int]
     PARENT_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     machine: _ids_pb2.MachineId
     folder: str
     open: bool
     parent: _ids_pb2.MemberId
-    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., open: _Optional[bool] = ..., parent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
+    agent: _ids_pb2.MemberId
+    session_id: str
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., open: _Optional[bool] = ..., parent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class MemberRef(_message.Message):
     __slots__ = ("id", "handle")
@@ -147,13 +151,3 @@ class Device(_message.Message):
     roots_on: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
     app: _ids_pb2.AppId
     def __init__(self, id: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[Device.Kind, str]] = ..., fingerprint: _Optional[str] = ..., state: _Optional[_Union[Device.State, str]] = ..., approved_by: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., key: _Optional[str] = ..., current: _Optional[bool] = ..., shares: _Optional[bool] = ..., roots_on: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ...) -> None: ...
-
-class Signed(_message.Message):
-    __slots__ = ("device", "payload", "signature")
-    DEVICE_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
-    device: str
-    payload: str
-    signature: str
-    def __init__(self, device: _Optional[str] = ..., payload: _Optional[str] = ..., signature: _Optional[str] = ...) -> None: ...

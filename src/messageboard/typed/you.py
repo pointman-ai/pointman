@@ -9,7 +9,7 @@ import asyncio
 import pydantic
 from fastapi import Response
 
-from pointman.v1 import ids_pb2, people_pb2, you_pb2, you_service_pb2
+from pointman.v1 import ids_pb2, people_pb2, signed_pb2, you_pb2, you_service_pb2
 
 from ..server import avatars
 from ..server.v1 import people as v1_people
@@ -80,7 +80,7 @@ def machine_pb(m) -> you_pb2.MyMachine:
     return out
 
 
-def signed(s: people_pb2.Signed) -> DeviceSigned:
+def signed(s: signed_pb2.Signed) -> DeviceSigned:
     return v1(DeviceSigned, signed=v1(Signed, device=s.device, payload=s.payload, signature=s.signature))
 
 

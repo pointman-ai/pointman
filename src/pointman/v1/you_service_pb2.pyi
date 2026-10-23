@@ -4,6 +4,7 @@ from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import you_pb2 as _you_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -202,8 +203,8 @@ class JoinDeviceRequest(_message.Message):
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
     device: _ids_pb2.DeviceId
-    signed: _people_pb2.Signed
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_people_pb2.Signed, _Mapping]] = ...) -> None: ...
+    signed: _signed_pb2.Signed
+    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class JoinDeviceResponse(_message.Message):
     __slots__ = ("device",)
@@ -216,8 +217,8 @@ class LeaveDeviceRequest(_message.Message):
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
     device: _ids_pb2.DeviceId
-    signed: _people_pb2.Signed
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_people_pb2.Signed, _Mapping]] = ...) -> None: ...
+    signed: _signed_pb2.Signed
+    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class LeaveDeviceResponse(_message.Message):
     __slots__ = ("device",)

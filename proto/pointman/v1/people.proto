@@ -52,15 +52,21 @@ message Member {
   }
 }
 
-// Where an agent's session runs.
+// An agent's session: where it runs, and whether it's open. Inside a Member, and on its own (GetAgentSession).
 message AgentSession {
-  // The machine it runs on.
+  option (google.api.resource) = { type: "pointman.ai/AgentSession" pattern: "workspaces/{workspace}/agents/{agent}/session" };
+  // The machine it runs on: the registry's, else its member's, else where its machine reports it.
   optional MachineId machine = 1;
-  // Its folder there.
+  // Its folder there: the registry's, else its member's, else as its machine reports it.
   optional string folder = 2;
-  bool open = 3;
-  // The agent it's a session of.
+  // That session is open now (unset with no session).
+  optional bool open = 3;
+  // The agent it's a session of, when it's a session's own member.
   optional MemberId parent = 4;
+  // The agent.
+  MemberId agent = 5;
+  // Its session: its member's own, else the one core keeps for it, else its newest run's.
+  optional string session_id = 6;
 }
 
 // A member the way people name them: an id, or a handle.
@@ -138,16 +144,4 @@ message Device {
     STATE_ROOT = 2;     // pinned on a machine
     STATE_JOINED = 3;   // let in by one of your devices that's in
   }
-}
-
-// A request signed by one of your devices that's in (docs/dev/terminals-signing.md): core checks it, and passes it
-// to the node unchanged, which checks it against the devices pinned there.
-message Signed {
-  // The signing device's fingerprint.
-  string device = 1 [(buf.validate.field).string = {min_len: 1, max_len: 19}];
-  // What's asked, as JSON with sorted keys and no spaces: its op and ws, ts (unix seconds) and nonce (32 hex),
-  // and machine for what one machine does.
-  string payload = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
-  // ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload: base64 of the raw r‖s (64 bytes).
-  string signature = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
 }

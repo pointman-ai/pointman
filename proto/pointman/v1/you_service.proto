@@ -21,6 +21,7 @@ import "pointman/v1/common.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/signed.proto";
 import "pointman/v1/you.proto";
 
 service MeService {

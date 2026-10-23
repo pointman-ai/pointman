@@ -72,7 +72,7 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         out.avatar_url = m.avatar_url
     if m.session is not None:
         s = out.session
-        s.open = m.session.open
+        s.agent.value, s.open = m.id, m.session.open
         if m.session.machine:
             s.machine.value = m.session.machine
             out.machine.value = m.session.machine
