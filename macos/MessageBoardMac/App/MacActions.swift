@@ -36,6 +36,14 @@ struct MacActions {
         return content.project
     }
 
+    /// the agent Choose Voice… picks for (VOICE-8): the profile on top of the window's pages, an agent's (not a session's),
+    /// for owners and admins
+    var voiceAgent: String? {
+        guard model.canEditAgents, case .profile(let handle)? = nav.detailPath.last,
+              model.members.contains(where: { $0.handle == handle && $0.isAgent && !$0.isSession }) else { return nil }
+        return handle
+    }
+
     /// the task the task keys act on (MB-576): the focused board's selected card, or a task's card on its own in the
     /// focused panel, while it's on the board
     var keyTask: String? { model.projects.keyTask.flatMap { model.projects.items[$0] != nil ? $0 : nil } }
@@ -63,6 +71,7 @@ struct MacActions {
             guard let content = panels.focusedPanel?.content, content.kind == .project, let key = content.project else { return false }
             return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
         case "project.archive": return archiveTarget.map { model.canArchive($0) || model.canRestore($0) } ?? false
+        case "profile.choose_voice": return voiceAgent != nil
         // the selected card on the focused board, or a task's card on its own there (MB-576)
         case "task.close_done", "task.close_not_needed", "task.close_duplicate": return keyTask.map(model.canClose) ?? false
         case "task.delete": return keyTask.map(model.canDelete) ?? false
@@ -146,6 +155,9 @@ struct MacActions {
             nav.sidebar = .today
             model.todayStore.asked = id == "today.history" ? .history : .addTodo
         case "project.settings": post(.projectSettings)     // the board's own sheet (ProjectBoardView)
+        case "profile.choose_voice":                        // the profile's own picker (AgentSettingsSection)
+            guard let handle = voiceAgent else { return false }
+            post(.chooseVoice, handle)
         case "project.archive":                             // a live board asks first; an archived one comes back
             guard let key = archiveTarget else { return false }
             if model.canRestore(key) { Task { await model.restoreProject(key) } } else { model.askArchive(key) }

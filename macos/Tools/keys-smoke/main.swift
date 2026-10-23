@@ -3624,7 +3624,7 @@ Task { @MainActor in
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "voice" {         // just these: KEYS_SMOKE_ONLY=voice
-        await voiceChecks(model: model)
+        await voiceChecks(model: model, nav: nav, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -5429,7 +5429,7 @@ Task { @MainActor in
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
-        await voiceChecks(model: model)                                     // an agent's voice picker (VoiceKeys.swift, VOICE-8)
+        await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme

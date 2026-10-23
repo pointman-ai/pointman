@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 166)
+        XCTAssertEqual(keys.actions.count, 167)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,7 +41,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In the Voice Picker", "Panels", "App"])
+                        "An Agent's Profile", "In the Voice Picker", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -148,8 +148,9 @@ final class KeysTests: XCTestCase {
             "task.delete": ["opt+cmd+delete"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
-            // an agent's voice picker (VOICE-8, thread 17032 [18842]): ↑↓ (and Neovim's j/k) through the voices, Space plays,
-            // ↩ picks, ⌥←/→ the speed, Esc closes
+            // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
+            // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
+            "profile.choose_voice": ["opt+cmd+v"],
             "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
         ]

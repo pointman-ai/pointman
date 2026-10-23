@@ -141,6 +141,8 @@ struct BoardCommands: Commands {
             item("New Thread", "new.thread", act)
             item("New Channel…", "new.channel", act)
             item("New Direct Message…", "new.dm", act)
+            Divider()
+            item("Choose Voice…", "profile.choose_voice", act)     // the shown agent's, as Finder's Get Info is here (VOICE-8)
         }
         CommandMenu("Thread") {
             item("Reply", "thread.reply", act)

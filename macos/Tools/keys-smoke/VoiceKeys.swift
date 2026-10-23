@@ -5,11 +5,12 @@ import SwiftUI
 // window of its own off screen, taking real keyDowns, its voices, samples and saves from a stand-in desk: no board, no
 // node, and the samples are silence. ↑↓ and j/k move through the voices, Space plays the one the keys are on (and stops
 // it; a second play of one comes from what's kept), ⌥←/→ change the speed within 0.5–2, Return picks: one @scene has is
-// refused here, core's 409 is said as it comes, and a free one is saved with the speed and closes the picker. Esc closes
-// without saving; a 403 turns it read-only; while the model downloads, the progress shows instead of the list, and the
-// list once it's in. What it shows is read from VoicePickerProbe. With KEYS_SMOKE_SHOTS set: the profile with its Voice
-// row, the picker with a sample on its way, a 409 said, and the download, by day and by night. `KEYS_SMOKE_ONLY=voice`
-// runs just these.
+// refused here; core's 409 (@loupe took Emma since the list came) is said as it comes and Emma is marked @loupe's after it;
+// a free one is saved with the speed and closes the picker. Esc closes without saving; a 403 turns it read-only; while the
+// model downloads, the progress shows instead of the list, and the list once it's in. In the main window, ⌥⌘V (Choose
+// Voice…, profile.choose_voice) opens the picker from an agent's profile, and does nothing on a person's. What it shows
+// is read from VoicePickerProbe. With KEYS_SMOKE_SHOTS set: the profile with its Voice row, the picker with a sample on its
+// way, a 409 said, and the download, by day and by night. `KEYS_SMOKE_ONLY=voice` runs just these.
 
 /// A stand-in desk's record: each sample asked and each save's body, as "sample af_heart 1.2" and "save {…}".
 final class VoiceDeskLog: @unchecked Sendable {
@@ -31,7 +32,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     return d
 }
 
-@MainActor func voiceChecks(model: AppModel) async {
+@MainActor func voiceChecks(model: AppModel, nav: Navigator, main: SmokeWindow) async {
     let voices: [VoiceOption] = [
         .init(id: "af_heart", name: "Heart", language: "en-US", gender: "female"),
         .init(id: "af_bella", name: "Bella", language: "en-US", gender: "female"),
@@ -47,11 +48,15 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
      {"id": "mem_14", "handle": "scene", "name": "Scene", "machine": "nixos", "voice": "af_bella", "voice_speed": 1},
      {"id": "mem_15", "handle": "cairn", "name": "Cairn", "machine": "mac-m4", "voice": "bm_george"}]
     """
-    guard let all = try? JSONDecoder().decode([BoardV1.Agent].self, from: Data(agentsJSON.utf8)), let ux2 = all.first else {
+    let loupeJSON = #"{"id": "mem_16", "handle": "loupe", "name": "Loupe", "machine": "mac-m4", "voice": "bf_emma"}"#
+    guard let all = try? JSONDecoder().decode([BoardV1.Agent].self, from: Data(agentsJSON.utf8)), let ux2 = all.first,
+          let loupe = try? JSONDecoder().decode(BoardV1.Agent.self, from: Data(loupeJSON.utf8)) else {
         check("voice: the stand-in agents", false)
         return
     }
-    let taken409 = "@scene has the voice bf_emma already: one agent per voice in a workspace."
+    // @loupe takes Emma after the list came: core's 409 names it, and the agents asked for after it have it
+    let taken409 = "@loupe has the voice bf_emma already: one agent per voice in a workspace."
+    let emmaTaken = Locked(false)
     let log = VoiceDeskLog()
     /// `answers`: voice.voices' answers in turn, the last one kept; `refuse`: a save's status for a voice
     func desk(_ answers: [VoiceList], refuse: [String: Int] = [:]) -> VoiceDesk {
@@ -69,13 +74,15 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
                 try await Task.sleep(for: .milliseconds(300))
                 return silentWAV()
             },
-            agents: { all },
+            agents: { emmaTaken.withLock { $0 } ? all + [loupe] : all },
             save: { change in
                 let body = String(decoding: (try? JSONSerialization.data(withJSONObject: change.body, options: .sortedKeys)) ?? Data(), as: UTF8.self)
                 log.note("save \(body)")
                 let voice = change.voice.flatMap { $0 } ?? ux2.voice ?? ""
                 switch refuse[voice] {
-                case 409: throw APIError.http(409, taken409)
+                case 409:
+                    emmaTaken.withLock { $0 = true }
+                    throw APIError.http(409, taken409)
                 case 403: throw APIError.http(403, "Owners and admins only.")
                 default: break
                 }
@@ -198,16 +205,18 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
           seen()?.selected == "af_bella" && refused == "@scene has Bella already: pick another." && log.all.isEmpty && closed == 0,
           "on \(seen()?.selected ?? "none"), said \(refused ?? "nothing"), sent \(log.all), closed \(closed)")
 
-    // Return on Emma, which core says @scene took meanwhile: its 409 as it comes, still open
+    // Return on Emma, which core says @loupe took since the list came: its 409 as it comes, still open, and Emma marked
+    // @loupe's once the agents are asked for again
     await open(desk([ready], refuse: ["bf_emma": 409]))
     log.clear()
     await keys("down", "down", "opt+left")
     await keys("enter")
-    await settle(0.4)
+    for _ in 0..<40 where seen()?.taken["bf_emma"] == nil { await settle(0.05) }
     let conflict = seen()?.problem
-    check("voice: core's 409 is said as it comes, the picker stays open, and the pick sent the voice and speed",
-          conflict == taken409 && closed == 0 && log.all == [#"save {"voice":"bf_emma","voice_speed":1.1}"#],
-          "said \(conflict ?? "nothing"), closed \(closed), sent \(log.all)")
+    check("voice: core's 409 is said as it comes, the picker stays open, the pick sent the voice and speed, and Emma is @loupe's after",
+          conflict == taken409 && closed == 0 && log.all == [#"save {"voice":"bf_emma","voice_speed":1.1}"#]
+            && seen()?.taken["bf_emma"] == "loupe",
+          "said \(conflict ?? "nothing"), closed \(closed), sent \(log.all), Emma's \(seen()?.taken["bf_emma"] ?? "nobody's")")
     await shots("409", of: window)
 
     // Return on Fenrir: saved with the speed, and closed
@@ -255,6 +264,60 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
           waiting?.downloading == true && seen()?.downloading == false && seen()?.selected == "af_heart" && seen()?.keys == true,
           "first \(waiting?.downloading == true ? "downloading" : "not downloading"), then \(seen()?.downloading == false ? "the list" : "still downloading"), "
             + "on \(seen()?.selected ?? "none")")
+
+    // ⌥⌘V (Choose Voice…) in the main window: the picker from @ux2's profile on top of the pages, nothing from a person's.
+    // Its core, its members and its desk are stand-ins, put back after.
+    if let api = model.api {
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            for (handle, kind) in [("ux2", "agent"), ("james", "human")] where path.contains("/members/\(handle)") {
+                return (200, Data(#"{"member": {"id": "mem_1", "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
+            }
+            if path.hasSuffix("/agents/ux2") {
+                return (200, Data(#"{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "source": "node", "wakes": true, "voice": "af_heart", "voice_speed": 1.2}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        _ = try? await model.workspaceID(BoardV1(api))                 // an owner's: owners and admins choose voices
+        let keptMembers = model.members, keptMake = VoiceDesk.make, keptPath = nav.detailPath
+        model.members = keptMembers.filter { !["ux2", "james"].contains($0.handle) }
+            + [Member(id: 12, handle: "ux2", name: "UX2", kind: "agent", description: nil, lastSeen: nil, wake: true),
+               Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)]
+        VoiceDesk.make = { _, _ in desk([ready]) }
+        window.contentView = nil                                      // only the sheet's picker notes what it shows
+        window.orderOut(nil)
+        await settle(0.3)
+        VoicePickerProbe.seen = nil
+        main.makeFirstResponder(nil)
+        nav.detailPath = [.profile("james")]
+        await settle(1.5)
+        await press("opt+cmd+v", window: main)
+        await settle(0.8)
+        let onPerson = main.attachedSheet != nil
+        nav.detailPath = [.profile("ux2")]
+        await settle(1.5)
+        let live = MacActions(model: model, nav: nav).can("profile.choose_voice")
+        await press("opt+cmd+v", window: main)
+        for _ in 0..<40 where main.attachedSheet == nil || (seen()?.voices.isEmpty ?? true) { await settle(0.05) }
+        let sheet = main.attachedSheet
+        let opened = seen()
+        if let sheet { await press("escape", window: sheet) }
+        for _ in 0..<20 where main.attachedSheet != nil { await settle(0.05) }
+        let closedByEsc = main.attachedSheet == nil
+        check("voice: ⌥⌘V (Choose Voice…) opens @ux2's picker from its profile, Esc closes it, and it does nothing on a person's",
+              !onPerson && live && sheet != nil && opened?.voices == voices.map(\.id) && opened?.selected == "af_heart" && closedByEsc,
+              "on @james's \(onPerson ? "a sheet" : "nothing"), live on @ux2's \(live), sheet \(sheet != nil), "
+                + "voices \(opened?.voices.count ?? 0) on \(opened?.selected ?? "none"), closed by Esc \(closedByEsc)")
+        nav.detailPath = keptPath
+        await settle(0.5)
+        if let left = main.attachedSheet { main.endSheet(left) }
+        model.members = keptMembers
+        VoiceDesk.make = keptMake
+    } else {
+        check("voice: the main window's API", false)
+    }
 
     // shots: Fenrir's sample on its way (the stand-in's never comes) with the note after 5 s; the profile's Voice row
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil {

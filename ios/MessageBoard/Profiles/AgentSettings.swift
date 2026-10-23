@@ -78,6 +78,9 @@ struct AgentSettingsSection: View {
         }
         .task(id: handle) { await load() }
         .onChange(of: model.agentUpdated) { _, a in if let a, a.handle == handle { agent = a } }
+        .onReceive(NotificationCenter.default.publisher(for: .chooseVoice)) { note in      // the Mac's Choose Voice…
+            if note.object as? String == handle, agent != nil, canEdit { pickingVoice = true }
+        }
         .sheet(isPresented: $pickingVoice) {
             if let agent, let api = model.api {
                 VoicePicker(agent: agent, desk: VoiceDesk.make(api, agent), saved: { self.agent = $0 }, close: { pickingVoice = false })

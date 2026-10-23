@@ -121,6 +121,11 @@ struct VoiceDesk {
     }
 }
 
+extension Notification.Name {
+    /// object: an agent's handle, whose profile opens its voice picker (the Mac's Choose Voice…, ⌥⌘V)
+    static let chooseVoice = Notification.Name("mb.chooseVoice")
+}
+
 enum AgentVoices {
     /// core's bounds for `voice_speed`, and the picker's step
     static let speeds: ClosedRange<Double> = 0.5...2

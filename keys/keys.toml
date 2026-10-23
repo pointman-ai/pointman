@@ -950,7 +950,16 @@ keys = ["shift+h"]
 doc = "Fold everything back to one row for each agent"
 on = ["mac"]
 
-# The voice picker (voice.*): an agent's voice in calls, from the Voice row on its profile (VOICE-8)
+# An agent's profile (profile.*): its voice in calls (VOICE-8)
+
+[[action]]
+id = "profile.choose_voice"
+name = "Choose Voice…"
+keys = ["opt+cmd+v"]
+doc = "Open the voice picker of the agent whose profile is shown (owners and admins)"
+on = ["mac"]
+
+# The voice picker (voice.*): an agent's voice in calls, from the Voice row on its profile or Choose Voice… (VOICE-8)
 
 [[action]]
 id = "voice.next"
