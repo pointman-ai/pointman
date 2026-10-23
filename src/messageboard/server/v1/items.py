@@ -520,15 +520,17 @@ def item_posts(item: str, after: str | None = None, limit: int = Query(50, ge=1,
                                                           "that thread already): post_count counts these"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
-    with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
-    as `after`, is the page before."""
+    """The posts about an item (post_message's task_id, /v1's `item`, its own thread's, and those whose text names
+    it: MB-618), newest first, each with its thread: in channels, as its card lists them (a DM's post can carry or
+    name it, but isn't listed). `next`, passed as `after`, is the page before."""
     it = item_row(c, w, item)
     before = decode("post", after) if after else None
-    rows = c.execute(f"""SELECT m.* FROM messages m JOIN items i ON i.id = ? WHERE {pj.LISTED}
+    pairs, args = pj.about([it["id"]])
+    rows = c.execute(f"""SELECT m.* FROM ({pairs}) a JOIN messages m ON m.id = a.post_id
+                         JOIN items i ON i.id = a.item_id WHERE {pj.LISTED}
                          {"AND " + pj.ELSEWHERE if elsewhere else ""} {"AND m.id < ?" if before else ""}
                          ORDER BY m.id DESC LIMIT ?""",
-                     (it["id"], *([before] if before else []), limit + 1)).fetchall()
+                     (*args, *([before] if before else []), limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
     roots = {r["thread_id"] or r["id"] for r in rows}

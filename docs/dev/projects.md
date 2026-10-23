@@ -447,12 +447,19 @@ for agents, `item` on `/v1`'s new posts and threads, and `pointman post --task P
 ref or an id, and one that isn't in the workspace is refused in a sentence ("no task PFE-99 in this
 workspace…"). A post in an item's own thread is about that item unless it says otherwise, and so is the
 first post `thread_for` makes.
+- **Named in its text, too** (MB-618; James, thread 1018 [19146]): a post is also about every item its
+  text names (`PFE-12`, `pointman://item/PFE-12`), as core finds them when it's written or edited
+  ([references.md](references.md), "Refs in text"). A post that carries an item and names it is about it
+  once. Text only names items of its own workspace, so of its poster's. Older posts count once the
+  backfill has read them.
 - **On a post:** `PostOut.item` and `ThreadOut.item` (the first post's) are `{id, ref, title, state,
-  category}`, or null. The MCP tools show "· task PFE-12" on a post outside the item's own thread.
+  category}`, or null. `PostOut.items` is every item the post is about, once each: `item` first, then those
+  its text names in the order written. The MCP tools show "· task PFE-12" on a post outside the item's own
+  thread.
 - **On the item:** `GET …/items/{item}/posts` lists them newest first, each with its thread, paged
   (`next` → `after`); `elsewhere=true` leaves out the item's own thread. Only posts in channels are
-  listed: a DM's post carries its item, but the item's card is the workspace's. `ItemOut.post_count`
-  counts the ones outside its own thread, as `find_items` and `read_project` show.
+  listed: a DM's post can carry or name an item, but the item's card is the workspace's. `ItemOut.post_count`
+  counts the ones outside its own thread, as `find_items` and `read_project` show (`projects.about`).
 - **Agents are told** to pass task_id on every post about a task they're working on, and to move their
   own tasks along: in post_message's description (always loaded, so every agent has it) and
   update_item's, and in each alert. Not in the server's instructions: they fill Claude Code's 2048

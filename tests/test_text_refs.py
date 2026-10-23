@@ -94,3 +94,45 @@ def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  #
     assert [(r["ref"]["state"], "Salary" in r["ref"]["label"]) for r in inside[:2]] == [("open", True), ("open", True)]
     # a deleted channel's name still matches its old name only while it's there: a ref to it isn't open
     assert all(r["ref"]["state"] != "open" for r in inside if r["ref"]["kind"] == "channel")
+
+
+def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
+    """MB-618 (James, thread 1018 [19146]): agents name tasks in their words more often than they pass task_id. A
+    post is about its task_id's task and every task its text names, once each: each lists and counts it, and the
+    post carries them all. An edit moves them; a DM's post names a task without being listed on it."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    a, b, d = (c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": t, "parent": "MB"},
+                      headers=james).json() for t in ("Voice picker", "Sign-in", "Docs"))
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Work", "text": "start"},
+               headers=scene).json()
+    p = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene,
+               json={"text": f"{b['ref']} needs {a['ref']} first, then {b['ref']} again", "item": d["ref"]}).json()
+
+    def post() -> dict:
+        return next(x for x in c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
+                    if x["id"] == p["id"])
+
+    def listed(task) -> list[str]:
+        return [x["post"]["id"] for x in c.get(f"/v1/workspaces/ws_1/items/{task['ref']}/posts?elsewhere=true",
+                                               headers=james).json()["items"]]
+
+    def count(task) -> int:
+        return c.get(f"/v1/workspaces/ws_1/items/{task['ref']}", headers=james).json()["post_count"]
+
+    got = post()
+    assert [i["ref"] for i in got["items"]] == [d["ref"], b["ref"], a["ref"]], got["items"]
+    assert got["item"]["ref"] == d["ref"]                     # older apps' one, as before
+    assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
+    # an edit: what it names now, and only that
+    c.patch(f"/v1/workspaces/ws_1/posts/{p['id']}", json={"text": f"only {a['ref']} and {d['ref']} now"},
+            headers=scene)
+    assert [i["ref"] for i in post()["items"]] == [d["ref"], a["ref"]]
+    assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
+    # a DM's post names it, but the task's card is the workspace's: not listed, not counted
+    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
+    c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "Aside", "text": f"about {b['ref']}"},
+           headers=james)
+    assert (listed(b), count(b)) == ([], 0)

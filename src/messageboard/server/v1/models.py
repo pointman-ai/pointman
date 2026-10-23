@@ -340,6 +340,10 @@ class PostOut(BaseModel):
                                                      "post")
     item: PostItemOut | None = Field(None, description="the project item it's about (its task_id, or the item whose "
                                                        "own thread it's in): a chip that opens it")
+    items: list[PostItemOut] = Field([], description="every project item it's about, once each: `item` first, then "
+                                                     "each its text names, in the order written (MB-618). Each "
+                                                     "lists it in its posts. An app that knows this shows these "
+                                                     "and leaves `item` for older ones")
 
 
 class LastPostOut(BaseModel):
@@ -1912,8 +1916,9 @@ class ItemOut(BaseModel):
     auto: bool = Field(False, description="a project's auto mode: when an item's last open need closes, its agents "
                                           "(its doers, else its owner) are told in its thread, each once it has "
                                           "nothing else in progress in the project")
-    post_count: int = Field(0, description="posts about it in channels outside its own thread: GET "
-                                           "…/items/{item}/posts?elsewhere=true lists them")
+    post_count: int = Field(0, description="posts about it in channels outside its own thread, carrying it or "
+                                           "naming it in their text (MB-618): GET …/items/{item}/posts?elsewhere=true "
+                                           "lists them")
     revision: int = Field(description="send it back as If-Match when you change it")
     created_at: str
     updated_at: str
