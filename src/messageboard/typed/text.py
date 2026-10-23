@@ -57,7 +57,7 @@ def view(msg, more: Callable[[str], str] = lambda after: f"more: after={after}")
 
 
 def present(msg, f: FieldDescriptor) -> bool:
-    if is_list(f):
+    if f.is_repeated:   # (a map too)
         return len(getattr(msg, f.name)) > 0
     if f.message_type is not None or f.has_presence:
         return msg.HasField(f.name)
