@@ -214,6 +214,14 @@ cover those.
 6. **Extensions (TYPES-9).** The 42 methods; one typed SDK and host. Two days.
 7. **Node and CLI internals (TYPES-10).** The socket's 21 ops typed from the same files. One day.
 
+## Later
+
+- **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
+  each computation's inputs and output, marked "same inputs, same answer", so it can be cached by its inputs, reused,
+  and recomputed only when an input changes. Today each is cached by hand in its own way: references found in text
+  (text_refs), a file version's renditions, trace summaries (cached on disk), a task's post count (computed on every
+  read). One rule for all of them: derived, cached, recomputed when a named input changes. Not part of steps 1–7.
+
 ## Not checked
 
 - The plugin's size and the day counts are estimates.
