@@ -313,18 +313,7 @@
       "type": "integer"
      },
      "day": {
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date"
      },
      "kind": {
       "$ref": "#/components/schemas/TokenKind"
@@ -2541,6 +2530,41 @@
     },
     "type": "object"
    },
+   "CreateGithubWatchRequest": {
+    "properties": {
+     "pr": {
+      "description": "The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread the result comes to."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "CreateGithubWatchResponse": {
+    "properties": {
+     "githubWatch": {
+      "$ref": "#/components/schemas/GithubWatch",
+      "description": "The watch; unset when the PR's CI had already finished, and the note says how."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostId",
+      "description": "The note it posted in the thread."
+     }
+    },
+    "type": "object"
+   },
    "CreateInitiativeRequest": {
     "properties": {
      "initiative": {
@@ -3404,7 +3428,30 @@
       "type": "string"
      },
      "value": {
-      "$ref": "#/components/schemas/googleprotobufAny"
+      "additionalProperties": true,
+      "properties": {
+       "@type": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "@type"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "object"
+   },
+   "Date": {
+    "properties": {
+     "day": {
+      "type": "integer"
+     },
+     "month": {
+      "type": "integer"
+     },
+     "year": {
+      "type": "integer"
      }
     },
     "type": "object"
@@ -3491,6 +3538,15 @@
    },
    "DeleteGithubInstallationResponse": {
     "properties": {},
+    "type": "object"
+   },
+   "DeleteGithubWatchResponse": {
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostId",
+      "description": "The note it posted in the thread."
+     }
+    },
     "type": "object"
    },
    "DeleteInitiativeResponse": {
@@ -4023,11 +4079,698 @@
     },
     "type": "object"
    },
+   "Event": {
+    "description": "Something that happened: pass its id back as `after` to follow on from it.",
+    "properties": {
+     "agentUpdated": {
+      "$ref": "#/components/schemas/EventAgentUpdated"
+     },
+     "approvalCreated": {
+      "$ref": "#/components/schemas/EventApprovalCreated"
+     },
+     "approvalUpdated": {
+      "$ref": "#/components/schemas/EventApprovalUpdated"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel it happened in, when it's one's: only its viewers (a DM's members) get it."
+     },
+     "channelDeleted": {
+      "$ref": "#/components/schemas/EventChannelDeleted"
+     },
+     "channelRestored": {
+      "$ref": "#/components/schemas/EventChannelRestored"
+     },
+     "channelUpdated": {
+      "$ref": "#/components/schemas/EventChannelUpdated"
+     },
+     "configUpdated": {
+      "$ref": "#/components/schemas/EventConfigUpdated"
+     },
+     "deviceUpdated": {
+      "$ref": "#/components/schemas/EventDeviceUpdated"
+     },
+     "extensionUpdated": {
+      "$ref": "#/components/schemas/EventExtensionUpdated"
+     },
+     "followUpdated": {
+      "$ref": "#/components/schemas/EventFollowUpdated"
+     },
+     "id": {
+      "$ref": "#/components/schemas/EventId"
+     },
+     "itemCreated": {
+      "$ref": "#/components/schemas/EventItemCreated"
+     },
+     "itemMoved": {
+      "$ref": "#/components/schemas/EventItemMoved"
+     },
+     "itemUpdated": {
+      "$ref": "#/components/schemas/EventItemUpdated"
+     },
+     "jobUpdated": {
+      "$ref": "#/components/schemas/EventJobUpdated"
+     },
+     "layoutUpdated": {
+      "$ref": "#/components/schemas/EventLayoutUpdated"
+     },
+     "memberCreated": {
+      "$ref": "#/components/schemas/EventMemberCreated"
+     },
+     "memberUpdated": {
+      "$ref": "#/components/schemas/EventMemberUpdated"
+     },
+     "needsYouChanged": {
+      "$ref": "#/components/schemas/EventNeedsYouChanged"
+     },
+     "nodeUpdated": {
+      "$ref": "#/components/schemas/EventNodeUpdated"
+     },
+     "paneControlled": {
+      "$ref": "#/components/schemas/EventPaneControlled"
+     },
+     "permissionUpdated": {
+      "$ref": "#/components/schemas/EventPermissionUpdated"
+     },
+     "pinAdded": {
+      "$ref": "#/components/schemas/EventPinAdded"
+     },
+     "pinRemoved": {
+      "$ref": "#/components/schemas/EventPinRemoved"
+     },
+     "postCreated": {
+      "$ref": "#/components/schemas/EventPostCreated"
+     },
+     "postDeleted": {
+      "$ref": "#/components/schemas/EventPostDeleted"
+     },
+     "postEdited": {
+      "$ref": "#/components/schemas/EventPostEdited"
+     },
+     "projectArchived": {
+      "$ref": "#/components/schemas/EventProjectArchived"
+     },
+     "projectRestored": {
+      "$ref": "#/components/schemas/EventProjectRestored"
+     },
+     "projectUpdated": {
+      "$ref": "#/components/schemas/EventProjectUpdated"
+     },
+     "questionUpdated": {
+      "$ref": "#/components/schemas/EventQuestionUpdated"
+     },
+     "reactionChanged": {
+      "$ref": "#/components/schemas/EventReactionChanged"
+     },
+     "runUpdated": {
+      "$ref": "#/components/schemas/EventRunUpdated"
+     },
+     "sideUpdated": {
+      "$ref": "#/components/schemas/EventSideUpdated"
+     },
+     "themesUpdated": {
+      "$ref": "#/components/schemas/EventThemesUpdated"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread it's about, when it's one's."
+     },
+     "threadCreated": {
+      "$ref": "#/components/schemas/EventThreadCreated"
+     },
+     "threadPresent": {
+      "$ref": "#/components/schemas/EventThreadPresent"
+     },
+     "threadRead": {
+      "$ref": "#/components/schemas/EventThreadRead"
+     },
+     "threadStatus": {
+      "$ref": "#/components/schemas/EventThreadStatus"
+     },
+     "time": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "todayUpdated": {
+      "$ref": "#/components/schemas/EventTodayUpdated"
+     },
+     "workUpdated": {
+      "$ref": "#/components/schemas/EventWorkUpdated"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "EventAgentUpdated": {
+    "description": "An agent's settings changed: as they are now.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/Agent"
+     }
+    },
+    "type": "object"
+   },
+   "EventApprovalCreated": {
+    "description": "Yours: a command on a machine asking to act as you.",
+    "properties": {
+     "approval": {
+      "$ref": "#/components/schemas/Approval"
+     }
+    },
+    "type": "object"
+   },
+   "EventApprovalUpdated": {
+    "description": "Yours: a change to a command asking to act as you, as it is now.",
+    "properties": {
+     "approval": {
+      "$ref": "#/components/schemas/Approval"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelDeleted": {
+    "description": "A channel deleted (Event.channel): take it and its threads away.",
+    "properties": {},
+    "type": "object"
+   },
+   "EventChannelRestored": {
+    "description": "A deleted channel brought back: as your list has it now.",
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/Channel"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelUpdated": {
+    "description": "A channel made, renamed, given a topic or archived: as your list has it now.",
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/Channel",
+      "description": "unset: archived, deleted, or not one you see"
+     }
+    },
+    "type": "object"
+   },
+   "EventConfigUpdated": {
+    "description": "Yours: your settings, changed on another device, by the CLI or in app.toml: as they are now.",
+    "properties": {
+     "config": {
+      "$ref": "#/components/schemas/Config"
+     }
+    },
+    "type": "object"
+   },
+   "EventCounts": {
+    "description": "Your badges after a post came, went or was read, so an app needn't ask.",
+    "properties": {
+     "inbox": {
+      "description": "your inbox: posts waiting for you",
+      "format": "int32",
+      "type": "integer"
+     },
+     "mentions": {
+      "description": "the event's channel: unread posts that @mention you",
+      "format": "int32",
+      "type": "integer"
+     },
+     "needsYou": {
+      "description": "what's waiting on you in the workspace (needs_you_changed brings the list)",
+      "format": "int32",
+      "type": "integer"
+     },
+     "unread": {
+      "description": "the event's channel: threads with new posts from someone else",
+      "format": "int32",
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "EventDeviceUpdated": {
+    "description": "Yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it (ListDevices has them).",
+    "properties": {
+     "device": {
+      "$ref": "#/components/schemas/DeviceId"
+     }
+    },
+    "type": "object"
+   },
+   "EventExtensionUpdated": {
+    "description": "One of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to (ListExtensions has them).",
+    "properties": {
+     "by": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "who installed or uninstalled it; unset for a change nobody made by hand"
+     },
+     "change": {
+      "$ref": "#/components/schemas/EventExtensionUpdatedChange"
+     },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId"
+     }
+    },
+    "type": "object"
+   },
+   "EventExtensionUpdatedChange": {
+    "description": "Known values: CHANGE_UNSPECIFIED, CHANGE_ADDED, CHANGE_CHANGED, CHANGE_REMOVED, CHANGE_GRANTED, CHANGE_REVOKED, CHANGE_INSTALLED, CHANGE_UNINSTALLED, CHANGE_SIGNED_IN",
+    "type": "string"
+   },
+   "EventFollowUpdated": {
+    "description": "Yours: a side thread you follow, read, marked done, or followed or unfollowed.",
+    "properties": {
+     "follow": {
+      "$ref": "#/components/schemas/Follow",
+      "description": "unset: you don't follow it any more"
+     },
+     "root": {
+      "$ref": "#/components/schemas/PostId"
+     }
+    },
+    "type": "object"
+   },
    "EventId": {
     "description": "An event in the log.",
     "properties": {
      "value": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "EventItemCreated": {
+    "description": "An item made: as it is now.",
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/Epic"
+     },
+     "initiative": {
+      "$ref": "#/components/schemas/Initiative"
+     },
+     "project": {
+      "$ref": "#/components/schemas/Project"
+     },
+     "task": {
+      "$ref": "#/components/schemas/Task"
+     }
+    },
+    "type": "object"
+   },
+   "EventItemMoved": {
+    "description": "An item moved to another state: the move, and the item as it is now.",
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/Epic"
+     },
+     "initiative": {
+      "$ref": "#/components/schemas/Initiative"
+     },
+     "move": {
+      "$ref": "#/components/schemas/Move"
+     },
+     "project": {
+      "$ref": "#/components/schemas/Project"
+     },
+     "task": {
+      "$ref": "#/components/schemas/Task"
+     }
+    },
+    "type": "object"
+   },
+   "EventItemUpdated": {
+    "description": "An item changed: as it is now.",
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/Epic"
+     },
+     "initiative": {
+      "$ref": "#/components/schemas/Initiative"
+     },
+     "project": {
+      "$ref": "#/components/schemas/Project"
+     },
+     "task": {
+      "$ref": "#/components/schemas/Task"
+     }
+    },
+    "type": "object"
+   },
+   "EventJobUpdated": {
+    "description": "A job for a machine queued, moved on or finished: as it is now.",
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/Job"
+     }
+    },
+    "type": "object"
+   },
+   "EventLayoutUpdated": {
+    "description": "This device's panes' layout, saved from another device that shares it or by an agent of yours: as it is now. Only the apps that use that layout get it.",
+    "properties": {
+     "layout": {
+      "$ref": "#/components/schemas/PaneLayout"
+     }
+    },
+    "type": "object"
+   },
+   "EventMemberCreated": {
+    "description": "Someone joined the workspace.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "member": {
+      "$ref": "#/components/schemas/Member",
+      "description": "as the workspace's list has them now; unset: no longer listed"
+     }
+    },
+    "type": "object"
+   },
+   "EventMemberUpdated": {
+    "description": "A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "member": {
+      "$ref": "#/components/schemas/Member",
+      "description": "as the workspace's list has them now; unset: no longer listed (an agent taken away)"
+     }
+    },
+    "type": "object"
+   },
+   "EventNeedsYouChanged": {
+    "description": "Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.",
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/NeedsYouItem"
+      },
+      "type": "array"
+     },
+     "records": {
+      "items": {
+       "$ref": "#/components/schemas/NeedRecord"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventNodeUpdated": {
+    "description": "A node came or went, or its version, disk or extensions' states changed.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/NodeId"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "description": "as the workspace's list has it now"
+     }
+    },
+    "type": "object"
+   },
+   "EventPaneControlled": {
+    "description": "Yours: who controls one of your panes now, or that nobody does. A Mac app on its machine shows it's being controlled.",
+    "properties": {
+     "by": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "whose device controls it"
+     },
+     "device": {
+      "description": "that device's name, as it joined",
+      "type": "string"
+     },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId"
+     },
+     "reason": {
+      "description": "why control ended or was refused, as the node said",
+      "type": "string"
+     },
+     "until": {
+      "description": "unset: nobody controls it now",
+      "format": "date-time",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "EventPermissionUpdated": {
+    "description": "A permission card approved, added, failed or declined: its post and the request as they are now.",
+    "properties": {
+     "permission": {
+      "$ref": "#/components/schemas/Permission"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventPinAdded": {
+    "description": "Yours: a post pinned, or its side changed.",
+    "properties": {
+     "pin": {
+      "$ref": "#/components/schemas/PostPin",
+      "description": "unset: unpinned since (a pin_removed follows)"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostId"
+     }
+    },
+    "type": "object"
+   },
+   "EventPinRemoved": {
+    "description": "Yours: a post unpinned.",
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostId"
+     }
+    },
+    "type": "object"
+   },
+   "EventPostCreated": {
+    "description": "A post in a thread (or a side thread), as it is now.",
+    "properties": {
+     "activity": {
+      "$ref": "#/components/schemas/PostActivity"
+     },
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventPostDeleted": {
+    "description": "A post deleted: take it away.",
+    "properties": {
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostId"
+     }
+    },
+    "type": "object"
+   },
+   "EventPostEdited": {
+    "description": "A post's words or blocks changed: the post as it is now.",
+    "properties": {
+     "activity": {
+      "$ref": "#/components/schemas/PostActivity"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventProjectArchived": {
+    "description": "A project archived: it, and the workspace's projects now.",
+    "properties": {
+     "project": {
+      "$ref": "#/components/schemas/Project"
+     },
+     "projects": {
+      "items": {
+       "$ref": "#/components/schemas/Project"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventProjectRestored": {
+    "description": "An archived project brought back: it, and the workspace's projects now.",
+    "properties": {
+     "project": {
+      "$ref": "#/components/schemas/Project"
+     },
+     "projects": {
+      "items": {
+       "$ref": "#/components/schemas/Project"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventProjectUpdated": {
+    "description": "A project made, connected or gone: the workspace's projects now, as ListProjects lists them.",
+    "properties": {
+     "projects": {
+      "items": {
+       "$ref": "#/components/schemas/Project"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventQuestionUpdated": {
+    "description": "A terminal's question card answered, or gone: its post and the question as they are now.",
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     },
+     "question": {
+      "$ref": "#/components/schemas/Question"
+     }
+    },
+    "type": "object"
+   },
+   "EventReactionChanged": {
+    "description": "Someone reacted to a post, or took a reaction back: the post and its reactions now.",
+    "properties": {
+     "activity": {
+      "$ref": "#/components/schemas/PostActivity"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventRunUpdated": {
+    "description": "An agent's run started, changed or finished: as it is now.",
+    "properties": {
+     "run": {
+      "$ref": "#/components/schemas/Run"
+     }
+    },
+    "type": "object"
+   },
+   "EventSideUpdated": {
+    "description": "A side thread's count or newest reply changed: its root post's side thread now (unread: yours).",
+    "properties": {
+     "root": {
+      "$ref": "#/components/schemas/PostId"
+     },
+     "side": {
+      "$ref": "#/components/schemas/SideThread"
+     }
+    },
+    "type": "object"
+   },
+   "EventThemesUpdated": {
+    "description": "Yours: a theme of yours added, changed or deleted: their version now (ListThemes has them).",
+    "properties": {
+     "version": {
+      "format": "int32",
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadCreated": {
+    "description": "A thread started: its first post, as it is now.",
+    "properties": {
+     "activity": {
+      "$ref": "#/components/schemas/PostActivity"
+     },
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadPresent": {
+    "description": "Who's in the thread changed: who's there now.",
+    "properties": {
+     "present": {
+      "items": {
+       "$ref": "#/components/schemas/Presence"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadRead": {
+    "description": "Yours: you read the thread in another app.",
+    "properties": {
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "readThrough": {
+      "$ref": "#/components/schemas/PostId",
+      "description": "read up to this post"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadStatus": {
+    "description": "What's going on in the thread changed: one line per member at work in it now.",
+    "properties": {
+     "status": {
+      "items": {
+       "$ref": "#/components/schemas/StatusLine"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventTodayUpdated": {
+    "description": "Today's sections changed: read just those again. Today's version is now this event's id.",
+    "properties": {
+     "sections": {
+      "description": "rings, needs_you, todos, done or pinned",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventWorkUpdated": {
+    "description": "An agent at work started, changed or stopped: where it's at work now, as ListAtWork shows it.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "work": {
+      "description": "empty: it's stopped",
+      "items": {
+       "$ref": "#/components/schemas/AtWork"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -4521,8 +5264,17 @@
       "type": "string"
      },
      "value": {
-      "$ref": "#/components/schemas/googleprotobufAny",
-      "description": "checked against the extension's .proto"
+      "additionalProperties": true,
+      "description": "checked against the extension's .proto",
+      "properties": {
+       "@type": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "@type"
+      ],
+      "type": "object"
      }
     },
     "type": "object"
@@ -5038,6 +5790,14 @@
     },
     "type": "object"
    },
+   "GetLaunchResponse": {
+    "properties": {
+     "launch": {
+      "$ref": "#/components/schemas/Launch"
+     }
+    },
+    "type": "object"
+   },
    "GetMeResponse": {
     "properties": {
      "me": {
@@ -5244,6 +6004,13 @@
       },
       "type": "array"
      },
+     "available": {
+      "description": "include_available: whom the reply box suggests for @, best first",
+      "items": {
+       "$ref": "#/components/schemas/Available"
+      },
+      "type": "array"
+     },
      "earlier": {
       "description": "include_posts: ListPosts' `after` for the posts before those, with order newest",
       "type": "string"
@@ -5269,6 +6036,13 @@
       "description": "who's in it now",
       "items": {
        "$ref": "#/components/schemas/Presence"
+      },
+      "type": "array"
+     },
+     "runs": {
+      "description": "include_runs: agents' runs going on in it, newest first",
+      "items": {
+       "$ref": "#/components/schemas/Run"
       },
       "type": "array"
      },
@@ -5602,6 +6376,53 @@
      },
      "repo": {
       "description": "owner/name.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "GithubWatch": {
+    "description": "A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.",
+    "properties": {
+     "askedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "whom the result @mentions"
+     },
+     "checkedAt": {
+      "description": "when core last asked GitHub",
+      "format": "date-time",
+      "type": "string"
+     },
+     "createdAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/GithubWatchId"
+     },
+     "number": {
+      "description": "the PR's",
+      "format": "int32",
+      "type": "integer"
+     },
+     "repo": {
+      "description": "owner/repo",
+      "type": "string"
+     },
+     "sha": {
+      "description": "the head commit it's watching now",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
+    "type": "object"
+   },
+   "GithubWatchId": {
+    "description": "A thread's watch of a PR's CI (/github watch): github_watches' number.",
+    "properties": {
+     "value": {
       "type": "string"
      }
     },
@@ -6176,6 +6997,113 @@
     "description": "Known values: LEVEL_UNSPECIFIED, LEVEL_INITIATIVE, LEVEL_PROJECT, LEVEL_EPIC, LEVEL_TASK",
     "type": "string"
    },
+   "Launch": {
+    "description": "Everything an app's first screen needs. A part that wasn't asked for is unset; one that failed is unset and named in `errors`, so the screen still draws from the others. Parts only a person's app reads (machines' keys, settings, themes, the layout, Today) fail for an agent's token.",
+    "properties": {
+     "agents": {
+      "$ref": "#/components/schemas/ListAgentsResponse",
+      "description": "ListAgents: which wake when mentioned."
+     },
+     "channels": {
+      "$ref": "#/components/schemas/ListChannelsResponse",
+      "description": "ListChannels, with your unread counts."
+     },
+     "closed": {
+      "$ref": "#/components/schemas/ListTasksResponse",
+      "description": "ListTasks: tasks done since `since` (up to 500); unset without it."
+     },
+     "config": {
+      "$ref": "#/components/schemas/GetConfigResponse",
+      "description": "GetConfig: your settings, as this device reads them."
+     },
+     "cursor": {
+      "$ref": "#/components/schemas/EventId",
+      "description": "Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed."
+     },
+     "docs": {
+      "$ref": "#/components/schemas/ListDocsResponse",
+      "description": "ListDocs."
+     },
+     "errors": {
+      "description": "Each part that failed, and why.",
+      "items": {
+       "$ref": "#/components/schemas/LaunchFailure"
+      },
+      "type": "array"
+     },
+     "extensions": {
+      "$ref": "#/components/schemas/ListExtensionsResponse",
+      "description": "ListExtensions."
+     },
+     "inbox": {
+      "$ref": "#/components/schemas/ListInboxResponse",
+      "description": "ListInbox: since `since` (up to 200), else its first 100."
+     },
+     "layout": {
+      "$ref": "#/components/schemas/GetPaneLayoutResponse",
+      "description": "GetPaneLayout: this device's."
+     },
+     "machines": {
+      "$ref": "#/components/schemas/ListMachinesResponse",
+      "description": "ListMachines: machines' keys for secrets."
+     },
+     "me": {
+      "$ref": "#/components/schemas/GetMeResponse",
+      "description": "GetMe."
+     },
+     "members": {
+      "$ref": "#/components/schemas/ListMembersResponse",
+      "description": "ListMembers."
+     },
+     "needsYou": {
+      "$ref": "#/components/schemas/ListNeedsYouResponse",
+      "description": "ListNeedsYou."
+     },
+     "nodes": {
+      "$ref": "#/components/schemas/ListNodesResponse",
+      "description": "ListNodes."
+     },
+     "projects": {
+      "$ref": "#/components/schemas/ListProjectsResponse",
+      "description": "ListProjects: the live ones."
+     },
+     "runs": {
+      "$ref": "#/components/schemas/ListRunsResponse",
+      "description": "ListRuns: those at work at any time since `since` (up to 100), else the running ones."
+     },
+     "status": {
+      "$ref": "#/components/schemas/GetWorkspaceStatusResponse",
+      "description": "GetWorkspaceStatus: core's version and the workspace's counts."
+     },
+     "themesVersion": {
+      "description": "Your themes' version: ListThemes once it moves.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "today": {
+      "$ref": "#/components/schemas/GetTodayResponse",
+      "description": "GetToday, in your time zone; unset without `tz`."
+     }
+    },
+    "type": "object"
+   },
+   "LaunchFailure": {
+    "description": "A part that couldn't be read.",
+    "properties": {
+     "message": {
+      "description": "Why, in a sentence.",
+      "type": "string"
+     },
+     "part": {
+      "$ref": "#/components/schemas/LaunchPart"
+     }
+    },
+    "type": "object"
+   },
+   "LaunchPart": {
+    "description": "Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY",
+    "type": "string"
+   },
    "Layout": {
     "properties": {
      "stack": {
@@ -6524,6 +7452,28 @@
     },
     "type": "object"
    },
+   "ListEventsResponse": {
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      },
+      "type": "array"
+     },
+     "gap": {
+      "description": "Too far behind to replay (or the log was pruned): reload what you show, then follow on from `next`.",
+      "type": "boolean"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "next": {
+      "$ref": "#/components/schemas/EventId",
+      "description": "The cursor to follow on from: pass it back as `after`."
+     }
+    },
+    "type": "object"
+   },
    "ListExtensionsResponse": {
     "properties": {
      "extensions": {
@@ -6635,6 +7585,21 @@
        "$ref": "#/components/schemas/GithubRepo"
       },
       "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "ListGithubWatchesResponse": {
+    "properties": {
+     "githubWatches": {
+      "items": {
+       "$ref": "#/components/schemas/GithubWatch"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "who asked"
      }
     },
     "type": "object"
@@ -7002,6 +7967,10 @@
     },
     "type": "object"
    },
+   "ListPostsRequestOrder": {
+    "description": "Known values: ORDER_UNSPECIFIED, ORDER_OLDEST, ORDER_NEWEST",
+    "type": "string"
+   },
    "ListPostsResponse": {
     "properties": {
      "activity": {
@@ -7280,18 +8249,7 @@
    "ListTodosResponse": {
     "properties": {
      "day": {
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date"
      },
      "done": {
       "description": "Those done in it, in your order.",
@@ -7750,19 +8708,8 @@
       "type": "string"
      },
      "deadline": {
-      "description": "When it must be, and why in `why`.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "When it must be, and why in `why`."
      },
      "id": {
       "$ref": "#/components/schemas/MilestoneId"
@@ -7776,19 +8723,8 @@
       "type": "string"
      },
      "target": {
-      "description": "When it's planned to be reached.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "When it's planned to be reached."
      },
      "title": {
       "description": "What it is, in a line.",
@@ -11345,19 +12281,8 @@
     "description": "A team's dated stretch of work.",
     "properties": {
      "finish": {
-      "description": "Its last day.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "Its last day."
      },
      "id": {
       "$ref": "#/components/schemas/SprintId"
@@ -11367,19 +12292,8 @@
       "type": "string"
      },
      "start": {
-      "description": "Its first day.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "Its first day."
      },
      "team": {
       "description": "The team it's for.",
@@ -12185,19 +13099,8 @@
     "description": "Today for you in a workspace: its sections, in your order.",
     "properties": {
      "day": {
-      "description": "Today where you are (`tz`).",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "Today where you are (`tz`)."
      },
      "sections": {
       "items": {
@@ -12404,18 +13307,7 @@
     "description": "A day in your todos' history, for the day picker: how many were done that day, and how many were open at its end.",
     "properties": {
      "day": {
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date"
      },
      "done": {
       "format": "int32",
@@ -14487,19 +15379,8 @@
       "type": "string"
      },
      "deadline": {
-      "description": "When it must be done, and why in `why`.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "When it must be done, and why in `why`."
      },
      "doers": {
       "description": "Who does the work.",
@@ -14588,19 +15469,8 @@
       "type": "string"
      },
      "start": {
-      "description": "When work is planned to start.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "When work is planned to start."
      },
      "startedAt": {
       "description": "When work on it actually began: its first move to active, review or done that wasn't undone.",
@@ -14612,19 +15482,8 @@
       "description": "changed by a transition"
      },
      "target": {
-      "description": "When it should be done.",
-      "properties": {
-       "day": {
-        "type": "integer"
-       },
-       "month": {
-        "type": "integer"
-       },
-       "year": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/Date",
+      "description": "When it should be done."
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId",
@@ -15132,21 +15991,6 @@
    "WorkspaceStatusStorage": {
     "description": "Known values: STORAGE_UNSPECIFIED, STORAGE_LOCAL, STORAGE_S3",
     "type": "string"
-   },
-   "googleprotobufAny": {
-    "description": "`Any` contains an arbitrary serialized protocol buffer message along with a URL that describes the type of the serialized message. In its binary encoding, an `Any` is an ordinary message; but in other wire forms like JSON, it has a special encoding. The format of the type URL is described on the `type_url` field. Protobuf APIs provide utilities to interact with `Any` values: - A 'pack' operation accepts a message and constructs a generic `Any` wrapper around it. - An 'unpack' operation reads the content of an `Any` message, either into an existing message or a new one. Unpack operations must check the type of the value they unpack against the declared `type_url`. - An 'is' operation decides whether an `Any` contains a message of the given type, i.e. whether it can 'unpack' that type. The JSON format representation of an `Any` follows one of these cases: - For types without special-cased JSON encodings, the JSON format representation of the `Any` is the same as that of the message, with an additional `@type` field which contains the type URL. - For types with special-cased JSON encodings (typically called 'well-known' types, listed in https://protobuf.dev/programming-guides/json/#any), the JSON format representation has a key `@type` which contains the type URL and a key `value` which contains the JSON-serialized value. The text format representation of an `Any` is like a message with one field whose name is the type URL in brackets. For example, an `Any` containing a `foo.Bar` message may be written `[type.googleapis.com/foo.Bar] { a: 2 }`.",
-    "properties": {
-     "typeUrl": {
-      "description": "Identifies the type of the serialized Protobuf message with a URI reference consisting of a prefix ending in a slash and the fully-qualified type name. Example: type.googleapis.com/google.protobuf.StringValue This string must contain at least one `/` character, and the content after the last `/` must be the fully-qualified name of the type in canonical form, without a leading dot. Do not write a scheme on these URI references so that clients do not attempt to contact them. The prefix is arbitrary and Protobuf implementations are expected to simply strip off everything up to and including the last `/` to identify the type. `type.googleapis.com/` is a common default prefix that some legacy implementations require. This prefix does not indicate the origin of the type, and URIs containing it are not expected to respond to any requests. All type URL strings must be legal URI references with the additional restriction (for the text format) that the content of the reference must consist only of alphanumeric characters, percent-encoded escapes, and characters in the following set (not including the outer backticks): `/-.~_!$&()*+,;=`. Despite our allowing percent encodings, implementations should not unescape them to prevent confusion with existing parsers. For example, `type.googleapis.com%2FFoo` should be rejected. In the original design of `Any`, the possibility of launching a type resolution service at these type URLs was considered but Protobuf never implemented one and considers contacting these URLs to be problematic and a potential security issue. Do not attempt to contact type URLs.",
-      "type": "string"
-     },
-     "value": {
-      "description": "Holds a Protobuf serialization of the type described by type_url.",
-      "format": "byte",
-      "type": "string"
-     }
-    },
-    "type": "object"
    }
   }
  },
@@ -15246,7 +16090,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15368,7 +16213,7 @@
       "name": "layers",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      }
     ],
@@ -15438,7 +16283,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15660,7 +16506,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15783,7 +16630,8 @@
       "name": "utc_offset_minutes",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15855,7 +16703,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15895,7 +16744,8 @@
       "name": "version",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -15984,7 +16834,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16025,7 +16876,7 @@
       "name": "day",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Date"
       }
      }
     ],
@@ -16165,7 +17016,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16214,7 +17066,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16255,7 +17108,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16335,7 +17189,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16696,7 +17551,8 @@
       "name": "days",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -16714,7 +17570,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -16754,7 +17611,7 @@
       "name": "state",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/ApprovalState"
       }
      }
     ],
@@ -16940,7 +17797,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -17028,7 +17886,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -17095,7 +17954,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -17144,7 +18004,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -17372,7 +18233,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -17918,7 +18780,7 @@
       "name": "category",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Category"
       }
      },
      {
@@ -17927,7 +18789,7 @@
       "name": "closed",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -17945,7 +18807,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -18294,6 +19157,100 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/events": {
+   "get": {
+    "operationId": "listEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The `next` you were given (or an event's id): what came after it.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How long to wait for something new: at most 55 seconds.",
+      "in": "query",
+      "name": "wait",
+      "required": false,
+      "schema": {
+       "pattern": "^-?\\d+(\\.\\d+)?s$",
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most: 1 to 500, 100 unless given.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A name core doesn't know is passed over.",
+      "in": "query",
+      "name": "skip",
+      "required": false,
+      "schema": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     {
+      "description": "Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.",
+      "in": "query",
+      "name": "batch",
+      "required": false,
+      "schema": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     {
+      "description": "How long `batch` kinds gather: at most 30 seconds, 5 unless given.",
+      "in": "query",
+      "name": "batch_wait",
+      "required": false,
+      "schema": {
+       "pattern": "^-?\\d+(\\.\\d+)?s$",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListEventsResponse"
+        }
+       }
+      },
+      "description": "ListEventsResponse"
+     }
+    },
+    "summary": "What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.",
+    "tags": [
+     "EventService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/extensions": {
    "get": {
     "operationId": "listExtensions",
@@ -18321,7 +19278,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -18604,7 +19562,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -18613,7 +19572,7 @@
       "name": "kind",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/FileKind"
       }
      },
      {
@@ -18794,7 +19753,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -18923,7 +19883,7 @@
       "name": "unread",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      }
     ],
@@ -19132,7 +20092,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -19259,7 +20220,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -19428,7 +20390,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -19518,7 +20481,7 @@
       "name": "all",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -19536,7 +20499,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -19658,6 +20622,7 @@
       "name": "since",
       "required": false,
       "schema": {
+       "format": "date-time",
        "type": "string"
       }
      },
@@ -19676,7 +20641,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -19775,7 +20741,7 @@
       "name": "category",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Category"
       }
      },
      {
@@ -19784,7 +20750,7 @@
       "name": "closed",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -19802,7 +20768,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -20151,7 +21118,7 @@
       "name": "open",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -20160,7 +21127,7 @@
       "name": "state",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/JobState"
       }
      },
      {
@@ -20187,7 +21154,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -20336,6 +21304,68 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/launch": {
+   "get": {
+    "operationId": "getLaunch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Just these parts; the rest are left out. Unset: every part.",
+      "in": "query",
+      "name": "only",
+      "required": false,
+      "schema": {
+       "items": {
+        "$ref": "#/components/schemas/LaunchPart"
+       },
+       "type": "array"
+      }
+     },
+     {
+      "description": "The app's local midnight: the inbox, runs and closed tasks are what's happened since then.",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Your time zone, an IANA one (Europe/London): Today is Today there. Unset: no Today.",
+      "in": "query",
+      "name": "tz",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GetLaunchResponse"
+        }
+       }
+      },
+      "description": "GetLaunchResponse"
+     }
+    },
+    "summary": "Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.",
+    "tags": [
+     "LaunchService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/layout": {
    "get": {
     "operationId": "getPaneLayout",
@@ -20433,7 +21463,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -20737,7 +21768,7 @@
       "name": "kind",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/MemberKind"
       }
      },
      {
@@ -20755,7 +21786,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -20898,7 +21930,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -20938,7 +21971,7 @@
       "name": "kind",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/MemoryKind"
       }
      },
      {
@@ -20956,7 +21989,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -21551,7 +22585,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -21609,7 +22644,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -21783,7 +22819,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -22174,7 +23211,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -22241,7 +23279,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -22250,7 +23289,7 @@
       "name": "order",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/ListPostsRequestOrder"
       }
      },
      {
@@ -22268,7 +23307,7 @@
       "name": "elsewhere",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      }
     ],
@@ -22609,7 +23648,7 @@
       "description": "UpdateBlockResponse"
      }
     },
-    "summary": "Replace a block, its id saying which: its children sent with their ids keep them.",
+    "summary": "Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.",
     "tags": [
      "BlockService"
     ]
@@ -22972,7 +24011,7 @@
       "name": "archived",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      }
     ],
@@ -23634,7 +24673,7 @@
       "name": "active",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -23661,6 +24700,7 @@
       "name": "since",
       "required": false,
       "schema": {
+       "format": "date-time",
        "type": "string"
       }
      },
@@ -23679,7 +24719,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -23775,7 +24816,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -23873,7 +24915,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -23921,7 +24964,8 @@
       "name": "log_limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -24460,7 +25504,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -24605,7 +25650,7 @@
       "name": "category",
       "required": false,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Category"
       }
      },
      {
@@ -24614,7 +25659,7 @@
       "name": "closed",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -24632,7 +25677,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -24686,7 +25732,7 @@
       "name": "ready",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -24695,6 +25741,7 @@
       "name": "closed_since",
       "required": false,
       "schema": {
+       "format": "date-time",
        "type": "string"
       }
      }
@@ -25142,7 +26189,8 @@
       "name": "days",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -25151,7 +26199,8 @@
       "name": "tz",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -25200,7 +26249,7 @@
       "name": "from_day",
       "required": true,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Date"
       }
      },
      {
@@ -25209,7 +26258,7 @@
       "name": "to_day",
       "required": true,
       "schema": {
-       "type": "string"
+       "$ref": "#/components/schemas/Date"
       }
      },
      {
@@ -25218,7 +26267,8 @@
       "name": "tz",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -25308,7 +26358,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -25453,7 +26504,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -25540,7 +26592,7 @@
       "name": "include_posts",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -25549,7 +26601,7 @@
       "name": "include_pins",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      },
      {
@@ -25558,7 +26610,26 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Agents' runs going on in it too, newest first.",
+      "in": "query",
+      "name": "include_runs",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.",
+      "in": "query",
+      "name": "include_available",
+      "required": false,
+      "schema": {
+       "type": "boolean"
       }
      }
     ],
@@ -25663,6 +26734,139 @@
     "summary": "Every file posted in a thread, first to last, each version once: what swiping through its media pages over.",
     "tags": [
      "ThreadFileService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}/github-watches": {
+   "get": {
+    "operationId": "listGithubWatches",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListGithubWatchesResponse"
+        }
+       }
+      },
+      "description": "ListGithubWatchesResponse"
+     }
+    },
+    "summary": "The PRs this thread is watching, first first.",
+    "tags": [
+     "GithubWatchService"
+    ]
+   },
+   "post": {
+    "operationId": "createGithubWatch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateGithubWatchRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateGithubWatchResponse"
+        }
+       }
+      },
+      "description": "CreateGithubWatchResponse"
+     }
+    },
+    "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.",
+    "tags": [
+     "GithubWatchService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}": {
+   "delete": {
+    "operationId": "deleteGithubWatch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "github_watch",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeleteGithubWatchResponse"
+        }
+       }
+      },
+      "description": "DeleteGithubWatchResponse"
+     }
+    },
+    "summary": "Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.",
+    "tags": [
+     "GithubWatchService"
     ]
    }
   },
@@ -25822,6 +27026,7 @@
       "name": "since",
       "required": false,
       "schema": {
+       "format": "date-time",
        "type": "string"
       }
      },
@@ -25840,7 +27045,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -25930,7 +27136,10 @@
       "name": "sections",
       "required": false,
       "schema": {
-       "type": "string"
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
       }
      },
      {
@@ -25939,7 +27148,7 @@
       "name": "available",
       "required": false,
       "schema": {
-       "type": "string"
+       "type": "boolean"
       }
      }
     ],
@@ -26037,7 +27246,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -26167,7 +27377,8 @@
       "name": "days",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      },
      {
@@ -26176,7 +27387,8 @@
       "name": "tz",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -26323,7 +27535,8 @@
       "name": "revision",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -26380,7 +27593,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -26437,7 +27651,8 @@
       "name": "limit",
       "required": false,
       "schema": {
-       "type": "string"
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],

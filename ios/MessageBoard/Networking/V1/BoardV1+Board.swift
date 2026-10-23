@@ -28,7 +28,7 @@ extension BoardV1 {
     func channels(in ws: String) async throws -> (channels: [TypedChannel], linked: Linked) {
         var out: [TypedChannel] = [], linked: [Components.Schemas.Linked] = [], after: String?
         repeat {   // core gives them a page at a time; the sidebar wants them all
-            switch try await client.listChannels(path: .init(workspace: ws), query: .init(after: after, limit: "200")) {
+            switch try await client.listChannels(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.channels ?? []
@@ -87,7 +87,7 @@ extension BoardV1 {
 
     /// A channel's threads, latest activity first, a page at a time (`after`: the last page's `next`).
     func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> (items: [ForumThread], next: String?) {
-        switch try await client.listThreads(path: .init(workspace: ws), query: .init(channel: ch, after: after, limit: "\(limit)")) {
+        switch try await client.listThreads(path: .init(workspace: ws), query: .init(channel: ch, after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
@@ -101,7 +101,7 @@ extension BoardV1 {
     func mentions(in ch: String, thread: String? = nil, ws: String, after: String? = nil,
                   limit: Int = 200) async throws -> (items: [Components.Schemas.UnreadMention], next: String?) {
         switch try await client.listUnreadMentions(path: .init(workspace: ws, channel: ch),
-                                                   query: .init(thread: thread, after: after, limit: "\(limit)")) {
+                                                   query: .init(thread: thread, after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
             return (page.unreadMentions ?? [], page.page?.next)
@@ -174,7 +174,7 @@ extension BoardV1 {
     /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
     func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200,
                in thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
-        let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: "\(limit)", order: newest ? "ORDER_NEWEST" : nil)
+        let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
         switch try await client.listPosts(path: .init(workspace: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -185,7 +185,7 @@ extension BoardV1 {
 
     /// A side thread's posts (`side_of`): its root first, then its replies in time order, a page at a time.
     func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Message], next: String?) {
-        switch try await client.listPosts(path: .init(workspace: ws), query: .init(thread: thr, after: after, limit: "\(limit)", sideOf: root)) {
+        switch try await client.listPosts(path: .init(workspace: ws), query: .init(thread: thr, after: after, limit: Int32(limit), sideOf: root)) {
         case .ok(let ok):
             let page = try ok.body.json
             return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked)), page.page?.next)
@@ -217,7 +217,7 @@ extension BoardV1 {
 
     /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
     func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
-        switch try await client.listFollows(path: .init(workspace: ws), query: .init(unread: unread ? "true" : nil)) {
+        switch try await client.listFollows(path: .init(workspace: ws), query: .init(unread: unread ? true : nil)) {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
@@ -311,7 +311,7 @@ extension BoardV1 {
 
     /// Mentions, DMs and replies in your threads, newest first, and how many are unread.
     func inbox(in ws: String, after: String? = nil, limit: Int = 100) async throws -> (page: InboxPage, next: String?) {
-        switch try await client.listInbox(path: .init(workspace: ws), query: .init(after: after, limit: "\(limit)")) {
+        switch try await client.listInbox(path: .init(workspace: ws), query: .init(after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let got = try ok.body.json
             return (V1Models.inbox(got), got.page?.next)
@@ -623,7 +623,7 @@ extension BoardV1 {
     func members(in ws: String) async throws -> [Components.Schemas.Member] {
         var out: [Components.Schemas.Member] = [], after: String?
         repeat {
-            switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: "200")) {
+            switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.members ?? []
@@ -636,7 +636,7 @@ extension BoardV1 {
 
     /// Someone's profile and their posts you can see, newest first, a page at a time.
     func profile(_ handle: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> MemberProfile {
-        switch try await client.getProfile(path: .init(workspace: ws, member: handle), query: .init(after: after, limit: "\(limit)")) {
+        switch try await client.getProfile(path: .init(workspace: ws, member: handle), query: .init(after: after, limit: Int32(limit))) {
         case .ok(let ok): return try V1Models.profile(ok.body.json).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

@@ -45,3 +45,4 @@ extension Components.Schemas.WorkflowEventId: TypedId { static let prefix: Strin
 extension Components.Schemas.NeedRecordId: TypedId { static let prefix: String? = nil }
 extension Components.Schemas.UploadId: TypedId { static let prefix: String? = "upl" }
 extension Components.Schemas.ThemeId: TypedId { static let prefix: String? = nil }
+extension Components.Schemas.GithubWatchId: TypedId { static let prefix: String? = "ghw" }

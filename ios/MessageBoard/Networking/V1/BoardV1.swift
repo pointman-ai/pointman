@@ -284,8 +284,8 @@ struct BoardV1 {
     /// A thread's head (GetThread) with its pins, and its newest `posts` of them when asked, as the thread screen
     /// shows them.
     func typedThread(_ thr: String, in ws: String, posts: Int?) async throws -> ThreadDetail? {
-        let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : "true", includePins: "true",
-                                                     limit: posts.map { "\($0)" })
+        let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : true, includePins: true,
+                                                     limit: posts.map(Int32.init))
         switch try await client.getThread(path: .init(workspace: ws, thread: thr), query: query) {
         case .ok(let ok): return V1Models.detail(try ok.body.json)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
