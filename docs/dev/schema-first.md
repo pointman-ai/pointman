@@ -3,7 +3,7 @@
 James, thread 5918 [19070]: "I think schema-first, not fully connectrpc. But could you write me a doc explaining
 exactly what this is going to look like, where it fits into our current arch, what changes, pros/cons, etc". This is
 that design, for review. The page: https://spacesheep.dev/@james/schema-first-one-schema-for-every-message. The
-evidence is wiremap's inventory of main at 6c79e285 (23 Oct).
+evidence is wiremap's inventory of main at 6c79e285 (23 Oct): [schema-first-inventory.md](schema-first-inventory.md).
 
 ## The answer
 
@@ -25,7 +25,7 @@ toolchain on three sides.
 | Node ⇄ CLI socket | 21 ops + 2 line kinds | the node, one crate with the CLI | partly: 4 serde structs; the CLI writes `json!`, the node reads `Value` |
 | Direct paths | 7 attach messages, 4 JSON controls, 3 binary layouts, 8 signed ops | the docs (terminals.md, video.md, call.md) | by hand; 2 known-answer vectors |
 
-Ten fixes since 1 Oct were one side sending a shape the other didn't expect (wiremap.md lists each with its commit,
+Ten fixes since 1 Oct were one side sending a shape the other didn't expect (the inventory lists each with its commit,
 e.g. 34e071f4: `agents move` sent `mcp_servers: null` and the node wanted a list). The node builds its bodies with
 1,213 `json!` literals; 74 `/v1/node/*` routes are kept out of OpenAPI, so nothing is generated for them.
 
