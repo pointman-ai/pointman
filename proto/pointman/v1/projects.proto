@@ -1,0 +1,158 @@
+// Initiatives, projects, epics, tasks and what plans them. Each level is its own type with its own id (James, 5918
+// [19398]); a ref (MB-12) is a name that can change (a move across projects, MB-625; a Linear rename). DRAFT.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/options.proto";
+
+// The workflow category every state belongs to; a project names its own states within these.
+enum Category {
+  triage = 0;
+  backlog = 1;
+  todo = 2;
+  active = 3;
+  review = 4;
+  done = 5;
+  dropped = 6;
+}
+
+message State {
+  string name = 1;          // the project's word: "In review"
+  Category category = 2;
+}
+
+// What tasks, epics and projects share: who, when, how far.
+message Work {
+  string title = 1 [(pointman.v1.text) = title];
+  optional string body = 2 [(pointman.v1.text) = markdown];
+  State state = 3;
+  optional string owner = 4 [(pointman.v1.id) = member];
+  repeated string doers = 5 [(pointman.v1.id) = member];
+  repeated string reviewers = 6 [(pointman.v1.id) = member];
+  repeated string labels = 7 [(pointman.v1.id) = label];
+  optional string start = 8;     // a date, YYYY-MM-DD
+  optional string target = 9;
+  optional string deadline = 10;
+  optional string why = 11 [(pointman.v1.text) = markdown];
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+  optional google.protobuf.Timestamp closed_at = 14;
+  optional string thread = 15 [(pointman.v1.id) = thread];  // its own thread
+  int32 revision = 16;            // send back as If-Match
+}
+
+message Initiative {
+  string id = 1 [(pointman.v1.id) = initiative];
+  Work work = 2;
+  repeated string projects = 3 [(pointman.v1.id) = project];
+}
+
+message Project {
+  string id = 1 [(pointman.v1.id) = project];
+  string key = 2;  // MB: the start of its tasks' refs
+  Work work = 3;
+  optional string lead = 4 [(pointman.v1.id) = member];
+  optional string channel = 5 [(pointman.v1.id) = channel];
+  optional string goal = 6;
+  bool auto = 7;   // tell agents when their task is ready
+  optional string initiative = 8 [(pointman.v1.id) = initiative];
+  optional google.protobuf.Timestamp archived_at = 9;
+}
+
+message ProjectSummary {
+  string id = 1 [(pointman.v1.id) = project];
+  string key = 2;
+  string title = 3;
+}
+
+message Epic {
+  string id = 1 [(pointman.v1.id) = epic];
+  string ref = 2;  // MB-541
+  string project = 3 [(pointman.v1.id) = project];
+  Work work = 4;
+  optional string milestone = 5 [(pointman.v1.id) = milestone];
+}
+
+message EpicSummary {
+  string id = 1 [(pointman.v1.id) = epic];
+  string ref = 2;
+  string title = 3;
+  State state = 4;
+}
+
+message Task {
+  string id = 1 [(pointman.v1.id) = task];
+  string ref = 2;  // MB-12
+  string project = 3 [(pointman.v1.id) = project];
+  optional string epic = 4 [(pointman.v1.id) = epic];
+  Work work = 5;
+  Kind kind = 6;
+  optional string sprint = 7 [(pointman.v1.id) = sprint];
+  optional string milestone = 8 [(pointman.v1.id) = milestone];
+  repeated string needs = 9 [(pointman.v1.id) = task];       // open needs make it wait
+  repeated string relates = 10 [(pointman.v1.id) = task];
+  optional string duplicate_of = 11 [(pointman.v1.id) = task];
+  optional Priority priority = 12;
+  optional double estimate = 13;
+  string rank = 14;                // its place in the one manual order
+  enum Kind {
+    task = 0;
+    bug = 1;
+    feature = 2;
+  }
+  enum Priority {
+    none = 0;
+    low = 1;
+    medium = 2;
+    high = 3;
+    urgent = 4;
+  }
+}
+
+// What a task pill draws (James, 5918 [19400]).
+message TaskSummary {
+  string id = 1 [(pointman.v1.id) = task];
+  string ref = 2;
+  string title = 3;
+  State state = 4;
+}
+
+message Milestone {
+  string id = 1 [(pointman.v1.id) = milestone];
+  string project = 2 [(pointman.v1.id) = project];
+  string title = 3 [(pointman.v1.text) = title];
+  optional string target = 4;
+  optional string deadline = 5;
+}
+
+message Sprint {
+  string id = 1 [(pointman.v1.id) = sprint];
+  string name = 2;
+  string start = 3;
+  string finish = 4;
+}
+
+message Label {
+  string id = 1 [(pointman.v1.id) = label];
+  string project = 2 [(pointman.v1.id) = project];
+  string name = 3;
+}
+
+// A change of state, with who or what made it and on what evidence (a commit that says "Fixes MB-12").
+message Move {
+  string id = 1 [(pointman.v1.id) = move];
+  oneof item {
+    string task = 2 [(pointman.v1.id) = task];
+    string epic = 3 [(pointman.v1.id) = epic];
+    string project = 4 [(pointman.v1.id) = project];
+  }
+  optional State from = 5;
+  State to = 6;
+  optional string by = 7 [(pointman.v1.id) = member];
+  optional string reason = 8;
+  optional string evidence = 9;  // a commit, a PR, a post: its link
+  google.protobuf.Timestamp at = 10;
+  optional string undo_of = 11 [(pointman.v1.id) = move];
+}

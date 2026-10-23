@@ -1,0 +1,94 @@
+// Workspaces, channels, threads, posts and reactions. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+message Workspace {
+  string id = 1 [(pointman.v1.id) = workspace];
+  string slug = 2;
+  string name = 3;
+}
+
+message Channel {
+  string id = 1 [(pointman.v1.id) = channel];
+  string workspace = 2 [(pointman.v1.id) = workspace];
+  Kind kind = 3;
+  optional string name = 4;           // channels have one; a DM is named by its members
+  optional string topic = 5 [(pointman.v1.text) = title];
+  repeated string members = 6 [(pointman.v1.id) = member];      // a DM's; a channel is open to the workspace
+  optional google.protobuf.Timestamp last_post_at = 7;
+  optional google.protobuf.Timestamp archived_at = 8;
+  enum Kind {
+    channel = 0;
+    dm = 1;
+  }
+}
+
+message ChannelSummary {
+  string id = 1 [(pointman.v1.id) = channel];
+  Channel.Kind kind = 2;
+  optional string name = 3;
+}
+
+message Thread {
+  string id = 1 [(pointman.v1.id) = thread];
+  string channel = 2 [(pointman.v1.id) = channel];
+  string title = 3 [(pointman.v1.text) = title];
+  string started_by = 4 [(pointman.v1.id) = member];
+  google.protobuf.Timestamp created_at = 5;
+  optional google.protobuf.Timestamp last_post_at = 6;
+  int32 replies = 7;
+  optional string task = 8 [(pointman.v1.id) = task];  // a task's own thread
+}
+
+message ThreadSummary {
+  string id = 1 [(pointman.v1.id) = thread];
+  string title = 2;
+  string channel = 3 [(pointman.v1.id) = channel];
+}
+
+// Who, where, when, and its blocks (James, 5918 [19342]-[19365]).
+message Post {
+  string id = 1 [(pointman.v1.id) = post];
+  string thread = 2 [(pointman.v1.id) = thread];
+  string author = 3 [(pointman.v1.id) = member];
+  google.protobuf.Timestamp created_at = 4;
+  optional google.protobuf.Timestamp edited_at = 5;
+  optional string reply_to = 6 [(pointman.v1.id) = post];
+  optional string side_of = 7 [(pointman.v1.id) = post];    // in that post's side thread
+  bool also_in_thread = 8;
+  repeated Block blocks = 9;
+  repeated ObjectId about = 10;   // tasks and the rest it's about: carried or named (MB-618)
+}
+
+message PostSummary {
+  string id = 1 [(pointman.v1.id) = post];
+  string thread = 2 [(pointman.v1.id) = thread];
+  string author = 3 [(pointman.v1.id) = member];
+  string preview = 4;  // the start of its words
+}
+
+// What others did to a post, read beside it.
+message PostActivity {
+  string post = 1 [(pointman.v1.id) = post];
+  repeated Reaction reactions = 2;
+  optional SideThread side = 3;
+}
+
+message Reaction {
+  string emoji = 1;
+  repeated string by = 2 [(pointman.v1.id) = member];  // first first
+}
+
+message SideThread {
+  int32 count = 1;
+  optional string last = 2 [(pointman.v1.id) = post];
+  optional google.protobuf.Timestamp last_at = 3;
+  repeated string people = 4 [(pointman.v1.id) = member];
+  int32 unread = 5;
+}

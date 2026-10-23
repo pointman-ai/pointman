@@ -1,0 +1,28 @@
+// A link to any object (James, 5918 [19398]): in text, "waiting on", search results. Each is a string marked with
+// its kind, so it's typed in every generated language and plain ("task_412") in the JSON. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "pointman/v1/options.proto";
+
+message ObjectId {
+  oneof kind {
+    string workspace = 1 [(pointman.v1.id) = workspace];
+    string channel = 2 [(pointman.v1.id) = channel];
+    string thread = 3 [(pointman.v1.id) = thread];
+    string post = 4 [(pointman.v1.id) = post];
+    string member = 6 [(pointman.v1.id) = member];
+    string file = 8 [(pointman.v1.id) = file];
+    string initiative = 10 [(pointman.v1.id) = initiative];
+    string project = 11 [(pointman.v1.id) = project];
+    string epic = 12 [(pointman.v1.id) = epic];
+    string task = 13 [(pointman.v1.id) = task];
+    string milestone = 14 [(pointman.v1.id) = milestone];
+    string sprint = 15 [(pointman.v1.id) = sprint];
+    string label = 16 [(pointman.v1.id) = label];
+    string machine = 18 [(pointman.v1.id) = machine];
+    string run = 19 [(pointman.v1.id) = run];
+    string url = 30;  // a link outside Pointman
+  }
+}

@@ -1,0 +1,78 @@
+// Files: the variety lives on the File, not the block (James, 5918 [19371]). DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/options.proto";
+
+message File {
+  string id = 1 [(pointman.v1.id) = file];
+  string name = 2;
+  string path = 3;  // where it sits in its project's files
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  FileVersion latest = 6;
+  int32 version_count = 7;
+  // What it is, with that kind's own details.
+  oneof kind {
+    Image image = 10;
+    Video video = 11;
+    Audio audio = 12;
+    Page page = 13;
+    Model model = 14;
+    Document document = 15;
+    Timeline timeline = 16;
+    Custom custom = 17;  // an extension's own file kind, with its preview page
+    Other other = 18;
+  }
+
+  message Image { int32 width = 1; int32 height = 2; }
+  message Video { int32 width = 1; int32 height = 2; google.protobuf.Duration duration = 3; }
+  message Audio { google.protobuf.Duration duration = 1; }
+  message Page {}      // HTML, opened sandboxed
+  message Model {}     // 3D
+  message Document { optional int32 pages = 1; }
+  message Timeline {}  // an editor's timeline (Resolve)
+  message Other {}
+  message Custom {
+    string type = 1;               // the extension's own kind
+    google.protobuf.Any value = 2; // checked against the extension's .proto
+  }
+}
+
+message FileVersion {
+  string id = 1 [(pointman.v1.id) = file_version];
+  int32 number = 2;
+  string by = 3 [(pointman.v1.id) = member];
+  google.protobuf.Timestamp at = 4;
+  repeated Rendition renditions = 5;  // the original, thumbnail, poster, proxy, waveform…
+}
+
+message Rendition {
+  Role role = 1;
+  string mime = 2;
+  int64 size = 3;
+  string sha256 = 4;
+  string url = 5;  // signed, good for a day
+  optional int32 width = 6;
+  optional int32 height = 7;
+  enum Role {
+    original = 0;
+    thumb = 1;
+    poster = 2;
+    proxy = 3;
+    waveform = 4;
+  }
+}
+
+// What a Files block draws for each file.
+message FileSummary {
+  string id = 1 [(pointman.v1.id) = file];
+  string name = 2;
+  string kind = 3;  // the File's kind, by name
+  optional string thumb_url = 4;
+  optional string version = 5 [(pointman.v1.id) = file_version];
+}

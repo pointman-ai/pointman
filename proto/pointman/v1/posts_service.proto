@@ -1,0 +1,89 @@
+// Posts' calls, one definition each for the web API, MCP and the CLI. DRAFT for review: the shape the rest follow.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/annotations.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/options.proto";
+
+service Posts {
+  // Post in a thread: the answer first, then the blocks.
+  rpc CreatePost(CreatePostRequest) returns (PostResponse) {
+    option (google.api.http) = { post: "/v1/workspaces/{workspace}/threads/{thread}/posts" body: "*" };
+    option (pointman.v1.callers) = person;
+    option (pointman.v1.callers) = agent;
+    option (pointman.v1.mcp) = { tool: "post_message" };
+    option (pointman.v1.cli) = { command: "post" args: ["text"] slash: true };
+  }
+
+  // A thread's posts, newest last, with what they link.
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse) {
+    option (google.api.http) = { get: "/v1/workspaces/{workspace}/threads/{thread}/posts" };
+    option (pointman.v1.callers) = person;
+    option (pointman.v1.callers) = agent;
+    option (pointman.v1.mcp) = { tool: "read_thread" };
+    option (pointman.v1.cli) = { command: "read" args: ["thread"] };
+  }
+
+  // Replace, insert, remove or move one block of a post: an agent sends only the block it changes.
+  rpc EditBlock(EditBlockRequest) returns (PostResponse) {
+    option (google.api.http) = { patch: "/v1/workspaces/{workspace}/posts/{post}/blocks" body: "*" };
+    option (pointman.v1.callers) = person;
+    option (pointman.v1.callers) = agent;
+    option (pointman.v1.mcp) = { tool: "edit_block" };
+    option (pointman.v1.cli) = { command: "post edit-block" args: ["post", "block"] };
+  }
+}
+
+message CreatePostRequest {
+  string workspace = 1 [(pointman.v1.id) = workspace];
+  string thread = 2 [(pointman.v1.id) = thread];
+  string text = 3 [(pointman.v1.text) = markdown];  // becomes the first text block
+  repeated Block blocks = 4;
+  optional string reply_to = 5 [(pointman.v1.id) = post];
+  optional string task = 6 [(pointman.v1.id) = task];  // or its ref: MB-12
+}
+
+message ListPostsRequest {
+  string workspace = 1 [(pointman.v1.id) = workspace];
+  string thread = 2 [(pointman.v1.id) = thread];
+  PageRequest page = 3;
+}
+
+message ListPostsResponse {
+  repeated Post posts = 1;
+  repeated PostActivity activity = 2;  // reactions and side threads, beside the posts
+  Linked linked = 3;                   // the summaries of everything they link, once each
+  PageInfo page = 4;
+}
+
+message PostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+message EditBlockRequest {
+  string workspace = 1 [(pointman.v1.id) = workspace];
+  string post = 2 [(pointman.v1.id) = post];
+  oneof edit {
+    Replace replace = 10;
+    Insert insert = 11;
+    string remove = 12 [(pointman.v1.id) = block];
+    MoveBlock move = 13;
+  }
+  message Replace {
+    string block = 1 [(pointman.v1.id) = block];
+    Block with = 2;
+  }
+  message Insert {
+    optional string after = 1 [(pointman.v1.id) = block];  // unset: first
+    Block block = 2;
+  }
+  message MoveBlock {
+    string block = 1 [(pointman.v1.id) = block];
+    optional string after = 2 [(pointman.v1.id) = block];
+  }
+}

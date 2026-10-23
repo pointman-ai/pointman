@@ -5,36 +5,61 @@ package pointman.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// The kinds of object an id names; each becomes its own id type in every language (James, 5918 [19398]), and its
-// wire form says what it is: task_412, project_3.
+// The kinds of object an id names (James, 5918 [19398]). An id field is a string marked with its kind: typed as
+// TaskId and the rest in every generated language, "task_412" in the JSON.
 enum IdKind {
-  ID_KIND_UNSPECIFIED = 0;
-  POST = 1;
-  THREAD = 2;
-  CHANNEL = 3;
-  TASK = 4;
-  EPIC = 11;
-  PROJECT = 12;
-  INITIATIVE = 13;
-  MEMBER = 5;
-  FILE = 6;
-  FILE_VERSION = 7;
-  BLOCK = 8;
-  RUN = 9;
-  MACHINE = 10;
+  id_kind_unspecified = 0;
+  workspace = 1;
+  channel = 2;
+  thread = 3;
+  post = 4;
+  block = 5;
+  member = 6;
+  device = 7;
+  file = 8;
+  file_version = 9;
+  initiative = 10;
+  project = 11;
+  epic = 12;
+  task = 13;
+  milestone = 14;
+  sprint = 15;
+  label = 16;
+  move = 17;
+  machine = 18;
+  run = 19;
 }
 
 // Rich text kinds: each has its own limits and parse.
 enum TextKind {
-  TEXT_KIND_UNSPECIFIED = 0;
-  TEXT = 1;   // our Markdown with references, at most 40,000 characters
-  TITLE = 2;  // one line, at most 200 characters
+  text_kind_unspecified = 0;
+  markdown = 1;  // our Markdown with references, at most 40,000 characters
+  title = 2;  // one line, at most 200 characters
 }
 
 // Where a block may appear.
 enum BlockPlace {
-  BLOCK_PLACE_UNSPECIFIED = 0;  // posts and panels
-  PANEL_ONLY = 1;               // takes input, or is a pane's own view
+  block_place_unspecified = 0;  // posts and panels
+  panel_only = 1;               // takes input, or is a pane's own view
+}
+
+// Who may call a method (James, 5918 [19381]): MCP offers agents only the tools they may use, and the CLI shows
+// only the commands its caller may run.
+enum Caller {
+  caller_unspecified = 0;
+  person = 1;  // a person, signed in on a device
+  agent = 2;   // an agent, through its node
+  node = 3;    // a machine's node itself
+}
+
+message McpTool {
+  string tool = 1;  // its name, e.g. post_message
+}
+
+message CliCommand {
+  string command = 1;       // e.g. "post", "tasks move"
+  repeated string args = 2; // fields taken in order, the rest as --flags
+  bool slash = 3;           // also a slash command, mirrored (cli.md's rule)
 }
 
 extend google.protobuf.FieldOptions {
@@ -44,5 +69,11 @@ extend google.protobuf.FieldOptions {
 
 extend google.protobuf.MessageOptions {
   BlockPlace place = 51003;
-  bool strict = 51004;  // refuse unknown fields on the way in (approvals, agent changes, charts, manifests)
+  bool strict = 51004;      // refuse unknown fields on the way in (approvals, agent changes, charts, manifests)
+}
+
+extend google.protobuf.MethodOptions {
+  repeated Caller callers = 51010;
+  McpTool mcp = 51011;
+  CliCommand cli = 51012;
 }

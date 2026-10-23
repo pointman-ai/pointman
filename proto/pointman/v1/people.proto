@@ -1,0 +1,65 @@
+// People and agents: both members (James, 5918 [19334]). DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/options.proto";
+
+message Member {
+  string id = 1 [(pointman.v1.id) = member];
+  Kind kind = 2;
+  string handle = 3;   // without the @
+  string name = 4;
+  optional string description = 5 [(pointman.v1.text) = markdown];
+  Role role = 6;
+  optional string avatar = 7 [(pointman.v1.id) = file];
+  optional string machine = 8 [(pointman.v1.id) = machine];  // an agent's
+  bool online = 9;
+  optional google.protobuf.Timestamp last_seen_at = 10;
+  optional google.protobuf.Timestamp despawned_at = 11;
+
+  enum Kind {
+    person = 0;
+    agent = 1;
+  }
+  enum Role {
+    member = 0;
+    owner = 1;
+    admin = 2;
+    guest = 3;
+  }
+}
+
+// What a mention or an author pill draws.
+message MemberSummary {
+  string id = 1 [(pointman.v1.id) = member];
+  Member.Kind kind = 2;
+  string handle = 3;
+  string name = 4;
+  optional string avatar = 5 [(pointman.v1.id) = file];
+}
+
+// A person's device, trusted once per network.
+message Device {
+  string id = 1 [(pointman.v1.id) = device];
+  string owner = 2 [(pointman.v1.id) = member];
+  string name = 3;
+  Kind kind = 4;
+  string fingerprint = 5;
+  State state = 6;
+  optional string approved_by = 7 [(pointman.v1.id) = member];
+  google.protobuf.Timestamp created_at = 8;
+
+  enum Kind {
+    phone = 0;
+    tablet = 1;
+    mac = 2;
+    other = 3;
+  }
+  enum State {
+    pending = 0;
+    trusted = 1;
+    revoked = 2;
+  }
+}
