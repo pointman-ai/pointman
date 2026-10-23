@@ -3816,6 +3816,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut`.
         internal struct ExtensionSignInOut: Codable, Hashable, Sendable {
+            /// waiting: the code the person enters on the page, to show large with a Copy button
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/code`.
+            internal var code: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/error`.
             internal var error: Swift.String?
             /// an account's sign-in, to follow and send the code to; none for an extension's own
@@ -3834,7 +3838,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/prompt`.
             internal var prompt: Swift.String?
-            /// starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed
+            /// starting | code (open `url`, then send the code) | waiting (show `code`, open `url`: it finishes by itself once the page says yes) | open (open `url`; nothing to send) | storing | done | failed
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/state`.
             internal var state: Swift.String
@@ -3846,18 +3850,25 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/version`.
             internal var version: Swift.Int?
+            /// nothing is sent back: the sign-in finishes once the page says yes (EXT-69)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/waits`.
+            internal var waits: Swift.Bool?
             /// Creates a new `ExtensionSignInOut`.
             ///
             /// - Parameters:
+            ///   - code: waiting: the code the person enters on the page, to show large with a Copy button
             ///   - error:
             ///   - id: an account's sign-in, to follow and send the code to; none for an extension's own
             ///   - item: the vault item it stores, like rota.work
             ///   - job: the node's job that starts it
             ///   - prompt: what to tell the person about the code
-            ///   - state: starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed
+            ///   - state: starting | code (open `url`, then send the code) | waiting (show `code`, open `url`: it finishes by itself once the page says yes) | open (open `url`; nothing to send) | storing | done | failed
             ///   - url: the sign-in page, once the node has it
             ///   - version: the version stored, once done
+            ///   - waits: nothing is sent back: the sign-in finishes once the page says yes (EXT-69)
             internal init(
+                code: Swift.String? = nil,
                 error: Swift.String? = nil,
                 id: Swift.String? = nil,
                 item: Swift.String? = nil,
@@ -3865,8 +3876,10 @@ extension Components {
                 prompt: Swift.String? = nil,
                 state: Swift.String,
                 url: Swift.String? = nil,
-                version: Swift.Int? = nil
+                version: Swift.Int? = nil,
+                waits: Swift.Bool? = nil
             ) {
+                self.code = code
                 self.error = error
                 self.id = id
                 self.item = item
@@ -3875,8 +3888,10 @@ extension Components {
                 self.state = state
                 self.url = url
                 self.version = version
+                self.waits = waits
             }
             internal enum CodingKeys: String, CodingKey {
+                case code
                 case error
                 case id
                 case item
@@ -3885,6 +3900,7 @@ extension Components {
                 case state
                 case url
                 case version
+                case waits
             }
         }
         /// Sign in from the app: with `form`, one of an extension's accounts (MB-216), which its node signs in;
