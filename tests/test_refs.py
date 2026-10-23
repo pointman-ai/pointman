@@ -83,11 +83,15 @@ def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F8
                       headers=james).json()["id"]
 
     first, second, other = thread(mb, "First"), thread(mb, "Second"), thread(general, "Elsewhere")
+    named, carried = thread(general, f"About {task['ref']}"), thread(general, "Carries it")
+    c.post(f"/v1/workspaces/ws_1/threads/{named}/posts", json={"text": f"{task['ref']} is next"}, headers=james)
+    c.post(f"/v1/workspaces/ws_1/threads/{carried}/posts", json={"text": "on it", "item": task["ref"]}, headers=james)
     c.post(f"/v1/workspaces/ws_1/threads/{first}/posts", json={"text": "newest now"}, headers=james)
     got = c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=james)
     assert got.status_code == 200, got.text
     threads = got.json()["threads"]
-    assert [t["id"] for t in threads] == [first, second, own] and other not in str(threads)
+    # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
+    assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(threads)
     assert threads[0] == {"kind": "thread", "id": first, "label": "First", "url": f"pointman://thread/{first[4:]}",
                           "state": "open", "image": None}
     # an item's thread in a DM the reader isn't in: not theirs to see
