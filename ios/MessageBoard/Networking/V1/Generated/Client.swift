@@ -300,6 +300,75 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// A new device signs in, with no token yet: it trades a pairing code from one of your devices, or a sign-in grant from api.pointman.ai, for its own app's token. Wrong codes and bad grants count against its address.
+    ///
+    /// - Remark: HTTP `POST /v1/me/apps`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/post(createApp)`.
+    internal func createApp(_ input: Operations.CreateApp.Input) async throws -> Operations.CreateApp.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.CreateApp.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/apps",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 201:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.CreateApp.Output.Created.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.CreateAppResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .created(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
     ///
     /// - Remark: HTTP `DELETE /v1/me/apps/{app}`.
