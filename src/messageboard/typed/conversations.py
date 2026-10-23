@@ -265,9 +265,8 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
 
 
 def UpdatePost(req: ps.UpdatePostRequest, x: Call) -> ps.UpdatePostResponse:
-    """Its blocks replaced whole (blockrows.save): a block given with its id keeps it."""
-    mid, _, placeholders = blockrows.current(x, req.post.value)
-    blockrows.save(x, mid, list(req.blocks), placeholders)
+    """Its blocks replaced whole (blockrows.change): a block given with its id keeps it."""
+    blockrows.change(x, req.post.value, lambda _blocks, _placeholders: list(req.blocks))
     [post], _ = posts_pb(x.c, [v1_conv.get_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx).post])
     return ps.UpdatePostResponse(post=post, linked=convert.linked(x, post))
 
