@@ -12,7 +12,7 @@ from pointman.v1 import common_pb2, ids_pb2, usage_pb2, usage_service_pb2
 from ..server.v1 import usage as v1_usage
 from .blocks import chart_pb
 from .routes import Call
-from .v1bits import checked, duration, members, page, seconds, stamp, value
+from .v1bits import link, checked, duration, members, page, seconds, stamp, value
 
 Usage, Telemetry = usage_pb2.Usage, usage_pb2.Telemetry
 SIZES = {"small": usage_pb2.PANEL_SIZE_SMALL, "medium": usage_pb2.PANEL_SIZE_MEDIUM, "full": usage_pb2.PANEL_SIZE_FULL}
@@ -71,7 +71,7 @@ def GetUsage(req: usage_service_pb2.GetUsageRequest, x: Call) -> usage_service_p
     s = v1_usage.get_usage(req.days if req.HasField("days") else 7, req.tz if req.HasField("tz") else 0,
                            w=x.w, p=x.p, c=x.c)
     out, linked = usage_pb(x.c, s)
-    return usage_service_pb2.GetUsageResponse(usage=out, linked=linked)
+    return link(x, usage_service_pb2.GetUsageResponse(usage=out, linked=linked))
 
 
 def GetTelemetry(req: usage_service_pb2.GetTelemetryRequest, x: Call) -> usage_service_pb2.GetTelemetryResponse:
@@ -147,7 +147,7 @@ def ListTimings(req: usage_service_pb2.ListTimingsRequest, x: Call) -> usage_ser
             timing.member.CopyFrom(ids[t.member])
     if got.next:
         out.page.next = got.next
-    return out
+    return link(x, out)
 
 
 IMPLS = {"UsageService.GetUsage": GetUsage, "TelemetryService.GetTelemetry": GetTelemetry,

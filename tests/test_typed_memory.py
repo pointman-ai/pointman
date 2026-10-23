@@ -23,7 +23,8 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     assert m["id"]["value"].startswith("memo_") and m["kind"] == "KIND_DECISION" and m["text"] == "Qdrant stays on core"
     assert m["sources"] == [{"post": {"value": post}, "thread": {"value": thread}}]
     assert m["createdAt"].endswith("Z") and m["updatedAt"].endswith("Z")
-    assert r.json()["linked"]["threads"] == [{"id": {"value": thread}, "title": "Memory"}]
+    assert [(t["id"]["value"], t["title"]) for t in r.json()["linked"]["threads"]] == [(thread, "Memory")]
+    assert [p_["id"]["value"] for p_ in r.json()["linked"]["posts"]] == [post]          # what it links, summarized
     # the same memory through today's /v1
     assert c.get("/v1/workspaces/ws_1/memories", headers=scene).json()["items"][0]["id"] == m["id"]["value"]
 

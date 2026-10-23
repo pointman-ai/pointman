@@ -150,3 +150,7 @@ def test_a_sign_in_read_and_answered_through_the_typed_routes(env):  # noqa: F81
     assert r.status_code == 200 and r.json()["signIn"]["state"] == "STATE_STORING", r.text
     assert c.post(url, headers=app, json={"code": "again"}).status_code == 409
     assert c.get(f"{NEXT}/signIns/sgn_99999", headers=app).status_code == 404
+    # its node takes the code, once, so none outlives this test (core keeps them in memory: typespeople, [19825])
+    claim(c, mac, "credential.code")
+    assert c.get(f"/v1/node/sign-ins/{s['id']}/code", params={"machine": "studio"}, headers=mac).json() == {
+        "code": "abc-123"}

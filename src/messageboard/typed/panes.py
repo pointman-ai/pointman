@@ -14,7 +14,7 @@ from ..server.v1.models import LayoutIn, LayoutOut, NewPane, PaneControlIn
 from .blocks import block_pb, handles, plain
 from .permissions import signed
 from .routes import Call
-from .v1bits import checked, handle_of, members, paged, stamp, value
+from .v1bits import link, checked, handle_of, members, paged, stamp, value
 
 Pane, Layout = panes_pb2.Pane, panes_pb2.PaneLayout
 
@@ -135,7 +135,7 @@ def CreatePane(req: panes_service_pb2.CreatePaneRequest, x: Call) -> panes_servi
                    sealed_key=one("sealed_key"), open_id=one("open_id"),
                    signed=signed(req.signed) if req.HasField("signed") else None)
     (pane,), linked = panes_pb(x.c, [v1_panes.open_pane(body, x.request, w=x.w, p=x.p, c=x.c)])
-    return panes_service_pb2.CreatePaneResponse(pane=pane, linked=linked)
+    return link(x, panes_service_pb2.CreatePaneResponse(pane=pane, linked=linked))
 
 
 def ListPanes(req: panes_service_pb2.ListPanesRequest, x: Call) -> panes_service_pb2.ListPanesResponse:
@@ -144,12 +144,12 @@ def ListPanes(req: panes_service_pb2.ListPanesRequest, x: Call) -> panes_service
     out = panes_service_pb2.ListPanesResponse(panes=panes, linked=linked)
     if more:
         out.page.next = more
-    return out
+    return link(x, out)
 
 
 def GetPane(req: panes_service_pb2.GetPaneRequest, x: Call) -> panes_service_pb2.GetPaneResponse:
     (pane,), linked = panes_pb(x.c, [v1_panes.get_pane(req.pane.value, x.request, w=x.w, p=x.p, c=x.c)])
-    return panes_service_pb2.GetPaneResponse(pane=pane, linked=linked)
+    return link(x, panes_service_pb2.GetPaneResponse(pane=pane, linked=linked))
 
 
 async def DeletePane(req: panes_service_pb2.DeletePaneRequest, x: Call) -> panes_service_pb2.DeletePaneResponse:
@@ -165,7 +165,7 @@ async def ControlPane(req: panes_service_pb2.ControlPaneRequest, x: Call) -> pan
 
 def GetPaneLayout(req: panes_service_pb2.GetPaneLayoutRequest, x: Call) -> panes_service_pb2.GetPaneLayoutResponse:
     layout, linked = layout_pb(x.c, v1_panes.get_layout(w=x.w, p=x.p, c=x.c))
-    return panes_service_pb2.GetPaneLayoutResponse(layout=layout, linked=linked)
+    return link(x, panes_service_pb2.GetPaneLayoutResponse(layout=layout, linked=linked))
 
 
 def UpdatePaneLayout(req: panes_service_pb2.UpdatePaneLayoutRequest, x: Call):
@@ -178,7 +178,7 @@ def UpdatePaneLayout(req: panes_service_pb2.UpdatePaneLayoutRequest, x: Call):
             e.more = {"current": json_format.MessageToDict(current)}
         raise
     layout, linked = layout_pb(x.c, q)
-    return panes_service_pb2.UpdatePaneLayoutResponse(layout=layout, linked=linked)
+    return link(x, panes_service_pb2.UpdatePaneLayoutResponse(layout=layout, linked=linked))
 
 
 IMPLS = {**{f"PaneService.{fn.__name__}": fn for fn in (CreatePane, ListPanes, GetPane, DeletePane, ControlPane)},

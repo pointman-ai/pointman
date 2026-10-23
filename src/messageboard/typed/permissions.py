@@ -10,7 +10,7 @@ from pointman.v1 import common_pb2, ids_pb2, permissions_pb2, permissions_servic
 from ..server.v1 import permissions as v1_perm
 from ..server.v1.models import NewPermission, PermissionApproval, Signed
 from .routes import Call
-from .v1bits import checked, members, value
+from .v1bits import link, checked, members, value
 
 List = permissions_pb2.PermissionList
 LISTS = {"permissions.allow": List.PERMISSION_LIST_ALLOW, "permissions.ask": List.PERMISSION_LIST_ASK,
@@ -44,24 +44,24 @@ def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Ca
                    machine=req.machine.value if req.HasField("machine") else None)
     q = v1_perm.request_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
-    return permissions_service_pb2.CreatePermissionResponse(permission=perm, linked=linked)
+    return link(x, permissions_service_pb2.CreatePermissionResponse(permission=perm, linked=linked))
 
 
 def GetPermission(req: permissions_service_pb2.GetPermissionRequest, x: Call):
     perm, linked = permission_pb(x.c, v1_perm.get_permission(req.permission.value, w=x.w, p=x.p, c=x.c))
-    return permissions_service_pb2.GetPermissionResponse(permission=perm, linked=linked)
+    return link(x, permissions_service_pb2.GetPermissionResponse(permission=perm, linked=linked))
 
 
 def ApprovePermission(req: permissions_service_pb2.ApprovePermissionRequest, x: Call):
     q = v1_perm.approve_permission(req.permission.value, PermissionApproval(signed=signed(req.signed)),
                                    w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
-    return permissions_service_pb2.ApprovePermissionResponse(permission=perm, linked=linked)
+    return link(x, permissions_service_pb2.ApprovePermissionResponse(permission=perm, linked=linked))
 
 
 def DeclinePermission(req: permissions_service_pb2.DeclinePermissionRequest, x: Call):
     perm, linked = permission_pb(x.c, v1_perm.decline_permission(req.permission.value, w=x.w, p=x.p, c=x.c))
-    return permissions_service_pb2.DeclinePermissionResponse(permission=perm, linked=linked)
+    return link(x, permissions_service_pb2.DeclinePermissionResponse(permission=perm, linked=linked))
 
 
 async def ListPermissionRules(req: permissions_service_pb2.ListPermissionRulesRequest, x: Call):
