@@ -19,22 +19,15 @@ enum BlockPlace {
 }
 
 // Who may call a method (James, 5918 [19381]): MCP offers agents only the tools they may use, and the CLI shows
-// only the commands its caller may run.
+// only the commands its caller may run. Unset: people and agents; set only where a method differs.
+// Everything else about a method's doors comes from its schema by convention (James, [19442]): the web route from
+// its resource's address and its kind (Create, Get, List, Update, Delete, or a custom verb), the MCP tool and the
+// CLI command from its name, their inputs, flags and help from its request's fields and comments.
 enum Caller {
   CALLER_UNSPECIFIED = 0;
   CALLER_PERSON = 1;  // a person, signed in on a device
   CALLER_AGENT = 2;   // an agent, through its node
   CALLER_NODE = 3;    // a machine's node itself
-}
-
-message McpTool {
-  string tool = 1;  // its name, e.g. post_message
-}
-
-message CliCommand {
-  string command = 1;       // e.g. "post", "tasks move"
-  repeated string args = 2; // fields taken in order, the rest as --flags
-  bool slash = 3;           // also a slash command, mirrored (cli.md's rule)
 }
 
 extend google.protobuf.FieldOptions {
@@ -49,6 +42,4 @@ extend google.protobuf.MessageOptions {
 
 extend google.protobuf.MethodOptions {
   repeated Caller callers = 51010;
-  McpTool mcp = 51011;
-  CliCommand cli = 51012;
 }

@@ -3,6 +3,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/ids.proto";
@@ -53,8 +54,9 @@ message ThreadSummary {
   ChannelId channel = 3;
 }
 
-// Who, where, when, and its blocks (James, 5918 [19342]-[19365]).
+// Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122).
 message Post {
+  option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}" };
   PostId id = 1;
   ThreadId thread = 2;
   MemberId author = 3;

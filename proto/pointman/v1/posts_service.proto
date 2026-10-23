@@ -1,9 +1,18 @@
-// Posts' calls, one definition each for the web API, MCP and the CLI. DRAFT for review: the shape the rest follow.
+// Posts' calls. The schema is the only place (James, 5918 [19442]): the web route, the MCP tool and the CLI command
+// are derived from each method's name and kind and its resource's address, and their inputs, flags and help from the
+// request's fields and comments. DRAFT for review: the shape every service follows.
+//
+//   CreatePost  POST   /v1/workspaces/{workspace}/threads/{thread}/posts    create_post   pointman posts create
+//   ListPosts   GET    /v1/workspaces/{workspace}/threads/{thread}/posts    list_posts    pointman posts list
+//   GetPost     GET    /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              get_post
+//   DeletePost  DELETE /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              delete_post
+//   EditBlock   POST   /v1/workspaces/{workspace}/threads/{thread}/posts/{post}:editBlock    edit_block
+//
+// (CLI: pointman posts get | delete | edit-block, and the same as /posts slash commands.)
 syntax = "proto3";
 
 package pointman.v1;
 
-import "google/api/annotations.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
@@ -12,40 +21,34 @@ import "pointman/v1/options.proto";
 
 service Posts {
   // Post in a thread: the answer first, then the blocks.
-  rpc CreatePost(CreatePostRequest) returns (PostResponse) {
-    option (google.api.http) = { post: "/v1/workspaces/{workspace}/threads/{thread}/posts" body: "*" };
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.mcp) = { tool: "post_message" };
-    option (pointman.v1.cli) = { command: "post" args: ["text"] slash: true };
-  }
+  rpc CreatePost(CreatePostRequest) returns (PostResponse);
 
   // A thread's posts, newest last, with what they link.
-  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse) {
-    option (google.api.http) = { get: "/v1/workspaces/{workspace}/threads/{thread}/posts" };
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+
+  // One post, with what it links.
+  rpc GetPost(GetPostRequest) returns (PostResponse);
+
+  // Delete a post. Only a person: an agent edits its own posts instead.
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.mcp) = { tool: "read_thread" };
-    option (pointman.v1.cli) = { command: "read" args: ["thread"] };
   }
 
   // Replace, insert, remove or move one block of a post: an agent sends only the block it changes.
-  rpc EditBlock(EditBlockRequest) returns (PostResponse) {
-    option (google.api.http) = { patch: "/v1/workspaces/{workspace}/posts/{post}/blocks" body: "*" };
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.mcp) = { tool: "edit_block" };
-    option (pointman.v1.cli) = { command: "post edit-block" args: ["post", "block"] };
-  }
+  rpc EditBlock(EditBlockRequest) returns (PostResponse);
 }
 
 message CreatePostRequest {
   WorkspaceId workspace = 1;
   ThreadId thread = 2;
-  string text = 3 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];  // becomes the first text block
+  // The post's words: they become its first text block.
+  string text = 3 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // Blocks under the text: tables, charts, a decision…
   repeated Block blocks = 4;
+  // The post it answers, in the same thread.
   optional PostId reply_to = 5;
-  optional TaskId task = 6;  // or its ref: MB-12
+  // The task it's about. Tasks its text names are found by themselves.
+  optional TaskId task = 6;
 }
 
 message ListPostsRequest {
@@ -61,13 +64,28 @@ message ListPostsResponse {
   PageInfo page = 4;
 }
 
+message GetPostRequest {
+  WorkspaceId workspace = 1;
+  ThreadId thread = 3;
+  PostId post = 2;
+}
+
 message PostResponse {
   Post post = 1;
   Linked linked = 2;
 }
 
+message DeletePostRequest {
+  WorkspaceId workspace = 1;
+  ThreadId thread = 3;
+  PostId post = 2;
+}
+
+message DeletePostResponse {}
+
 message EditBlockRequest {
   WorkspaceId workspace = 1;
+  ThreadId thread = 3;
   PostId post = 2;
   oneof edit {
     Replace replace = 10;
