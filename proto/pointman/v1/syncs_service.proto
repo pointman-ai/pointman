@@ -1,0 +1,74 @@
+// Syncs' calls (TYPES-5).
+//
+//   ListSyncs   GET    /v1/workspaces/{workspace}/syncs
+//   CreateSync  POST   /v1/workspaces/{workspace}/syncs
+//   DeleteSync  DELETE /v1/workspaces/{workspace}/syncs/{sync}
+//   GetFolder   GET    /v1/workspaces/{workspace}/folder?path=…
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/syncs.proto";
+
+service SyncService {
+  // What's synced, into threads you can see.
+  rpc ListSyncs(ListSyncsRequest) returns (ListSyncsResponse);
+  // Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+  rpc CreateSync(CreateSyncRequest) returns (CreateSyncResponse);
+  // Stop syncing; what it published stays.
+  rpc DeleteSync(DeleteSyncRequest) returns (DeleteSyncResponse);
+}
+
+service FolderService {
+  // A folder of the machine's watched tree, to pick one to sync.
+  rpc GetFolder(GetFolderRequest) returns (GetFolderResponse);
+}
+
+message ListSyncsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListSyncsResponse {
+  repeated Sync syncs = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message CreateSyncRequest {
+  WorkspaceId workspace = 1;
+  // The folder or file, relative to the machine's watched folder.
+  string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // Where it posts: this thread.
+  optional ThreadId thread = 3;
+  // Or a new thread in this channel.
+  optional ChannelId channel = 4;
+  // The new thread's title.
+  optional string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 200];
+  // Publish what's there now too, not only changes.
+  bool include_existing = 6;
+}
+message CreateSyncResponse {
+  Sync sync = 1;
+  Linked linked = 2;
+}
+
+message DeleteSyncRequest {
+  WorkspaceId workspace = 1;
+  // The sync.
+  SyncId sync = 2 [(buf.validate.field).required = true];
+}
+message DeleteSyncResponse {}
+
+message GetFolderRequest {
+  WorkspaceId workspace = 1;
+  // The folder, inside the watched one; unset: the watched one itself.
+  string path = 2 [(buf.validate.field).string.max_len = 1000];
+}
+message GetFolderResponse {
+  Folder folder = 1;
+  Linked linked = 2;
+}

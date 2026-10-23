@@ -1,0 +1,47 @@
+// Jobs: work for a machine (a render, a still, an extension's command, an agent's move), as core's request log
+// keeps it (TYPES-5). Its node reports progress and the result.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+message Job {
+  option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
+  JobId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What to do: a built-in kind (render), or an extension's command (rota.status).
+  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
+  // What it's given. Free-form until each kind's own message is typed with the job kinds (TYPES-6, step 3).
+  google.protobuf.Struct params = 3;
+  State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // How far it's got, 0 to 100.
+  optional double progress = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it says now: frames done, time left, the device.
+  optional string message = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it gave back. Free-form until the job kinds are typed (TYPES-6, step 3).
+  google.protobuf.Struct result = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The file it published, when it did.
+  optional FileId file = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The machine it's for; unset: any that can.
+  optional MachineName machine = 9;
+  // Who asked for it.
+  optional MemberId requested_by = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The node doing it.
+  optional NodeId taken_by = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_QUEUED = 1;
+    STATE_RUNNING = 2;
+    STATE_DONE = 3;
+    STATE_FAILED = 4;
+    STATE_CANCELLED = 5;
+  }
+}

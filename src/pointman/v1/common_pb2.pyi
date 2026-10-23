@@ -1,3 +1,4 @@
+from buf.validate import validate_pb2 as _validate_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
 from pointman.v1 import files_pb2 as _files_pb2
 from pointman.v1 import people_pb2 as _people_pb2
@@ -89,3 +90,13 @@ class Linked(_message.Message):
     epics: _containers.RepeatedCompositeFieldContainer[_projects_pb2.EpicSummary]
     tasks: _containers.RepeatedCompositeFieldContainer[_projects_pb2.TaskSummary]
     def __init__(self, members: _Optional[_Iterable[_Union[_people_pb2.MemberSummary, _Mapping]]] = ..., channels: _Optional[_Iterable[_Union[_conversations_pb2.ChannelSummary, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_conversations_pb2.ThreadSummary, _Mapping]]] = ..., posts: _Optional[_Iterable[_Union[_conversations_pb2.PostSummary, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[_files_pb2.FileSummary, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[_projects_pb2.ProjectSummary, _Mapping]]] = ..., epics: _Optional[_Iterable[_Union[_projects_pb2.EpicSummary, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_projects_pb2.TaskSummary, _Mapping]]] = ...) -> None: ...
+
+class Signed(_message.Message):
+    __slots__ = ("device", "payload", "signature")
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    device: str
+    payload: str
+    signature: str
+    def __init__(self, device: _Optional[str] = ..., payload: _Optional[str] = ..., signature: _Optional[str] = ...) -> None: ...

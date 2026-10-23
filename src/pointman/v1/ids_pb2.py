@@ -26,7 +26,7 @@ from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15pointman/v1/ids.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x19pointman/v1/options.proto\"=\n\x0bWorkspaceId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ws_[1-9][0-9]*$:\x06\xea\xf3\x18\x02ws\";\n\tChannelId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ch_[1-9][0-9]*$:\x06\xea\xf3\x18\x02\x63h\"<\n\x08ThreadId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^thr_[1-9][0-9]*$:\x07\xea\xf3\x18\x03thr\"<\n\x06PostId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^post_[1-9][0-9]*$:\x08\xea\xf3\x18\x04post\"?\n\x07\x42lockId\x12)\n\x05value\x18\x01 \x01(\tB\x1a\xbaH\x17r\x15\x32\x13^block_[1-9][0-9]*$:\t\xea\xf3\x18\x05\x62lock\"<\n\x08MemberId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^mem_[1-9][0-9]*$:\x07\xea\xf3\x18\x03mem\"<\n\x08\x44\x65viceId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^dev_[1-9][0-9]*$:\x07\xea\xf3\x18\x03\x64\x65v\"<\n\x06\x46ileId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^file_[1-9][0-9]*$:\x08\xea\xf3\x18\x04\x66ile\"A\n\rFileVersionId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^ver_[1-9][0-9]*$:\x07\xea\xf3\x18\x03ver\"B\n\x0cInitiativeId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^init_[1-9][0-9]*$:\x08\xea\xf3\x18\x04init\"E\n\tProjectId\x12+\n\x05value\x18\x01 \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^project_[1-9][0-9]*$:\x0b\xea\xf3\x18\x07project\"<\n\x06\x45picId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^epic_[1-9][0-9]*$:\x08\xea\xf3\x18\x04\x65pic\"<\n\x06TaskId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^task_[1-9][0-9]*$:\x08\xea\xf3\x18\x04task\"=\n\x0bMilestoneId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ms_[1-9][0-9]*$:\x06\xea\xf3\x18\x02ms\"B\n\x08SprintId\x12*\n\x05value\x18\x01 \x01(\tB\x1b\xbaH\x18r\x16\x32\x14^sprint_[1-9][0-9]*$:\n\xea\xf3\x18\x06sprint\"<\n\x06MoveId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^move_[1-9][0-9]*$:\x08\xea\xf3\x18\x04move\"E\n\tMachineId\x12+\n\x05value\x18\x01 \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^machine_[1-9][0-9]*$:\x0b\xea\xf3\x18\x07machine\"9\n\x05RunId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^run_[1-9][0-9]*$:\x07\xea\xf3\x18\x03run\"\xe3\x04\n\x08ObjectId\x12-\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceIdH\x00\x12)\n\x07\x63hannel\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ChannelIdH\x00\x12\'\n\x06thread\x18\x03 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x12#\n\x04post\x18\x04 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x12\'\n\x06member\x18\x05 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x12#\n\x04\x66ile\x18\x06 \x01(\x0b\x32\x13.pointman.v1.FileIdH\x00\x12/\n\ninitiative\x18\x07 \x01(\x0b\x32\x19.pointman.v1.InitiativeIdH\x00\x12)\n\x07project\x18\x08 \x01(\x0b\x32\x16.pointman.v1.ProjectIdH\x00\x12#\n\x04\x65pic\x18\t \x01(\x0b\x32\x13.pointman.v1.EpicIdH\x00\x12#\n\x04task\x18\n \x01(\x0b\x32\x13.pointman.v1.TaskIdH\x00\x12-\n\tmilestone\x18\x0b \x01(\x0b\x32\x18.pointman.v1.MilestoneIdH\x00\x12\'\n\x06sprint\x18\x0c \x01(\x0b\x32\x15.pointman.v1.SprintIdH\x00\x12)\n\x07machine\x18\r \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x12!\n\x03run\x18\x0e \x01(\x0b\x32\x12.pointman.v1.RunIdH\x00\x12\r\n\x03url\x18\x1e \x01(\tH\x00\x42\x06\n\x04kindb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15pointman/v1/ids.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x19pointman/v1/options.proto\"=\n\x0bWorkspaceId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ws_[1-9][0-9]*$:\x06\xea\xf3\x18\x02ws\";\n\tChannelId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ch_[1-9][0-9]*$:\x06\xea\xf3\x18\x02\x63h\"<\n\x08ThreadId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^thr_[1-9][0-9]*$:\x07\xea\xf3\x18\x03thr\"<\n\x06PostId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^post_[1-9][0-9]*$:\x08\xea\xf3\x18\x04post\"?\n\x07\x42lockId\x12)\n\x05value\x18\x01 \x01(\tB\x1a\xbaH\x17r\x15\x32\x13^block_[1-9][0-9]*$:\t\xea\xf3\x18\x05\x62lock\"<\n\x08MemberId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^mem_[1-9][0-9]*$:\x07\xea\xf3\x18\x03mem\"<\n\x08\x44\x65viceId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^dev_[1-9][0-9]*$:\x07\xea\xf3\x18\x03\x64\x65v\"<\n\x06\x46ileId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^file_[1-9][0-9]*$:\x08\xea\xf3\x18\x04\x66ile\"A\n\rFileVersionId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^ver_[1-9][0-9]*$:\x07\xea\xf3\x18\x03ver\"B\n\x0cInitiativeId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^init_[1-9][0-9]*$:\x08\xea\xf3\x18\x04init\"E\n\tProjectId\x12+\n\x05value\x18\x01 \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^project_[1-9][0-9]*$:\x0b\xea\xf3\x18\x07project\"<\n\x06\x45picId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^epic_[1-9][0-9]*$:\x08\xea\xf3\x18\x04\x65pic\"<\n\x06TaskId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^task_[1-9][0-9]*$:\x08\xea\xf3\x18\x04task\"=\n\x0bMilestoneId\x12&\n\x05value\x18\x01 \x01(\tB\x17\xbaH\x14r\x12\x32\x10^ms_[1-9][0-9]*$:\x06\xea\xf3\x18\x02ms\"B\n\x08SprintId\x12*\n\x05value\x18\x01 \x01(\tB\x1b\xbaH\x18r\x16\x32\x14^sprint_[1-9][0-9]*$:\n\xea\xf3\x18\x06sprint\"<\n\x06MoveId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^move_[1-9][0-9]*$:\x08\xea\xf3\x18\x04move\"E\n\tMachineId\x12+\n\x05value\x18\x01 \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^machine_[1-9][0-9]*$:\x0b\xea\xf3\x18\x07machine\"9\n\x05RunId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^run_[1-9][0-9]*$:\x07\xea\xf3\x18\x03run\"\xe3\x04\n\x08ObjectId\x12-\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceIdH\x00\x12)\n\x07\x63hannel\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ChannelIdH\x00\x12\'\n\x06thread\x18\x03 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x12#\n\x04post\x18\x04 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x12\'\n\x06member\x18\x05 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x12#\n\x04\x66ile\x18\x06 \x01(\x0b\x32\x13.pointman.v1.FileIdH\x00\x12/\n\ninitiative\x18\x07 \x01(\x0b\x32\x19.pointman.v1.InitiativeIdH\x00\x12)\n\x07project\x18\x08 \x01(\x0b\x32\x16.pointman.v1.ProjectIdH\x00\x12#\n\x04\x65pic\x18\t \x01(\x0b\x32\x13.pointman.v1.EpicIdH\x00\x12#\n\x04task\x18\n \x01(\x0b\x32\x13.pointman.v1.TaskIdH\x00\x12-\n\tmilestone\x18\x0b \x01(\x0b\x32\x18.pointman.v1.MilestoneIdH\x00\x12\'\n\x06sprint\x18\x0c \x01(\x0b\x32\x15.pointman.v1.SprintIdH\x00\x12)\n\x07machine\x18\r \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x12!\n\x03run\x18\x0e \x01(\x0b\x32\x12.pointman.v1.RunIdH\x00\x12\r\n\x03url\x18\x1e \x01(\tH\x00\x42\x06\n\x04kind\"9\n\x05JobId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^job_[1-9][0-9]*$:\x07\xea\xf3\x18\x03job\"<\n\x06NodeId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^node_[1-9][0-9]*$:\x08\xea\xf3\x18\x04node\"<\n\x06SyncId\x12(\n\x05value\x18\x01 \x01(\tB\x19\xbaH\x16r\x14\x32\x12^sync_[1-9][0-9]*$:\x08\xea\xf3\x18\x04sync\"<\n\x08SignInId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^sgn_[1-9][0-9]*$:\x07\xea\xf3\x18\x03sgn\"B\n\x0eGithubFollowId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^ghf_[1-9][0-9]*$:\x07\xea\xf3\x18\x03ghf\"H\n\x14GithubInstallationId\x12\'\n\x05value\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^ghi_[1-9][0-9]*$:\x07\xea\xf3\x18\x03ghi\"o\n\x0b\x45xtensionId\x12`\n\x05value\x18\x01 \x01(\tBQ\xbaHNrL2J^(?:[a-z0-9][a-z0-9_-]{0,31}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$\":\n\x0bMachineName\x12+\n\x05value\x18\x01 \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^[A-Za-z0-9_-]{1,32}$b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -105,6 +105,34 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RUNID'].fields_by_name['value']._serialized_options = b'\272H\025r\0232\021^run_[1-9][0-9]*$'
   _globals['_RUNID']._loaded_options = None
   _globals['_RUNID']._serialized_options = b'\352\363\030\003run'
+  _globals['_JOBID'].fields_by_name['value']._loaded_options = None
+  _globals['_JOBID'].fields_by_name['value']._serialized_options = b'\272H\025r\0232\021^job_[1-9][0-9]*$'
+  _globals['_JOBID']._loaded_options = None
+  _globals['_JOBID']._serialized_options = b'\352\363\030\003job'
+  _globals['_NODEID'].fields_by_name['value']._loaded_options = None
+  _globals['_NODEID'].fields_by_name['value']._serialized_options = b'\272H\026r\0242\022^node_[1-9][0-9]*$'
+  _globals['_NODEID']._loaded_options = None
+  _globals['_NODEID']._serialized_options = b'\352\363\030\004node'
+  _globals['_SYNCID'].fields_by_name['value']._loaded_options = None
+  _globals['_SYNCID'].fields_by_name['value']._serialized_options = b'\272H\026r\0242\022^sync_[1-9][0-9]*$'
+  _globals['_SYNCID']._loaded_options = None
+  _globals['_SYNCID']._serialized_options = b'\352\363\030\004sync'
+  _globals['_SIGNINID'].fields_by_name['value']._loaded_options = None
+  _globals['_SIGNINID'].fields_by_name['value']._serialized_options = b'\272H\025r\0232\021^sgn_[1-9][0-9]*$'
+  _globals['_SIGNINID']._loaded_options = None
+  _globals['_SIGNINID']._serialized_options = b'\352\363\030\003sgn'
+  _globals['_GITHUBFOLLOWID'].fields_by_name['value']._loaded_options = None
+  _globals['_GITHUBFOLLOWID'].fields_by_name['value']._serialized_options = b'\272H\025r\0232\021^ghf_[1-9][0-9]*$'
+  _globals['_GITHUBFOLLOWID']._loaded_options = None
+  _globals['_GITHUBFOLLOWID']._serialized_options = b'\352\363\030\003ghf'
+  _globals['_GITHUBINSTALLATIONID'].fields_by_name['value']._loaded_options = None
+  _globals['_GITHUBINSTALLATIONID'].fields_by_name['value']._serialized_options = b'\272H\025r\0232\021^ghi_[1-9][0-9]*$'
+  _globals['_GITHUBINSTALLATIONID']._loaded_options = None
+  _globals['_GITHUBINSTALLATIONID']._serialized_options = b'\352\363\030\003ghi'
+  _globals['_EXTENSIONID'].fields_by_name['value']._loaded_options = None
+  _globals['_EXTENSIONID'].fields_by_name['value']._serialized_options = b'\272HNrL2J^(?:[a-z0-9][a-z0-9_-]{0,31}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$'
+  _globals['_MACHINENAME'].fields_by_name['value']._loaded_options = None
+  _globals['_MACHINENAME'].fields_by_name['value']._serialized_options = b'\272H\031r\0272\025^[A-Za-z0-9_-]{1,32}$'
   _globals['_WORKSPACEID']._serialized_start=94
   _globals['_WORKSPACEID']._serialized_end=155
   _globals['_CHANNELID']._serialized_start=157
@@ -143,4 +171,20 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RUNID']._serialized_end=1244
   _globals['_OBJECTID']._serialized_start=1247
   _globals['_OBJECTID']._serialized_end=1858
+  _globals['_JOBID']._serialized_start=1860
+  _globals['_JOBID']._serialized_end=1917
+  _globals['_NODEID']._serialized_start=1919
+  _globals['_NODEID']._serialized_end=1979
+  _globals['_SYNCID']._serialized_start=1981
+  _globals['_SYNCID']._serialized_end=2041
+  _globals['_SIGNINID']._serialized_start=2043
+  _globals['_SIGNINID']._serialized_end=2103
+  _globals['_GITHUBFOLLOWID']._serialized_start=2105
+  _globals['_GITHUBFOLLOWID']._serialized_end=2171
+  _globals['_GITHUBINSTALLATIONID']._serialized_start=2173
+  _globals['_GITHUBINSTALLATIONID']._serialized_end=2245
+  _globals['_EXTENSIONID']._serialized_start=2247
+  _globals['_EXTENSIONID']._serialized_end=2358
+  _globals['_MACHINENAME']._serialized_start=2360
+  _globals['_MACHINENAME']._serialized_end=2418
 # @@protoc_insertion_point(module_scope)

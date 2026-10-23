@@ -1,0 +1,82 @@
+// Jobs' calls (TYPES-5). Anyone in the workspace but a guest asks for one; whoever asked, or a person, cancels it.
+//
+//   ListJobs   GET  /v1/workspaces/{workspace}/jobs
+//   GetJob     GET  /v1/workspaces/{workspace}/jobs/{job}
+//   CreateJob  POST /v1/workspaces/{workspace}/jobs
+//   CancelJob  POST /v1/workspaces/{workspace}/jobs/{job}:cancel
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/options.proto";
+
+service JobService {
+  // The workspace's jobs, the newest first. A node sees only those it asked for.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // One job (a node: one it asked for).
+  rpc GetJob(GetJobRequest) returns (GetJobResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Ask for work: a built-in kind, or an extension's command. For a machine, or any that can. Not for guests.
+  rpc CreateJob(CreateJobRequest) returns (CreateJobResponse);
+  // Stop it: its node hears at once. Whoever asked for it, or a person; one that's finished stays as it was.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+}
+
+message ListJobsRequest {
+  WorkspaceId workspace = 1;
+  // Only open ones: queued or running.
+  bool open = 2;
+  // Only those in this state.
+  optional Job.State state = 3;
+  // Only this kind.
+  optional string kind = 4 [(buf.validate.field).string.max_len = 100];
+  PageRequest page = 5;
+}
+message ListJobsResponse {
+  repeated Job jobs = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message GetJobRequest {
+  WorkspaceId workspace = 1;
+  // The job.
+  JobId job = 2 [(buf.validate.field).required = true];
+}
+message GetJobResponse {
+  Job job = 1;
+  Linked linked = 2;
+}
+
+message CreateJobRequest {
+  WorkspaceId workspace = 1;
+  // The job: its kind, what it's given, and the machine it's for.
+  Job job = 2 [(buf.validate.field).required = true];
+  // Send the same one again within a day and the job is made once: a retry gets the first answer.
+  optional string request_id = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message CreateJobResponse {
+  Job job = 1;
+  Linked linked = 2;
+}
+
+message CancelJobRequest {
+  WorkspaceId workspace = 1;
+  // The job.
+  JobId job = 2 [(buf.validate.field).required = true];
+}
+message CancelJobResponse {
+  Job job = 1;
+  Linked linked = 2;
+}

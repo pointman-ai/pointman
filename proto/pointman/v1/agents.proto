@@ -173,7 +173,7 @@ message RunActivity {
 
 // An agent at work now: a run, or an open session nobody woke (a terminal's, a resident pane's).
 message AtWork {
-  option (google.api.resource) = { type: "pointman.ai/AtWork" pattern: "workspaces/{workspace}/at-work/{agent}" };
+  option (google.api.resource) = { type: "pointman.ai/AtWork" pattern: "workspaces/{workspace}/at-work/{agent}" plural: "atWork" };
   MemberId agent = 1;
   optional MachineName machine = 2;
   How how = 3;
@@ -212,7 +212,7 @@ message AtWork {
 
 // Someone you could @mention, and whether they'd answer now.
 message Available {
-  option (google.api.resource) = { type: "pointman.ai/Available" pattern: "workspaces/{workspace}/available/{member}" };
+  option (google.api.resource) = { type: "pointman.ai/Available" pattern: "workspaces/{workspace}/available/{member}" plural: "available" };
   MemberId member = 1;
   Status status = 2;
   // An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
