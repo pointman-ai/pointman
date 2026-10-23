@@ -157,8 +157,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert err and "people and agents" in text
 
 
-def test_a_read_cards_token_only_reads(core):  # noqa: F811
-    """A read card's token (PT-3) is its person's, for reading: a tool that isn't a GET refuses it, as /next does."""
+def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
+    """A read card's token (PT-3) is its person's, for reading: no tool writes with it (PT-11: /mcp's session refuses
+    it whole; the typed tools refuse it anything but a GET, as /next does)."""
     from messageboard.server import approvals
     from tests.test_approvals import approved_read
 
@@ -166,5 +167,3 @@ def test_a_read_cards_token_only_reads(core):  # noqa: F811
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
-    text, err = call(core["c"], token, "list_needs_you")
-    assert not err, text
