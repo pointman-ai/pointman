@@ -79,3 +79,20 @@ def test_the_doors_plurals():
     for one, many in (("Post", "Posts"), ("Memory", "Memories"), ("Day", "Days"), ("Process", "Processes"),
                       ("Search", "Searches"), ("Box", "Boxes")):
         assert plural(one) == many and (singular(many) == one or many.endswith("es"))
+
+
+def test_only_the_web_apis_package_has_doors():
+    """A service in another surface's package (pointman.extension.v1's protocol, pointman.node.v1's socket) is no web
+    call, MCP tool or command: the doors serve pointman.v1 only (patchbay, 5918 [19932]); doors.rs too."""
+    from google.protobuf import descriptor_pb2
+
+    from messageboard.typed.doors import descriptors, doors
+
+    fds = descriptors()
+    other = fds.file.add(name="pointman/extension/v1/protocol.proto", package="pointman.extension.v1",
+                         dependency=["pointman/v1/posts_service.proto"])
+    other.service.add(name="HostService").method.add(name="CreatePost", input_type=".pointman.v1.CreatePostRequest",
+                                                          output_type=".pointman.v1.CreatePostResponse")
+    assert isinstance(other, descriptor_pb2.FileDescriptorProto)
+    served = {s["service"] for s in doors(fds)["services"]}
+    assert "PostService" in served and "HostService" not in served
