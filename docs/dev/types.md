@@ -290,9 +290,10 @@ changes on the wire for anyone until then.
   `/next/v1/…` beside today's `/v1` until the switch: standard JSON in and out, unknown fields refused (400),
   protovalidate's violations as 422 `{"error": {"violations": [{field, message}]}}`, and only the call's callers let
   through (deleting a post is a person's).
-- **MCP tools:** messageboard/typed/mcp.py adds each implemented call agents may make to core's MCP server, named and
+- **MCP tools:** messageboard/typed/mcp.py makes each implemented call agents may make a tool, named and
   described by its doors (create_post, list_posts, get_post; delete_post is a person's). Ids are taken as their
-  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's.
+  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's. Since
+  step 4 they're served at /next/mcp, every area's (below).
 - **OpenAPI:** messageboard/typed/openapi.py, served at `/next/openapi.json`: each implemented call's path from its
   doors, each message as its standard JSON's schema (camelCase, ids as `{value}` objects, 64-bit numbers as strings,
   Timestamps as date-time), the .proto's comments as descriptions, protovalidate's required fields as `required`.
@@ -342,6 +343,28 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
    a file's content) stay plain routes. Deprecated aliases (`/integrations`) go rather than get types.
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
+
+## Step 4 as built (TYPES-7, on `shipwright/types`)
+
+- **Every call agents may make is a tool** (messageboard/typed/mcp.py): each implemented call whose `callers` include
+  agents, named and described by its doors, its inputs the door's (each put where its `at` says in the request:
+  `title` in a task's `work`, `after` in its `page`). People-only calls aren't tools. Ids are taken as their text or
+  number, refs as an id or a name, kinds as the words people type, dates as YYYY-MM-DD, times and durations as their
+  JSON (30s), any other message as its JSON. Each input's description is its field's comment, its type and its limits.
+- **Served at /next/mcp until the switch**, a server of its own, so /mcp keeps today's 65 hand-written tools
+  (shipwright, 5918 [19885]): on one server, a typed tool with a hand-written one's name (list_channels and 8 more)
+  would be dropped without a word, and every agent would get 170 more tools.
+- **Answers are text** (messageboard/typed/text.py; its rules are its docstring): `field: value` lines, ids named by
+  the response's Linked (`@scene (mem_7)`), flat lists as tables, `more: after=<next>`. The CLI prints the same,
+  held equal by a test over proto/tools/text.py (pm-cli, 5918 [19923]).
+- **tests/test_typed_mcp.py** holds the served tools to the calls agents may make, and each tool's inputs (names,
+  order, required, JSON types, descriptions) to its request's .proto fields.
+- **Hand-written tools that stay until a plan for them** (shipwright's TYPES task): the 5 pane tools (open_pane,
+  move_pane, close_pane, update_pane, read_layout: PaneService is a person's own panes; an agent acts on the panes
+  of the person it works for), the 3 terminal tools (terminal_send, terminal_read, terminal_wait: they drive a shell
+  through its node and wait for its answer), share_file (the agent's machine reads the file and makes its proxies)
+  and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
+  store_secret, use_secret).
 
 ## Posts' blocks in their own table (TYPES-13)
 

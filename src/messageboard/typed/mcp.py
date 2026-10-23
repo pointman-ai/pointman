@@ -1,9 +1,12 @@
-"""MCP tools from the .proto files (TYPES-4, docs/dev/types.md): each call that core implements and agents may make
-becomes a tool named and described by its doors (doors.py), its inputs the request's fields. A tool takes an id as its
-text (post_19443) and a task as its id or ref (MB-12), and a post's blocks as words (each a text block) or blocks in
-protobuf's JSON. The request is checked as the route checks it, and the implementation is the route's.
+"""MCP tools from the .proto files (TYPES-4, TYPES-7; docs/dev/types.md): every call core implements that agents may
+make (its `callers`) becomes a tool named and described by its doors (doors.py), one input for each of the door's
+inputs, put where its `at` says in the request. A tool takes an id as its text (post_19443) or its number, a ref as its
+id or the name people use (MB-12, @scene), a kind as the word people type (in_review), a date as YYYY-MM-DD, a post's
+blocks as words (each a text block) or blocks in protobuf's JSON, and any other message as its JSON. The request is
+checked as the route checks it (protovalidate, the method's callers), and the implementation is the route's.
 
-Tools see the caller's own workspace; the request's `workspace` is filled from it."""
+Tools see the caller's own workspace; the request's `workspace` is filled from it. They're a server of their own,
+served at /next/mcp until the switch (TYPES-12), so /mcp keeps today's hand-written tools (shipwright, 5918 [19885])."""
 
 from __future__ import annotations
 
@@ -11,53 +14,43 @@ import inspect
 import json
 import re
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Annotated, Any, Callable, Literal
 
 import protovalidate
 from google.protobuf import json_format
-from mcp.server.mcpserver import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field, ValidationError
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
 
+from pointman.v1 import options_pb2
+
+from ..server import audit
 from ..server.v1 import common as v1_common
+from . import text
 from .doors import descriptors, doors
-from .routes import Call, message, violations
+from .routes import Call, from_text, kind_of, message, violations
 
-REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")
-
-
-def pytype(t: str):
-    """A tool input's Python type from its door type (doors.field_doc)."""
-    if t.startswith("list of"):
-        return list[Any]
-    return {"integer": int, "number": float, "true or false": bool}.get(t, str)
+INSTRUCTIONS = """\
+Pointman's calls from its .proto files, one tool each (TYPES-7): served here beside /mcp's tools until the switch.
+Ids are their text (post_19443) or number; a task is its id or ref (MB-12); a member their id or handle."""
+PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
+CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
-def value(field, given):
-    """One input as the request's JSON: an id as {"value"}, a ref as {"ref"} or {"id"}, a block's words as a text block."""
-    m = field.message_type
-    if m is None:
-        return given
-    names = [f.name for f in m.fields]
-    if field.is_repeated:
-        return [value_one(m, names, g) for g in given]
-    return value_one(m, names, given)
+def server(ctx, session, impls: dict[str, Callable] | None = None) -> MCPServer:
+    """The typed tools' own server: a tool for each call in `impls` (every implemented one, by default) that agents may
+    make. `session(context)` gives (conn, principal, url) as the board's own tools have it (mcp_tools.session)."""
+    from .routes import all_impls
 
-
-def value_one(m, names, given):
-    if isinstance(given, dict):
-        return given
-    if names == ["value"]:
-        return {"value": given}
-    if set(names) == {"id", "ref"}:
-        return {"ref": given} if REF.match(str(given)) else {"id": {"value": given}}
-    if m.name == "Block":
-        return {"text": {"markdown": str(given)}}
-    raise ToolError(f"{m.name}: give it as JSON")
+    s = MCPServer(name="pointman-next", title="Pointman (from the .proto files)", instructions=INSTRUCTIONS)
+    register(s, ctx, all_impls() if impls is None else impls, session)
+    return s
 
 
 def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
-    """Add a tool for each call in `impls` that agents may make; `session(context)` gives (conn, principal, url) as the
-    board's own tools have it, `ctx` is core's. Returns the tools' names."""
+    """Add a tool for each call in `impls` that agents may make; `ctx` is core's. Returns the tools' names."""
     services = {svc.name: svc for f in descriptors().file for svc in f.service}
     names = []
     for s in doors(descriptors())["services"]:
@@ -72,40 +65,153 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
     return names
 
 
+def leaf(req_cls, at: list[str]):
+    """The field a door's input fills: `at`'s names from the request down."""
+    d, f = req_cls.DESCRIPTOR, None
+    for name in at:
+        f = d.fields_by_name[name]
+        d = f.message_type
+    return f
+
+
+def is_id(m) -> bool:
+    return [f.name for f in m.fields] == ["value"]
+
+
+def ref_members(m) -> list:
+    """A ref's members (TaskRef: an id or a ref), not the oneof proto3 makes for each `optional` field."""
+    return [f for o in m.oneofs if not (len(o.fields) == 1 and o.name == "_" + o.fields[0].name) for f in o.fields]
+
+
+def words(enum) -> list[str]:
+    """An enum's values as people type them (doors.words): normal, not PRIORITY_NORMAL."""
+    prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
+    return [v.name.removeprefix(prefix).lower() for v in enum.values if not v.name.endswith("UNSPECIFIED")]
+
+
+def annotation(f):
+    """A field's type as a tool input."""
+    one = one_annotation(f)
+    return list[one] if f.is_repeated else one
+
+
+def one_annotation(f):
+    m = f.message_type
+    if m is None:
+        if f.enum_type is not None:
+            return Literal[tuple(words(f.enum_type))]
+        return {f.CPPTYPE_BOOL: bool, f.CPPTYPE_DOUBLE: float, f.CPPTYPE_FLOAT: float}.get(
+            f.cpp_type, int if f.cpp_type in (f.CPPTYPE_INT32, f.CPPTYPE_INT64, f.CPPTYPE_UINT32, f.CPPTYPE_UINT64)
+            else str)
+    if is_id(m) or (ref_members(m) and m.name.endswith("Ref")):
+        return str | int   # its text, or the id's number
+    if m.full_name in ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date"):
+        return str
+    if m.full_name == "pointman.v1.Block":
+        return str | dict[str, Any]   # words, or a block's JSON
+    if m.full_name == "google.protobuf.Value":
+        return Any
+    if m.full_name == "google.protobuf.ListValue":
+        return list[Any]
+    return dict[str, Any]
+
+
+def described(d: dict) -> str:
+    """An input's description: its comment, then what its door type and limits say that its JSON type doesn't."""
+    more = ([] if d["type"].removeprefix("list of ") in PLAIN or d["type"].startswith(("one of", "list of one of"))
+            else [d["type"]]) + d["limits"]
+    return (d["doc"] + (f" ({'; '.join(more)})" if more else "")).strip()
+
+
+def value(f, given):
+    """One input as the request's JSON, for its field."""
+    if f.is_repeated:
+        return [value_one(f, g) for g in (given if isinstance(given, list) else [given])]
+    return value_one(f, given)
+
+
+def value_one(f, given):
+    m = f.message_type
+    if isinstance(given, (dict, list)) or (m is None and not isinstance(given, str)):
+        return given
+    text = str(given)
+    if m is not None:
+        if m.full_name == "pointman.v1.Block":
+            return {"text": {"markdown": text}}
+        if text.isdigit():   # an id's number: its type's prefix makes its text (412: task_412)
+            held = m if is_id(m) else next((g.message_type for g in ref_members(m) if g.message_type), None)
+            prefix = held.GetOptions().Extensions[options_pb2.id_prefix] if held is not None else ""
+            if prefix:
+                return {"value": f"{prefix}_{text}"} if held is m else \
+                    {next(g for g in ref_members(m) if g.message_type is held).json_name: {"value": f"{prefix}_{text}"}}
+        if m.full_name in ("google.protobuf.Timestamp", "google.protobuf.Duration"):
+            return text
+        if not (is_id(m) or ref_members(m) or m.full_name == "google.type.Date"):
+            try:
+                return json.loads(text)   # a message given as its JSON, in words
+            except ValueError:
+                raise ToolError(f"{f.name}: a {m.name}, as JSON") from None
+    return from_text(f, text)
+
+
+def http_request(context: Context, core) -> Request:
+    """The MCP call's own HTTP request, as the routes' implementations read it (its headers, its client, core's
+    context at app.state.ctx)."""
+    r = getattr(context.request_context, "request", None)
+    scope = dict(r.scope) if isinstance(r, Request) else {
+        "type": "http", "method": "POST", "path": "/next/mcp", "headers": [], "query_string": b"", "client": None,
+        "server": ("localhost", 80), "scheme": "http"}
+    scope["app"] = SimpleNamespace(state=SimpleNamespace(ctx=core))
+    return Request(scope)
+
+
 def tool(door: dict, req_cls, impl: Callable, session, core):
-    fields = {f.name: f for f in req_cls.DESCRIPTOR.fields}
-    inputs = [d for d in door["fields"] if d["name"] in fields and d["name"] != "workspace"]
+    inputs = [(d, leaf(req_cls, d["at"])) for d in door["fields"]]
+    has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
+    allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
 
     async def call(context: Context, **given):
-        body = {fields[k].json_name: value(fields[k], v) for k, v in given.items() if v is not None}
+        body: dict = {}
+        for d, f in inputs:
+            if given.get(d["name"]) is None:
+                continue
+            at = body
+            for i in range(1, len(d["at"])):   # into the messages above it (a task's `work`)
+                at = at.setdefault(leaf(req_cls, d["at"][:i]).json_name, {})
+            at[f.json_name] = value(f, given[d["name"]])
         try:
             req = json_format.ParseDict(body, req_cls())
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
         async with session(context) as (conn, p, _):
-            if "workspace" in fields:   # (a call outside one, `me/…`, has none)
-                row = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
-                                   "LIMIT 1", (p.member_id,)).fetchone()
-                if row is None:
-                    raise ToolError("you're not in a workspace")
-                req.workspace.value = v1_common.encode("workspace", row[0])
+            if kind_of(p) not in allowed:
+                raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
+            if has_workspace:   # (a call outside one, `me/…`, has none)
+                req.workspace.value = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id))
             try:
                 protovalidate.validate(req)
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
-            w = v1_common.workspace(req.workspace.value, p=p, c=conn) if "workspace" in fields else None
-            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ctx=core)))   # what the routes read
             try:
-                out = impl(req, Call(request, conn, w, p))
+                w = v1_common.workspace(req.workspace.value, p=p, c=conn) if has_workspace else None
+                out = impl(req, Call(http_request(context, core), conn, w, p))
+                if inspect.isawaitable(out):   # (a long poll)
+                    out = await out
             except v1_common.ApiError as e:
                 raise ToolError(e.message) from None
-            return json.dumps(json_format.MessageToDict(out), ensure_ascii=False)
+            except HTTPException as e:
+                raise ToolError(str(e.detail)) from None
+            except ValidationError as e:
+                raise ToolError(str(e)) from None
+            return text.view(out)
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]
-    for d in inputs:
-        t = pytype(d["type"])
-        params.append(inspect.Parameter(d["name"], inspect.Parameter.KEYWORD_ONLY, annotation=t if d["required"] else t | None,
-                                        default=inspect.Parameter.empty if d["required"] else None))
+    for d, f in inputs:
+        t = annotation(f)
+        params.append(inspect.Parameter(
+            d["name"], inspect.Parameter.KEYWORD_ONLY,
+            annotation=Annotated[t if d["required"] else t | None, Field(description=described(d))],
+            default=inspect.Parameter.empty if d["required"] else None))
     call.__signature__ = inspect.Signature(params)
     call.__annotations__ = {p.name: p.annotation for p in params}
     call.__name__ = door["mcp"]

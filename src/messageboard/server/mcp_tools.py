@@ -2843,7 +2843,8 @@ def build(ctx) -> MCPServer:
             except github_app.GitHubError as e:
                 raise ToolError(str(e)) from None
 
-    # the calls from the .proto files that agents may make, as tools (TYPES-4, docs/dev/types.md): posts for now
-    from ..typed import mcp as typed_mcp, posts as typed_posts
-    typed_mcp.register(mcp, ctx, typed_posts.IMPLS, session)
+    # the calls from the .proto files that agents may make, as tools of their own server (TYPES-7, docs/dev/types.md),
+    # served at /next/mcp until the switch: /mcp keeps today's (shipwright, 5918 [19885])
+    from ..typed import mcp as typed_mcp
+    mcp.typed = typed_mcp.server(ctx, session)
     return mcp
