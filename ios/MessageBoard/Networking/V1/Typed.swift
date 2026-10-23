@@ -1,5 +1,4 @@
 import Foundation
-import OpenAPIRuntime
 
 // What every typed call shares (TYPES-11, docs/dev/types.md): protobuf's standard JSON as the generated client reads
 // it, turned into what the apps' own models hold (Int ids, kinds as today's words, times as seconds). The adapters
@@ -88,8 +87,8 @@ struct Linked {
 }
 
 extension BoardV1 {
-    /// protobuf's standard JSON as the generated types read it, outside the client: an error's typed part (a 409's
-    /// `current`) and a value the apps keep as JSONValue (a setting, an event) going into a generated type.
+    /// protobuf's standard JSON as the generated types read it, outside the client: a plain request's answer (a workflow's
+    /// save) and a value the apps keep as JSONValue (a setting, a pane's target) going into a generated type.
     static let protoDecoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .custom { decoder in
@@ -127,12 +126,4 @@ extension BoardV1 {
 
     /// Seconds as a Duration's JSON (`1.5` -> `"1.500000s"`), to the microsecond.
     static func duration(_ seconds: Double) -> String { String(format: "%.6fs", seconds) }
-
-    /// The typed part of an error core answered (`{"error": {code, message, <key>: …}}`): a conflict's `current`.
-    static func conflict<T: Decodable>(_ payload: UndocumentedPayload, _ key: String) async -> T? {
-        guard let body = payload.body, let data = try? await Data(collecting: body, upTo: 4 * 1024 * 1024),
-              let error = (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["error"],
-              case .object(let fields) = error, let part = fields[key] else { return nil }
-        return try? typed(T.self, from: part)
-    }
 }

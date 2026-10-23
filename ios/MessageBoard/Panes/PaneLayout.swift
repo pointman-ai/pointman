@@ -151,7 +151,9 @@ struct PaneLayout: Codable, Hashable {
                 self = .split(axis: BoardV1.word(s.axis, "AXIS_").flatMap(Axis.init(rawValue:)) ?? .h, ratio: s.ratio,
                               children: s.children.map(Node.init))
             } else {
-                self = .pane(Spec(n.pane.flatMap { BoardV1.plain($0) }.flatMap { if case .object(let o) = $0 { o } else { nil } } ?? [:]))
+                var raw: [String: JSONValue] = [:]
+                if let o = n.pane.flatMap({ BoardV1.plain($0) })?.object { raw = o }
+                self = .pane(Spec(raw))
             }
         }
 

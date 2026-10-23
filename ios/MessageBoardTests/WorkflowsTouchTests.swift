@@ -135,12 +135,15 @@ final class WorkflowsRenderTests: XCTestCase {
 
     nonisolated private static func row(_ name: String, _ title: String, _ trigger: String, on: Bool = true, revision: Int = 3,
                                         live: Int? = 3, run: String? = "done", ago: TimeInterval = 600) -> String {
-        let last = run.map { #", "last_run": "\#($0)", "last_run_at": "\#(iso(ago))""# } ?? ""
-        return #"{"name": "\#(name)", "title": \#(json(title)), "on": \#(on), "trigger": "\#(trigger)", "revision": \#(revision), "live_revision": \#(live.map(String.init) ?? "null"), "updated_at": "\#(iso(86_400))"\#(last)}"#
+        let last = run.map { #", "lastRun": "STATE_\#($0.uppercased())", "lastRunAt": "\#(iso(ago))""# } ?? ""
+        let liveRevision = live.map { #", "liveRevision": \#($0)"# } ?? ""
+        return #"{"name": "\#(name)", "title": \#(json(title)), "on": \#(on), "trigger": "WORKFLOW_TRIGGER_KIND_\#(trigger.uppercased())", "revision": \#(revision)\#(liveRevision), "updatedAt": "\#(iso(86_400))"\#(last)}"#
     }
 
+    /// GetWorkflow's answer: the workflow, its file, and who saved it (`linked`).
     nonisolated private static func file(_ name: String, _ text: String, revision: Int, on: Bool = true, live: Int?, by: String = "james") -> String {
-        #"{"name": "\#(name)", "revision": \#(revision), "text": \#(json(text)), "on": \#(on), "live_revision": \#(live.map(String.init) ?? "null"), "saved_by": "\#(by)", "has_secret": true}"#
+        let liveRevision = live.map { #", "liveRevision": \#($0)"# } ?? ""
+        return #"{"workflow": {"name": "\#(name)", "on": \#(on), "revision": \#(revision)\#(liveRevision), "hasSecret": true}, "file": {"revision": \#(revision), "text": \#(json(text)), "savedBy": {"value": "mem_\#(by.count)"}}, "linked": {"members": [{"id": {"value": "mem_\#(by.count)"}, "handle": "\#(by)"}]}}"#
     }
 
     nonisolated private static func answer(_ method: String, _ path: String, schema: String) -> (Int, Data) {
@@ -149,48 +152,50 @@ final class WorkflowsRenderTests: XCTestCase {
             return ok(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
         }
         if path.hasSuffix("/workflows") {
-            return ok("[" + [row("canary", "Canary token used", "canary", ago: 6 * 3600),
+            return ok(#"{"workflows": ["# + [row("canary", "Canary token used", "canary", ago: 6 * 3600),
                              row("pr-review", "PR opened → review", "webhook", revision: 4, live: 4, ago: 14 * 60),
                              row("releases", "Releases at 09:00", "schedule", ago: 3 * 3600),
                              row("payment-failed", "Payment failed", "webhook", run: "failed", ago: 2 * 3600),
                              row("task-review", "Task moved to Review", "event", revision: 5, live: 4, ago: 86_400),
-                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil)].joined(separator: ", ") + "]")
+                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil)].joined(separator: ", ") + "]}")
         }
-        if path.hasSuffix("/workflows/schema") { return ok(schema) }
-        if path.contains("/workflows/pr-review/toml") { return ok(file("pr-review", prReview, revision: 4, live: 4)) }
-        if path.contains("/workflows/task-review/toml") {
-            return path.contains("revision=4") ? ok(file("task-review", taskLive, revision: 4, live: 4))
-                : ok(file("task-review", taskDraft, revision: 5, live: 4, by: "shipwright"))
-        }
+        if path.hasSuffix("/workflowSchema") { return ok(schema) }
         if path.contains("/workflows/pr-review/events") {
             let closed = pr.replacingOccurrences(of: #""opened""#, with: #""closed""#)
-            return ok(#"[{"at": "\#(iso(14 * 60))", "matched": true, "run": 12, "event": \#(pr)}, {"at": "\#(iso(40 * 60))", "matched": false, "run": null, "event": \#(closed)}]"#)
+            return ok(#"{"events": [{"id": {"value": "flowevt_2"}, "at": "\#(iso(14 * 60))", "matched": true, "run": {"value": "flowrun_12"}, "event": \#(pr)}, {"id": {"value": "flowevt_1"}, "at": "\#(iso(40 * 60))", "event": \#(closed)}]}"#)
         }
         if path.contains("/workflows/task-review/events") {
-            return ok(#"[{"at": "\#(iso(86_400))", "matched": true, "run": 4, "event": {"ref": "MB-596", "to": "Review", "from": "In progress", "estimate": 5}}]"#)
+            return ok(#"{"events": [{"id": {"value": "flowevt_3"}, "at": "\#(iso(86_400))", "matched": true, "run": {"value": "flowrun_4"}, "event": {"ref": "MB-596", "to": "Review", "from": "In progress", "estimate": 5}}]}"#)
         }
         if path.contains("/workflows/pr-review/runs") {
             let now = Date().timeIntervalSince1970
+            func at(_ t: TimeInterval) -> String { BoardV1.fractional.string(from: Date(timeIntervalSince1970: t)) }
             func run(_ id: Int, _ state: String, ago: TimeInterval, _ log: String, error: String? = nil) -> String {
                 let e = error.map { #", "error": \#(json($0))"# } ?? ""
-                return #"{"id": \#(id), "state": "\#(state)", "step": 2, "revision": 4, "started_at": "\#(iso(ago))", "updated_at": "\#(iso(ago - 30))", "log": [\#(log)], "event": \#(pr)\#(e)}"#
+                return #"{"id": {"value": "flowrun_\#(id)"}, "state": "STATE_\#(state.uppercased())", "step": 2, "revision": 4, "startedAt": "\#(iso(ago))", "updatedAt": "\#(iso(ago - 30))", "log": [\#(log)], "event": \#(pr)\#(e)}"#
             }
             // each run's steps at its own times: the post as it started, the wake a moment later (or three tries later)
             func said(_ ago: TimeInterval) -> String {
-                #"{"id": "say", "kind": "post", "at": \#(now - ago + 1), "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
+                #"{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "\#(at(now - ago + 1))", "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
             }
             func woke(_ ago: TimeInterval) -> String {
-                #"{"id": "review", "kind": "wake", "at": \#(now - ago + 3), "did": "Woke @shipwright in that thread"}"#
+                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 3))", "did": "Woke @shipwright in that thread"}"#
             }
             func busy(_ ago: TimeInterval) -> String {
-                #"{"id": "review", "kind": "wake", "at": \#(now - ago + 182), "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
+                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 182))", "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
             }
-            return ok("[" + [run(12, "done", ago: 14 * 60, said(14 * 60) + ", " + woke(14 * 60)),
+            return ok(#"{"runs": ["# + [run(12, "done", ago: 14 * 60, said(14 * 60) + ", " + woke(14 * 60)),
                              run(11, "failed", ago: 3 * 3600, said(3 * 3600) + ", " + busy(3 * 3600),
                                  error: "review: @shipwright was busy in another session; tried 3 times, gave up"),
-                             run(10, "done", ago: 26 * 3600, said(26 * 3600) + ", " + woke(26 * 3600))].joined(separator: ", ") + "]")
+                             run(10, "done", ago: 26 * 3600, said(26 * 3600) + ", " + woke(26 * 3600))].joined(separator: ", ") + "]}")
         }
-        if path.contains("/runs") || path.contains("/events") { return ok("[]") }
+        if path.contains("/runs") || path.contains("/events") { return ok("{}") }
+        // GetWorkflow, after its lists: …/workflows/pr-review, a kept revision with ?revision=
+        if path.contains("/workflows/pr-review") { return ok(file("pr-review", prReview, revision: 4, live: 4)) }
+        if path.contains("/workflows/task-review") {
+            return path.contains("revision=4") ? ok(file("task-review", taskLive, revision: 4, live: 4))
+                : ok(file("task-review", taskDraft, revision: 5, live: 4, by: "shipwright"))
+        }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     }
 
@@ -305,12 +310,12 @@ final class WorkflowsRenderCore: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         var status = 404
         var body = #"{"error": {"code": "not_found", "message": "Not Found"}}"#
-        if request.httpMethod == "POST", url.path.hasSuffix("/test") {
+        if request.httpMethod == "POST", url.path.hasSuffix(":test") {
             status = 200
-            body = #"{"event": {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "base": {"ref": "main"}, "draft": false, "user": {"login": "octocat"}}}, "steps": [{"id": "say", "kind": "post", "would": "post in #message-board › PR 42: Add the canary webhook: Opened by octocat"}, {"id": "review", "kind": "wake", "would": "wake @shipwright: Review it: https://github.com/acme/app/pull/42, “Add the canary webhook” by octocat."}]}"#
-        } else if request.httpMethod == "PUT", url.path.hasSuffix("/toml") {
+            body = #"{"event": {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "base": {"ref": "main"}, "draft": false, "user": {"login": "octocat"}}}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": "post in #message-board › PR 42: Add the canary webhook: Opened by octocat"}, {"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "would": "wake @shipwright: Review it: https://github.com/acme/app/pull/42, “Add the canary webhook” by octocat."}]}"#
+        } else if request.httpMethod == "POST", url.path.hasSuffix(":save") {
             status = 200
-            body = #"{"name": "pr-review", "revision": 5, "on": true, "draft": false, "live_revision": 5, "saved": true}"#
+            body = #"{"workflow": {"name": "pr-review", "revision": 5, "on": true, "liveRevision": 5}, "saved": true}"#
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

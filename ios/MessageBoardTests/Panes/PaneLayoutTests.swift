@@ -5,19 +5,33 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes) and its addresses (`w1:t2:p3`).
+/// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes; GetPaneLayout) and its addresses
+/// (`w1:t2:p3`).
 final class PaneLayoutTests: XCTestCase {
     static let json = #"""
-    {"version": 3, "windows": [{"tab": 0, "tabs": [{"title": "MB-286", "root": {"split": "h", "ratio": 0.6, "children": [
+    {"layout": {"version": 3, "windows": [{"tabs": [{"title": "MB-286", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
       {"pane": {"kind": "thread", "thread": "thr_4159"}},
-      {"split": "v", "children": [
+      {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
-        {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}},
+        {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}}]}}},
       {"title": "Board", "root": {"pane": {"kind": "board", "project": "MB"}}}]},
-      {"tab": 0, "tabs": [{"root": {"pane": {"kind": "hologram", "future": true}}}]}]}
+      {"tabs": [{"root": {"pane": {"kind": "hologram", "future": true}}}]}]}}
     """#
 
-    func layout() throws -> PaneLayout { try JSONDecoder().decode(PaneLayout.self, from: Data(Self.json.utf8)) }
+    /// GetPaneLayout's answer as the app keeps it.
+    static func read(_ json: String) throws -> PaneLayout {
+        let got = try BoardV1.protoDecoder.decode(Components.Schemas.GetPaneLayoutResponse.self, from: Data(json.utf8))
+        return PaneLayout(got.layout ?? .init(windows: []), linked: Linked(got.linked))
+    }
+
+    func layout() throws -> PaneLayout { try Self.read(Self.json) }
+
+    /// What UpdatePaneLayout sends for it, read back as GetPaneLayout would answer it.
+    static func saved(_ l: PaneLayout) throws -> (layout: PaneLayout, body: [String: Any]) {
+        let request = Components.Schemas.UpdatePaneLayoutRequest(version: Int32(l.version), windows: try l.typedWindows())
+        let body = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(request)) as? [String: Any] ?? [:]
+        return (PaneLayout(.init(version: request.version, windows: request.windows), linked: .none), body)
+    }
 
     func testDecodesAndKeepsWhatItDoesntKnow() throws {
         let l = try layout()
@@ -28,8 +42,10 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(panes[1].request()?.ext, "github")
         XCTAssertEqual(panes[1].request()?.target, .object(["item": .string("MB-286")]))
         XCTAssertNil(panes[0].request(), "a thread is core's own, not a node's")
-        let again = try JSONDecoder().decode(PaneLayout.self, from: try JSONEncoder().encode(l))
+        let (again, body) = try Self.saved(l)
         XCTAssertEqual(again, l, "a kind this app doesn't know survives a save")
+        let root = ((body["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]])?.first?["root"] as? [String: Any]
+        XCTAssertEqual((root?["split"] as? [String: Any])?["axis"] as? String, "AXIS_H")
         XCTAssertEqual(again.windows[1].tabs[0].root.panes[0].raw["future"], .bool(true))
     }
 
@@ -63,12 +79,12 @@ final class PaneLayoutTests: XCTestCase {
     /// The device whose panes these are (James, thread 7235 [7331]): read, never sent back, as core works
     /// it out from the token.
     func testCarriesItsDeviceButNeverSendsIt() throws {
-        let json = #"{"version": 2, "windows": [], "device": {"id": "dev_7", "name": "James's iPhone", "shares": false}}"#
-        let l = try JSONDecoder().decode(PaneLayout.self, from: Data(json.utf8))
-        XCTAssertEqual(l.device, PaneLayout.Device(id: "dev_7", name: "James's iPhone", shares: false))
-        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(l)) as? [String: Any]
-        XCTAssertNil(sent?["device"])
-        XCTAssertNil(try JSONDecoder().decode(PaneLayout.self, from: Data(#"{"version": 1}"#.utf8)).device, "a token with no device")
+        let json = #"{"layout": {"version": 2, "device": {"id": {"value": "dev_7"}, "name": "James's iPhone"}}}"#
+        let l = try Self.read(json)
+        XCTAssertEqual(l.device, PaneLayout.Device(id: "dev_7", name: "James's iPhone", shares: false), "left out: doesn't share")
+        XCTAssertEqual(l.windows, [PaneLayout.Window()], "none: one empty window")
+        XCTAssertNil(try Self.saved(l).body["device"])
+        XCTAssertNil(try Self.read(#"{"layout": {"version": 1}}"#).device, "a token with no device")
     }
 
     func testAddresses() throws {
@@ -90,7 +106,7 @@ final class PaneLayoutTests: XCTestCase {
     /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`, and the
     /// tab in front was tabs[-1] on every device (iobugs, thread 7376).
     func testAWindowWithNoTabsHasOne() throws {
-        let l = try JSONDecoder().decode(PaneLayout.self, from: Data(#"{"version": 1, "windows": [{"tabs": [], "tab": 0}]}"#.utf8))
+        let l = try Self.read(#"{"layout": {"version": 1, "windows": [{"tabs": []}]}}"#)
         XCTAssertEqual(l.windows[0].tabs.count, 1)
         XCTAssertEqual(l.front, PaneLayout.Tab())
     }

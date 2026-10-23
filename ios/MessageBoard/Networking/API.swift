@@ -842,7 +842,7 @@ struct API {
                                                         open: r.open,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },
-                                                        target: try BoardV1.typed(from: { if case .object = r.target { r.target } else { JSONValue.object([:]) } }()))
+                                                        target: try BoardV1.typed(from: r.target.object ?? [:]))
         switch try await v1.client.createPane(path: .init(workspace: try await ws()), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
@@ -1056,12 +1056,11 @@ struct API {
         case .ok(let ok):
             let got = try ok.body.json
             return .saved(AppConfig(got.config ?? .init(), linked: Linked(got.linked)))
-        case .undocumented(let status, let payload):
-            // core's 409 carries the newer settings in its error, as GetConfig says them: {"error": {code, message, current}}
-            if status == 409, let current: Components.Schemas.Config = await BoardV1.conflict(payload, "current") {
-                return .newer(AppConfig(current, linked: .none))
-            }
-            throw await BoardV1.Failure(status, payload)
+        case .undocumented(409, _):
+            // another device saved first: core's 409 carries the newer settings, but who saved them only as a member's
+            // id (no `linked`), so they're read again whole
+            return .newer(try await config())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
     }
 
