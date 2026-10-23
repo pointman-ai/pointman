@@ -119,6 +119,15 @@ extension BoardV1 {
         (try? protoEncoder.encode(value)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
     }
 
+    /// A Duration as protobuf's JSON says it (`"1.500s"`), in seconds: a note's timecode, a rendition's length.
+    static func duration(_ text: String?) -> Double? {
+        guard let text, text.hasSuffix("s") else { return nil }
+        return Double(text.dropLast())
+    }
+
+    /// Seconds as a Duration's JSON (`1.5` -> `"1.500000s"`), to the microsecond.
+    static func duration(_ seconds: Double) -> String { String(format: "%.6fs", seconds) }
+
     /// The typed part of an error core answered (`{"error": {code, message, <key>: …}}`): a conflict's `current`.
     static func conflict<T: Decodable>(_ payload: UndocumentedPayload, _ key: String) async -> T? {
         guard let body = payload.body, let data = try? await Data(collecting: body, upTo: 4 * 1024 * 1024),

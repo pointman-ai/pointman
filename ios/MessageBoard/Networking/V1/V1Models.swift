@@ -359,65 +359,86 @@ enum V1Models {
 
     // MARK: files and notes
 
-    /// A file with its versions (newest first) and its notes, as the file screen shows it.
-    static func asset(_ f: BoardV1.File) -> Asset? {
-        guard let id = BoardV1.number(f.id), let created = BoardV1.seconds(f.createdAt) else { return nil }
-        let versions = (f.versions ?? []).compactMap { version($0, file: id) }
-        var a = Asset(id: id, path: f.path, title: f.name, kind: f.kind, project: ProjectRef(slug: f.project, name: f.project),
-                      createdAt: created, updatedAt: BoardV1.seconds(f.updatedAt) ?? created, versionCount: f.versionCount,
-                      openNotes: f.openNotes ?? 0, latest: f.latest.flatMap { version($0, file: id) })
+    /// A file with its versions (newest first) and its notes, as the file screen shows it: its kind's word from which of
+    /// the File's kinds it is, who published each version from `linked`.
+    static func asset(_ f: Components.Schemas.File, linked: Linked) -> Asset? {
+        guard let id = f.id?.number, let created = BoardV1.seconds(f.createdAt) else { return nil }
+        let versions = (f.versions ?? []).compactMap { version($0, file: id, linked: linked) }
+        var a = Asset(id: id, path: f.path ?? "", title: f.name ?? "", kind: kind(f), project: ProjectRef(slug: f.project ?? "", name: f.project ?? ""),
+                      createdAt: created, updatedAt: BoardV1.seconds(f.updatedAt) ?? created, versionCount: Int(f.versionCount ?? 0),
+                      openNotes: Int(f.openNotes ?? 0), latest: f.latest.flatMap { version($0, file: id, linked: linked) })
         if f.versions != nil { a.versions = versions }
         return a
     }
 
-    /// A version with its render details (`meta`, keys camel-cased as the details list reads them),
-    /// where it came from, and a Resolve timeline's tracks and markers (TimelineStrip).
-    static func version(_ v: OldComponents.Schemas.VersionOut, file: Int) -> Version? {
-        guard let id = BoardV1.number(v.id), let at = BoardV1.seconds(v.createdAt) else { return nil }
-        var meta = object(v.meta) ?? [:]
-        if let link = v.link { meta["link"] = .object(["url": .string(link.url), "label": .string(link.label)]) }
-        return Version(id: id, assetId: file, number: v.number, createdAt: at, caption: v.caption, publishedBy: v.by,
-                       source: object(v.source), meta: meta,
-                       timeline: v.timeline.flatMap { decoded($0, as: TimelineMeta.self, by: API.decoder) },
-                       noteCount: v.notes ?? 0, files: v.renditions.map(fileRef), pageUrl: v.pageUrl)
+    /// A File's kind as the apps' word (`image`, `video`, `model`…): which of its kinds is set.
+    static func kind(_ f: Components.Schemas.File) -> String {
+        if f.image != nil { return "image" }
+        if f.video != nil { return "video" }
+        if f.audio != nil { return "audio" }
+        if f.page != nil { return "page" }
+        if f.model != nil { return "model" }
+        if f.document != nil { return "document" }
+        if f.timeline != nil { return "timeline" }
+        return "other"
     }
 
-    static func note(_ n: BoardV1.Note) -> Note? {
-        guard let id = BoardV1.number(n.id), let file = BoardV1.number(n.file), let created = BoardV1.seconds(n.createdAt) else { return nil }
-        return Note(id: id, assetId: file, versionId: BoardV1.number(n.version), body: n.text, timecode: n.timecode, x: n.x, y: n.y,
-                    author: n.author, createdAt: created, updatedAt: BoardV1.seconds(n.updatedAt) ?? created,
-                    syncedAt: BoardV1.seconds(n.syncedAt), messageId: BoardV1.number(n.post), resolved: n.resolved ?? false,
-                    deleted: false, syncInfo: object(n.syncInfo), asset: nil, versionNumber: nil)
+    /// A version with its render details (`meta`, keys camel-cased as the details list reads them),
+    /// where it came from, and a Resolve timeline's tracks and markers (TimelineStrip).
+    static func version(_ v: Components.Schemas.FileVersion, file: Int, linked: Linked) -> Version? {
+        guard let id = v.id?.number, let at = BoardV1.seconds(v.at) else { return nil }
+        var meta = object(v.meta) ?? [:]
+        if let link = v.link { meta["link"] = .object(["url": .string(link.url ?? ""), "label": .string(link.label ?? "")]) }
+        return Version(id: id, assetId: file, number: Int(v.number ?? 1), createdAt: at, caption: v.caption,
+                       publishedBy: linked.member(v.by)?.handle, source: object(v.source), meta: meta,
+                       timeline: v.timeline.flatMap { decoded($0, as: TimelineMeta.self, by: API.decoder) },
+                       noteCount: Int(v.notes ?? 0), files: (v.renditions ?? []).map(fileRef), pageUrl: v.pageUrl)
+    }
+
+    static func fileRef(_ r: Components.Schemas.Rendition) -> FileRef {
+        FileRef(role: r.role ?? "", name: r.name ?? "", path: nil, mime: r.mime, size: r.size.flatMap { Int($0) }, width: r.width.map(Int.init),
+                height: r.height.map(Int.init), duration: BoardV1.duration(r.duration), sha256: r.sha256 ?? "", url: r.url ?? "",
+                streamUrl: r.streamUrl)
+    }
+
+    /// A note, its author's handle from `linked`.
+    static func note(_ n: Components.Schemas.Note, linked: Linked) -> Note? {
+        guard let id = n.id?.number, let file = n.file?.number, let created = BoardV1.seconds(n.createdAt) else { return nil }
+        return Note(id: id, assetId: file, versionId: n.version?.number, body: n.text ?? "", timecode: BoardV1.duration(n.timecode),
+                    x: n.x, y: n.y, author: linked.member(n.author)?.handle, createdAt: created,
+                    updatedAt: BoardV1.seconds(n.updatedAt) ?? created, syncedAt: BoardV1.seconds(n.syncedAt), messageId: n.post?.number,
+                    resolved: n.resolved ?? false, deleted: false, syncInfo: object(n.syncInfo), asset: nil, versionNumber: nil)
     }
 
     // MARK: auto-sync and a machine's folders
 
     /// A folder on the machine, each entry with its kind, the file it published, the sync that covers
     /// it (the longest synced path it's in) and, for a folder, whether something inside is synced.
-    static func listing(_ f: OldComponents.Schemas.FolderOut, syncs: [BoardV1.SyncItem]) -> FileListing {
-        let active = syncs.compactMap(syncRef)
+    static func listing(_ f: Components.Schemas.Folder, syncs: [SyncRef]) -> FileListing {
         func covering(_ path: String) -> SyncRef? {
-            active.filter { path == $0.path || path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
+            syncs.filter { path == $0.path || path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
         }
         let entries = (f.entries ?? []).map { e in
-            FileEntry(name: e.name, path: e.path, dir: e.dir, size: e.size, mtime: e.mtime, kind: e.kind, count: e.count,
-                      assetId: BoardV1.number(e.file), sync: covering(e.path),
-                      containsSync: e.dir ? active.contains { $0.path.hasPrefix(e.path + "/") } : nil)
+            let path = e.path ?? "", dir = e.dir ?? false
+            return FileEntry(name: e.name ?? "", path: path, dir: dir, size: e.size.flatMap { Int($0) }, mtime: BoardV1.seconds(e.modifiedAt),
+                             kind: e.kind, count: e.count.map(Int.init), assetId: e.file?.number, sync: covering(path),
+                             containsSync: dir ? syncs.contains { $0.path.hasPrefix(path + "/") } : nil)
         }
-        return FileListing(updatedAt: BoardV1.seconds(f.updatedAt), root: f.root, path: f.path, entries: entries)
+        return FileListing(updatedAt: BoardV1.seconds(f.updatedAt), root: f.root, path: f.path ?? "", entries: entries)
     }
 
-    static func syncRef(_ s: BoardV1.SyncItem) -> SyncRef? {
-        BoardV1.number(s.id).map { SyncRef(id: $0, path: s.path, paused: s.paused, threadId: BoardV1.number(s.thread),
-                                           threadTitle: s.threadTitle) }
+    /// A sync as a folder's entries name it, its thread's title from `linked`.
+    static func syncRef(_ s: Components.Schemas.Sync, linked: Linked) -> SyncRef? {
+        s.id?.number.map { SyncRef(id: $0, path: s.path ?? "", paused: s.paused, threadId: s.thread?.number,
+                                   threadTitle: linked.thread(s.thread)?.title) }
     }
 
-    static func sync(_ s: BoardV1.SyncItem) -> Sync? {
-        guard let id = BoardV1.number(s.id), let channel = BoardV1.number(s.channel), let thread = BoardV1.number(s.thread),
+    static func sync(_ s: Components.Schemas.Sync, linked: Linked) -> Sync? {
+        guard let id = s.id?.number, let channel = s.channel?.number, let thread = s.thread?.number,
               let created = BoardV1.seconds(s.createdAt) else { return nil }
-        return Sync(id: id, path: s.path, channelId: channel, channelTitle: Directory.shared.channel(channel)?.title ?? "",
-                    threadId: thread, threadTitle: s.threadTitle, createdBy: s.createdBy, createdAt: created,
-                    paused: s.paused ?? false, lastSyncedAt: BoardV1.seconds(s.lastSyncedAt))
+        return Sync(id: id, path: s.path ?? "", channelId: channel, channelTitle: Directory.shared.channel(channel)?.title ?? "",
+                    threadId: thread, threadTitle: linked.thread(s.thread)?.title, createdBy: linked.member(s.createdBy)?.handle,
+                    createdAt: created, paused: s.paused ?? false, lastSyncedAt: BoardV1.seconds(s.lastSyncedAt))
     }
 
     // MARK: machines

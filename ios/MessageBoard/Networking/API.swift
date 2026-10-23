@@ -456,8 +456,10 @@ struct API {
         let ws = try await ws()
         async let file = v1.file("file_\(id)", in: ws)
         async let notes = v1.notes(on: "file_\(id)", in: ws)
-        var asset = try V1Models.asset(try await file).orThrow()
-        asset.notes = try await notes.compactMap(V1Models.note)
+        let (f, linked) = try await file
+        var asset = try V1Models.asset(f, linked: linked).orThrow()
+        let (all, authors) = try await notes
+        asset.notes = all.compactMap { V1Models.note($0, linked: authors) }
         return asset
     }
 
@@ -469,14 +471,14 @@ struct API {
     func deleteAsset(_ id: Int) async throws { try await v1.deleteFile("file_\(id)", in: try await ws()) }
 
     func addNote(asset: Int, _ body: NoteBody) async throws -> Note {
-        let note = OldComponents.Schemas.NewNote(text: body.body, timecode: body.timecode,
-                                              version: body.versionId.map { "ver_\($0)" }, x: body.x, y: body.y)
-        return try V1Models.note(try await v1.newNote(on: "file_\(asset)", in: try await ws(), note)).orThrow()
+        let (note, linked) = try await v1.newNote(on: "file_\(asset)", in: try await ws(), text: body.body, timecode: body.timecode,
+                                                  version: body.versionId.map { "ver_\($0)" }, x: body.x, y: body.y)
+        return try V1Models.note(note, linked: linked).orThrow()
     }
 
     func patchNote(_ id: Int, _ body: NotePatchBody) async throws -> Note {
-        let changes = OldComponents.Schemas.NoteChanges(resolved: body.resolved, text: body.body)
-        return try V1Models.note(try await v1.editNote("note_\(id)", in: try await ws(), changes)).orThrow()
+        let (note, linked) = try await v1.editNote("note_\(id)", in: try await ws(), text: body.body, resolved: body.resolved)
+        return try V1Models.note(note, linked: linked).orThrow()
     }
 
     func deleteNote(_ id: Int) async throws { try await v1.deleteNote("note_\(id)", in: try await ws()) }
@@ -626,11 +628,11 @@ struct API {
     /// A file from uploaded bytes: one rendition per file (the photo, its thumbnail, a video's poster).
     func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {
         let renditions = files.map {
-            OldComponents.Schemas.NewRendition(duration: $0.duration, height: $0.height, mime: $0.mime, name: $0.name,
-                                            role: $0.role, sha256: $0.sha256, width: $0.width)
+            Components.Schemas.NewRendition(duration: $0.duration.map { BoardV1.duration($0) }, height: $0.height.map(Int32.init), mime: $0.mime,
+                                            name: $0.name, role: $0.role, sha256: $0.sha256, width: $0.width.map(Int32.init))
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
-        guard let id = BoardV1.number(f.id), let version = BoardV1.number(f.latest?.id) else {
+        guard let id = f.id?.number, let version = f.latest?.id?.number else {
             throw APIError.http(0, "core made the file without a version")
         }
         return CreatedAttachment(id: id, versionId: version)
@@ -736,13 +738,14 @@ struct API {
         let ws = try await ws()
         async let folder = v1.folder(path, in: ws)
         async let syncs = v1.syncs(in: ws)
-        return V1Models.listing(try await folder, syncs: try await syncs)
+        let (all, linked) = try await syncs
+        return V1Models.listing(try await folder, syncs: all.compactMap { V1Models.syncRef($0, linked: linked) })
     }
 
     func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
-        let body = OldComponents.Schemas.NewSync(channel: channel.map { "ch_\($0)" }, includeExisting: includeExisting, path: path,
-                                              thread: thread.map { "thr_\($0)" }, title: title)
-        return try V1Models.sync(try await v1.newSync(body, in: try await ws())).orThrow()
+        let (sync, linked) = try await v1.newSync(path: path, channel: channel.map { "ch_\($0)" }, thread: thread.map { "thr_\($0)" },
+                                                  title: title, includeExisting: includeExisting, in: try await ws())
+        return try V1Models.sync(sync, linked: linked).orThrow()
     }
 
     /// Stops a sync (what it published stays).
@@ -926,7 +929,8 @@ struct API {
 
     /// A published sound's bytes (a voice sample): its newest version's main file.
     func audio(asset id: Int, wire: Wire = .shared) async throws -> Data {
-        let file = try V1Models.asset(try await v1.file("file_\(id)", in: try await ws())).orThrow()
+        let (got, linked) = try await v1.file("file_\(id)", in: try await ws())
+        let file = try V1Models.asset(got, linked: linked).orThrow()
         guard let f = file.latest?.file("main") ?? file.latest?.files.first else {
             throw CommandFailed(message: "The sample's file has nothing in it.")
         }

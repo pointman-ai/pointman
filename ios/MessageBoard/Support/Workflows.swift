@@ -599,7 +599,7 @@ struct WorkflowSchema: Equatable {
     var tests: [String] = Condition.Test.allCases.map(\.rawValue)
     var boardEvents: [String] = []
 
-    /// the order fields show in: core's own (server/workflows.py), which the schema's lists don't keep
+    /// the order fields show in: core's own (server/workflows.py)
     static let order: [String: [String]] = [
         "post": ["channel", "thread", "reply_to", "text"],
         "wake": ["agent", "thread", "instructions"],

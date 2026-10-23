@@ -334,6 +334,8 @@ struct BoardV1 {
     }
 
     /// Every file in a thread, first to last and each version once, for the media pager.
+    // TYPES-11: on /v1: ListThreadFiles gives each file's id and its FileSummary (a thumbnail), not the renditions the
+    // pager plays, so a typed pager would need a GetFile per file
     func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
         switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
         case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
