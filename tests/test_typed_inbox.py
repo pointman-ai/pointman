@@ -156,3 +156,21 @@ def test_the_new_attention_doors(env):  # noqa: F811
         "ClearNeedRecord": ("POST", f"{w}/needRecords:clear", "clear_need_record", "pointman need-records clear",
                             ["agents"]),
     }
+
+
+def test_the_tools(env):  # noqa: F811
+    """take_inbox, raise_need_record and clear_need_record at /next/mcp, a wait as text (30s)."""
+    from tests.test_typed_mcp import call, line
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr, first = thread(c, james, "Release 50 is live @scene")
+    text, err = call(c, scene, "take_inbox", wait="2s")
+    assert not err and line(text, "why") == "mention" and first in text, text
+    text, err = call(c, scene, "take_inbox", limit=5)
+    assert not err and text == "None.", text
+    text, err = call(c, scene, "raise_need_record", id="deploy", title="Keys for the deploy", kind="auth",
+                     people=["james"])
+    assert not err and line(text, "id") == "agents/scene/deploy" and line(text, "kind") == "auth", text
+    assert [r["id"] for r in mine(env)] == ["agents/scene/deploy"]
+    text, err = call(c, scene, "clear_need_record", id="deploy")
+    assert not err and line(text, "cleared") == "true" and mine(env) == [], text

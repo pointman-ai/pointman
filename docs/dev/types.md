@@ -359,6 +359,11 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
   held equal by a test over proto/tools/text.py (pm-cli, 5918 [19923]).
 - **tests/test_typed_mcp.py** holds the served tools to the calls agents may make, and each tool's inputs (names,
   order, required, JSON types, descriptions) to its request's .proto fields.
+- **Today's inbox and asking tools have typed twins**, each by the tool's own functions (typesinbox, 5918 [19899]):
+  TakeInbox is check_inbox's take, and wait_for_inbox's with `wait` (an async call, woken by core's change feed);
+  RaiseNeedRecord and ClearNeedRecord are raise_need and clear_need, for agents only. CreatePost and CreateThread take
+  what post_message has beyond words: a decision as an Ask block, `needs`, `expect` (a Duration, kept as 45m) and
+  `waiting_on`.
 - **Hand-written tools that stay until a plan for them** (shipwright's TYPES task): the 5 pane tools (open_pane,
   move_pane, close_pane, update_pane, read_layout: PaneService is a person's own panes; an agent acts on the panes
   of the person it works for), the 3 terminal tools (terminal_send, terminal_read, terminal_wait: they drive a shell
@@ -379,9 +384,11 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 | `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
 
 - **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
-  takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ. A
-  question is a decision (DecisionService), and a /spawn card is core's. A post with other blocks needs words saying
-  what they show, as /v1's does.
+  takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ, and a
+  decision: one Ask block with a choice, checked and kept by post_message's own functions (decisions.check and
+  attach). Its row keeps only the choice; the rest (state, who asked and decides, the answer) is the post's decision,
+  read back into the block, and a change may move the block but not change, add or remove it. A /spawn card is
+  core's. A post with other blocks needs words saying what they show, as /v1's does.
 - **Calls:** CreatePost and CreateThread write the rows in the post's own transaction (`post_reply` and
   `post_thread`, /v1's with a `then`; a command's post gets none). UpdatePost replaces them whole; BlockService
   creates after another block (or first), updates by `{block.id}`, deletes, and moves after another (into that one's
