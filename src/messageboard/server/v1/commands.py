@@ -34,8 +34,8 @@ from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_the
 from .common import ApiError, Workspace, conn, encode, iso, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
 from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ConfigIn, ExtensionInstallIn,
-                     ExtensionNodesIn, ExtensionSignInStart, HealthCheck, HealthFix, HealthFixItem, McpExtensionIn,
-                     NewPermission, ThemeIn, WorkflowTestIn)
+                     ExtensionNodesIn, ExtensionSignInStart, HealthCheck, HealthFix, HealthFixItem, ItemChanges,
+                     McpExtensionIn, NewPermission, ThemeIn, WorkflowTestIn)
 
 router = APIRouter()
 
@@ -692,6 +692,15 @@ def devices(x: Call, given: list[str]) -> str:
 
 def tasks(x: Call, given: list[str]) -> str:
     usage = table.BY_NAME["tasks"]["usage"]
+    if given[:1] == ["move"]:     # to another project, keeping it (MB-625): the item PATCH's `project`
+        pos, opts = options(given[1:], usage, values=("epic",))
+        if len(pos) != 2:
+            raise Usage("usage: /tasks move <task> <KEY> [--epic REF] (MB-12 GTM)")
+        was = v1_items.get_item(pos[0], w=x.w, p=x.p, c=x.c)
+        body = ItemChanges(project=pos[1], **({"parent": opts["epic"]} if opts.get("epic") else {}))
+        now = v1_items.edit_item(pos[0], body, None, w=x.w, p=x.p, c=x.c)
+        return (f"Moved **{was.ref}** to {pos[1].upper()}: it's **{now.ref}** now, with its history, posts and links. "
+                f"{was.ref} still opens it.")
     pos, opts = options(given, usage, values=("project", "limit"), switches=("all", "mine"))
     if pos[:1] != ["search"] or len(pos) < 2:
         raise Usage(f"usage: {usage}")

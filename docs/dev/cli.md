@@ -50,7 +50,7 @@ on the CLI.
 | `health [show\|check\|fix] [machine] [part]` | `/health [show\|check\|fix] [machine] [part]` | What each node needs |
 | `nodes` · `status [--nodes a,b\|all]` | `/nodes` · `/status [--nodes a,b\|all]` | The nodes core knows, and each one's state |
 | `devices [list]` | `/devices [list]` | Your devices, in or waiting |
-| `tasks search <words>` · `projects list\|archive\|restore` | `/tasks search <words>` · `/projects list\|archive\|restore` | Find a task; the workspace's projects, and archiving one or bringing it back |
+| `tasks search <words>\|move <task> <KEY>` · `projects list\|archive\|restore` | `/tasks search <words>\|move <task> <KEY>` · `/projects list\|archive\|restore` | Find a task, or move one to another project; the workspace's projects, and archiving one or bringing it back |
 | `workflows list\|show\|test\|runs <name>` | `/workflows list\|show\|test\|runs <name>` | Workflows, a dry run, their runs; `pointman workflows edit` edits one's file |
 | `rota usage` (an extension's verb) | `/rota usage` | From the extension's manifest, as a job on its machine |
 
@@ -79,6 +79,7 @@ use it (James, thread 649 [15747]).
 | See what's installed | `pointman list` |
 | Start an agent, or bring one back | `pointman spawn scene` |
 | Find a task | `pointman tasks search MB-28` |
+| Move a task to another project | `pointman tasks move MB-12 VOICE` |
 | Store a secret for agents to use | `pointman secrets add GRAFANA_API_KEY` |
 | Give agents an MCP server | `pointman add linear --url https://mcp.linear.app/mcp --oauth`, then `pointman agent scene add linear` |
 | Pin a link to a thread | `pointman pin https://x.dev/docs Dev docs --thread 812` |
@@ -115,7 +116,7 @@ Agents
   pointman health · nodes
 
 Posting and publishing
-  pointman post · push · tasks search · projects
+  pointman post · push · tasks search|move · projects
   pointman pin | unpin … --thread N     as /pin and /unpin
   pointman github watch|unwatch|watching [PR] --thread N   as /github
 
@@ -700,6 +701,15 @@ The same search as the apps' task menu, best match first. A number or ref (`286`
 task first, then the refs it starts (MB-280…); a bare number looks in every project. Words match
 titles, refs, labels and descriptions, with title matches counting most. Only open tasks unless
 `--all`; `--mine` keeps the ones you own or do. It prints ref, state, owner and title, a task to a line.
+
+### `pointman tasks move`
+
+`pointman tasks move TASK KEY [--epic REF] [--json]`, the twin of `/tasks move` (MB-625)
+
+Moves a task or an epic to another project, with everything under it. It keeps its id, history, posts, people,
+links and needs, and gets the next ref there (`MB-12` becomes `VOICE-7`); `MB-12` still opens it. `--epic` puts it
+under an epic there, else under the project. The old project's sprint and milestone are cleared
+([projects.md](projects.md), "Moving a task to another project").
 
 ### `pointman projects`
 

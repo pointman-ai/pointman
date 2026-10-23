@@ -223,10 +223,11 @@
     },
     {
       "name": "tasks",
-      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N]",
-      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first",
+      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N] · /tasks move <task> <KEY> [--epic REF]",
+      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first; move one to another project, keeping it (its old ref still opens it)",
       "verbs": [
-        "search"
+        "search",
+        "move"
       ],
       "thread": false
     },
