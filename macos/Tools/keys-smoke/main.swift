@@ -3635,6 +3635,10 @@ Task { @MainActor in
         await refCardsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracefocus" {    // just these: KEYS_SMOKE_ONLY=tracefocus
+        await traceFocusChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "trace" {         // just these: KEYS_SMOKE_ONLY=trace
         await traceChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5459,6 +5463,7 @@ Task { @MainActor in
         await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
         await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
+        await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)

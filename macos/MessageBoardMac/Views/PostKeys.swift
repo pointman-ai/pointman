@@ -13,6 +13,15 @@ enum PostKeys {
         guard let selected, let i = ids.firstIndex(of: selected) else { return ids.last }
         return ids[min(max(i + by, 0), ids.count - 1)]
     }
+
+    /// The last post key a thread's posts took (its thread and action), for keys-smoke's checks of which panel has the
+    /// keys (MB-619): off unless they turn it on.
+    @MainActor static var noting = false
+    @MainActor static var last: (thread: Int, action: String)?
+
+    @MainActor static func took(_ action: String, in thread: Int) {
+        if noting { last = (thread, action) }
+    }
 }
 
 /// Under the selected post while R waits for a number: which number is which reaction.
