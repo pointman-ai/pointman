@@ -354,6 +354,8 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 | `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
 | Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
 | `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
+| Drawn blocks | an Ask (a decision, question, permission request or secret request) and a Spawn card: their row keeps its id, place and which record it follows (`{"ask":{"choice":{}}}`), and each read fills it in from that record |
+| Their records | `meta.decision`, `questions`, `permission_requests`, `meta.secret_request` and `meta.spawn`, where they are today, staying at the switch: they're records, not display blocks |
 
 - **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
   takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ. A
@@ -375,9 +377,30 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **Two changes at once** can't lose one: each reads the post's blocks inside the write transaction that saves them
   (`blockrows.change`), and those run one at a time.
 - **UpdateBlock** replaces the block; a layout or custom block sent with no children keeps the ones it has.
-- **At the switch:** every post moves in, its text becoming its first text block, its files a files block and each
-  of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
-  Then the meta's blocks are dropped.
+- **One rule per block** (shipwright, 5918 [19928]): stored whole, or drawn from a record, never both. Drawn: Ask and
+  Spawn (`blockrows.DRAWN`), whose state changes after posting through their own calls (DecisionService, a question's
+  answer, a permission's approval, a stored secret, the agent's spawn). Every other family is stored whole.
+- **A drawn block is core's:** CreatePost and CreateBlock refuse one, UpdateBlock and DeleteBlock refuse to change or
+  drop one (422: "a decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
+  it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
+- **At the switch:** every post moves in (`blockrows.move_in`, `move_all`), tested first on a copy of production's
+  posts with `move_all(c)`, a dry run that counts. Then the meta's display blocks are dropped, and only those.
+  - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their
+    families through typed/blocks.py's `block_pb`, its decision or secret request an Ask after them, and its files a
+    files block, last, pinned versions kept: the order the apps draw them in.
+  - An extension's answer (`blocks_version` 1): its text, chart and actions blocks, the actions kept whole as Custom
+    (a button runs one of its commands, which no family holds). Its words go first only when its text blocks don't
+    say them. Its status (running, failed, its problems) stays in `meta.extension`: Post has no field for it yet.
+  - A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
+    its writers keep in the body (a spawn's follow its state). A change through /next leaves that body as it is.
+  - A block `block_pb` can't hold is kept whole as Custom; `move_all` lists each with why. Its body stays as it was:
+    `move_all` lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
+    summary beside its text blocks).
+  - A post that has rows is skipped, so it can run again; a deleted post isn't moved.
+- **Writers to move at the switch:** these change a post after it's posted, and must rewrite its stored rows then:
+  `board.update_chart` (its chart and caption), `ext_commands.on_done` (an answer's blocks and words), a sync's
+  update (`board.py`: its files and words), and a rename (`board.py`: `@old` in every body, already a gap for posts
+  made through /next).
 
 ## Events (TYPES-6)
 

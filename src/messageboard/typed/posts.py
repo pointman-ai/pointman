@@ -24,9 +24,11 @@ def text_block(post_id: str) -> ids_pb2.BlockId:
     return blockrows.placeholder(convert.number(post_id), 1)
 
 
-def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None) -> conversations_pb2.Post:
-    """Today's PostOut as a Post: its ids, author, times, what it's about, and its blocks: its `rows`, or for a post
-    made through /v1, its words as one text block."""
+def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None,
+            by_handle: dict[str, int] | None = None) -> conversations_pb2.Post:
+    """Today's PostOut as a Post: its ids, author, times, what it's about, and its blocks: its `rows` (the drawn ones
+    filled in from its records, their members in `by_handle`), or for a post made through /v1, its words as one text
+    block."""
     out = conversations_pb2.Post(id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
                                  author=ids_pb2.MemberId(value=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
@@ -43,6 +45,7 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
             out.about.append(about[convert.number(i.id)])
     if rows is not None:
         out.blocks.extend(rows)
+        blockrows.draw(out.blocks, q, by_handle or {})
         return out
     number = convert.number(q.id)
     if q.text:   # its words and files; the ids are placeholders until the switch moves its blocks into rows (types.md)
@@ -61,9 +64,10 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
 def posts_pb(c, qs) -> tuple[list, list]:
     """/v1's posts as Posts, and what's around each (PostActivity), in three lookups however many."""
     about = convert.items(c, convert.items_of(qs))
-    by_handle = convert.members_by_handle(c, convert.handles_of(qs))
     rows = blockrows.read(c, [convert.number(q.id) for q in qs])
-    posts = [post_pb(q, about, rows.get(convert.number(q.id))) for q in qs]
+    by_handle = convert.members_by_handle(c, convert.handles_of(qs) | blockrows.record_handles(
+        [q for q in qs if convert.number(q.id) in rows]))
+    posts = [post_pb(q, about, rows.get(convert.number(q.id)), by_handle) for q in qs]
     activity = [convert.activity_pb(q, by_handle, about, None if convert.number(q.id) in rows else
                                     text_block(q.id) if q.text else None) for q in qs]
     for q, post, a in zip(qs, posts, activity):
