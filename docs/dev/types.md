@@ -308,6 +308,29 @@ changes on the wire for anyone until then.
   equal to core's. They sign in as `tasks` does (an agent's or person's token); `delete` goes through the person's
   approval card.
 
+## Step 2: typing an area (TYPES-5)
+
+Each area of today's /v1 (its OpenAPI tag) becomes `proto/pointman/v1/<area>_service.proto`, starting from its draft
+in proto/draft (proto/tools/from_openapi.py), and gets core's implementation beside posts'. One area at a time:
+
+1. **Resources first.** What the area's calls act on becomes a resource message with `google.api.resource` and its
+   pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type in ids.proto, and field behaviors
+   (OUTPUT_ONLY for what core sets, IDENTIFIER for its id). Reuse a resource another file has; never redefine one.
+2. **Calls by convention.** Standard names where they fit (List, Get, Create, Update, Delete: the route follows from
+   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). Each call answers `<Call>Response` with the
+   resource and `Linked`. Lists take `PageRequest page` and answer `PageInfo page`.
+3. **Real types for every field.** Ids as their messages, refs as `<Kind>Ref`, times as Timestamps, kinds and states as
+   prefixed enums, Markdown and titles with `(pointman.v1.text)`, every limit and format as a protovalidate rule. A
+   `google.protobuf.Struct` stays only where the data is truly free-form (an extension's own settings), with a comment
+   saying so.
+4. **Who may call.** `(pointman.v1.callers)` only where it isn't people and agents.
+5. **Comments are the help.** The comment above each call and field becomes its route's docs, its MCP tool's
+   description and its CLI help: write them for that reader, short.
+6. **Implement and test.** `messageboard/typed/<area>.py` answers each call over today's route functions, as posts.py
+   does, and its tests go through `/next`, the MCP tools and the CLI's doors.
+7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
+   is deleted.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
