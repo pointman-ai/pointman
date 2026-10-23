@@ -3781,8 +3781,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
     # the calls from the .proto files (TYPES-4, docs/dev/types.md), under /next until the switch (TYPES-12)
-    from ..typed import posts as typed_posts, routes as typed_routes
-    app.mount(typed_routes.PREFIX, typed_routes.build(ctx, typed_posts.IMPLS))
+    from ..typed import routes as typed_routes
+    app.mount(typed_routes.PREFIX, typed_routes.build(ctx, typed_routes.all_impls()))
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)

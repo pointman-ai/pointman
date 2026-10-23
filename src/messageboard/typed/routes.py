@@ -60,6 +60,24 @@ def violations(e: protovalidate.ValidationError) -> list[dict]:
             for v in e.violations]
 
 
+def all_impls() -> dict[str, Callable]:
+    """Every implemented call: each module of this package with an IMPLS ({"PostService.CreatePost": fn}), so an area
+    adds its own module and nothing else (TYPES-5)."""
+    import importlib
+    import pkgutil
+
+    from .. import typed
+
+    out: dict[str, Callable] = {}
+    for m in sorted(pkgutil.iter_modules(typed.__path__), key=lambda m: m.name):
+        mod = importlib.import_module(f"{typed.__name__}.{m.name}")
+        for name, fn in getattr(mod, "IMPLS", {}).items():
+            if name in out:
+                raise RuntimeError(f"{name} is implemented twice: in {m.name} and before it")
+            out[name] = fn
+    return out
+
+
 def build(ctx, impls: dict[str, Callable]) -> FastAPI:
     """The app core mounts at /next: the routes of `impls`, with /v1's errors ({"error": {code, message}})."""
     app = FastAPI(title="Pointman API, from the .proto files", openapi_url=None, docs_url=None, redoc_url=None,
