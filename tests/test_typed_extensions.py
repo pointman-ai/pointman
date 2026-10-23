@@ -8,6 +8,7 @@ import pytest
 from messageboard.server import db, github_app
 from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_extension_releases import gh  # noqa: F401  (a fixture: GitHub's releases, a stand-in)
 from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_mcp_servers import store
@@ -176,3 +177,19 @@ def test_signing_in(catalogue, fake):  # noqa: F811
     r = c.post(f"{NEXT}/sign-ins", headers=james, json={"extension": {"value": "sheep"}, "form": "work"})
     assert r.status_code == 400 and "one machine" in r.text, r.text
     assert c.post(f"{NEXT}/sign-ins", headers=james, json={}).status_code == 422
+
+
+def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
+    c, james = gh["client"], gh["james"]
+    r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota"})
+    assert r.status_code == 201, r.text
+    ext = r.json()["extension"]
+    assert (ext["id"], ext["version"], ext["kind"]) == ({"value": "rota"}, "0.6.0", "KIND_EXTENSION")
+    assert ext["source"]["repo"] == "pointman-ai/mb-rota" and ext["source"]["tag"] == "v0.6.0"
+    assert c.get(f"/v1/workspaces/ws_1/extensions", headers=james).json()[0]["id"] in {
+        e["id"]["value"] for e in c.get(f"{NEXT}/extensions", headers=james).json()["extensions"]}
+    r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota", "tag": "v9.9.9"})
+    assert r.status_code >= 400 and r.status_code == c.post("/v1/workspaces/ws_1/extensions", headers=james, json={
+        "repo": "pointman-ai/mb-rota", "tag": "v9.9.9"}).status_code
+    assert c.get("/next/v1/packages/rota/versions", headers=james).json()["versions"] == [
+        {"version": "0.6.0", "state": "STATE_APPROVED"}]
