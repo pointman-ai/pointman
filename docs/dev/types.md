@@ -95,13 +95,18 @@ message Post {
   agreeing.
 - **A post is a list of blocks** (James, 5918 [19340], [19342]: "I think you guys like complicated
   things"): `Post { id, thread, author, created_at, reply_to, blocks: [Block] }`, text being a block too (James,
-  [19345]): a text block holds a `PostText`, and words can sit between a table and a chart. A decision, a chart, a
+  [19345]): a text block holds a `Text`, and words can sit between a table and a chart. A decision, a chart, a
   permission ask, a spawn card and files are each a block type; a new feature adds a block type, never a post field
   (today's PostOut has 30). What needs "the post's words" (notifications, search, previews, an agent's prompt) reads
   its text blocks in order; a `TextRef` names the block it's in; `post_message(text=…)` makes one text block. Reading a post also brings what others did to it, beside it:
   reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
   times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
   (dailies, note, folder, sync) become block types or go.
+- **`Block` is one type with ~20 kinds** (James, [19351]): `Block { id; oneof kind { Text, Table, Chart, Decision,
+  Files, Stat, List, Code, Diff, Image, Timeline, Spawn, PermissionAsk, SecretRequest, Question, … } }`, the same
+  blocks custom panels draw (panes.md). A oneof is a closed set in every language (Rust and Swift enums, a Python
+  union), so drawing code must handle every kind. `PostText` is renamed `Text`: task bodies and panels use it too;
+  `Title` stays separate. `Files` holds one or more files, drawn as a strip as attachments are today.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
