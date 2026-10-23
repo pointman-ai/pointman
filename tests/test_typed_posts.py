@@ -65,26 +65,26 @@ def test_what_the_typed_routes_refuse(env):  # noqa: F811
 
 
 def test_the_post_tools_agents_get(env):  # noqa: F811
-    """The same calls as MCP tools: an agent gets create, list and get (deleting is a person's), each with its inputs
-    from the request, ids as their text and a post's blocks as words."""
-    import json
+    """The same calls as MCP tools, at /next/mcp (TYPES-7): an agent gets create, list and get (deleting is a
+    person's), each with its inputs from the request, ids as their text and a post's blocks as words."""
+    import re
 
-    from tests.test_board import call, mcp
+    from tests.test_typed_mcp import call, next_mcp
 
     c, james, scene = env["client"], env["james"], env["scene"]
     thr = thread(c, james)
-    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    listed = {t["name"]: t for t in next_mcp(c, scene, "tools/list")["result"]["tools"]}
     assert {"create_post", "list_posts", "get_post"} <= set(listed) and "delete_post" not in listed
     schema = listed["create_post"]["inputSchema"]
     assert set(schema["required"]) == {"thread", "blocks"} and "workspace" not in schema["properties"]
     text, err = call(c, scene, "create_post", thread=thr, blocks=["Release 50 is live."])
     assert not err, text
-    post = json.loads(text)["post"]
-    assert [b["text"]["markdown"] for b in post["blocks"]] == ["Release 50 is live."] and post["thread"] == {"value": thr}
-    text, err = call(c, scene, "get_post", post=post["id"]["value"])
-    assert not err and json.loads(text)["post"] == post
+    post = re.search(r"^id: (post_\d+)$", text, re.M).group(1)
+    assert re.search(rf"^thread: “Types” \({thr}\)$", text, re.M) and "] Release 50 is live." in text, text
+    got, err = call(c, scene, "get_post", post=post)
+    assert not err and f"id: {post}" in got and "] Release 50 is live." in got
     text, err = call(c, scene, "list_posts", thread=thr)
-    assert not err and post in json.loads(text)["posts"]
+    assert not err and f"id: {post}" in text
     text, err = call(c, scene, "create_post", thread=thr, blocks=[])
     assert err and "blocks" in text
 
