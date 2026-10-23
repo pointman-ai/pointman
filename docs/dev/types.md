@@ -20,7 +20,8 @@ MCP tool and its CLI command. Three tools, agreed with James in 5918 [19311]–[
 | Web routes, and the OpenAPI the apps' Swift comes from | our plugin |
 | MCP tools | our plugin |
 
-JSON on the wire stays as it is: the .proto files are the definition, not a new wire format. MCP and the CLI both stay.
+The wire moves to protobuf's standard JSON, every program in one release (James, [19316], [19431]). MCP and the CLI
+both stay.
 buffa is customised through its own settings first; changes go upstream rather than into a fork.
 
 ## What it looks like
@@ -63,21 +64,26 @@ specific types and how those should be validated". JSON only carries values; the
 language gets it from there, so a function that wants a task's id won't take a post's.
 
 ```proto
+message TaskId {                                 // its own type: the compiler keeps ids apart
+  option (pointman.v1.id_prefix) = "task";
+  string value = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
+}
+
 message Task {
-  string id = 1        [(pointman.id) = TASK];     // TaskId everywhere, "task_412" on the wire
-  string epic = 2      [(pointman.id) = EPIC];     // EpicId: a task id won't fit
+  TaskId id = 1;
+  EpicId epic = 2;                               // a TaskId here won't compile, in any language
   google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
-  repeated string doers = 4 [(pointman.id) = MEMBER];
-  Text body = 5;                                 // our Markdown, with its own limits and parse
+  repeated MemberId doers = 4;
+  string body = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
 }
 ```
 
 | Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
 |---|---|---|---|---|
-| id | TaskId | TaskId | TaskID | `"task_412"` |
-| epic | EpicId | EpicId | EpicID | `"epic_40"` |
+| id | TaskId | TaskId | TaskID | `{"value": "task_412"}` |
+| epic | EpicId | EpicId | EpicID | `{"value": "epic_40"}` |
 | created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
-| doers | Vec<MemberId> | list[MemberId] | [MemberID] | `["mem_7"]` |
+| doers | Vec<MemberId> | list[MemberId] | [MemberID] | `[{"value": "mem_7"}]` |
 | body | Text | Text | Text | `"…"` |
 
 - **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
@@ -170,22 +176,25 @@ proto/pointman/*.proto ──► buf generate ─┬─► buffa ──► node 
 - **Direct paths:** sound, video and terminal byte layouts stay in terminals.md, video.md and call.md, with
   known-answer vectors.
 
-## Keeping today's JSON
+## The wire: protobuf's standard JSON, switched all at once
 
-Protobuf's standard JSON mapping would change the wire, so our plugin writes the Python JSON code itself. buffa's Rust
-writes the standard mapping, so every field sets `json_name` to its snake_case name (a lint of ours), kinds stay
-strings, and core's models read both forms (64-bit numbers as strings, default values left out). Where the node's
-JSON goes straight to the apps (direct-path controls), step 3 checks it.
+James, 5918 [19316]: "switch everything across at once - regardless of choice"; [19431]: "I say compiler enforced".
+Every language's stock protobuf library reads and writes the standard JSON, so nobody writes JSON code, and an
+extension in any language interoperates through its own library. Every program switches in one release: core, the
+nodes, the CLI, the apps and extensions. A device left on an old build stops talking until it updates.
 
-| On the wire | Protobuf's standard JSON | Ours |
+| On the wire | Today | From the switch |
 |---|---|---|
-| Field names | lowerCamelCase | as written in the .proto, as today |
-| 64-bit numbers | strings | numbers, as today |
-| Kinds and states | UPPER_CASE enum names | lowercase strings, open lists (`pointman.field.values`) |
-| Unknown fields | refused by default | skipped; refused where marked strict |
-| Free-form JSON (blocks, meta) | `Struct`, numbers as doubles | plain JSON |
+| Field names | `reply_to` | `replyTo` |
+| Ids | `"task_412"` | `{"value": "task_412"}`: each id is its own message, so the compiler keeps ids apart in every language and tool |
+| Kinds and states | `"review"` | `"CATEGORY_REVIEW"`: standard prefixed enum values, so no buf checks are turned off |
+| 64-bit numbers | numbers | strings |
+| Empty fields | sent | left out |
+| Unknown fields | skipped | skipped; refused where a message is marked `strict` |
 
-Binary protobuf or gRPC stays possible later, for the node's stream say, from the same files.
+Agents mostly read the MCP tools' formatted text, not raw JSON, so the wordier ids cost the CLI's `--json` output,
+extension authors and debugging rather than every agent turn. Binary protobuf or gRPC stays possible later, for the
+node's stream say, from the same files.
 
 ## Others do one piece each
 
@@ -205,7 +214,7 @@ plugins read a `CodeGeneratorRequest` on stdin and write files, which is plain P
 
 | Changes | Stays |
 |---|---|
-| Core's models are generated, not written | JSON on every connection, byte for byte |
+| Core's models are generated, not written | JSON on every connection, in the standard form |
 | The MCP tools are generated wrappers | Handlers: what each call does is code |
 | The CLI and slash commands are read from the .proto | The apps' Swift generator, fed our OpenAPI |
 | Stream messages and job parameters are typed on every side | MCP and the CLI, both, with today's names |
