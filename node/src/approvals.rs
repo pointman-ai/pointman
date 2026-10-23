@@ -222,13 +222,13 @@ impl Conn {
             return Err("a read card only reads: GET calls only".into());
         }
         let mut body = json!({"machine": machine, "method": method, "path": path});
-        if let Some(sent) = v.body.as_option().map(socketwire::json_of).filter(|b| !b.is_null()) {
+        if let Some(sent) = v.body.as_deref().and_then(|b| serde_json::from_str::<Value>(b).ok()).filter(|b| !b.is_null()) {
             body["body"] = sent;
         }
         let got = core(stream, "POST", &format!("/v1/node/approvals/{id}/calls"), None, Some(&body)).await?;
         let said = SocketPersonCallAnswer {
             status: got["status"].as_i64().map(|s| s as i32),
-            body: Some(socketwire::pb_value(&got["body"])).into(),
+            body: Some(got["body"].to_string()),
             ..Default::default()
         };
         Ok(socketwire::answer(&said, &["status"]))

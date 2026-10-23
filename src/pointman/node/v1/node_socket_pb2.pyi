@@ -556,16 +556,16 @@ class SocketPersonCallRequest(_message.Message):
     BODY_FIELD_NUMBER: _ClassVar[int]
     method: str
     path: str
-    body: _struct_pb2.Value
-    def __init__(self, method: _Optional[str] = ..., path: _Optional[str] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, method: _Optional[str] = ..., path: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
 
 class SocketPersonCallAnswer(_message.Message):
     __slots__ = ("status", "body")
     STATUS_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
     status: int
-    body: _struct_pb2.Value
-    def __init__(self, status: _Optional[int] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, status: _Optional[int] = ..., body: _Optional[str] = ...) -> None: ...
 
 class SocketCallRequest(_message.Message):
     __slots__ = ("id", "headers", "body")
@@ -581,8 +581,8 @@ class SocketCallRequest(_message.Message):
     BODY_FIELD_NUMBER: _ClassVar[int]
     id: _struct_pb2.Value
     headers: _containers.ScalarMap[str, str]
-    body: _struct_pb2.Value
-    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[str] = ...) -> None: ...
 
 class SocketCallAnswer(_message.Message):
     __slots__ = ("id", "status", "body", "error")
@@ -592,9 +592,9 @@ class SocketCallAnswer(_message.Message):
     ERROR_FIELD_NUMBER: _ClassVar[int]
     id: _struct_pb2.Value
     status: int
-    body: _struct_pb2.Value
+    body: str
     error: str
-    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., status: _Optional[int] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., error: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., status: _Optional[int] = ..., body: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
 
 class SocketUpdateRequest(_message.Message):
     __slots__ = ("id", "update")

@@ -15,30 +15,66 @@ use buffa_descriptor::{FieldKind, MessageDescriptor, ScalarType, SingularKind};
 use buffa_types::google::protobuf::{ListValue, Struct, Value as PbValue};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{Map, Value};
+
+/// The fields that hold JSON text the node only forwards (an MCP request, core's answer): `string`s in the message,
+/// the JSON they hold on today's socket, byte for byte.
+const RAW: [(&str, &str); 4] = [
+    ("pointman.node.v1.SocketCallRequest", "body"),
+    ("pointman.node.v1.SocketCallAnswer", "body"),
+    ("pointman.node.v1.SocketPersonCallRequest", "body"),
+    ("pointman.node.v1.SocketPersonCallAnswer", "body"),
+];
+
+fn raw_fields(message: &str) -> impl Iterator<Item = &'static str> + '_ {
+    RAW.iter().filter(move |(m, _)| *m == message).map(|(_, f)| *f)
+}
 
 /// A generated message of the socket's.
 pub trait Wired: MessageName + Serialize + DeserializeOwned {}
 impl<M: MessageName + Serialize + DeserializeOwned> Wired for M {}
 
 /// A line: its fields in order.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line(Map<String, Value>);
+#[derive(Debug, Clone)]
+pub struct Line(Vec<(String, Box<RawValue>)>);
+
+impl PartialEq for Line {
+    fn eq(&self, other: &Line) -> bool {
+        self.to_json() == other.to_json()
+    }
+}
+
+impl Serialize for Line {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
 
 impl Line {
     /// The line with `id` last, as the node answers.
     pub fn with_id(mut self, id: Value) -> Line {
-        self.0.shift_remove("id");
-        self.0.insert("id".into(), id);
+        self.0.retain(|(k, _)| k != "id");
+        self.0.push(("id".into(), to_raw_value(&id).expect("an id encodes")));
         self
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(&self.0).expect("a line encodes")
+        serde_json::to_string(self).expect("a line encodes")
     }
 
     pub fn to_value(&self) -> Value {
-        Value::Object(self.0.clone())
+        serde_json::from_str(&self.to_json()).expect("a line is JSON")
+    }
+
+    /// A field's JSON text, as written.
+    pub fn raw(&self, name: &str) -> Option<&RawValue> {
+        self.0.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_ref())
     }
 }
 
@@ -205,9 +241,17 @@ fn written<M: Wired>(msg: &M, nulls: &[&str], keep: &[&str], head: Map<String, V
     let Value::Object(v) = serde_json::to_value(msg).expect("a message encodes") else {
         panic!("a message is an object")
     };
-    let mut out = head;
-    out.extend(object(d, v, nulls, keep, full));
-    Line(out)
+    let mut fields: Vec<(String, Box<RawValue>)> =
+        head.into_iter().map(|(k, v)| (k, to_raw_value(&v).expect("a value encodes"))).collect();
+    let raw: Vec<&str> = raw_fields(M::FULL_NAME).collect();
+    for (k, v) in object(d, v, nulls, keep, full) {
+        let text = match (&v, raw.contains(&k.as_str())) {
+            (Value::String(t), true) => RawValue::from_string(t.clone()).ok(),
+            _ => None,
+        };
+        fields.push((k, text.unwrap_or_else(|| to_raw_value(&v).expect("a value encodes"))));
+    }
+    Line(fields)
 }
 
 /// An answer: every field written, those in `nulls` as `null` when unset. The caller adds the `id`.
@@ -234,7 +278,22 @@ pub fn request_keeping<M: Wired>(op: Option<&str>, id: Option<&Value>, msg: &M, 
 
 /// A line read. A key it doesn't know is left out; a name may be the .proto's or protobuf JSON's.
 pub fn read<M: Wired>(line: &str) -> Result<M, String> {
-    serde_json::from_str::<M>(line).map_err(|e| e.to_string())
+    let raw: Vec<&str> = raw_fields(M::FULL_NAME).collect();
+    if raw.is_empty() {
+        return serde_json::from_str::<M>(line).map_err(|e| e.to_string());
+    }
+    // a forwarded body is kept as the text it was
+    let all: std::collections::BTreeMap<String, Box<RawValue>> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let mut fields = Map::new();
+    for (k, v) in all {
+        let value = if raw.contains(&k.as_str()) && v.get() != "null" {
+            Value::String(v.get().to_string())
+        } else {
+            serde_json::from_str(v.get()).map_err(|e| e.to_string())?
+        };
+        fields.insert(k, value);
+    }
+    serde_json::from_value::<M>(Value::Object(fields)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -270,15 +329,15 @@ mod tests {
     fn a_free_form_field_writes_whole_numbers_as_integers_and_keeps_its_values() {
         let body =
             json!({"z": 1, "a": 5, "f": 1.5, "n": null, "list": [1, "x", true, 2.0], "big": 9007199254740992u64});
-        let a = SocketPersonCallAnswer { status: Some(200), body: Some(pb_value(&body)).into(), ..Default::default() };
+        let a = SocketExtCallAnswer { ok: true, result: Some(pb_value(&body)).into(), ..Default::default() };
         assert_eq!(
             text(answer(&a, &[])),
-            r#"{"status":200,"body":{"a":5,"big":9007199254740992,"f":1.5,"list":[1,"x",true,2],"n":null,"z":1}}"#
+            r#"{"ok":true,"result":{"a":5,"big":9007199254740992,"f":1.5,"list":[1,"x",true,2],"n":null,"z":1}}"#
         );
         // read back, the same value
-        let got = read::<SocketPersonCallAnswer>(&text(answer(&a, &[]))).unwrap();
+        let got = read::<SocketExtCallAnswer>(&text(answer(&a, &[]))).unwrap();
         assert_eq!(
-            json_of(got.body.as_option().unwrap()),
+            json_of(got.result.as_option().unwrap()),
             json!({"a":5,"big":9007199254740992u64,"f":1.5,"list":[1,"x",true,2],"n":null,"z":1})
         );
     }
@@ -708,7 +767,7 @@ mod tests {
         assert_eq!(text(answer(&a, &["ends_at"])), r#"{"approval":"appr_1","state":"approved","ends_at":null}"#);
         let a = SocketPersonCallAnswer {
             status: Some(200),
-            body: Some(pb_value(&json!({"ok": true}))).into(),
+            body: Some(json!({"ok": true}).to_string()),
             ..Default::default()
         };
         assert_eq!(text(answer(&a, &["status"])), r#"{"status":200,"body":{"ok":true}}"#);
@@ -777,7 +836,7 @@ mod tests {
         let call = SocketPersonCallRequest {
             method: s("POST"),
             path: s("/v1/x"),
-            body: Some(pb_value(&json!({"a": 1}))).into(),
+            body: Some(json!({"a": 1}).to_string()),
             ..Default::default()
         };
         assert_eq!(
@@ -788,12 +847,12 @@ mod tests {
         let line = SocketCallRequest {
             id: Some(pb_value(&json!(3))).into(),
             headers: [(s("authorization"), s("Bearer s"))].into_iter().collect(),
-            body: Some(pb_value(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).into(),
+            body: Some(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string()),
             ..Default::default()
         };
         assert_eq!(
             text(request(None, None, &line)),
-            r#"{"id":3,"headers":{"authorization":"Bearer s"},"body":{"id":1,"jsonrpc":"2.0","method":"tools/list"}}"#
+            r#"{"id":3,"headers":{"authorization":"Bearer s"},"body":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#
         );
         let up = SocketUpdateRequest {
             id: Some(pb_value(&json!(1))).into(),
@@ -814,27 +873,64 @@ mod tests {
         let a = SocketCallAnswer {
             id: Some(pb_value(&json!(5))).into(),
             status: 503,
-            body: Some(pb_value(&Value::Null)).into(),
+            body: None,
             error: Some(s("the node isn't connected")),
             ..Default::default()
         };
-        assert_eq!(text(answer(&a, &[])), r#"{"id":5,"status":503,"body":null,"error":"the node isn't connected"}"#);
+        assert_eq!(text(answer(&a, &["body"])), r#"{"id":5,"status":503,"body":null,"error":"the node isn't connected"}"#);
         let a = SocketCallAnswer {
             id: Some(pb_value(&json!("abc"))).into(),
             status: 200,
-            body: Some(pb_value(&json!({"jsonrpc": "2.0", "id": 1, "result": {}}))).into(),
+            body: Some(json!({"jsonrpc": "2.0", "id": 1, "result": {}}).to_string()),
             ..Default::default()
         };
-        assert_eq!(text(answer(&a, &[])), r#"{"id":"abc","status":200,"body":{"id":1,"jsonrpc":"2.0","result":{}}}"#);
+        assert_eq!(text(answer(&a, &[])), r#"{"id":"abc","status":200,"body":{"jsonrpc":"2.0","id":1,"result":{}}}"#);
         let u = SocketCallAnswer {
             id: Some(pb_value(&json!(6))).into(),
             status: 200,
-            body: Some(pb_value(&json!({"kinds": ["node_ping"], "extensions": [], "sent": false}))).into(),
+            body: Some(json!({"kinds": ["node_ping"], "extensions": [], "sent": false}).to_string()),
             ..Default::default()
         };
         assert_eq!(
             text(answer(&u, &[])),
-            r#"{"id":6,"status":200,"body":{"extensions":[],"kinds":["node_ping"],"sent":false}}"#
+            r#"{"id":6,"status":200,"body":{"kinds":["node_ping"],"extensions":[],"sent":false}}"#
         );
+    }
+
+    #[test]
+    fn a_forwarded_body_is_kept_byte_for_byte() {
+        let body = r#"{"z":1,  "a":5.0,"big":18446744073709551615,"f":1e-7,"s":"\u00e9"}"#;
+        let line = format!(r#"{{"id":9,"headers":{{}},"body":{body}}}"#);
+        let got = read::<SocketCallRequest>(&line).unwrap();
+        assert_eq!(got.body.as_deref(), Some(body));
+        assert_eq!(text(request(None, None, &got)), format!(r#"{{"id":9,"body":{body}}}"#));
+        // none is null on the way back
+        let a = SocketCallAnswer { status: 200, ..Default::default() };
+        assert_eq!(text(answer(&a, &["id", "body"])), r#"{"id":null,"status":200,"body":null}"#);
+        assert!(read::<SocketCallAnswer>(r#"{"id":1,"status":200,"body":null}"#).unwrap().body.is_none());
+    }
+
+    /// A CLI and a node can be different builds: the node that took `agent.restart` before this read it with a
+    /// serde default on every field, so a line without `handles` (or `dry_run`, `outdated`) is every session.
+    #[test]
+    fn an_older_node_takes_a_restart_line_without_handles() {
+        #[derive(serde::Deserialize, Debug, Default)]
+        struct OldAsk {
+            #[serde(default)]
+            handles: Vec<String>,
+            #[serde(default)]
+            dry_run: bool,
+            #[serde(default)]
+            outdated: bool,
+        }
+        for sent in [
+            request(Some("agent.restart.status"), None, &SocketEmptyRequest::default()),
+            request(Some("agent.restart"), None, &SocketAgentRestartRequest { outdated: Some(true), ..Default::default() }),
+            request(Some("agent.restart.cancel"), None, &SocketAgentRestartCancelRequest::default()),
+        ] {
+            let old: OldAsk = serde_json::from_str(&sent.to_json()).unwrap();
+            assert!(old.handles.is_empty(), "{}", sent.to_json());
+            let _ = (old.dry_run, old.outdated);
+        }
     }
 }

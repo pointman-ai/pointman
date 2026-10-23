@@ -366,7 +366,7 @@ impl Relay {
         let call = SocketCallRequest {
             id: Some(socketwire::pb_value(&Value::from(id))).into(),
             headers: self.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            body: Some(socketwire::pb_value(&serde_json::from_str(body.get())?)).into(),
+            body: Some(body.get().to_string()),
             ..Default::default()
         };
         let out = socketwire::request(None, None, &call).to_json() + "\n";
@@ -447,10 +447,9 @@ impl Relay {
                 let Some((_, w)) = id.and_then(|id| self.waiting.remove(&id)) else { return };
                 let raw = reply
                     .body
-                    .as_option()
-                    .map(socketwire::json_of)
-                    .filter(|b| !b.is_null())
-                    .and_then(|b| serde_json::value::to_raw_value(&b).ok());
+                    .as_deref()
+                    .filter(|b| *b != "null")
+                    .and_then(|b| RawValue::from_string(b.to_string()).ok());
                 let body = raw.as_deref();
                 if let Some(result) = rpc_result(body) {
                     // core's answer: kept for a session that starts when core can't be reached

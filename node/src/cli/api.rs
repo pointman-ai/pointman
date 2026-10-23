@@ -402,7 +402,7 @@ impl Person {
             &SocketPersonCallRequest {
                 method: method.to_string(),
                 path: path.to_string(),
-                body: body.map(socketwire::pb_value).into(),
+                body: body.map(|b| b.to_string()),
                 ..Default::default()
             },
         )
@@ -416,8 +416,8 @@ impl Person {
         }
         let said: SocketPersonCallAnswer = socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
         let status = said.status.and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
-        let body = said.body.as_option().map(socketwire::json_of).filter(|b| !b.is_null());
-        Ok((status, body.map(|b| b.to_string()).unwrap_or_default()))
+        let body = said.body.filter(|b| b != "null");
+        Ok((status, body.unwrap_or_default()))
     }
 }
 

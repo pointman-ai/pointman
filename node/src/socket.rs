@@ -237,7 +237,7 @@ impl Call {
         Call {
             id: json(r.id.as_option()).unwrap_or_default(),
             headers: r.headers.into_iter().collect(),
-            body: json(r.body.as_option()).and_then(|b| serde_json::value::to_raw_value(&b).ok()),
+            body: r.body.filter(|b| b.trim() != "null").and_then(|b| RawValue::from_string(b).ok()),
         }
     }
 }
@@ -385,15 +385,14 @@ fn refused(req: &Call) -> String {
 
 /// What the node answers a call line with: `{id, status, body, error?}`, `id` and `body` null when there's none.
 fn encode(id: &Value, status: u16, body: Option<&RawValue>, error: Option<String>) -> String {
-    let body = body.and_then(|b| serde_json::from_str::<Value>(b.get()).ok());
     let a = SocketCallAnswer {
         id: Some(socketwire::pb_value(id)).into(),
         status: status.into(),
-        body: Some(socketwire::pb_value(&body.unwrap_or(Value::Null))).into(),
+        body: body.map(|b| b.get().to_string()),
         error,
         ..Default::default()
     };
-    socketwire::answer(&a, &[]).to_json()
+    socketwire::answer(&a, &["body"]).to_json()
 }
 
 #[cfg(test)]

@@ -1661,7 +1661,7 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     let answer = BufReader::new(r).lines().next_line().await?.context("the node said nothing")?;
     let said: types::pointman::node::v1::SocketCallAnswer =
         socketwire::read(&answer).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
-    let body = said.body.as_option().map(socketwire::json_of).unwrap_or_default();
+    let body: serde_json::Value = said.body.as_deref().and_then(|b| serde_json::from_str(b).ok()).unwrap_or_default();
     let when = if body["sent"] == true { "core has been told" } else { "core hears when the stream is back" };
     println!("the node takes {} now; {when}", body["kinds"]);
     Ok(())

@@ -11,8 +11,9 @@
 // - An answer writes every field of its message, a field at its default as itself (`false`, `0`, `""`, `[]`); one
 //   that may be left out is `optional`, and left out when unset. A few say `null` when they have nothing: the
 //   comment says which.
-// - Free-form JSON (a Value, Struct or ListValue) travels beside the message, as the socket sends it, so its
-//   numbers and key order are not changed on the way.
+// - A body the node only forwards (an MCP request, core's answer) is a `string` of JSON text, kept byte for byte:
+//   on today's socket it is written as the JSON it holds (socketwire.rs). Free-form JSON the node reads itself is a
+//   Value, Struct or ListValue.
 // - Lists stay open: an unknown op is answered `no op "…"` and skipped, never refused as a line; an unknown field
 //   is ignored; a state or kind is a string, whose words are listed in its comment but may grow.
 syntax = "proto3";
@@ -485,15 +486,15 @@ message SocketPersonAskAnswer {
 message SocketPersonCallRequest {
   string method = 1;
   string path = 2;
-  // The call's body, free-form.
-  google.protobuf.Value body = 3;
+  // The call's body: JSON text, forwarded to core as it is and not read here.
+  optional string body = 3;
 }
 
 message SocketPersonCallAnswer {
   // Core's status.
   optional int32 status = 1;
-  // Core's answer, free-form.
-  google.protobuf.Value body = 2;
+  // Core's answer: JSON text, as core sent it (null when it sent none).
+  optional string body = 2;
 }
 
 // ------------------------------------------------------------------ the two lines without an op
@@ -504,8 +505,8 @@ message SocketCallRequest {
   google.protobuf.Value id = 1;
   // Only `authorization`, `mcp-protocol-version` and `x-mb-*` go on.
   map<string, string> headers = 2;
-  // The JSON-RPC message, passed on untouched.
-  google.protobuf.Value body = 3;
+  // The JSON-RPC message: JSON text, passed on to core byte for byte and not read here.
+  optional string body = 3;
 }
 
 // What the node answers a call with, and an update.
@@ -513,8 +514,8 @@ message SocketCallAnswer {
   google.protobuf.Value id = 1;
   // Core's, or 5xx when the node couldn't get one.
   uint32 status = 2;
-  // Core's answer, untouched (null when the node got none).
-  google.protobuf.Value body = 3;
+  // Core's answer: JSON text, byte for byte (null when the node got none).
+  optional string body = 3;
   // Set when the node itself couldn't get an answer from core.
   optional string error = 4;
 }
