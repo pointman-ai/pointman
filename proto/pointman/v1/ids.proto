@@ -20,7 +20,6 @@ message ObjectId {
     string task = 13 [(pointman.v1.id) = task];
     string milestone = 14 [(pointman.v1.id) = milestone];
     string sprint = 15 [(pointman.v1.id) = sprint];
-    string label = 16 [(pointman.v1.id) = label];
     string machine = 18 [(pointman.v1.id) = machine];
     string run = 19 [(pointman.v1.id) = run];
     string url = 30;  // a link outside Pointman

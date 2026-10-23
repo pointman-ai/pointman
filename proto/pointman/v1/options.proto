@@ -24,7 +24,6 @@ enum IdKind {
   task = 13;
   milestone = 14;
   sprint = 15;
-  label = 16;
   move = 17;
   machine = 18;
   run = 19;
