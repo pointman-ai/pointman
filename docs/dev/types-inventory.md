@@ -1,6 +1,6 @@
 # Wiremap: every message that crosses a process boundary
 
-Read from origin/main [6c79e285](https://github.com/pointman-ai/pointman/commit/6c79e28528d23c4054d2dab98bf0764559dc65a8), 23 Oct 2026. Evidence for the schema-first design (thread 5918 [19070]).
+Read for TYPES ([types.md](types.md)) from origin/main [6c79e285](https://github.com/pointman-ai/pointman/commit/6c79e28528d23c4054d2dab98bf0764559dc65a8), 23 Oct 2026. Evidence for the schema-first design (thread 5918 [19070]).
 
 ## The three numbers
 

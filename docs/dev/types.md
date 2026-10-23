@@ -1,0 +1,135 @@
+# Typed codebase: one protobuf definition for the API, MCP and the CLI
+
+James, thread 5918: "I think schema-first, not fully connectrpc" ([19070]), then "I say we keep both - but we define
+everything in an extended protobuf. Those definitions define our api, mcp, and cli" ([19257]), in a project of its
+own ([19264]). This is that design, for review: project TYPES, epic TYPES-2, this doc TYPES-1, steps TYPES-4 to
+TYPES-10. The page: https://spacesheep.dev/@james/one-protobuf-definition-for-the-api-mcp-and-the-cli. What crosses
+each boundary today, with the drift fixes since 1 Oct: [types-inventory.md](types-inventory.md).
+
+## The answer
+
+Every message and every call is written once, in .proto files. Options of ours on each call name its web route, its
+MCP tool and its CLI command. One generator of ours, a protoc plugin, writes the code for core, the node, the CLI, the
+apps and the extension SDK. JSON on the wire stays exactly as it is: the .proto files are the definition, not a new
+wire format. MCP and the CLI both stay.
+
+## What it looks like
+
+```proto
+// Post in a thread: the answer first, then the blocks.
+rpc PostMessage(NewPost) returns (Post) {
+  option (google.api.http) = { post: "/v1/workspaces/{ws}/threads/{thread}/posts" body: "*" };
+  option (pointman.mcp) = { tool: "post_message" };
+  option (pointman.cli) = { command: "post" args: ["text"] slash: true };
+}
+
+message NewPost {
+  string thread = 1;
+  string text = 2;
+  optional string reply_to = 3;
+  repeated Block blocks = 4;
+  string state = 5 [(pointman.field).values = "open done"];   // an open list: old apps skip new values
+}
+```
+
+- **Comments are the text:** a call's comment becomes its docs, its MCP tool's description and its CLI help.
+- **`google.api.http`** is the standard rule for a web route; `pointman.mcp`, `pointman.cli` and `pointman.field` are
+  options we define in `proto/pointman/options.proto`.
+- The shapes are illustrative.
+
+## Where it fits
+
+```
+proto/pointman/*.proto ──► protoc-gen-pointman (Python) ──► core: models, route table, MCP tools
+        │                                                ├─► node + CLI: Rust types, command tree, slash commands
+        └─► buf lint + breaking (WIRE_JSON vs main)      ├─► OpenAPI ──► swift-openapi-generator (apps, as today)
+                                                         └─► extension SDK: typed calls
+```
+
+- **Core:** `v1/models.py` is generated. Handlers stay code; a test checks every call with a web route has its
+  handler, and that the served OpenAPI equals the generated one. `mcp_tools.py`'s tool definitions become generated
+  wrappers over the same handlers.
+- **Node and CLI:** a generated Rust types module and clap command tree; command bodies stay code. Slash commands come
+  from the same `cli` option, so the CLI and slash commands stay mirrored (cli.md's rule).
+- **Apps:** fed our generated OpenAPI instead of FastAPI's; the Swift generator and its script are unchanged. Stream
+  frames and events get Codable types too.
+- **Extensions:** the 42 JSON-RPC methods in .proto; the SDK and the node's host typed from them.
+- **Direct paths:** sound, video and terminal byte layouts stay in terminals.md, video.md and call.md, with
+  known-answer vectors.
+
+## Keeping today's JSON
+
+Protobuf's standard JSON mapping would change the wire, so our generator writes the JSON code itself.
+
+| On the wire | Protobuf's standard JSON | Ours |
+|---|---|---|
+| Field names | lowerCamelCase | as written in the .proto, as today |
+| 64-bit numbers | strings | numbers, as today |
+| Kinds and states | UPPER_CASE enum names | lowercase strings, open lists (`pointman.field.values`) |
+| Unknown fields | refused by default | skipped |
+| Free-form JSON (blocks, meta) | `Struct`, numbers as doubles | plain JSON |
+
+Binary protobuf or gRPC stays possible later, for the node's stream say, from the same files.
+
+## Others do one piece each
+
+| Piece | Done before by | Fits us? |
+|---|---|---|
+| MCP tools from protobuf | Redpanda's protoc-gen-go-mcp; EnterpriseDB's custom method options | Go only; the idea we copy |
+| CLI commands from protobuf | protoc-gen-cobra, proto-cli, Cosmos autocli | Go only; same idea |
+| Python models | protobuf-to-pydantic | models only, no routes or MCP |
+| Web routes | google.api.http | yes: we reuse the rule |
+| Change checks | buf breaking, WIRE_JSON | yes, as it is |
+
+None writes Python, Rust and Swift together with our JSON, so we write one plugin: protoc plugins read a
+`CodeGeneratorRequest` on stdin and write files, which is plain Python.
+
+## What changes and what stays
+
+| Changes | Stays |
+|---|---|
+| Core's models are generated, not written | JSON on every connection, byte for byte |
+| The MCP tools are generated wrappers | Handlers: what each call does is code |
+| The CLI's command tree and slash commands are generated | The apps' Swift generator, fed our OpenAPI |
+| Stream messages and job parameters are typed on every side | MCP and the CLI, both, with today's names |
+| buf fails a change that would break an older reader | Byte layouts in the docs, with test vectors |
+
+## Against core's own models (the first design)
+
+| | Extended protobuf (James's pick) | Core's Python models |
+|---|---|---|
+| Web, MCP and CLI | one definition | web only; MCP and CLI by hand |
+| Breaking changes | buf stops them | tests we'd write |
+| Tied to one language | no | Python |
+| Code we own | a generator, ~2,000 lines (estimate) | none new |
+| New tools | buf and protoc | one, for Rust |
+| Time to all steps | ~3 weeks (estimate) | ~1½ weeks |
+
+Proto has no string unions, defaults or value bounds of its own: `pointman.field` options and buf's protovalidate
+cover those.
+
+## Four rules keep older apps and nodes working
+
+1. **Add, don't change.** New fields are optional; a rename takes three releases (references.md's three moves). buf
+   checks it.
+2. **Never reuse a number.** A removed field's number and name are `reserved`. buf checks it.
+3. **Open lists.** Kinds and ops are strings on the reading side, never closed enums.
+4. **Skip the unknown.** An unknown message, op or field is skipped, never an error.
+
+## Steps (TYPES-4 to TYPES-10, in Backlog until James approves)
+
+1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buf lint and breaking in CI; posts' web
+   calls, MCP tools and CLI commands from .proto, their JSON and OpenAPI unchanged. Three days.
+2. **The rest of the web API (TYPES-5).** A one-off script turns today's OpenAPI (234 operations, 285 schemas) into
+   .proto; models.py is generated; served and generated specs must match. Three days.
+3. **The stream and jobs (TYPES-6).** All 17 message kinds and 38 job kinds, typed in Rust and Swift. Three days.
+4. **Every MCP tool (TYPES-7).** Generated, with descriptions from the .proto. Two days.
+5. **The CLI and slash commands (TYPES-8).** The command tree generated, mirrored. Three days.
+6. **Extensions (TYPES-9).** The 42 methods; one typed SDK and host. Two days.
+7. **Node and CLI internals (TYPES-10).** The socket's 21 ops typed from the same files. One day.
+
+## Not checked
+
+- The generator's size and the day counts are estimates.
+- No .proto has been written for the tagged stream messages yet; step 3 tries it.
+- The tools above were read about, not run.
