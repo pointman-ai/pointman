@@ -5,6 +5,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
@@ -103,6 +104,7 @@ message Initiative {
 }
 
 message Project {
+  option (google.api.resource) = { type: "pointman.ai/Project" pattern: "workspaces/{workspace}/projects/{project}" };
   ProjectId id = 1;
   string key = 2;  // MB: the start of its items' refs
   Work work = 3;
@@ -137,6 +139,7 @@ message EpicSummary {
 }
 
 message Task {
+  option (google.api.resource) = { type: "pointman.ai/Task" pattern: "workspaces/{workspace}/tasks/{task}" };
   TaskId id = 1;
   string ref = 2;                  // MB-12
   repeated string past_refs = 3;   // still resolve to it (MB-625)

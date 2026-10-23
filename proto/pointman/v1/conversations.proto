@@ -16,6 +16,7 @@ message Workspace {
 }
 
 message Channel {
+  option (google.api.resource) = { type: "pointman.ai/Channel" pattern: "workspaces/{workspace}/channels/{channel}" };
   ChannelId id = 1;
   WorkspaceId workspace = 2;
   Kind kind = 3;
@@ -38,6 +39,7 @@ message ChannelSummary {
 }
 
 message Thread {
+  option (google.api.resource) = { type: "pointman.ai/Thread" pattern: "workspaces/{workspace}/threads/{thread}" };
   ThreadId id = 1;
   ChannelId channel = 2;
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];

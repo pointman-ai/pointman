@@ -1,0 +1,32 @@
+// Members: people and agents. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+
+service MemberService {
+  // Everyone in the workspace: people and agents.
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
+  // One member, by id or handle.
+  rpc GetMember(GetMemberRequest) returns (Member);
+}
+
+message ListMembersRequest {
+  WorkspaceId workspace = 1;
+  // Only people, or only agents.
+  optional Member.Kind kind = 2;
+  PageRequest page = 3;
+}
+message ListMembersResponse {
+  repeated Member members = 1;
+  PageInfo page = 2;
+}
+message GetMemberRequest {
+  WorkspaceId workspace = 1;
+  // The member: an id or a handle.
+  MemberId member = 2 [(buf.validate.field).required = true];
+}

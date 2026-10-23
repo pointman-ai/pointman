@@ -3,11 +3,13 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 
 message Member {
+  option (google.api.resource) = { type: "pointman.ai/Member" pattern: "workspaces/{workspace}/members/{member}" };
   MemberId id = 1;
   Kind kind = 2;
   string handle = 3;   // without the @

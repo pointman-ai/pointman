@@ -1,0 +1,195 @@
+"""The doors a .proto service gets, derived by convention (docs/dev/types.md, "What it looks like"; James, thread
+5918 [19442]): its web routes, its MCP tools and its CLI commands, from each method's name and kind, its resource's
+address, and its request's fields and comments. A first version of protoc-gen-pointman's derivation, for review:
+it reads a compiled descriptor set (protoc --include_source_info --include_imports) and prints the doors as JSON.
+
+    python surfaces.py types.pb GEN_DIR > surfaces.json
+
+GEN_DIR holds the Python modules protoc made for the option files (google/api/resource.proto, buf/validate,
+pointman/v1/options.proto), so their annotations read as values."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+
+STANDARD = ("Create", "Get", "List", "Update", "Delete")
+HTTP = {"Create": "POST", "Get": "GET", "List": "GET", "Update": "PATCH", "Delete": "DELETE"}
+SCALARS = {1: "number", 2: "number", 3: "integer", 4: "integer", 5: "integer", 8: "true or false", 9: "text",
+           12: "bytes", 13: "integer", 17: "integer", 18: "integer"}
+IMPLIED = {"workspace"}   # the caller's own: a flag in the CLI, never a tool input
+
+
+def snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def kebab(name: str) -> str:
+    return snake(name).replace("_", "-")
+
+
+def plural(word: str) -> str:
+    return word + "es" if word.endswith(("s", "sh", "ch")) else word + "s"
+
+
+def singular(word: str) -> str:
+    return word[:-1] if word.endswith("s") else word
+
+
+def load(pb_path: str, gen: str):
+    sys.path.insert(0, gen)
+    from google.protobuf import descriptor_pb2
+
+    from buf.validate import validate_pb2  # noqa: F401  (registers the extensions)
+    from google.api import resource_pb2
+    from pointman.v1 import options_pb2
+
+    fds = descriptor_pb2.FileDescriptorSet.FromString(open(pb_path, "rb").read())
+    return fds, resource_pb2, options_pb2, validate_pb2
+
+
+def comments(f) -> dict[tuple, str]:
+    """Each element's comment: the one above it, else the one after it on its line."""
+    return {tuple(loc.path): " ".join((loc.leading_comments or loc.trailing_comments).split())
+            for loc in f.source_code_info.location if loc.leading_comments or loc.trailing_comments}
+
+
+def main(pb_path: str, gen: str) -> dict:
+    fds, resource_pb2, options_pb2, validate_pb2 = load(pb_path, gen)
+    messages: dict[str, tuple] = {}   # full name -> (DescriptorProto, its comments, its path)
+    resources: dict[str, str] = {}    # short name -> pattern
+
+    def walk(f, msg, prefix, path, notes):
+        full = f"{prefix}.{msg.name}"
+        messages[full] = (msg, notes, path)
+        if msg.options.HasExtension(resource_pb2.resource):
+            resources[msg.name] = msg.options.Extensions[resource_pb2.resource].pattern[0]
+        for i, inner in enumerate(msg.nested_type):
+            walk(f, inner, full, path + (3, i), notes)
+
+    for f in fds.file:
+        notes = comments(f)
+        for i, m in enumerate(f.message_type):
+            walk(f, m, f".{f.package}", (4, i), notes)
+
+    def field_doc(msg_full: str, field) -> dict:
+        msg, notes, path = messages[msg_full]
+        idx = list(msg.field).index(field)
+        doc = notes.get(path + (2, idx), "")
+        rules = field.options.Extensions[validate_pb2.field] if field.options.HasExtension(validate_pb2.field) else None
+        kind = field.options.Extensions[options_pb2.text] if field.options.HasExtension(options_pb2.text) else 0
+        if field.type == 11:   # a message
+            short = field.type_name.rsplit(".", 1)[-1]
+            typ = (f"{short[:-2].lower()} id" if short.endswith("Id") else short)
+        elif field.type == 14:
+            typ = "one of " + field.type_name.rsplit(".", 1)[-1]
+        else:
+            typ = SCALARS.get(field.type, "text")
+        limits = []
+        if kind == 1:
+            typ = "Markdown"
+            limits.append("at most 40,000 characters")
+        elif kind == 2:
+            typ = "a title"
+            limits.append("one line, at most 200 characters")
+        required = False
+        if rules is not None:
+            if rules.required:
+                required = True
+            if rules.HasField("string"):
+                if rules.string.min_len:
+                    required = True
+                if rules.string.max_len:
+                    limits.append(f"at most {rules.string.max_len:,} characters")
+                if rules.string.pattern:
+                    limits.append(f"matches {rules.string.pattern}")
+        repeated = field.label == 3
+        return {"name": field.name, "type": ("list of " + typ) if repeated else typ, "required": required,
+                "optional": field.proto3_optional, "doc": doc, "limits": limits}
+
+    services = []
+    for f in fds.file:
+        if not f.package.startswith("pointman"):
+            continue
+        notes = comments(f)
+        for si, svc in enumerate(f.service):
+            methods = []
+            for mi, m in enumerate(svc.method):
+                verb = next((v for v in STANDARD if m.name.startswith(v)), None)
+                if verb:
+                    noun = m.name[len(verb):]
+                    noun = singular(noun) if verb == "List" else noun
+                else:
+                    first = re.match(r"[A-Z][a-z]*", m.name).group(0)
+                    verb, noun = first, m.name[len(first):]
+                pattern = resources.get(noun)
+                req_full = m.input_type
+                req = messages[req_full][0]
+                fields = {fl.name: fl for fl in req.field}
+                if pattern is None:
+                    path = None
+                else:
+                    item = "/v1/" + pattern
+                    collection = item.rsplit("/", 1)[0]
+                    if verb in ("Create", "List"):
+                        path = collection
+                    elif verb in HTTP:
+                        path = item
+                    else:
+                        path = f"{item}:{verb[0].lower()}{verb[1:]}"
+                    # a path variable is the request's field of that name, or the resource inside it (its id)
+                    for var in re.findall(r"\{(\w+)\}", path):
+                        held = fields.get(var)
+                        if held is not None and held.type == 11 and held.type_name.endswith("." + noun):
+                            path = path.replace("{" + var + "}", "{" + f"{var}.id" + "}")
+                http = HTTP.get(verb, "POST")
+                in_path = set(re.findall(r"\{(\w+)", path or ""))
+                docs = []
+                for fl in req.field:
+                    if fl.name in IMPLIED:
+                        continue
+                    if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
+                        docs += [{"name": "after", "type": "text", "required": False, "optional": True,
+                                  "doc": "The page after this one: the `next` of the last.", "limits": []},
+                                 {"name": "limit", "type": "integer", "required": False, "optional": True,
+                                  "doc": "How many at most.", "limits": []}]
+                        continue
+                    docs.append(field_doc(req_full, fl))
+                for d in docs:
+                    if d["name"] in in_path:
+                        d["required"] = True
+                rest = [d["name"] for d in docs if d["name"] not in in_path]
+                callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
+                own = noun.lower()
+                positional = [own] if own in fields and verb not in ("Create", "List") else []
+                if verb == "Create":   # its words: the first Markdown or title field, else the first required text
+                    positional = ([d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1]
+                                  or [d["name"] for d in docs if d["required"] and d["type"] == "text"][:1])
+                flags = [d for d in docs if d["name"] not in positional]
+                group = kebab(plural(noun))
+                command = f"{group} {kebab(verb) if verb not in STANDARD else verb.lower()}"
+                methods.append({
+                    "method": m.name,
+                    "doc": notes.get((6, si, 2, mi), ""),
+                    "http": http,
+                    "path": path,
+                    "where": "body" if http in ("POST", "PATCH") else "query",
+                    "rest": rest,
+                    "mcp": snake(m.name) if 2 in callers else None,
+                    "cli": f"pointman {command}",
+                    "slash": f"/{command}",
+                    "usage": "pointman " + command + "".join(f" <{p}>" for p in positional)
+                             + "".join(f" --{kebab(d['name'])} <{d['type']}>" for d in flags if d["required"])
+                             + (" [flags]" if any(not d["required"] for d in flags) else ""),
+                    "callers": ["people" if c == 1 else "agents" if c == 2 else "nodes" for c in callers],
+                    "fields": docs,
+                    "positional": positional,
+                    "response": m.output_type.rsplit(".", 1)[-1],
+                })
+            services.append({"service": svc.name, "doc": notes.get((6, si), ""), "file": f.name, "methods": methods})
+    return {"services": services}
+
+
+if __name__ == "__main__":
+    json.dump(main(sys.argv[1], sys.argv[2]), sys.stdout, indent=1)

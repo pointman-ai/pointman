@@ -1,0 +1,99 @@
+// Projects and tasks. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/projects.proto";
+
+service ProjectService {
+  // Every live project, or the archived ones.
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // One project, by id or key (MB).
+  rpc GetProject(GetProjectRequest) returns (Project);
+}
+
+service TaskService {
+  // Tasks, best match first: by words, ref, project, owner or state.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  // One task, by id or ref (MB-12).
+  rpc GetTask(GetTaskRequest) returns (Task);
+  // A new task in a project.
+  rpc CreateTask(CreateTaskRequest) returns (Task);
+  // Change a task's fields, its project included (MB-625).
+  rpc UpdateTask(UpdateTaskRequest) returns (Task);
+  // Move a task to another state, with why and on what evidence.
+  rpc TransitionTask(TransitionTaskRequest) returns (Task);
+}
+
+message ListProjectsRequest {
+  WorkspaceId workspace = 1;
+  // The archived ones instead.
+  bool archived = 2;
+}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+}
+message GetProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: an id or its key (MB).
+  ProjectId project = 2 [(buf.validate.field).required = true];
+}
+message ListTasksRequest {
+  WorkspaceId workspace = 1;
+  // Words, a ref or a number.
+  optional string query = 2;
+  // Only this project's.
+  optional ProjectId project = 3;
+  // Only tasks this member owns or does.
+  optional MemberId member = 4;
+  // Only tasks in this category.
+  optional Category category = 5;
+  // Closed ones too.
+  bool closed = 6;
+  PageRequest page = 7;
+}
+message ListTasksResponse {
+  repeated TaskSummary tasks = 1;
+  PageInfo page = 2;
+}
+message GetTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: an id or its ref (MB-12).
+  TaskId task = 2 [(buf.validate.field).required = true];
+}
+message CreateTaskRequest {
+  WorkspaceId workspace = 1;
+  // The project it goes in.
+  ProjectId project = 2 [(buf.validate.field).required = true];
+  // What it is, in a line.
+  string title = 3 [(buf.validate.field).string.min_len = 1];
+  // What done means, and anything else.
+  optional string body = 4;
+  // The epic it goes under.
+  optional EpicId epic = 5;
+  // Who owns it.
+  optional MemberId owner = 6;
+  // Its kind: task, bug, feature, or the workspace's own.
+  optional string kind = 7;
+}
+message UpdateTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task, with the fields to change set; its id says which.
+  Task task = 2;
+  // Which fields to change.
+  repeated string fields = 3;
+}
+message TransitionTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: an id or its ref (MB-12).
+  TaskId task = 2 [(buf.validate.field).required = true];
+  // The state to move it to: its name, or a category.
+  string to = 3 [(buf.validate.field).string.min_len = 1];
+  // Why, in a line.
+  optional string reason = 4;
+  // When closing: completed, not planned or duplicate.
+  optional Outcome outcome = 5;
+}

@@ -3,12 +3,14 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 
 message File {
+  option (google.api.resource) = { type: "pointman.ai/File" pattern: "workspaces/{workspace}/files/{file}" };
   FileId id = 1;
   string name = 2;
   string path = 3;  // where it sits in its project's files

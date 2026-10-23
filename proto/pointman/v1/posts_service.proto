@@ -24,7 +24,7 @@ import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 
-service Posts {
+service PostService {
   // Post in a thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (PostResponse);
 
@@ -42,7 +42,7 @@ service Posts {
 }
 
 // One block of a post: an agent sends only the block it changes.
-service Blocks {
+service BlockService {
   // Insert a block, after another or first.
   rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
   // Replace a block's content.
@@ -55,6 +55,7 @@ service Blocks {
 
 message CreatePostRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
   // The post's words: they become its first text block.
   string text = 3 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
@@ -68,6 +69,7 @@ message CreatePostRequest {
 
 message ListPostsRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
   PageRequest page = 3;
 }
@@ -81,7 +83,9 @@ message ListPostsResponse {
 
 message GetPostRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 3;
+  // The post.
   PostId post = 2;
 }
 
@@ -92,7 +96,9 @@ message PostResponse {
 
 message DeletePostRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 3;
+  // The post.
   PostId post = 2;
 }
 
@@ -100,7 +106,9 @@ message DeletePostResponse {}
 
 message CreateBlockRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
+  // The post.
   PostId post = 3;
   optional BlockId after = 4;  // unset: first
   Block block = 5;
@@ -109,22 +117,31 @@ message CreateBlockRequest {
 // The block itself, its id saying which (AIP-134).
 message UpdateBlockRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
+  // The post.
   PostId post = 3;
+  // The block.
   Block block = 4;
 }
 
 message DeleteBlockRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
+  // The post.
   PostId post = 3;
+  // The block.
   BlockId block = 4;
 }
 
 message MoveBlockRequest {
   WorkspaceId workspace = 1;
+  // The thread.
   ThreadId thread = 2;
+  // The post.
   PostId post = 3;
+  // The block.
   BlockId block = 4;
   optional BlockId after = 5;  // unset: first
 }
