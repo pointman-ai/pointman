@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class AppConfigTests: XCTestCase {
     func testTheSettingsAsCoreSendsThem() throws {
-        let got = try BoardV1.protoDecoder.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
+        let got = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
         {"config": {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
                     "app.panes.terminal.on_exit": "retry"}, "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": {"value": "mem_1"}},
          "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}

@@ -1,0 +1,255 @@
+"""Events through the typed routes (TYPES-6, docs/dev/types.md), agents, machines and what's yours: runs, agents'
+settings, jobs, who's at work, nodes, extensions, approvals, panes' control and layouts. Each test makes the real change
+and reads its event back through ListEvents, its payload holding step 2's resource, with the summaries of whom it
+names. Each event has its resource as it is when read, so a test reads after each change it checks."""
+
+import time
+
+from tests.conftest import put_in_catalogue
+from tests.fake_waker import on_node, open_run
+from tests.test_approvals import ASK
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_integrations import SHEEP
+from tests.test_terminals import eventually, next_of, stream
+from tests.test_typed_events import NEXT, cursor, general, new_thread, of, ok, since
+from tests.test_typed_extensions import TERSE
+from tests.test_video_panes import APP, NODE, URL, core, opened  # noqa: F401  (core is a fixture)
+
+V1 = "/v1/workspaces/ws_1"
+
+
+def members(body) -> dict[str, str]:
+    """Who the page's events name, by handle: their ids (convert.linked)."""
+    return {m["handle"]: m["id"]["value"] for m in body.get("linked", {}).get("members", [])}
+
+
+def test_a_runs_start_its_activity_and_its_stop(env):  # noqa: F811
+    c, james, mac = env["client"], env["james"], env["mac"]
+    thr = new_thread(c, james, "Loft", "@scene relight the loft")
+    tid = thr["id"]["value"]
+    start = cursor(c, james)
+    rid = open_run(env["data"], "scene", int(tid[4:]))
+    r = c.patch(f"/api/runs/{rid}", json={"activity": "Rendering frame 12", "steps": 4}, headers=mac)
+    assert r.status_code == 200, r.text
+    page = since(c, james, start)
+    runs = of(page, "runUpdated")
+    assert len(runs) == 2 and all(e["thread"] == thr["id"] and e["channel"]["value"] == general(c, james) for e in runs)
+    run = runs[-1]["runUpdated"]["run"]
+    ids = members(page)
+    assert run["id"] == {"value": f"run_{rid}"} and run["agent"] == {"value": ids["scene"]}
+    assert (run["state"], run["thread"], run["trigger"]) == (
+        "STATE_RUNNING", thr["id"], {"value": tid.replace("thr", "post")})
+    assert (run["activity"], run["steps"]) == ("Rendering frame 12", 4) and run["startedAt"].endswith("Z")
+    assert "finishedAt" not in run
+    # a person stops it (/next's door), and its node says it's ended
+    ok(c.post(f"{NEXT}/runs/run_{rid}:stop", headers=james))
+    stopping = since(c, james, page["next"])
+    [e] = of(stopping, "runUpdated")
+    assert e["runUpdated"]["run"]["state"] == "STATE_CANCELLING" and "finishedAt" not in e["runUpdated"]["run"]
+    assert c.patch(f"/api/runs/{rid}", json={"status": "cancelled"}, headers=mac).status_code == 200
+    later = since(c, james, stopping["next"])
+    [e] = of(later, "runUpdated")
+    assert e["runUpdated"]["run"]["state"] == "STATE_CANCELLED" and e["runUpdated"]["run"]["finishedAt"].endswith("Z")
+    assert "scene" in members(later) and tid in {t["id"]["value"] for t in later["linked"]["threads"]}
+
+
+def test_an_agents_settings(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    on_node(env["data"], "scene", "studio", "/Users/j/scene", model="opus")
+    start = cursor(c, james)
+    r = c.patch(f"{V1}/agents/scene", headers=james,
+                json={"resident": True, "limits": {"max_minutes": 30}, "voice": "af_heart", "voice_speed": 1.2})
+    assert r.status_code == 200, r.text
+    page = since(c, james, start)
+    [e] = of(page, "agentUpdated")
+    assert "channel" not in e and "thread" not in e                       # the workspace's, not a channel's
+    agent, ids = e["agentUpdated"]["agent"], members(page)
+    assert agent["id"] == {"value": ids["scene"]} and agent["handle"] == "scene"
+    assert (agent["machine"], agent["folder"], agent["client"], agent["model"]) == (
+        {"value": "studio"}, "/Users/j/scene", "CLIENT_CLAUDE", "opus")
+    assert agent["resident"] is True and agent["limits"] == {"maxDuration": "1800s"} and agent["wakes"] is True
+    assert (agent["voice"], agent["voiceSpeed"]) == ("af_heart", 1.2)
+    assert agent["source"] == "SOURCE_CORE" and agent["updatedBy"] == {"value": ids["james"]}
+    assert agent["updatedAt"].endswith("Z")
+
+
+def test_a_jobs_queue_progress_and_cancel(env):  # noqa: F811
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    start = cursor(c, james)
+
+    def job(after: dict) -> tuple[dict, dict]:
+        """The job as the one event since `after` has it, and the page."""
+        page = since(c, james, after)
+        [e] = of(page, "jobUpdated")
+        assert "channel" not in e
+        return e["jobUpdated"]["job"], page
+
+    r = c.post(f"{V1}/jobs", json={"kind": "node_ping", "params": {"n": 1}, "machine": "studio"}, headers=scene)
+    assert r.status_code == 201, r.text
+    jid = r.json()["id"]
+    asked, page = job(start)
+    assert asked["id"] == {"value": jid} and (asked["kind"], asked["state"]) == ("node_ping", "STATE_QUEUED")
+    assert asked["params"] == {"n": 1} and asked["machine"] == {"value": "studio"}
+    assert asked["requestedBy"] == {"value": members(page)["scene"]} and "takenBy" not in asked
+    assert asked["createdAt"].endswith("Z") and asked["updatedAt"].endswith("Z")
+    # its node takes it, and says how far it's got
+    assert c.post("/api/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()["id"] \
+        == int(jid[4:])
+    taken, page = job(page["next"])
+    assert taken["state"] == "STATE_RUNNING" and taken["takenBy"]["value"].startswith("node_")
+    c.patch(f"/api/requests/{jid[4:]}", json={"progress": 50, "message": "half way"}, headers=mac)
+    half, page = job(page["next"])
+    assert (half["state"], half["progress"], half["message"]) == ("STATE_RUNNING", 50, "half way")
+    # a person cancels it (/next's door)
+    ok(c.post(f"{NEXT}/jobs/{jid}:cancel", headers=james))
+    cancelled, page = job(page["next"])
+    assert cancelled["id"] == {"value": jid} and cancelled["state"] == "STATE_CANCELLED"
+    assert cancelled["takenBy"] == taken["takenBy"] and cancelled["requestedBy"] == asked["requestedBy"]
+
+
+def test_who_is_at_work(env):  # noqa: F811
+    c, james, mac = env["client"], env["james"], env["mac"]
+    c.post(f"{V1}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    c.post(f"{V1}/items", json={"level": "task", "title": "At work", "parent": "MB"}, headers=james)          # MB-1
+    thr = new_thread(c, james, "Work", "@scene MB-1 please")
+    start = cursor(c, james)
+    rid = open_run(env["data"], "scene", int(thr["id"]["value"][4:]))
+    page = since(c, james, start)
+    [e] = of(page, "workUpdated")
+    ids = members(page)
+    said = e["workUpdated"]
+    assert said["agent"] == {"value": ids["scene"]}
+    [row] = said["work"]
+    assert (row["agent"], row["how"], row["state"], row["run"]) == (
+        {"value": ids["scene"]}, "HOW_RUN", "STATE_WORKING", {"value": f"run_{rid}"})
+    assert (row["channel"]["value"], row["thread"]) == (general(c, james), thr["id"]) and row["since"].endswith("Z")
+    assert row["item"]["how"] == "HOW_MENTIONED"
+    task = row["item"]["item"]["task"]["value"]
+    assert [(t["id"]["value"], t["ref"]) for t in page["linked"]["tasks"]] == [(task, "MB-1")]
+    # as ListAtWork shows it
+    assert ok(c.get(f"{NEXT}/at-work/scene", headers=james))["atWork"] == row
+    # it finishes: the agent, and nowhere at work (empty, so left out)
+    assert c.patch(f"/api/runs/{rid}", json={"status": "done"}, headers=mac).status_code == 200
+    later = since(c, james, page["next"])
+    assert [x["workUpdated"] for x in of(later, "workUpdated")] == [{"agent": {"value": ids["scene"]}}]
+
+
+def test_a_node_coming_and_going(core):  # noqa: F811
+    c, james = core["c"], core["james"]
+    start = cursor(c, james)
+
+    def studio(after: dict) -> list[dict]:
+        """The studio node's events since `after` (core's clock may say others' too)."""
+        return [e["nodeUpdated"] for e in of(since(c, james, after), "nodeUpdated")
+                if e["nodeUpdated"].get("node", {}).get("machine") == {"value": "studio"}]
+
+    with stream(c, core["mac"], NODE):
+        eventually(lambda: [n for n in studio(start) if n["node"].get("online")])
+        said = [n for n in studio(start) if n["node"].get("online")][-1]
+        n = said["node"]
+        assert said["id"] == n["id"] and n["id"]["value"].startswith("node_") and n["name"]
+        assert (n["version"], n["via"], n["kinds"]) == ("0.1.0", "VIA_STREAM", ["pane.open"])
+        assert n["extensions"] == [{"id": {"value": "cam"}, "version": "0.1.0", "state": "running"},
+                                   {"id": {"value": "github"}, "version": "0.1.0", "state": "running"}]
+        assert n["lastSeenAt"].endswith("Z")
+        listed = ok(c.get(f"{NEXT}/nodes", headers=james))["nodes"]
+        assert [x for x in listed if x["id"] == n["id"]] == [n]           # as the workspace's list has it
+        after = cursor(c, james)
+    # it left: offline (false, so left out), as the list has it now (by its token: no machine)
+    left = lambda: [e["nodeUpdated"] for e in of(since(c, james, after), "nodeUpdated")  # noqa: E731
+                    if e["nodeUpdated"]["id"] == said["id"]]
+    eventually(left)
+    gone = left()[-1]
+    assert gone["node"]["id"] == said["id"] and "online" not in gone["node"] and gone["node"]["via"] == "VIA_HTTP"
+
+
+def test_an_extension_installed_and_granted(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
+    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": TERSE})
+    start = cursor(c, james)
+    ok(c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={}))           # an agent installs it
+    ok(c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "terse"}))
+    ok(c.post(f"{NEXT}/extensions/sheep:uninstall", headers=james, json={}))
+    page = since(c, james, start)
+    ids = members(page)
+    said = [e["extensionUpdated"] for e in of(page, "extensionUpdated")]
+    assert said == [
+        {"extension": {"value": "sheep"}, "change": "CHANGE_INSTALLED", "by": {"value": ids["scene"]}},
+        {"extension": {"value": "terse"}, "change": "CHANGE_GRANTED"},             # nobody installed it: no by
+        {"extension": {"value": "sheep"}, "change": "CHANGE_UNINSTALLED", "by": {"value": ids["james"]}}]
+    assert all("channel" not in e for e in of(page, "extensionUpdated"))
+
+
+def test_an_approval_asked_and_denied(env):  # noqa: F811
+    c, james, mac, editor = env["client"], env["james"], env["mac"], env["editor"]
+    start = cursor(c, james)
+    r = c.post("/v1/node/approvals", headers=mac, json=ASK)
+    assert r.status_code == 201, r.text
+    aid = r.json()["id"]
+    page = since(c, james, start)
+    [e] = of(page, "approvalCreated")
+    a, ids = e["approvalCreated"]["approval"], members(page)
+    assert a["id"] == {"value": aid} and (a["kind"], a["state"]) == ("KIND_COMMAND", "STATE_PENDING")
+    assert a["person"] == {"value": ids["james"]}
+    assert (a["machine"], a["command"], a["limit"]) == ("studio", ASK["command"], 2)
+    assert a["routes"] == ASK["routes"] and a["summary"] == ASK["summary"] and a["askedBy"] == "mac"
+    assert len(a["requestSha256"]) == 64 and a["createdAt"].endswith("Z") and a["expiresAt"].endswith("Z")
+    assert not of(since(c, editor, start), "approvalCreated")             # his card alone
+    # denied from his app: the card as it is now
+    ok(c.post(f"{V1}/approvals/{aid}/deny", headers=james))
+    later = since(c, james, page["next"])
+    updated = [e["approvalUpdated"]["approval"] for e in of(later, "approvalUpdated")]
+    assert updated and all(x["id"] == {"value": aid} and x["state"] == "STATE_DENIED" for x in updated)
+    assert updated[-1]["person"] == {"value": members(later)["james"]}
+    assert updated[-1]["requestSha256"] == a["requestSha256"]
+
+
+def test_who_controls_a_pane(core):  # noqa: F811
+    c, james = core["c"], core["james"]
+    by = {"person": "james", "device": "iPhone"}
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        start = cursor(c, james)
+        until = int(time.time()) + 600
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "controlled", "until": until, "by": by})
+        next_of(app, "pane_ctl")
+        eventually(lambda: of(since(c, james, start), "paneControlled"))
+        page = since(c, james, start)
+        [e] = of(page, "paneControlled")
+        said = e["paneControlled"]
+        assert (said["pane"], said["machine"], said["extension"]) == (
+            {"value": pid}, {"value": "studio"}, {"value": "cam"})
+        assert said["by"] == {"value": members(page)["james"]} and said["device"] == "iPhone"
+        assert said["until"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) and "reason" not in said
+        # it closes: nobody controls it now, and why
+        assert c.delete(f"{URL}/{pid}", headers=james).status_code == 204
+        eventually(lambda: of(since(c, james, page["next"]), "paneControlled"))
+        [e] = of(since(c, james, page["next"]), "paneControlled")
+        said = e["paneControlled"]
+        assert (said["pane"], said["machine"], said["reason"]) == (
+            {"value": pid}, {"value": "studio"}, "the pane closed")
+        assert "until" not in said and "by" not in said
+
+
+def test_a_layout_saved(env):  # noqa: F811
+    c, james, editor = env["client"], env["james"], env["editor"]
+    root = {"split": "h", "ratio": 0.6, "children": [
+        {"pane": {"kind": "thread", "thread": "thr_4815"}},
+        {"pane": {"kind": "project", "project": "MB"}}]}
+    start = cursor(c, james)
+    windows = [{"tabs": [{"title": "Loft", "root": root}], "tab": 0}]
+    saved = c.put(f"{V1}/layout", headers=james, json={"version": 0, "windows": windows})
+    assert saved.status_code == 200, saved.text
+    page = since(c, james, start)
+    [e] = of(page, "layoutUpdated")
+    layout = e["layoutUpdated"]["layout"]
+    assert layout["version"] == 1 and layout["updatedBy"] == {"value": members(page)["james"]}
+    assert layout["updatedAt"].endswith("Z") and "device" not in layout             # no device: the shared one
+    [tab] = layout["windows"][0]["tabs"]
+    assert tab["title"] == "Loft" and "tab" not in layout["windows"][0]           # (0 left out)
+    split = tab["root"]["split"]
+    assert (split["axis"], split["ratio"]) == ("AXIS_H", 0.6)
+    assert [n["pane"] for n in split["children"]] == [r["pane"] for r in root["children"]]
+    assert layout == ok(c.get(f"{NEXT}/layout", headers=james))["layout"]          # as GetLayout has it
+    assert not of(since(c, editor, start), "layoutUpdated")                         # his alone

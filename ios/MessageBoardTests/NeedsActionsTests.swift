@@ -10,12 +10,12 @@ import XCTest
 @MainActor
 final class NeedsActionsTests: XCTestCase {
     private static let records = """
-    [
-     {"id": "mac-m4/sessions/scene/permission", "state": "blocked", "kind": "permission", "app": "claude-code",
-      "title": "Bash", "msg": "rm -rf build?", "version": 6, "updated_at": "2026-10-23T08:59:00Z"},
-     {"id": "agents/shipwright/deploy", "state": "done", "title": "Deploy", "msg": "core is on 09d26b1a", "version": 4,
-      "updated_at": "2026-10-23T08:57:00Z"}
-    ]
+    {"needRecords": [
+     {"id": {"value": "mac-m4/sessions/scene/permission"}, "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION",
+      "app": "claude-code", "title": "Bash", "msg": "rm -rf build?", "version": "6", "updatedAt": "2026-10-23T08:59:00Z"},
+     {"id": {"value": "agents/shipwright/deploy"}, "state": "STATE_DONE", "title": "Deploy", "msg": "core is on 09d26b1a",
+      "version": "4", "updatedAt": "2026-10-23T08:57:00Z"}
+    ]}
     """
 
     private func post(_ id: Int, at: Double = 100) throws -> NeedsYouItem {
@@ -65,8 +65,8 @@ final class NeedsActionsTests: XCTestCase {
         try await until("the done") { !core.acts.isEmpty && model.needsPending.isEmpty }
         let sent = try XCTUnwrap(core.acts.first)
         XCTAssertEqual(sent.method, "POST")
-        XCTAssertEqual(sent.path, "/v1/workspaces/ws_1/needs-you/post_1/done")
-        XCTAssertEqual(try body(sent), ["reason": "complete"])
+        XCTAssertEqual(sent.path, Typed.path("/needsYou:clear"))
+        XCTAssertEqual(try body(sent), ["post": ["value": "post_1"], "reason": "REASON_COMPLETE"])
         XCTAssertEqual(model.needsYouCache?.map(\.id), [2], "off core's list as the app has it")
         XCTAssertEqual(model.needsYou, 3)
         model.keepNeedsYou([try post(1, at: 100), try post(2, at: 50)])
@@ -80,8 +80,8 @@ final class NeedsActionsTests: XCTestCase {
         let model = try await makeModel(core)
         model.needs(.dismissed, .post(2))
         try await until("the done") { !core.acts.isEmpty && model.needsPending.isEmpty }
-        XCTAssertEqual(core.acts.map(\.path), ["/v1/workspaces/ws_1/needs-you/post_2/done"])
-        XCTAssertEqual(try body(core.acts.first), ["reason": "dismissed"])
+        XCTAssertEqual(core.acts.map(\.path), [Typed.path("/needsYou:clear")])
+        XCTAssertEqual(try body(core.acts.first), ["post": ["value": "post_2"], "reason": "REASON_DISMISSED"])
         XCTAssertEqual(model.needsYou, 3)
     }
 
@@ -100,17 +100,17 @@ final class NeedsActionsTests: XCTestCase {
         XCTAssertEqual(model.needsYou, 1)
         try await until("three calls") { core.acts.count == 3 && model.needsPending.isEmpty }
         let paths = Set(core.acts.map(\.path))
-        XCTAssertEqual(paths, ["/v1/workspaces/ws_1/needs-you/records/agents%2Fshipwright%2Fdeploy/seen",
-                               "/v1/workspaces/ws_1/needs-you/records/mac-m4%2Fsessions%2Fscene%2Fpermission/dismiss",
-                               "/v1/workspaces/ws_1/needs-you/post_1/done"])
-        XCTAssertEqual(try body(core.acts.first { $0.path.hasSuffix("/seen") }), ["version": 4])
-        XCTAssertEqual(try body(core.acts.first { $0.path.hasSuffix("/dismiss") }), ["version": 6])
+        XCTAssertEqual(paths, [Typed.path("/needRecords:acknowledge"), Typed.path("/needRecords:dismiss"), Typed.path("/needsYou:clear")])
+        XCTAssertEqual(try body(core.acts.first { $0.path.hasSuffix(":acknowledge") }),
+                       ["record": ["value": "agents/shipwright/deploy"], "version": "4"])
+        XCTAssertEqual(try body(core.acts.first { $0.path.hasSuffix(":dismiss") }),
+                       ["record": ["value": "mac-m4/sessions/scene/permission"], "version": "6"])
         XCTAssertTrue(model.needsRecords.isEmpty, "both off as core has them")
         XCTAssertEqual(model.needsYou, 1)
 
         await model.loadNeedsRecords()                                     // core's answer from before it took them
         XCTAssertTrue(model.needsRecords.isEmpty)
-        core.records = Self.records.replacingOccurrences(of: #""version": 6"#, with: #""version": 7"#)
+        core.records = Self.records.replacingOccurrences(of: #""version": "6""#, with: #""version": "7""#)
         await model.loadNeedsRecords()
         XCTAssertEqual(model.needsRecords.map(\.id), [blocked.id], "it changed: shown again")
         XCTAssertEqual(model.needsYou, 2)
@@ -147,7 +147,7 @@ final class NeedsActionsTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(core.acts.isEmpty, "half way")
         try await until("the done") { !core.acts.isEmpty }
-        XCTAssertEqual(try body(core.acts.first), ["reason": "complete"], "the first act's")
+        XCTAssertEqual(try body(core.acts.first)?["reason"], "REASON_COMPLETE", "the first act's")
         XCTAssertEqual(model.needsPending.first?.going, true, "on its way")
         model.undoNeeds(pending)
         XCTAssertEqual(model.shownNeeds(model.needsYouCache ?? []).map(\.id), [2], "too late to undo")
@@ -162,7 +162,7 @@ final class NeedsActionsTests: XCTestCase {
         model.needs(.dismissed, .post(2), undo: false)
         XCTAssertFalse(try XCTUnwrap(model.needsPending.first).undoable)
         try await until("the done") { !core.acts.isEmpty && model.needsPending.isEmpty }
-        XCTAssertEqual(try body(core.acts.first), ["reason": "dismissed"])
+        XCTAssertEqual(try body(core.acts.first)?["reason"], "REASON_DISMISSED")
     }
 
     // MARK: failures
@@ -289,7 +289,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
     /// how long an act's answer takes (seconds)
     private let actWait: Double
     /// the acts' requests (done, seen, dismiss), oldest first
-    var acts: [Sent] { lock.withLock { log.filter { !$0.path.hasSuffix("/needs-you/records") && $0.path != "/v1/me" } } }
+    var acts: [Sent] { lock.withLock { log.filter { !$0.path.hasSuffix("/needRecords") && $0.path != "/v1/me" } } }
     var records: String {
         get { lock.withLock { _records } }
         set { lock.withLock { _records = newValue } }
@@ -307,13 +307,13 @@ private final class Core: ClientTransport, @unchecked Sendable {
         let data = body == nil ? Data() : try await Data(collecting: body!, upTo: 1 << 20)
         let path = baseURL.path + (request.path ?? "")
         lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
-        let act = path.hasSuffix("/done") || path.hasSuffix("/seen") || path.hasSuffix("/dismiss")
+        let act = path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:acknowledge") || path.hasSuffix("/needRecords:dismiss")
         if act, actWait > 0 { try await Task.sleep(for: .seconds(actWait)) }
         let (status, answer): (Int, String) = switch path {
         case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
-        case let p where p.hasSuffix("/needs-you/records"): (200, records)
-        case let p where p.hasSuffix("/dismiss") && !dismissRoute: (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
-        case _ where act && actStatus == 204: (204, "")
+        case let p where p.hasSuffix("/needRecords"): (200, records)
+        case let p where p.hasSuffix(":dismiss") && !dismissRoute: (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
+        case _ where act && actStatus == 204: (200, "{}")
         case _ where act && actStatus == 404: (404, #"{"error": {"code": "not_found", "message": "no such record of yours"}}"#)
         case _ where act: (actStatus, #"{"error": {"code": "conflict", "message": "version: newer than the record's"}}"#)
         default: (404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)

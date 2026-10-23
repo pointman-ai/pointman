@@ -117,7 +117,7 @@ final class GitHubTests: XCTestCase {
     /// GetGithubLink's link: its kind, state, CI and parts as the words the pills read; a part a newer core adds is
     /// its own word, which `show` skips.
     func testALinkAsCoreSaysIt() throws {
-        let got = try BoardV1.protoDecoder.decode(Components.Schemas.GetGithubLinkResponse.self, from: Data(#"""
+        let got = try BoardV1.decode(Components.Schemas.GetGithubLinkResponse.self, from: Data(#"""
         {"link": {"repo": "pointman-ai/message-board", "kind": "KIND_PULL", "number": 42, "state": "STATE_NOT_PLANNED",
                   "checks": "CHECKS_FAILING", "title": "A PR", "additions": 120, "deletions": 3, "changedFiles": 4,
                   "show": ["PART_STATE", "PART_NUMBER", "PART_LINES", "PART_SPARKLE"]}}

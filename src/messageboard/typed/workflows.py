@@ -15,6 +15,7 @@ from ..server.v1 import workflows as v1
 from ..server.v1.common import ApiError, encode, iso, not_found
 from ..server.v1.models import WorkflowAskOnIn, WorkflowFileIn, WorkflowOut, WorkflowSenderKeyIn, WorkflowTestIn
 from .convert import linked as summaries
+from .jsonout import ints
 from .posts import stamp
 from .routes import PREFIX, Call
 
@@ -59,13 +60,8 @@ def struct(value: dict | None) -> struct_pb2.Struct:
 
 
 def plain(value):
-    """A Struct's JSON as a sender sent it: a Struct keeps every number as a double, so its whole ones are ints again
-    (`{{ event.pr }}` fills in 42, not 42.0)."""
-    if isinstance(value, dict):
-        return {k: plain(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [plain(v) for v in value]
-    return int(value) if isinstance(value, float) and value.is_integer() and abs(value) <= 2 ** 53 else value
+    """A Struct's JSON as a sender sent it, its whole numbers ints again (`{{ event.pr }}` fills in 42, not 42.0)."""
+    return ints(value)
 
 
 def name_of(x: Call, ref) -> str:

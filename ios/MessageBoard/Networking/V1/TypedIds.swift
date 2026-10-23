@@ -42,5 +42,7 @@ extension Components.Schemas.ExtensionId: TypedId { static let prefix: String? =
 extension Components.Schemas.WorkflowId: TypedId { static let prefix: String? = "flow" }
 extension Components.Schemas.WorkflowRunId: TypedId { static let prefix: String? = "flowrun" }
 extension Components.Schemas.WorkflowEventId: TypedId { static let prefix: String? = "flowevt" }
+extension Components.Schemas.NeedRecordId: TypedId { static let prefix: String? = nil }
 extension Components.Schemas.UploadId: TypedId { static let prefix: String? = "upl" }
 extension Components.Schemas.ThemeId: TypedId { static let prefix: String? = nil }
+extension Components.Schemas.GithubWatchId: TypedId { static let prefix: String? = "ghw" }

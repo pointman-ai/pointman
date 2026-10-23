@@ -65,7 +65,7 @@ final class TodayTests: XCTestCase {
           {"at": "2026-10-05T09:00:00Z", "what": "WHAT_JOINED", "agent": "youtube-22", "by": "youtube-22", "how": "session", "folder": "~/Documents/youtube"},
           {"at": "2026-10-05T12:00:00Z", "what": "WHAT_DESPAWNED", "agent": "docs-oct5", "by": "gtm"}]}
         """#
-        let all = try BoardV1.protoDecoder.decode(Components.Schemas.ListTelemetryEventsResponse.self, from: Data(json.utf8))
+        let all = try BoardV1.decode(Components.Schemas.ListTelemetryEventsResponse.self, from: Data(json.utf8))
             .telemetryEvents?.map(TelemetryEvent.init) ?? []
         XCTAssertEqual(all.map(\.what), ["renamed", "spawned", "joined", "despawned"])
         XCTAssertEqual(all[1].thread, "thr_2850")
@@ -76,7 +76,7 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(AgentEventRow.detail(new[0]), "by @gtm · /spawn · M4 Max")
         XCTAssertEqual(AgentEventRow.detail(new[1]), "~/Documents/youtube")
         // one added with /member add: the command as it's typed (core says "member add"; macaudit, thread 9175)
-        let added = TelemetryEvent(try BoardV1.protoDecoder.decode(Components.Schemas.TelemetryEvent.self, from: Data(
+        let added = TelemetryEvent(try BoardV1.decode(Components.Schemas.TelemetryEvent.self, from: Data(
             #"{"at": "2026-10-05T13:00:00Z", "what": "WHAT_JOINED", "agent": "scout", "by": "james", "how": "member add"}"#.utf8)))
         XCTAssertEqual(AgentEventRow.detail(added), "by @james · /member add")
     }

@@ -1928,7 +1928,7 @@ final class ExtensionBlocksTests: XCTestCase {
     }
 
     func testBoardAddsWhatIsntThere() throws {
-        let got = try BoardV1.protoDecoder.decode(Components.Schemas.GetTelemetryResponse.self, from: Data(#"""
+        let got = try BoardV1.decode(Components.Schemas.GetTelemetryResponse.self, from: Data(#"""
         {"telemetry": {"days": 7,
          "available": [{"panel": "tokens", "title": "Tokens"},
                        {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "PANEL_SIZE_MEDIUM"}],

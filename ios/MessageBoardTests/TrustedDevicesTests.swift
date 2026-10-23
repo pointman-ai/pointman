@@ -151,7 +151,7 @@ final class TrustedDevicesTests: XCTestCase {
         waiting.state = .waiting
         XCTAssertEqual(DevicesSection.removing(waiting, net: DeviceNetwork(devices: [mac, waiting])),
                        "James's iPad comes off your list and is signed out of the board: it needs a new pairing to come back.")
-        let decoded = try BoardV1.protoDecoder.decode(Components.Schemas.Device.self, from: Data(
+        let decoded = try BoardV1.decode(Components.Schemas.Device.self, from: Data(
             #"{"id": {"value": "dev_2"}, "name": "iPad", "key": "k", "fingerprint": "1A2B-3C4D-5E6F-7A8B", "app": {"value": "app_12"}}"#.utf8))
         XCTAssertEqual(MyDevice(decoded).app, "app_12")
     }
@@ -187,14 +187,14 @@ final class TrustedDevicesTests: XCTestCase {
           {"id": {"value": "dev_4"}, "name": "Old", "key": "k", "fingerprint": "0000-0000-0000-0000", "createdAt": "2026-10-01T00:00:00Z"},
           {"id": {"value": "dev_5"}, "name": "Later", "key": "k", "fingerprint": "0000-0000-0000-0001", "state": "STATE_PAUSED"}]}
         """#
-        let got = try BoardV1.protoDecoder.decode(Components.Schemas.ListDevicesResponse.self, from: Data(json.utf8)).devices?.map(MyDevice.init) ?? []
+        let got = try BoardV1.decode(Components.Schemas.ListDevicesResponse.self, from: Data(json.utf8)).devices?.map(MyDevice.init) ?? []
         XCTAssertEqual(got[0], Self.mac)
         XCTAssertEqual(got[1], Self.phone)
         XCTAssertNil(got[2].state)
         XCTAssertFalse(DeviceNetwork(devices: [got[2]]).told)
         XCTAssertNil(got[3].state, "a state a newer core adds: none, not a failure")
 
-        let machine = MyDevice(try BoardV1.protoDecoder.decode(Components.Schemas.Device.self, from: Data(
+        let machine = MyDevice(try BoardV1.decode(Components.Schemas.Device.self, from: Data(
             #"{"id": {"value": "dev_9"}, "name": "studio", "key": "k", "fingerprint": "5757-0000-1111-2222", "state": "STATE_WAITING", "kind": "KIND_MACHINE"}"#.utf8)))
         XCTAssertTrue(machine.isMachine)
         XCTAssertEqual(machine.symbol, "server.rack")

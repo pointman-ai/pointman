@@ -1,0 +1,39 @@
+// An app's first screen in one call, replacing the dozen and more it makes when it starts. DRAFT for review.
+//
+//   GetLaunch  GET /v1/workspaces/{workspace}/launch
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/launch.proto";
+import "pointman/v1/options.proto";
+
+service LaunchService {
+  // Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor
+  // read first. A part that fails is left out and named in `errors`.
+  rpc GetLaunch(GetLaunchRequest) returns (GetLaunchResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+message GetLaunchRequest {
+  WorkspaceId workspace = 1;
+  // Just these parts; the rest are left out. Unset: every part.
+  repeated Launch.Part only = 2 [(buf.validate.field).repeated.items.enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The app's local midnight: the inbox, runs and closed tasks are what's happened since then.
+  optional google.protobuf.Timestamp since = 3;
+  // Your time zone, an IANA one (Europe/London): Today is Today there. Unset: no Today.
+  optional string tz = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+}
+
+message GetLaunchResponse {
+  Launch launch = 1;
+}

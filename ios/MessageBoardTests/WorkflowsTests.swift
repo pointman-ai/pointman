@@ -65,7 +65,7 @@ final class WorkflowsTests: XCTestCase {
     // MARK: decoding core's answers
 
     /// A typed answer, as the client reads it.
-    private func decode<T: Decodable>(_ type: T.Type, _ s: String) throws -> T { try BoardV1.protoDecoder.decode(T.self, from: Data(s.utf8)) }
+    private func decode<T: Decodable>(_ type: T.Type, _ s: String) throws -> T { try BoardV1.decode(T.self, from: Data(s.utf8)) }
 
     /// The list's rows (ListWorkflows): `liveRevision` is left out while it's off; a draft waits only when it's on and
     /// the newest revision isn't the one that runs; kinds and states read as words.

@@ -20,7 +20,7 @@ final class PaneLayoutTests: XCTestCase {
 
     /// GetPaneLayout's answer as the app keeps it.
     static func read(_ json: String) throws -> PaneLayout {
-        let got = try BoardV1.protoDecoder.decode(Components.Schemas.GetPaneLayoutResponse.self, from: Data(json.utf8))
+        let got = try BoardV1.decode(Components.Schemas.GetPaneLayoutResponse.self, from: Data(json.utf8))
         return PaneLayout(got.layout ?? .init(windows: []), linked: Linked(got.linked))
     }
 

@@ -50,7 +50,7 @@ extension BoardV1 {
 
     /// A workflow's file: the newest revision, or a kept one.
     func workflowFile(_ name: String, revision: Int? = nil, in ws: String) async throws -> WorkflowFileOut {
-        switch try await client.getWorkflow(path: .init(workspace: ws, workflow: name), query: .init(revision: revision.map(String.init))) {
+        switch try await client.getWorkflow(path: .init(workspace: ws, workflow: name), query: .init(revision: revision.map(Int32.init))) {
         case .ok(let ok):
             let got = try ok.body.json
             let w = got.workflow, f = got.file
@@ -78,7 +78,7 @@ extension BoardV1 {
 
     /// Its runs, newest first, each with its log.
     func workflowRuns(_ name: String, limit: Int = Workflows.runsShown, in ws: String) async throws -> [WorkflowRun] {
-        switch try await client.listWorkflowRuns(path: .init(workspace: ws, workflow: name), query: .init(limit: String(limit))) {
+        switch try await client.listWorkflowRuns(path: .init(workspace: ws, workflow: name), query: .init(limit: Int32(limit))) {
         case .ok(let ok): return (try ok.body.json.runs ?? []).map(WorkflowRun.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -306,20 +306,20 @@ enum WorkflowCalls {
         let body = Components.Schemas.SaveWorkflowRequest(dryRun: dryRun ? true : nil, revision: revision.map(Int32.init), text: text,
                                                           workflow: .init(name: name))
         let data = try await send("POST", name, verb: "save", body, api: api, ws: ws, wire: wire)
-        return Saved(try BoardV1.protoDecoder.decode(Components.Schemas.SaveWorkflowResponse.self, from: data), name: name)
+        return Saved(try BoardV1.decode(Components.Schemas.SaveWorkflowResponse.self, from: data), name: name)
     }
 
     /// What each step would do with `event` (nil: the last its trigger saw, else a sample), with `text` (an unsaved
     /// file) or the saved one; nothing is done.
     static func test(_ name: String, text: String?, event: JSONValue?, api: API, ws: String, wire: Wire = WorkflowCalls.wire) async throws -> DryRun {
-        let body = Components.Schemas.TestWorkflowRequest(event: try event.map { try BoardV1.typed(from: $0) }, text: text,
+        let body = Components.Schemas.TestWorkflowRequest(event: try event.map { try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode($0)) }, text: text,
                                                           workflow: .init(name: name))
         return try dryRun(try await send("POST", name, verb: "test", body, api: api, ws: ws, wire: wire))
     }
 
     /// TestWorkflow's answer: the event it used, and what each step would do (its kind as a word).
     static func dryRun(_ data: Data) throws -> DryRun {
-        let r = try BoardV1.protoDecoder.decode(Components.Schemas.TestWorkflowResponse.self, from: data)
+        let r = try BoardV1.decode(Components.Schemas.TestWorkflowResponse.self, from: data)
         let steps = (r.steps ?? []).map {
             DryRun.Step(id: $0.step ?? "?", kind: BoardV1.word($0.kind, "WORKFLOW_STEP_KIND_") ?? "", would: $0.would ?? "")
         }

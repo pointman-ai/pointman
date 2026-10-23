@@ -1,4 +1,5 @@
 import Foundation
+import OpenAPIRuntime
 
 // A person's layout, kept in core (docs/dev/panes.md, "Layouts"; windows and tabs from James and
 // shipwright, thread 5179 [5226]/[5227]): windows, each with tabs, each tab a tree of panes. It names
@@ -164,7 +165,7 @@ struct PaneLayout: Codable, Hashable {
                 return .init(split: .init(axis: BoardV1.enumValue(axis.rawValue, "AXIS_"), children: try children.map { try $0.typed() },
                                           ratio: ratio))
             case .pane(let spec):
-                return .init(pane: try BoardV1.typed(from: spec.raw))
+                return .init(pane: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(spec.raw)))
             }
         }
 

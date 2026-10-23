@@ -532,19 +532,29 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
         #"{"id": "thr_\#(id)", "channel": "ch_3", "title": "Thread \#(id - 100)", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
     }
     let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "state": "In progress", "category": "active", "owner": "configurate", "project": "PFE", "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 2}"#
-    let found = #"{"posts": [\#((100..<104).map { post($0 * 10, $0) }.joined(separator: ", "))], "threads": [\#((100..<104).map(thread).joined(separator: ", "))], "files": [], "items": [\#(card)]}"#
+    // SearchPosts as the typed call answers it (TYPES-11): the posts and their threads, the task PFE-12 in Linked
+    let found = TypedJSON.data([
+        "posts": (100..<104).map { TypedJSON.post($0 * 10, thread: $0, by: 9, "The relay for thread \($0 - 100) is up.",
+                                                  at: "2026-10-19T14:0\($0 % 10):00Z") },
+        "threads": (100..<104).map { ["id": TypedJSON.id("thr", $0), "channel": TypedJSON.id("ch", 3), "title": "Thread \($0 - 100)",
+                                      "createdAt": "2026-10-19T13:00:00Z", "replies": 1] },
+        "items": [["task": TypedJSON.id("task", 12)]],
+        "linked": ["members": [TypedJSON.james],
+                   "threads": (100..<104).map { TypedJSON.threadSummary($0, title: "Thread \($0 - 100)") },
+                   "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the Singapore relay",
+                              "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]])
     let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.contains("/search") { return (200, Data(found.utf8)) }
+        if method == "POST", path.hasSuffix("/posts:search") { return (200, found) }
         if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
         if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
         if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
         if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
         if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(card)]}"#.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })

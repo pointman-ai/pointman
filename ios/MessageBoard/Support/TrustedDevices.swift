@@ -284,7 +284,7 @@ extension BoardV1 {
     /// Your devices, every page: their keys, whether each is in, and which is this sign-in's.
     func devices() async throws -> [MyDevice] {
         try await every { (after: String?) -> ([MyDevice], String?) in
-            switch try await client.listDevices(query: .init(after: after, limit: "500")) {
+            switch try await client.listDevices(query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.devices ?? []).map(MyDevice.init), page.page?.next)

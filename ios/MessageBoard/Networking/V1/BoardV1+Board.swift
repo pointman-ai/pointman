@@ -4,16 +4,10 @@ import OpenAPIRuntime
 // The board on API v1: channels, threads, posts, what's waiting on you, runs, jobs, secrets,
 // machines, files and notes, auto-sync, people and you. Each call gives core's own shapes; API.swift turns them into the
 // apps' models through V1Models. Ids are /v1's (`ch_3`, `thr_868`, `post_1803`). Shared with the Mac.
+// The conversation's calls are typed (TYPES-11): protobuf's JSON through `client`, given back as the apps' own models.
 
 extension BoardV1 {
-    typealias Channel = OldComponents.Schemas.ChannelOut
     typealias Thread = OldComponents.Schemas.ThreadOut
-    typealias Pin = OldComponents.Schemas.PinOut
-    typealias Answered = OldComponents.Schemas.AnswerResult
-    typealias Inbox = OldComponents.Schemas.InboxPage
-    typealias NeedsYou = OldComponents.Schemas.NeedsYouItem
-    typealias NeedRecord = OldComponents.Schemas.NeedRecordOut
-    typealias Found = OldComponents.Schemas.SearchOut
     typealias Run = OldComponents.Schemas.RunOut
     typealias Job = OldComponents.Schemas.JobOut
     typealias Secret = OldComponents.Schemas.SecretOut
@@ -21,70 +15,81 @@ extension BoardV1 {
     typealias File = OldComponents.Schemas.FileOut
     typealias Available = OldComponents.Schemas.AvailableOut
     typealias PostInThread = OldComponents.Schemas.PostInThread
-    typealias MemberOut = OldComponents.Schemas.MemberOut
-    typealias Profile = OldComponents.Schemas.ProfileOut
     typealias Command = OldComponents.Schemas.CommandOut
 
-    // MARK: channels and threads
+    // MARK: channels and threads (typed: TYPES-11)
 
-    func channels(in ws: String) async throws -> [Channel] {
-        switch try await old.listChannels(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
+    typealias TypedChannel = Components.Schemas.Channel
+    typealias TypedThread = Components.Schemas.Thread
+
+    /// Every channel and DM you're in, with what their lines name (`Linked`).
+    func channels(in ws: String) async throws -> (channels: [TypedChannel], linked: Linked) {
+        var out: [TypedChannel] = [], linked: [Components.Schemas.Linked] = [], after: String?
+        repeat {   // core gives them a page at a time; the sidebar wants them all
+            switch try await client.listChannels(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                out += page.channels ?? []
+                if let l = page.linked { linked.append(l) }
+                after = page.page?.next
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        } while after != nil && out.count < 5000
+        return (out, Linked(merging: linked))
     }
 
-    func newChannel(_ name: String, topic: String?, in ws: String) async throws -> Channel {
-        switch try await old.newChannel(path: .init(ws: ws), body: .json(.init(name: name, topic: topic))) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that name.")
+    func newChannel(_ name: String, topic: String?, in ws: String) async throws -> (TypedChannel, Linked) {
+        switch try await client.createChannel(path: .init(workspace: ws), body: .json(.init(name: name, topic: topic))) {
+        case .created(let created): return try Self.channel(created.body.json.channel, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Renames a channel for everyone (owners and admins, or whoever made it; James, thread 649 [11146]).
-    func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> Channel {
-        switch try await old.editChannel(path: .init(ch: ch, ws: ws), body: .json(.init(name: name))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that name.")
+    func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> (TypedChannel, Linked) {
+        let body = Components.Schemas.UpdateChannelRequest(channel: .init(ch), name: name)
+        switch try await client.updateChannel(path: .init(workspace: ws, channel: ch), body: .json(body)) {
+        case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Hides a channel and its threads from everyone; core keeps them, so `restoreChannel` undoes it.
     func deleteChannel(_ ch: String, in ws: String) async throws {
-        switch try await old.deleteChannel(path: .init(ch: ch, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a channel's id.")
+        switch try await client.deleteChannel(path: .init(workspace: ws, channel: ch)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func restoreChannel(_ ch: String, in ws: String) async throws -> Channel {
-        switch try await old.restoreChannel(path: .init(ch: ch, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a channel's id.")
+    func restoreChannel(_ ch: String, in ws: String) async throws -> (TypedChannel, Linked) {
+        switch try await client.restoreChannel(path: .init(workspace: ws, channel: ch), body: .json(.init(channel: .init(ch)))) {
+        case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// The DM with these people, made the first time.
-    func openDM(with handles: [String], in ws: String) async throws -> Channel {
-        switch try await old.openDm(path: .init(ws: ws), body: .json(.init(with: handles))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't find who that DM is with.")
+    func openDM(with handles: [String], in ws: String) async throws -> (TypedChannel, Linked) {
+        let body = Components.Schemas.OpenDmRequest(members: handles.map { .init(handle: $0) })
+        switch try await client.openDm(path: .init(workspace: ws), body: .json(body)) {
+        case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
+    private static func channel(_ c: TypedChannel?, _ linked: Components.Schemas.Linked?) throws -> (TypedChannel, Linked) {
+        guard let c else { throw Failure(status: 502, code: "bad_answer", message: "Core's answer had no channel.") }
+        return (c, Linked(linked))
+    }
+
     /// A channel's threads, latest activity first, a page at a time (`after`: the last page's `next`).
-    func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> (items: [Thread], next: String?) {
-        switch try await old.listThreads(path: .init(ch: ch, ws: ws), query: .init(after: after, limit: limit)) {
+    func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> (items: [ForumThread], next: String?) {
+        switch try await client.listThreads(path: .init(workspace: ws), query: .init(channel: ch, after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
-            return (page.items, page.next)
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read the cursor.")
+            let linked = Linked(page.linked)
+            return ((page.threads ?? []).compactMap { V1Models.thread($0, linked: linked) }, page.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -92,50 +97,60 @@ extension BoardV1 {
     /// Your unread posts that @mention you in a channel (or one of its threads), oldest first: the ones its `mentions`
     /// counts (MB-611), a page at a time.
     func mentions(in ch: String, thread: String? = nil, ws: String, after: String? = nil,
-                  limit: Int = 200) async throws -> (items: [OldComponents.Schemas.MentionOut], next: String?) {
-        switch try await old.channelMentions(path: .init(ch: ch, ws: ws), query: .init(thread: thread, after: after, limit: limit)) {
+                  limit: Int = 200) async throws -> (items: [Components.Schemas.UnreadMention], next: String?) {
+        switch try await client.listUnreadMentions(path: .init(workspace: ws, channel: ch),
+                                                   query: .init(thread: thread, after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
-            return (page.items, page.next)
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read the cursor.")
+            return (page.unreadMentions ?? [], page.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// A post's blocks as the apps write one: its words as a text block, then its files as a Files block.
+    static func blocks(text: String, files: [String]) -> [Components.Schemas.Block] {
+        var blocks: [Components.Schemas.Block] = []
+        if !text.isEmpty { blocks.append(.init(text: .init(markdown: text))) }
+        if !files.isEmpty { blocks.append(.init(files: .init(files: files.map { .init(file: .init($0)) }))) }
+        return blocks
     }
 
     /// Starts a thread with its first post. `key` makes a retry safe: core answers it once.
-    func newThread(in ch: String, ws: String, title: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> Thread {
-        switch try await old.newThread(path: .init(ch: ch, ws: ws), headers: .init(idempotencyKey: key),
-                                          body: .json(.init(files: files, text: text, title: title))) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that thread.")
+    func newThread(in ch: String, ws: String, title: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> ForumThread {
+        let body = Components.Schemas.CreateThreadRequest(blocks: Self.blocks(text: text, files: files), channel: .init(ch),
+                                                          requestId: key, title: title)
+        switch try await client.createThread(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created):
+            let made = try created.body.json
+            guard let t = made.thread, let thread = V1Models.thread(t, linked: Linked(made.linked)) else { throw Self.unread("thread") }
+            return thread
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func renameThread(_ thr: String, in ws: String, to title: String) async throws -> Thread {
-        switch try await old.renameThread(path: .init(thr: thr, ws: ws), body: .json(.init(title: title))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that title.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// The links pinned to a thread's title bar (`/pin`).
-    func pins(_ thr: String, in ws: String) async throws -> [Pin] {
-        switch try await old.listPins(path: .init(thr: thr, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a thread's id.")
+    func renameThread(_ thr: String, in ws: String, to title: String) async throws -> ForumThread {
+        let body = Components.Schemas.UpdateThreadRequest(thread: .init(thr), title: title)
+        switch try await client.updateThread(path: .init(workspace: ws, thread: thr), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
+            return thread
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Marks a thread read up to a post, or all of it.
     func read(_ thr: String, in ws: String, through post: String? = nil) async throws {
-        switch try await old.readThread(path: .init(thr: thr, ws: ws), body: .json(.init(through: post))) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a post in this thread.")
+        let body = Components.Schemas.UpdateThreadReadStateRequest(thread: .init(thr), through: post.map { .init($0) })
+        switch try await client.updateThreadReadState(path: .init(workspace: ws, thread: thr), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// An answer core gave that the apps couldn't read as one of theirs (its ids aren't ones they follow).
+    static func unread(_ what: String) -> Failure {
+        Failure(status: 502, code: "bad_answer", message: "Core's answer had no \(what) this app can show.")
     }
 
     // MARK: posts
@@ -143,24 +158,35 @@ extension BoardV1 {
     /// A reply in a thread, with files by id. `key` makes a retry safe: core answers it once. `answer`: the
     /// post it answers and the side thread it goes in (docs/dev/replies.md); none, a plain post.
     func reply(in thr: String, ws: String, text: String, files: [String], answer: PostAnswer? = nil,
-               key: String = UUID().uuidString) async throws -> Post {
-        let body = OldComponents.Schemas.NewPost(alsoInThread: answer?.alsoInThread == true ? true : nil, files: files,
-                                              replyTo: answer?.replyTo.map { "post_\($0)" },
-                                              sideOf: answer?.sideOf.map { "post_\($0)" }, text: text)
-        switch try await old.reply(path: .init(thr: thr, ws: ws), headers: .init(idempotencyKey: key), body: .json(body)) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that post.")
+               key: String = UUID().uuidString) async throws -> Message {
+        let body = Components.Schemas.CreatePostRequest(alsoInThread: answer?.alsoInThread == true ? true : nil,
+                                                        blocks: Self.blocks(text: text, files: files),
+                                                        replyTo: answer?.replyTo.map { .init($0) }, requestId: key,
+                                                        sideOf: answer?.sideOf.map { .init($0) }, thread: .init(thr))
+        switch try await client.createPost(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created): return try Self.message(created.body.json.post, nil, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// A side thread's posts (`?side_of=`): its root first, then its replies in time order, a page at a time.
-    func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Post], next: String?) {
-        switch try await old.listPosts(path: .init(thr: thr, ws: ws), query: .init(after: after, limit: limit, sideOf: root)) {
+    /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
+    func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200,
+               of thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
+        let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
+        switch try await client.listPosts(path: .init(workspace: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
-            return (page.items, page.next)
-        case .unprocessableContent: throw Failure.invalid("That isn't a post in this thread's main stream.")
+            return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked), in: thread), page.page?.next)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A side thread's posts (`side_of`): its root first, then its replies in time order, a page at a time.
+    func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Message], next: String?) {
+        switch try await client.listPosts(path: .init(workspace: ws), query: .init(thread: thr, after: after, limit: Int32(limit), sideOf: root)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked)), page.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -168,58 +194,67 @@ extension BoardV1 {
     /// Follow a post's side thread, or stop (`on: false`).
     func follow(_ post: String, in ws: String, on: Bool) async throws {
         if on {
-            switch try await old.followPost(path: .init(post: post, ws: ws)) {
-            case .ok: return
-            case .unprocessableContent: throw Failure.invalid("That post can't have a side thread.")
+            switch try await client.createFollow(path: .init(workspace: ws), body: .json(.init(post: .init(post)))) {
+            case .created: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        switch try await old.unfollowPost(path: .init(post: post, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        switch try await client.deleteFollow(path: .init(workspace: ws, post: post)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Done with a side thread you follow (it's read, too), until something new comes.
     func followDone(_ post: String, in ws: String) async throws {
-        switch try await old.followDone(path: .init(post: post, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("You don't follow that side thread.")
+        switch try await client.completeFollow(path: .init(workspace: ws), body: .json(.init(post: .init(post)))) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
-    func follows(in ws: String, unread: Bool = false) async throws -> [OldComponents.Schemas.SideFollowOut] {
-        switch try await old.listSideFollows(path: .init(ws: ws), query: .init(unread: unread ? true : nil)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+    func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
+        switch try await client.listFollows(path: .init(workspace: ws), query: .init(unread: unread ? true : nil)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            return (got.follows ?? []).compactMap { V1Models.follow($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// An extension's button on its post (MB-276): runs its command as you; the post comes back running.
-    func tapAction(_ post: String, n: Int, in ws: String) async throws -> Post {
-        switch try await old.tapAction(path: .init(post: post, n: n, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That button doesn't run anything now.")
+    func tapAction(_ post: String, n: Int, in ws: String) async throws -> Message {
+        let body = Components.Schemas.TapActionRequest(action: Int32(n), post: .init(post))
+        switch try await client.tapAction(path: .init(workspace: ws, post: post, action: "\(n)"), body: .json(body)) {
+        case .ok(let ok): return try Self.message(ok.body.json.post, nil, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func edit(_ post: String, in ws: String, text: String) async throws -> Post {
-        switch try await old.editPost(path: .init(post: post, ws: ws), body: .json(.init(text: text))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that edit.")
+    /// A post's words changed: its first text block replaced (or put first), its other blocks kept as they are.
+    func edit(_ post: String, in ws: String, text: String) async throws -> Message {
+        let got: Components.Schemas.GetPostResponse
+        switch try await client.getPost(path: .init(workspace: ws, post: post)) {
+        case .ok(let ok): got = try ok.body.json
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+        var blocks = got.post?.blocks ?? []
+        if let i = blocks.firstIndex(where: { $0.text != nil && $0.text?.heading == nil }), i == 0 {
+            blocks[0].text?.markdown = text
+        } else {
+            blocks.insert(.init(text: .init(markdown: text)), at: 0)
+        }
+        switch try await client.updatePost(path: .init(workspace: ws, post: post), body: .json(.init(blocks: blocks, post: .init(post)))) {
+        case .ok(let ok): return try Self.message(ok.body.json.post, got.activity, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func delete(_ post: String, in ws: String) async throws {
-        switch try await old.deletePost(path: .init(post: post, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        switch try await client.deletePost(path: .init(workspace: ws, post: post)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -227,65 +262,78 @@ extension BoardV1 {
     /// Your reaction on a post, on or off.
     func react(_ post: String, in ws: String, emoji: String, on: Bool) async throws {
         if on {
-            switch try await old.addReaction(path: .init(post: post, emoji: emoji, ws: ws)) {
-            case .noContent: return
-            case .unprocessableContent: throw Failure.invalid("Core couldn't take that reaction.")
+            switch try await client.createReaction(path: .init(workspace: ws, post: post), body: .json(.init(emoji: emoji, post: .init(post)))) {
+            case .created: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        switch try await old.removeReaction(path: .init(post: post, emoji: emoji, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that reaction.")
+        switch try await client.deleteReaction(path: .init(workspace: ws, post: post, emoji: emoji)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Answers a decision with an option (from 1), or in your own words.
-    func answer(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> Answered {
-        switch try await old.answerDecision(path: .init(post: post, ws: ws), body: .json(.init(choice: choice, text: text))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that answer.")
+    /// Answers a decision with an option (from 1), or in your own words: your reply, and the decision now.
+    func answer(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> AnswerResult {
+        let body = Components.Schemas.AnswerDecisionRequest(choice: choice.map(Int32.init), decision: .init(post), text: text)
+        switch try await client.answerDecision(path: .init(workspace: ws, decision: post), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            return AnswerResult(reply: try Self.message(got.reply, nil, got.linked), decision: got.ask.flatMap { V1Models.decision($0, linked: linked) })
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Marks a decision as already made in the conversation (no reply is posted): the option it
     /// came to (from 1), or what was decided in words. The decision as it is now.
-    func settle(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> OldComponents.Schemas.DecisionOut {
-        switch try await old.settleDecision(path: .init(post: post, ws: ws), body: .json(.init(choice: choice, text: text))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
+    func settle(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> Decision {
+        let body = Components.Schemas.SettleDecisionRequest(choice: choice.map(Int32.init), decision: .init(post), text: text)
+        switch try await client.settleDecision(path: .init(workspace: ws, decision: post), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            guard let decision = got.ask.flatMap({ V1Models.decision($0, linked: Linked(got.linked)) }) else { throw Self.unread("decision") }
+            return decision
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// A post as the apps draw it, from a typed answer.
+    static func message(_ p: Components.Schemas.Post?, _ activity: Components.Schemas.PostActivity?,
+                        _ linked: Components.Schemas.Linked?) throws -> Message {
+        guard let p, let m = V1Models.message(p, activity: activity, linked: Linked(linked)) else { throw unread("post") }
+        return m
     }
 
     // MARK: what's for you
 
     /// Mentions, DMs and replies in your threads, newest first, and how many are unread.
-    func inbox(in ws: String, after: String? = nil, limit: Int = 100) async throws -> Inbox {
-        switch try await old.listInbox(path: .init(ws: ws), query: .init(after: after, limit: limit)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read the cursor.")
+    func inbox(in ws: String, after: String? = nil, limit: Int = 100) async throws -> (page: InboxPage, next: String?) {
+        switch try await client.listInbox(path: .init(workspace: ws), query: .init(after: after, limit: Int32(limit))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return (V1Models.inbox(got), got.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Decisions for you and agents' questions you haven't answered, newest first.
-    func needsYou(in ws: String) async throws -> [NeedsYou] {
-        switch try await old.listNeedsYou(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+    func needsYou(in ws: String) async throws -> [NeedsYouItem] {
+        switch try await client.listNeedsYou(path: .init(workspace: ws)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Takes a post off Needs you: you dealt with it (`complete`, as core takes no reason), or took it off without
-    /// acting (`dismissed`). Core keeps which (MB-616).
+    /// Takes a post off Needs you: you dealt with it (`complete`), or took it off without acting (`dismissed`). Core
+    /// keeps which (MB-616).
     func done(_ post: String, reason: NeedsAct? = nil, in ws: String) async throws {
-        let body = reason.map { OldOperations.DoneNeedsYou.Input.Body.json(.init(reason: $0 == .dismissed ? .dismissed : .complete)) }
-        switch try await old.doneNeedsYou(path: .init(post: post, ws: ws), body: body) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        let body = Components.Schemas.ClearNeedsYouRequest(post: .init(post), reason: reason == .dismissed ? "REASON_DISMISSED" : "REASON_COMPLETE")
+        switch try await client.clearNeedsYou(path: .init(workspace: ws), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -293,38 +341,39 @@ extension BoardV1 {
     /// The records waiting on you, newest first: blocked and error ones, and done ones you haven't seen at their
     /// version (docs/dev/needs-you.md).
     func needsRecords(in ws: String) async throws -> [NeedRecord] {
-        switch try await old.myRecords(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+        switch try await client.listNeedRecords(path: .init(workspace: ws)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            return (got.needRecords ?? []).compactMap { V1Models.needRecord($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// You've seen this version of a record: a done one leaves your Needs you until it changes. Its id has slashes,
-    /// which go as %2F, so it stays one part of the path.
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
     func recordSeen(_ id: String, version: Int, in ws: String) async throws {
-        switch try await old.recordSeen(path: .init(rid: id, ws: ws), body: .json(.init(version: version))) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that version.")
+        let body = Components.Schemas.AcknowledgeNeedRecordRequest(record: .init(id), version: "\(version)")
+        switch try await client.acknowledgeNeedRecord(path: .init(workspace: ws), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Takes a record off your Needs you without acting, whatever its state: hidden from you until it changes past
-    /// this version (MB-616). Its id goes as one part of the path, as seen's does.
+    /// this version (MB-616).
     func recordDismiss(_ id: String, version: Int, in ws: String) async throws {
-        switch try await old.recordDismiss(path: .init(rid: id, ws: ws), body: .json(.init(version: version))) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that version.")
+        let body = Components.Schemas.DismissNeedRecordRequest(record: .init(id), version: "\(version)")
+        switch try await client.dismissNeedRecord(path: .init(workspace: ws), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Posts, threads, files and tasks that match, best first.
-    func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> Found {
-        switch try await old.search(path: .init(ws: ws), query: .init(q: q, limit: limit)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't search for that.")
+    func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> SearchResults {
+        let body = Components.Schemas.SearchPostsRequest(limit: limit.map(Int32.init), query: q)
+        switch try await client.searchPosts(path: .init(workspace: ws), body: .json(body)) {
+        case .ok(let ok): return V1Models.search(try ok.body.json)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -484,7 +533,7 @@ extension BoardV1 {
     func notes(on file: String, in ws: String) async throws -> (notes: [Components.Schemas.Note], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
         let notes = try await every { (after: String?) -> ([Components.Schemas.Note], String?) in
-            switch try await client.listNotes(path: .init(workspace: ws), query: .init(file: file, after: after, limit: "500")) {
+            switch try await client.listNotes(path: .init(workspace: ws), query: .init(file: file, after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 if let l = page.linked { linked.append(l) }
@@ -492,7 +541,7 @@ extension BoardV1 {
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        return (notes, Linked(Components.Schemas.Linked(members: linked.flatMap { $0.members ?? [] })))
+        return (notes, Linked(merging: linked))
     }
 
     /// A note on a file (at a time, a place, on a version), its author in `linked`.
@@ -558,7 +607,7 @@ extension BoardV1 {
     func syncs(in ws: String) async throws -> (syncs: [Components.Schemas.Sync], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
         let syncs = try await every { (after: String?) -> ([Components.Schemas.Sync], String?) in
-            switch try await client.listSyncs(path: .init(workspace: ws), query: .init(after: after, limit: "500")) {
+            switch try await client.listSyncs(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 if let l = page.linked { linked.append(l) }
@@ -566,8 +615,7 @@ extension BoardV1 {
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        return (syncs, Linked(Components.Schemas.Linked(members: linked.flatMap { $0.members ?? [] },
-                                                        threads: linked.flatMap { $0.threads ?? [] })))
+        return (syncs, Linked(merging: linked))
     }
 
     /// Publishes a folder or file into a thread whenever it changes: a thread (`thr_7`), or a new one in a channel
@@ -595,10 +643,53 @@ extension BoardV1 {
     // MARK: people, posts, reading
 
     /// People and agents in the workspace, people first: role, picture, description, here now or not.
-    func members(in ws: String) async throws -> [MemberOut] {
-        switch try await old.listMembers(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+    func members(in ws: String) async throws -> [Components.Schemas.Member] {
+        var out: [Components.Schemas.Member] = [], after: String?
+        repeat {
+            switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                out += page.members ?? []
+                after = page.page?.next
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        } while after != nil && out.count < 5000
+        return out
+    }
+
+    /// Someone's profile and their posts you can see, newest first, a page at a time.
+    func profile(_ handle: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> MemberProfile {
+        switch try await client.getProfile(path: .init(workspace: ws, member: handle), query: .init(after: after, limit: Int32(limit))) {
+        case .ok(let ok): return try V1Models.profile(ok.body.json).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// One post, with its thread's title and channel.
+    func post(_ post: String, in ws: String) async throws -> Message {
+        switch try await client.getPost(path: .init(workspace: ws, post: post)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            var m = try Self.message(got.post, got.activity, got.linked)
+            m.channelTitle = Directory.shared.channel(m.channelId)?.title
+            return m
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Marks a channel's threads read: those started up to `thread`, or all of them.
+    func readChannel(_ ch: String, in ws: String, through thread: String? = nil) async throws {
+        let body = Components.Schemas.UpdateChannelReadStateRequest(channel: .init(ch), through: thread.map { .init($0) })
+        switch try await client.updateChannelReadState(path: .init(workspace: ws, channel: ch), body: .json(body)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// You've seen your inbox up to this post; gives how many are unread now.
+    func inboxSeen(through post: String, in ws: String) async throws -> Int {
+        switch try await client.updateInboxReadState(path: .init(workspace: ws), body: .json(.init(through: .init(post)))) {
+        case .ok(let ok): return Int(try ok.body.json.readState?.unread ?? 0)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -608,42 +699,6 @@ extension BoardV1 {
         switch try await old.listAgents(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Someone's profile and their posts you can see, newest first, a page at a time.
-    func profile(_ handle: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> Profile {
-        switch try await old.getProfile(path: .init(handle: handle, ws: ws), query: .init(after: after, limit: limit)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read the cursor.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// One post, with its thread.
-    func post(_ post: String, in ws: String) async throws -> PostInThread {
-        switch try await old.getPost(path: .init(post: post, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Marks a channel's threads read: those started up to `thread`, or all of them.
-    func readChannel(_ ch: String, in ws: String, through thread: String? = nil) async throws {
-        switch try await old.readChannel(path: .init(ch: ch, ws: ws), body: .json(.init(through: thread))) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a thread in this channel.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// You've seen your inbox up to this post; gives how many are unread now.
-    func inboxSeen(through post: String, in ws: String) async throws -> Int {
-        switch try await old.inboxSeen(path: .init(ws: ws), body: .json(.init(through: post))) {
-        case .ok(let ok): return try ok.body.json.unread
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

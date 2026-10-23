@@ -44,6 +44,14 @@ extension BoardV1 {
     /// A time as the apps' models keep it: seconds since 1970.
     static func seconds(_ date: Date?) -> Double? { date?.timeIntervalSince1970 }
 
+    /// A typed message read from protobuf's JSON outside the client (an event, a stand-in's answer in a test), with
+    /// times as the client reads them (ProtoDates): a plain JSONDecoder takes a date only as a number.
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { d in try ProtoDates().decode(d.singleValueContainer().decode(String.self)) }
+        return try decoder.decode(type, from: data)
+    }
+
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
     static func number(_ id: (any TypedId)?) -> Int? { id?.number }
 }
@@ -74,6 +82,14 @@ struct Linked {
         files = byId(l?.files) { $0.id?.value }
     }
 
+    /// Several pages' summaries as one (a list read a page at a time).
+    init(merging pages: [Components.Schemas.Linked]) {
+        func all<T>(_ list: (Components.Schemas.Linked) -> [T]?) -> [T] { pages.flatMap { list($0) ?? [] } }
+        self.init(Components.Schemas.Linked(channels: all(\.channels), epics: all(\.epics), files: all(\.files),
+                                            members: all(\.members), posts: all(\.posts), projects: all(\.projects),
+                                            tasks: all(\.tasks), threads: all(\.threads)))
+    }
+
     static let none = Linked(nil)
 
     func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
@@ -87,17 +103,9 @@ struct Linked {
 }
 
 extension BoardV1 {
-    /// protobuf's standard JSON as the generated types read it, outside the client: a plain request's answer (a workflow's
-    /// save) and a value the apps keep as JSONValue (a setting, a pane's target) going into a generated type.
-    static let protoDecoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .custom { decoder in
-            let text = try decoder.singleValueContainer().decode(String.self)
-            return try ProtoDates().decode(text)
-        }
-        return d
-    }()
-
+    /// protobuf's standard JSON as the generated types write it, outside the client: a plain request's body (a workflow's
+    /// save), and a value the apps keep as JSONValue (a setting, a pane's target) on its way into a generated type
+    /// (`decode`).
     static let protoEncoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .custom { date, encoder in
@@ -107,11 +115,6 @@ extension BoardV1 {
         e.outputFormatting = .sortedKeys
         return e
     }()
-
-    /// One of the apps' values (`[String: JSONValue]`, a JSONValue) as the generated type it is on the wire.
-    static func typed<T: Decodable>(_ type: T.Type = T.self, from value: some Encodable) throws -> T {
-        try protoDecoder.decode(T.self, from: protoEncoder.encode(value))
-    }
 
     /// A generated value as the apps' JSONValue (a Struct's settings, a workflow's event).
     static func plain(_ value: some Encodable) -> JSONValue? {
