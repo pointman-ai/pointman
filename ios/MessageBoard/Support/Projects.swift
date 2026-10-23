@@ -407,9 +407,9 @@ extension AppModel {
     }
 }
 
-/// Duplicate of…'s picker, Delete…'s confirm and Move to Project…'s picker, asked anywhere (a task's menus, the Mac's keys): on the window's root,
-/// in both apps, and in a card's sheet on iOS for the asks made in it (`sheet`). The picker's Return picks and Esc backs
-/// out; the confirm's Return deletes and Esc cancels.
+/// Duplicate of…'s picker, Delete…'s confirm and Move to Project…'s picker, asked anywhere (a task's menus, the Mac's keys):
+/// on the window's root, in both apps, and in a card's sheet on iOS for the asks made in it (`sheet`). The pickers' Return
+/// picks and Esc backs out; the confirm's Return deletes and Esc cancels.
 struct TaskCloseAsks: ViewModifier {
     @Environment(AppModel.self) private var model
     var sheet = false
@@ -654,7 +654,11 @@ struct MovePicker: View {
         } else {
             KeyPicker(title: Self.title(ask), prompt: "Find a project", rows: model.projects.moveProjects(for: ask.item),
                       pick: { row, _ in step(to: row.id) }, back: { dismiss() })
-                .overlay { if model.projects.projects.count < 2 && model.projects.loadedOnce { Text("There's no other project").foregroundStyle(.secondary) } }
+                .overlay {
+                    if model.projects.projects.count < 2 && model.projects.loadedOnce {
+                        Text("There's no other project").foregroundStyle(.secondary)
+                    }
+                }
                 .accessibilityIdentifier("move-picker")
                 .task { await loadOwn() }
         }
