@@ -107,8 +107,19 @@ message Task {
   model of rows, chart/v1, so today's separate stat, meter, ring and table blocks are chart types); List (rows, cards,
   lines, timeline); Files; Code (source, diff); Layout (stack, tabs); Ask (choice, permission, secret, question,
   sharing state, who decides and the answer); Spawn; Input (checklist, actions, form, credential: panels only); View
-  (review, waterfall, traces: panels only); Empty. A oneof is a closed set in every language, so drawing code must
+  (review, waterfall, traces: panels only); Custom (an extension's own type); Empty. A oneof is a closed set in every language, so drawing code must
   handle every kind. `Text` serves task bodies and panels too; `Title` stays separate.
+- **Files vary by the file, not the block** (James, [19371]): a `File` has its kind (image, video, audio, page, 3D
+  model, document, timeline, other) with typed details per kind; the Files block lists FileIds and the app draws each
+  by its kind.
+- **Extensions add block and file kinds without touching core or app code** (James, [19371], [19372]): a `Custom`
+  block holds `type` (the extension's own message, `resolve.timeline`), `value` (`google.protobuf.Any`) and
+  `fallback` (standard blocks). The extension ships its .proto and a renderer page in its package. Core and the node
+  load the .proto as data to check values (buffa's run-time reflection; nothing compiled in). The apps draw the value
+  with the renderer page in the sandboxed web view they use for pages, or the fallback blocks where a page doesn't
+  fit (a long thread shows the fallback and opens the renderer on tap). File kinds the same, with a preview page per
+  kind. Core and the apps change once to support Custom and renderer pages, then never per extension. A kind many
+  extensions want can become one of ours later.
 - **Blocks hold ids, never copies** (James, [19355]): `Files` is `repeated FileId` (each optionally pinned to a
   `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
   a post brings the File objects it names beside it, as references come. Every block has a `BlockId` (James, [19363]: "swap out a specific

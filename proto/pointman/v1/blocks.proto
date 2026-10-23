@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/options.proto";
@@ -23,6 +24,7 @@ message Block {
     Spawn spawn = 17;
     Input input = 18;  // panels only
     View view = 19;    // panels only
+    Custom custom = 21;
     Empty empty = 20;
   }
 }
@@ -341,6 +343,16 @@ message View {
     google.protobuf.Struct waterfall = 2;  // EXT-54
     google.protobuf.Struct traces = 3;     // EXT-70
   }
+}
+
+// ---- Custom: an extension's own kind, added without touching core or app code (James, [19372]). The extension
+// ships its .proto and a renderer page in its package; core and the node check `value` against that .proto as data;
+// the apps draw it with the renderer page in a sandboxed web view, or the fallback blocks where a page doesn't fit.
+
+message Custom {
+  string type = 1;                // the extension's message, e.g. "resolve.timeline"
+  google.protobuf.Any value = 2;
+  repeated Block fallback = 3;    // standard blocks
 }
 
 // ---- Empty: nothing yet, or what went wrong.
