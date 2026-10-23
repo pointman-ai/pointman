@@ -92,7 +92,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         for e in f.enum_type:
             enums[f".{f.package}.{e.name}"] = words(e)
 
-    def field_doc(msg_full: str, field) -> dict:
+    def field_doc(msg_full: str, field, at: list[str] | None = None) -> dict:
         msg, notes, path = messages[msg_full]
         idx = list(msg.field).index(field)
         doc = notes.get(path + (2, idx), "")
@@ -144,28 +144,34 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         return {"name": field.name, "type": ("list of " + typ) if repeated else typ, "required": required,
                 "optional": field.proto3_optional, "doc": doc, "limits": limits,
                 # the doors' one shorthand (5918 [19472]): plain words where a block goes are a text block
-                "words": field.type_name == ".pointman.v1.Block"}
+                "words": field.type_name == ".pointman.v1.Block",
+                # where it goes in the request: its fields' names from the top (`thread`, `task.title`, `page.after`;
+                # doors.rs keeps it too, and neither prints it: surfaces.py)
+                "at": at or [field.name]}
 
 
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
         return any(f.HasField("oneof_index") and not f.proto3_optional for f in msg.field)
 
-    def settable(msg_full: str, update: bool, depth: int = 0) -> list[dict]:
+    def settable(msg_full: str, update: bool, depth: int = 0, at: tuple = ()) -> list[dict]:
         """A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its
-        id), and one level into a message it holds (Task's Work), so `--title`, not `--work`."""
+        id), and one level into a message it holds (Task's Work), so `--title`, not `--work`. A message that can be left
+        out (`optional`: a Project's source) stays one input, as there's no telling its fields from its siblings'
+        (source's `target` and Work's)."""
         msg = messages[msg_full][0]
         out = []
         for g in msg.field:
             behaviors = list(g.options.Extensions[behavior_pb2.field_behavior])
             if OUTPUT_ONLY in behaviors or IDENTIFIER in behaviors:
                 continue
-            inner = g.type_name
-            if (g.type == 11 and g.label != 3 and depth == 0 and not inner.startswith(".google.")   # (a Struct is one value)
+            inner, here = g.type_name, [*at, g.name]
+            if (g.type == 11 and g.label != 3 and depth == 0 and not g.proto3_optional
+                    and not inner.startswith(".google.")   # (a Struct is one value)
                     and not inner.endswith(("Id", "Ref")) and not real_oneof(messages[inner][0])):
-                out += settable(inner, update, depth + 1)
+                out += settable(inner, update, depth + 1, tuple(here))
                 continue
-            d = field_doc(msg_full, g)
+            d = field_doc(msg_full, g, here)
             if update:
                 d["required"] = False
             out.append(d)
@@ -200,7 +206,11 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 # a custom verb acts on an item when its request names it (a field of the resource's name, or its id:
                 # ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
                 # …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
-                on_collection = verb not in STANDARD and not ({snake(noun), snake(noun) + "_id"} & set(fields))
+                # (a singleton, its pattern ending in a word of its own, has no collection: me/avatar:generate;
+                # typesasks, 5918 [19929])
+                singleton = pattern is not None and not pattern.rsplit("/", 1)[-1].startswith("{")
+                on_collection = (verb not in STANDARD and not singleton
+                                 and not ({snake(noun), snake(noun) + "_id"} & set(fields)))
                 if pattern is None:
                     path = None
                 else:
@@ -233,7 +243,8 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                             docs.append(d)
                         else:   # a list is changed by its _add and _remove when the request has them
                             edits = {n[:-4] for n in fields if n.endswith("_add")}
-                            docs += [d for d in settable(fl.type_name, verb == "Update") if d["name"] not in edits]
+                            docs += [d for d in settable(fl.type_name, verb == "Update", at=(fl.name,))
+                                     if d["name"] not in edits]
                         continue
                     if fl.name.endswith(("_add", "_remove")):
                         d = field_doc(req_full, fl)
@@ -244,9 +255,10 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                         continue
                     if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
                         docs += [{"name": "after", "type": "text", "required": False, "optional": True,
-                                  "doc": "The page after this one: the `next` of the last.", "limits": []},
+                                  "doc": "The page after this one: the `next` of the last.", "limits": [],
+                                  "at": [fl.name, "after"]},
                                  {"name": "limit", "type": "integer", "required": False, "optional": True,
-                                  "doc": "How many at most.", "limits": []}]
+                                  "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
                         continue
                     docs.append(field_doc(req_full, fl))
                 for d in docs:
@@ -259,7 +271,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 if whole and verb == "Update":   # the id from the path is the argument; the block itself a file
                     positional = [f"{own}_id"]
                     docs.insert(0, {"name": f"{own}_id", "type": f"{own} id", "required": True, "optional": False,
-                                    "doc": f"The {own}.", "limits": []})
+                                    "doc": f"The {own}.", "limits": [], "at": [whole, "id"]})
                 if verb == "Create":   # what it's called or says: a required title or text first, else its words
                     words = ("Markdown", "a title", "text")
                     positional = ([d["name"] for d in docs if d["required"] and d["type"] in words][:1]
