@@ -56,6 +56,36 @@ message ApprovalAsk {
   models never loosens approvals.
 - The shapes are illustrative.
 
+## Every value has a real type
+
+James, 5918 [19324]: "I want us to instead be very strongly typed across the stack, so I want via protobuf to define
+specific types and how those should be validated". JSON only carries values; the type lives in the .proto, and every
+language gets it from there, so a function that wants a post id won't take a thread id.
+
+```proto
+message Post {
+  string id = 1        [(pointman.id) = POST];   // PostId everywhere, "post_1803" on the wire
+  string reply_to = 2  [(pointman.id) = POST];
+  google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
+  repeated Mention mentions = 4;                 // typed objects, not loose strings
+  string text = 5      [(buf.validate.field).string.max_len = 40000];
+}
+```
+
+| Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
+|---|---|---|---|---|
+| id, reply_to | PostId | PostId | PostID | `"post_1803"` |
+| created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
+| mentions | Vec<Mention> | list[Mention] | [Mention] | `[{…}]` |
+| text | String, at most 40,000 | str, checked | String | `"…"` |
+
+- **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
+  channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
+  string type; our plugin makes the Python and Swift ones.
+- **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
+- **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
+  (`buf.validate.field`), checked on the way in.
+
 ## Where it fits
 
 ```
@@ -144,8 +174,8 @@ cover those.
 ## Steps (TYPES-4 to TYPES-10, in Backlog until James approves)
 
 1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buffa, buf lint and breaking in CI; posts'
-   web calls, MCP tools and CLI commands from .proto, their JSON and OpenAPI unchanged, and buffa's JSON for them
-   compared against today's. Three days.
+   web calls, MCP tools and CLI commands from .proto, posts typed (PostId, ThreadId, Timestamp, Mention) and
+   validated. Three days.
 2. **The rest of the web API (TYPES-5).** A one-off script turns today's OpenAPI (234 operations, 285 schemas) into
    .proto; models.py is generated; served and generated specs must match. Three days.
 3. **The stream and jobs (TYPES-6).** All 17 message kinds and 38 job kinds, typed in Rust and Swift. Three days.
