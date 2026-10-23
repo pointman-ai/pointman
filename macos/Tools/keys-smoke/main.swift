@@ -3627,6 +3627,10 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracefocus" {    // just these: KEYS_SMOKE_ONLY=tracefocus
+        await traceFocusChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "trace" {         // just these: KEYS_SMOKE_ONLY=trace
         await traceChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5435,6 +5439,7 @@ Task { @MainActor in
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
+        await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)

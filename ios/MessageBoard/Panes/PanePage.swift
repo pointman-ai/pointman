@@ -117,7 +117,17 @@ struct PanePageView: View {
     #if os(macOS)
     /// loaded by itself, unless the last launch stopped responding while pages loaded (PageLoads)
     @State private var asked = PageLoads.automatic
+    @Environment(\.panelFocused) private var panelFocused
     #endif
+
+    /// the page takes the keys while its panel has the focus (MB-619); a phone's page takes a tap
+    private var takesKeys: Bool {
+        #if os(macOS)
+        panelFocused && pane.phase.takesInput
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         if let start = PanePageSandbox.url(pane: pane.id, path: path) {
@@ -136,7 +146,7 @@ struct PanePageView: View {
     }
 
     private func page(_ start: URL) -> some View {
-        PaneWebView(pane: pane, start: start) { pane.send($0) }
+        PaneWebView(pane: pane, start: start, keys: takesKeys) { pane.send($0) }
             .disabled(!pane.phase.takesInput)
             .accessibilityIdentifier("pane-page")
     }
@@ -151,6 +161,8 @@ typealias PaneWebRepresentable = UIViewRepresentable
 struct PaneWebView: PaneWebRepresentable {
     let pane: PaneSession
     let start: URL
+    /// its panel has the focus: the page takes the keys as it gets it (MB-619), not the panel left
+    var keys = false
     let send: (PaneInput) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(pane: pane.id, send: send) }
@@ -174,7 +186,12 @@ struct PaneWebView: PaneWebRepresentable {
 
     #if os(macOS)
     func makeNSView(context: Context) -> WKWebView { make(context) }
-    func updateNSView(_ web: WKWebView, context: Context) { context.coordinator.send = send }
+    func updateNSView(_ web: WKWebView, context: Context) {
+        context.coordinator.send = send
+        defer { context.coordinator.keys = keys }
+        guard keys, !context.coordinator.keys else { return }
+        DispatchQueue.main.async { web.window?.makeFirstResponder(web) }     // drawn by then
+    }
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "pointman")
     }
@@ -189,6 +206,8 @@ struct PaneWebView: PaneWebRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let pane: String
         var send: (PaneInput) -> Void
+        /// whether its panel had the focus at the last update: the page takes the keys as it gets it
+        var keys = false
 
         init(pane: String, send: @escaping (PaneInput) -> Void) {
             self.pane = pane

@@ -102,6 +102,7 @@ struct PaneTraceView: View {
             let axis = tree.axis(scope: scopeItem(tree, rows: rows, selected: sel), now: now)
             let note = self.note(rows: rows, tree: tree)
             #if os(macOS)
+            let _ = TraceProbe.drawn(id, width: width)
             let _ = TraceProbe.note(id, .init(rows: rows.map(\.id), selected: sel, card: card, pinned: pinned, filter: filter,
                                              filtering: focus == .filter, rowsHaveKeys: focus == .rows, note: note,
                                              axis: (axis.from, axis.to, axis.breaks.count)))
@@ -429,10 +430,22 @@ struct PaneTraceView: View {
 
     func focusRows() { focus = .rows }
 
-    var hasFocus: Bool { focus == .rows }
-
     #if os(macOS)
-    var panelHasFocus: Bool { panelFocused }
+    /// It should have the keys: its panel has the focus, and it can take them (not while its pane is still opening).
+    var wantsKeys: Bool { panelFocused && enabled }
+
+    /// The keys to its rows while its panel has the focus, and away from it once the panel hasn't (MB-619; James, 1018
+    /// [19150]: with the trace's panel focused, ↑↓ and j/k moved the thread above). Asked again a moment later, since a
+    /// view just drawn can miss the first ask; a change of mind before then cancels it (`task(id:)`).
+    func takeKeys(_ want: Bool) async {
+        guard want else {
+            if focus != nil { focus = nil }
+            return
+        }
+        if focus == nil { focus = .rows }
+        try? await Task.sleep(for: .milliseconds(120))
+        if !Task.isCancelled, focus == nil { focus = .rows }
+    }
     #endif
 
     /// A compact trace's ↩: `/trace thread <n>` (patchbay, 17979 [18125]), run in that thread (commands/run), whose answer
@@ -462,10 +475,15 @@ struct PaneTraceList: View {
     @FocusState private var keys: Bool
     #if os(macOS)
     @Environment(\.panelFocused) private var panelFocused
+    /// greyed while its pane opens: it takes the keys once it can (MB-619)
+    @Environment(\.isEnabled) private var isEnabled
     #endif
 
     var body: some View {
         let sel = traces.first { $0.id == selected }?.id ?? traces.first?.id
+        #if os(macOS)
+        let _ = TraceProbe.noteList(sel, keys: keys)
+        #endif
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(traces, id: \.id) { t in
                 PaneTraceView(id: t.id, trace: t.trace)
@@ -482,7 +500,13 @@ struct PaneTraceList: View {
         .focusable()
         .focusEffectDisabled()
         .focused($keys)
-        .onChange(of: panelFocused, initial: true) { _, now in if now { keys = true } }
+        .task(id: panelFocused && isEnabled) {        // the keys while its panel has the focus, none after (MB-619)
+            let want = panelFocused && isEnabled
+            keys = want
+            guard want else { return }
+            try? await Task.sleep(for: .milliseconds(120))          // a view just drawn can miss the first ask
+            if !Task.isCancelled, !keys { keys = true }
+        }
         .onKeyPress(phases: [.down, .repeat]) { _ in
             let at = traces.firstIndex { $0.id == sel } ?? 0
             switch Keys.shared.pressed(in: "trace") {
@@ -519,9 +543,20 @@ struct PaneTraceList: View {
 
     static var on = false
     static var seen: [String: Seen] = [:]
+    /// the Live list's: the trace it has picked, whether it has the keys, and the width the trace was last drawn at
+    static var list: (selected: String?, keys: Bool)?
+    static var width: [String: CGFloat] = [:]
 
     static func note(_ id: String, _ s: Seen) {
         if on { seen[id] = s }
+    }
+
+    static func drawn(_ id: String, width: CGFloat) {
+        if on { self.width[id] = width }
+    }
+
+    static func noteList(_ selected: String?, keys: Bool) {
+        if on { list = (selected, keys) }
     }
 }
 #endif
@@ -568,8 +603,7 @@ private struct TraceKeys: ViewModifier {
             .focusEffectDisabled()
             .focused(focus, equals: .rows)
             .onKeyPress(phases: [.down, .repeat]) { _ in key() }
-            .onChange(of: view.panelHasFocus, initial: true) { _, now in if now { view.focusRows() } }
-            .onAppear { if view.panelHasFocus { view.focusRows() } }
+            .task(id: view.wantsKeys) { await view.takeKeys(view.wantsKeys) }
     }
 
     private func key() -> KeyPress.Result {
@@ -670,8 +704,11 @@ private struct TraceAxisHeader: View {
                     context.draw(words, at: CGPoint(x: tick.x + 4, y: size.height / 2), anchor: .leading)
                 }
             }
-            .frame(width: laneWidth, height: 26)
+            // the room the panel gives, not a width worked out before: a panel made narrower left it wider than the
+            // panel, off its right edge and over the panel on its left (MB-620)
+            .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
             .padding(.leading, narrow ? Space.m : Space.s)
+            .padding(.trailing, narrow ? Space.m : 0)
         }
         .frame(height: 28)
         .accessibilityHidden(true)
@@ -727,13 +764,13 @@ struct TraceRowView: View, Equatable {
             if l.narrow {
                 VStack(alignment: .leading, spacing: 2) {
                     tree.frame(maxWidth: .infinity, alignment: .leading).frame(height: 26)
-                    TraceLane(look: l).frame(width: l.laneWidth, height: 18)
-                        .padding(.leading, Space.m)
+                    TraceLane(look: l).frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18)     // the panel's width (MB-620)
+                        .padding(.horizontal, Space.m)
                 }
             } else {
                 HStack(spacing: Space.s) {
                     tree.frame(width: l.treeWidth, alignment: .leading)
-                    TraceLane(look: l).frame(width: l.laneWidth)
+                    TraceLane(look: l).frame(maxWidth: .infinity)                 // the panel's width (MB-620)
                 }
             }
         }
