@@ -46,7 +46,12 @@ import SwiftUI
     compact["state"] = .string("live")
     compact["thread"] = .number(17856)
     // started as long ago as its spans run, so now is just past its last, as a running trace's is
-    let last = (fixture["spans"]?.list ?? []).compactMap { $0.object?["end_ms"]?.double ?? $0.object?["start_ms"]?.double }.max() ?? 0
+    var last = 0.0
+    if case .array(let spans)? = fixture["spans"] {
+        for case .object(let span) in spans {
+            if case .number(let ms)? = span["end_ms"] ?? span["start_ms"] { last = max(last, ms) }
+        }
+    }
     compact["started"] = .string(PaneTime.text(Date().addingTimeInterval(-last / 1000 - 20)))
     let list: JSONValue = .object(["type": .string("traces"), "id": .string("recent"), "days": .number(7), "more": .bool(false),
                                    "items": .array([item(17856, "Security fixes", live: true, ago: 0, agents: ["pm-cli", "cairn"]),
