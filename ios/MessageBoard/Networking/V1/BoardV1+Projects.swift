@@ -131,6 +131,19 @@ extension BoardV1 {
         }
     }
 
+    /// Moves a task or an epic to another project (MB-625), with everything under it: under `parent` (an epic there),
+    /// else straight under the project, its revision as If-Match. It keeps its id and gets a ref there; core answers
+    /// with it as it is now. A stale revision is a 409; an archived project, an epic elsewhere or a guest are refused in
+    /// a sentence.
+    func transfer(_ item: String, to project: String, under parent: String? = nil, revision: Int, in ws: String) async throws -> Item {
+        switch try await client.editItem(path: .init(item: item, ws: ws), headers: .init(ifMatch: "\(revision)"),
+                                         body: .json(.init(parent: parent, project: project))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't move it there.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// An item's own thread (`thr_868`), made the first time it's asked for: in its project's
     /// channel, titled with its ref. Read and reply to it with the thread routes.
     func thread(of item: String, in ws: String) async throws -> String {

@@ -98,6 +98,9 @@ final class ProjectsModel {
     /// refs and ids core said aren't there for you (deleted, or not yours to see), looked up for a task's references
     /// (MB-610): its card still links them, and says so
     private(set) var missing: Set<String> = []
+    /// refs items had before they moved to another project (MB-627: MB-12, now VOICE-7), by ref: links and text written
+    /// with the old one still open it
+    private(set) var formerRefs: [String: String] = [:]
     /// the card the Mac's task keys act on (keys.toml's task.*): the focused Project panel's selected card, or a task's
     /// card open on its own in the focused panel
     @ObservationIgnored var keyTask: String?
@@ -249,9 +252,10 @@ final class ProjectsModel {
         items[id] = placed
     }
 
-    /// An item by its id, or by its ref (`MB-12`: a link to it, a post's task chip).
+    /// An item by its id, or by its ref (`MB-12`: a link to it, a post's task chip), or by a ref it had before it moved
+    /// to another project (MB-627): a live ref wins, as in core.
     func item(_ idOrRef: String) -> BoardV1.Item? {
-        items[idOrRef] ?? items.values.first { $0.ref == idOrRef }
+        items[idOrRef] ?? items.values.first { $0.ref == idOrRef } ?? formerRefs[idOrRef].flatMap { items[$0] }
     }
 
     /// The tasks a card refers to that aren't loaded (its Needs and its parent, often on another board), each fetched
@@ -260,17 +264,22 @@ final class ProjectsModel {
         let v1 = BoardV1(api)
         for ref in Set(refs) where item(ref) == nil && !missing.contains(ref) {
             do {
-                took(try await v1.item(ref, in: ws))
+                took(try await v1.item(ref, in: ws), asked: ref)     // a ref it had before it moved still finds it (MB-627)
             } catch let failure as BoardV1.Failure where failure.status == 404 || failure.status == 403 {
                 missing.insert(ref)
             } catch {}                              // offline: it's looked up again next time
         }
     }
 
-    /// An item changed on the board (an `item.*` event, or a fetch): keep the newest copy.
-    func took(_ item: BoardV1.Item) {
+    /// An item changed on the board (an `item.*` event, or a fetch): keep the newest copy. `asked`, the ref it was
+    /// fetched by: one it had before (MB-12, now VOICE-7) still finds it. Moved to another project, it leaves the old
+    /// board and joins the new one, if that's loaded.
+    func took(_ item: BoardV1.Item, asked: String? = nil) {
+        if let asked, asked != item.id, asked != item.ref, !asked.hasPrefix("item_") { formerRefs[asked] = item.id }
         if let known = items[item.id], known.revision > item.revision { return }
+        let was = items[item.id]?.projectKey
         items[item.id] = item
+        if let was, was != item.projectKey { boards[was]?.removeAll { $0 == item.id } }
         if let key = item.projectKey, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
             ids.append(item.id)
             boards[key] = ids
@@ -320,10 +329,10 @@ final class ProjectsModel {
 
 // MARK: closing and deleting a task, from anywhere (MB-576)
 
-/// Duplicate of…, Delete… or Open a Reference… asked on a task: its picker or its confirm shows while this is set
-/// (AppModel.taskAsked).
+/// Duplicate of…, Delete…, Open a Reference… or Move to Project… asked on a task: its picker or its confirm shows while
+/// this is set (AppModel.taskAsked).
 struct TaskAsk: Identifiable, Equatable {
-    enum Kind { case duplicate, delete, references }
+    enum Kind { case duplicate, delete, references, move }
     let kind: Kind
     /// the task's id
     let item: String
@@ -396,7 +405,7 @@ extension AppModel {
     }
 }
 
-/// Duplicate of…'s picker and Delete…'s confirm, asked anywhere (a task's menus, the Mac's keys): on the window's root,
+/// Duplicate of…'s picker, Delete…'s confirm and Move to Project…'s picker, asked anywhere (a task's menus, the Mac's keys): on the window's root,
 /// in both apps, and in a card's sheet on iOS for the asks made in it (`sheet`). The picker's Return picks and Esc backs
 /// out; the confirm's Return deletes and Esc cancels.
 struct TaskCloseAsks: ViewModifier {
@@ -407,6 +416,7 @@ struct TaskCloseAsks: ViewModifier {
     private var deleting: TaskAsk? { asked?.kind == .delete ? asked : nil }
     private var duplicating: TaskAsk? { asked?.kind == .duplicate ? asked : nil }
     private var referring: TaskAsk? { asked?.kind == .references ? asked : nil }
+    private var moving: TaskAsk? { asked?.kind == .move ? asked : nil }
 
     func body(content: Content) -> some View {
         content
@@ -415,6 +425,9 @@ struct TaskCloseAsks: ViewModifier {
             }
             .sheet(item: Binding(get: { referring }, set: { if $0 == nil, referring != nil { model.taskAsked = nil } })) { ask in
                 ReferencePicker(ask: ask)       // Open a Reference… (MB-610)
+            }
+            .sheet(item: Binding(get: { moving }, set: { if $0 == nil, moving != nil { model.taskAsked = nil } })) { ask in
+                MovePicker(ask: ask)            // Move to Project… (MB-627)
             }
             .alert(deleting.map { "Delete \($0.name)?" } ?? "",
                    isPresented: Binding(get: { deleting != nil }, set: { if !$0, deleting != nil { model.taskAsked = nil } }),
@@ -472,6 +485,196 @@ struct DuplicatePicker: View {
     private func loadBoard() async {
         guard let key = model.projects.items[ask.item]?.projectKey, model.projects.boards[key] == nil, let api = model.api,
               let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        await model.projects.loadBoard(key, api: api, ws: ws)
+    }
+}
+
+// MARK: moving a task to another project (MB-627)
+
+extension ProjectsModel {
+    /// What's under a task or an epic, as loaded (its subtasks, and theirs): core moves them with it.
+    func under(_ id: String) -> [BoardV1.Item] {
+        var out: [BoardV1.Item] = [], next = [id], seen: Set<String> = [id]
+        while let parent = next.popLast() {
+            let ref = items[parent]?.ref
+            for it in items.values where !seen.contains(it.id) && it.parentKey != nil && (it.parentKey == parent || it.parentKey == ref) {
+                seen.insert(it.id)
+                out.append(it)
+                next.append(it.id)
+            }
+        }
+        return out
+    }
+
+    /// Move to Project…'s projects: every live one but its own, in their order; typing finds one by its name or key.
+    func moveProjects(for id: String) -> [KeyPick] {
+        let own = items[id]?.projectKey
+        return projects.compactMap { p in
+            guard let key = p.ref, key != own else { return nil }
+            return KeyPick(id: key, title: p.title, mark: .key(key), also: key)
+        }
+    }
+
+    /// Then where in it: None (straight under the project) first, then its open epics in their order.
+    func moveEpics(in key: String) -> [KeyPick] {
+        let epics = (boards[key] ?? []).compactMap { items[$0] }
+            .filter { $0.level == "epic" && !Self.closed($0.category) }
+            .sorted { $0.rank < $1.rank }
+        return [KeyPick(id: MovePicker.none, title: "None", detail: "straight under \(key)")]
+            + epics.map { KeyPick(id: $0.ref ?? $0.id, title: $0.title, detail: $0.ref, also: $0.ref ?? "") }
+    }
+
+    /// What the move changes, said before it's made: "MB-12 becomes VOICE-·, its sprint and milestone are cleared, its 3
+    /// subtasks move with it". Its number there is core's to give; a sprint, a milestone or subtasks it hasn't go unsaid.
+    func moveLine(_ id: String, to key: String) -> String {
+        guard let it = items[id] else { return "" }
+        var parts = ["\(it.ref ?? "It") becomes \(key)-·"]
+        switch (it.sprintName != nil, it.milestoneName != nil) {
+        case (true, true): parts.append("its sprint and milestone are cleared")
+        case (true, false): parts.append("its sprint is cleared")
+        case (false, true): parts.append("its milestone is cleared")
+        case (false, false): break
+        }
+        let n = under(id).count
+        if n == 1 { parts.append("its subtask moves with it") } else if n > 1 { parts.append("its \(n) subtasks move with it") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Moves a task, with everything under it, to another project, under one of its epics or none (core's item PATCH:
+    /// `project`, `parent`, its revision as If-Match). It keeps its id, and so its own thread, posts and links: the card
+    /// shows its ref there at once, the old board drops it and the new one gains it. What was under it is read again,
+    /// each with its ref there. Core's refusal, or a stale revision's 409, is thrown with nothing changed here.
+    func transfer(_ id: String, to key: String, under epic: String?, api: API, ws: String) async throws {
+        guard let it = items[id] else { return }
+        let below = under(id)
+        let v1 = BoardV1(api)
+        transferred(try await v1.transfer(id, to: key, under: epic, revision: it.revision, in: ws), from: it.ref)
+        for child in below {
+            if let old = child.projectKey { boards[old]?.removeAll { $0 == child.id } }
+            if let fresh = try? await v1.item(child.id, in: ws) { transferred(fresh, from: child.ref) }
+        }
+    }
+
+    /// A task moved to another project (its PATCH here, or `item.moved` with `to_ref` from anywhere): core's copy, and its
+    /// old ref kept, so links and text written with it still open it.
+    func transferred(_ item: BoardV1.Item, from ref: String?) {
+        if let ref, ref != item.ref { formerRefs[ref] = item.id }
+        took(item)
+    }
+}
+
+extension AppModel {
+    /// Whether Move to Project… can move it: a task of core's, on a board that isn't archived (read-only until it's
+    /// restored). Core refuses the rest in a sentence (guests, a project there that's archived).
+    func canMove(_ id: String) -> Bool {
+        guard let it = projects.items[id] else { return false }
+        return it.level == "task" && !onArchivedBoard(it)
+    }
+
+    /// Move to Project…: the projects to pick from, then an epic there.
+    func askMove(_ id: String, inSheet: Bool = false) { if canMove(id) { ask(.move, id, inSheet) } }
+
+    /// After the picks: the card shows its ref there and the notice says so; core's sentence if it refuses. A stale
+    /// revision (someone changed it meanwhile) reads it again, so trying again works.
+    func moveTask(_ id: String, to key: String, under epic: String?) async {
+        guard let api else { return }
+        let name = projects.items[id]?.ref ?? "it"
+        do {
+            guard let ws = try await workspaceID(BoardV1(api)) else { return }
+            do {
+                try await projects.transfer(id, to: key, under: epic, api: api, ws: ws)
+                notice = "\(name) is now \(projects.items[id]?.ref ?? key)"
+            } catch let failure as BoardV1.Failure where failure.status == 409 {
+                if let fresh = try? await BoardV1(api).item(id, in: ws) { projects.took(fresh) }
+                notice = "Couldn't move \(name): \(Self.staleMove)"
+            }
+        } catch {
+            notice = LoadFailure.line("Couldn't move \(name)", error)
+        }
+    }
+
+    /// what a 409 says: core's words name revisions
+    static let staleMove = "someone changed it just now. Try again."
+}
+
+/// Move to Project… (MB-627; James, thread 5918 [19407]), by keyboard (KeyPicker): type to find a project by its name or
+/// key, Return; then an epic there, None first, under a line saying what the move changes; Return moves it, Esc goes
+/// back a step, and from the projects closes it.
+struct MovePicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let ask: TaskAsk
+    /// the project picked: its epics show next
+    @State var project: String?
+
+    /// None's row: straight under the project
+    static let none = "none"
+
+    var body: some View {
+        #if os(macOS)
+        picker
+            .padding(Space.xl)
+            .frame(width: 460)
+        #else
+        NavigationStack {
+            picker
+                .padding(.horizontal, Space.l)
+                .navigationTitle(project == nil ? "Move to Project" : "Under an Epic")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if project == nil { Button("Cancel") { dismiss() } } else { Button("Back") { project = nil } }
+                    }
+                }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var picker: some View {
+        if let project {
+            VStack(spacing: Space.s) {
+                Text(Self.epicTitle(ask, project)).font(.headline)
+                Text(model.projects.moveLine(ask.item, to: project))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("move-line")
+                KeyPicker(title: nil, prompt: "Find an epic", rows: model.projects.moveEpics(in: project),
+                          pick: { row, _ in
+                              dismiss()
+                              Task { await model.moveTask(ask.item, to: project, under: row.id == Self.none ? nil : row.id) }
+                          }, back: { self.project = nil })
+                    .padding(.top, Space.xs)
+            }
+            .id(project)                                    // a new picker, with the keys
+            .accessibilityIdentifier("move-epic-picker")
+            .task(id: project) { await load(project) }
+        } else {
+            KeyPicker(title: Self.title(ask), prompt: "Find a project", rows: model.projects.moveProjects(for: ask.item),
+                      pick: { row, _ in project = row.id }, back: { dismiss() })
+                .overlay { if model.projects.projects.count < 2 && model.projects.loadedOnce { Text("There's no other project").foregroundStyle(.secondary) } }
+                .accessibilityIdentifier("move-picker")
+                .task { await loadOwn() }
+        }
+    }
+
+    /// "Move MB-12 to…"
+    static func title(_ ask: TaskAsk) -> String { "Move \(ask.name) to…" }
+
+    /// "Move MB-12 to VOICE, under…"
+    static func epicTitle(_ ask: TaskAsk, _ project: String) -> String { "Move \(ask.name) to \(project), under…" }
+
+    /// the projects, and the task's own board (what's under it), when they aren't loaded here yet (My work, a link)
+    private func loadOwn() async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        if model.projects.projects.isEmpty { await model.projects.loadProjects(api, ws: ws) }
+        if let key = model.projects.items[ask.item]?.projectKey, model.projects.boards[key] == nil {
+            await model.projects.loadBoard(key, api: api, ws: ws)
+        }
+    }
+
+    /// the project picked, for its epics
+    private func load(_ key: String) async {
+        guard model.projects.boards[key] == nil, let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         await model.projects.loadBoard(key, api: api, ws: ws)
     }
 }

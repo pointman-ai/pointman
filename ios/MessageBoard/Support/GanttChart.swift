@@ -1164,6 +1164,7 @@ struct GanttNameRow: View, Equatable {
             }
             .accessibilityLabel([row.ref, row.title].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
+            .contextMenu { if row.kind == .task, let item = row.item { TaskCloseItems(item: item) } }   // a task's menu (MB-627)
         }
     }
 }

@@ -76,6 +76,7 @@ struct MacActions {
         case "task.close_done", "task.close_not_needed", "task.close_duplicate": return keyTask.map(model.canClose) ?? false
         case "task.delete": return keyTask.map(model.canDelete) ?? false
         case "task.references": return keyTask.map { !model.references(of: $0).isEmpty } ?? false   // MB-610
+        case "task.move_project": return keyTask.map(model.canMove) ?? false                            // MB-627
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -177,6 +178,9 @@ struct MacActions {
         case "task.references":                             // Open a Reference…: its picker (MB-610)
             guard let task = keyTask, !model.references(of: task).isEmpty else { return false }
             model.askReferences(task)
+        case "task.move_project":                           // Move to Project…: its picker (MB-627)
+            guard let task = keyTask, model.canMove(task) else { return false }
+            model.askMove(task)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

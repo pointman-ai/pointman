@@ -185,6 +185,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
 | Archived projects (MB-537) | Projects: long-press a board → Archive Project…; its folded Archived section, each board with when it was archived and Restore | the sidebar's Projects: a row's menu, the panel's ⋯ or the board's header → Archive Project…, or ⇧⌘A (`project.archive`) on the focused board or the sidebar's row; Archived under Projects, folded each launch |
 | Closing and deleting a task (MB-576) | long-press a card (the board, the Schedule, My work), or a card's ⋯ → Close as › Done / Not needed / Duplicate of…, Delete… | a card's menu or its card's ⋯, or ⌥⌘↩ / ⌥⌘X / ⌥⌘O / ⌥⌘⌫ (`task.*`) on the focused board's selected card or a task's card on its own |
+| Moving a task to another project (MB-627) | long-press a task (its card on the board, My work, the Schedule, the Timeline and Roadmap), or a card's ⋯ → Move to Project… | a task's menu or its card's ⋯, or ⌥⌘P (`task.move_project`) on the focused board's selected card or a task's card on its own: a `KeyPicker` of projects, then of epics there |
 | A task's references (MB-610) | tap one: a Need, Under, a person, the status chip, a mover; or the card's ⋯ → Open a Reference… | click one, or ⌥⌘L (`task.references`) on the focused board's selected card or a task's card on its own: a `KeyPicker` of them |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
@@ -200,6 +201,24 @@ closed task (core refuses "it's already Done") and on an archived board, which i
 `DELETE …/items/{item}`; the board drops it and an open card puts itself away. Both asks live on each app's root
 (`TaskCloseAsks`), and in a card's sheet on iOS. Core's refusals show in its words, the card left as it was. A closed
 task's card says how it closed (`OutcomeChip`): "Not needed", or "Duplicate of MB-123", which opens the original.
+
+### Moving a task to another project
+
+James, thread 5918 [19407] (MB-627; core's half is MB-625, docs/dev/projects.md, "Moving a task to another project"). A
+task's menu (`TaskCloseItems`, so wherever a task shows: its board card, My work, the Schedule, the Timeline and Roadmap
+rows, its card's ⋯) starts with **Move to Project…**; ⌥⌘P on the Mac. It asks in two `KeyPicker`s (`MovePicker`): the
+live projects but its own, then None (straight under the project) and that project's open epics, under a line saying
+what changes ("MB-12 becomes VOICE-·, its sprint and milestone are cleared, its 3 subtasks move with it";
+`ProjectsModel.moveLine` names only what it has). Esc goes back a step. The pick is the item PATCH, `project` and
+`parent`, with its revision as If-Match (`BoardV1.transfer`). Core's answer is the task as it is now: its card shows the
+new ref at once, the old board drops it, the new one (if loaded) gains it, and what was under it is read again. Every
+`item.moved` with `to_ref`, from anywhere, does the same (`ProjectsModel.transferred`). Old refs stay in
+`ProjectsModel.formerRefs`, so `item("MB-12")` still finds VOICE-7, and a link opening it by the old ref learns it from
+core's answer. Its own thread stays in the old project's channel: the card opens `item.thread`, never one looked up by
+project (cairn, thread 5918). Off on an archived board; core's refusals (an archived project, an epic elsewhere, a
+guest) show in its words, and a stale revision's 409 says someone changed it and reads it again, so trying again works.
+The move shows in its card's activity as "james moved it to VOICE · MB-12 is now VOICE-7", with no Undo (core moves it
+back instead).
 
 ### A task's references
 

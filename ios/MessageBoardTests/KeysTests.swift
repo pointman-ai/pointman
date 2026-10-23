@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 204)
+        XCTAssertEqual(keys.actions.count, 205)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -182,6 +182,8 @@ final class KeysTests: XCTestCase {
             "post.pin": ["shift+p"], "post.pin_side": ["opt+shift+p"],
             "pinned.next": ["j", "down"], "pinned.previous": ["k", "up"], "pinned.first": ["g>g", "home"], "pinned.last": ["shift+g", "end"],
             "pinned.open": ["enter", "l"], "pinned.unpin": ["delete", "shift+p"],
+            // moving the selected task to another project (MB-627, thread 5918): ⌥⌘P, P for project, beside the task keys' ⌥⌘
+            "task.move_project": ["opt+cmd+p"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

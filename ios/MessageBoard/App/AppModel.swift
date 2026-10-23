@@ -1018,6 +1018,10 @@ final class AppModel {
             if ["item.created", "item.updated"].contains(e._type), e.item?.level == "project" {
                 projectsChanged = true                       // a project renamed or moved on, as the sidebars list it
             }
+            if e._type == "item.moved", let m = e.move, m.toRef != nil, let it = e.item {   // to another project, here or anywhere
+                projects.transferred(it, from: m.fromRef)   // (MB-627): the old board drops it, the new one gains it
+                continue
+            }
             if e._type == "project.archived" || e._type == "project.restored" {   // here or anywhere (MB-537)
                 Task {
                     await connectedProjects.load(api)

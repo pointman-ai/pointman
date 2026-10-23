@@ -269,6 +269,15 @@ keys = ["opt+cmd+l"]
 doc = "Pick one of the selected task's references (what it needs, what it's under, its people, its links) and open it"
 on = ["mac"]
 
+# Moving a task to another project (MB-627; James, thread 5918 [19407])
+
+[[action]]
+id = "task.move_project"
+name = "Move Task to Project…"
+keys = ["opt+cmd+p"]
+doc = "Move the selected task to another project, then under one of its epics or none: it keeps its thread, posts and links, gets a ref there, and its old ref still opens it"
+on = ["mac"]
+
 # Go
 
 [[action]]
