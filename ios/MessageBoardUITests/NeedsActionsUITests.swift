@@ -2,8 +2,8 @@ import XCTest
 
 /// Mark Complete and Dismiss in the iPhone's Needs you (MB-616; James, thread 649 [18966]): a row's swipe shows both, a
 /// long press opens the menu with both, and either takes the row off at once with an Undo toast; Undo brings it back.
-/// With NEEDS_CALLS, the calls go too: a post's Mark Complete and a done record's Dismiss, each gone from core's lists
-/// once the Undo's run out. Against a local core with two posts asking you something and a blocked and a done record:
+/// With NEEDS_CALLS, the calls go too: a post's Mark Complete, a done record's Dismiss and a blocked one's, each gone
+/// from core's lists once the Undo's run out. Against a local core with two posts asking you something and a blocked and a done record:
 ///   TEST_RUNNER_NEEDS_SERVER=http://127.0.0.1:8861 TEST_RUNNER_NEEDS_TOKEN=mb_… [TEST_RUNNER_NEEDS_CALLS=1] \
 ///   xcodebuild test-without-building … -only-testing:MessageBoardUITests/NeedsActionsUITests
 final class NeedsActionsUITests: XCTestCase {
@@ -73,12 +73,20 @@ final class NeedsActionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Dismiss"].waitForExistence(timeout: 5))
         app.buttons["Dismiss"].tap()
         XCTAssertTrue(has("cargo build --release").waitForNonExistence(timeout: 3))
+        // and the blocked session dismissed by its swipe: core's dismiss (release 45)
+        blocked.swipeLeft()
+        XCTAssertTrue(app.buttons["Dismiss"].waitForExistence(timeout: 5))
+        app.buttons["Dismiss"].tap()
+        XCTAssertTrue(has("rm -rf build/").waitForNonExistence(timeout: 3))
+        let session = "mac-m4/sessions/configurate/permission"
         let end = Date().addingTimeInterval(15)
-        while Date() < end, needs(server, token, has: "Keep the old sidebar order") || records(server, token).contains("mac-m4/health/build") {
+        while Date() < end, needs(server, token, has: "Keep the old sidebar order")
+                || !Set(records(server, token)).isDisjoint(with: ["mac-m4/health/build", session]) {
             Thread.sleep(forTimeInterval: 0.5)
         }
         XCTAssertFalse(needs(server, token, has: "Keep the old sidebar order"), "core took the done")
         XCTAssertFalse(records(server, token).contains("mac-m4/health/build"), "core took the seen")
+        XCTAssertFalse(records(server, token).contains(session), "core took the dismiss")
         XCTAssertTrue(has("can I ship it tonight").exists, "the rest stay")
         shot(app, "needs-after-calls")
     }
