@@ -15,6 +15,8 @@
 //!   itself, so its paths aren't dropped for a silence.
 //! - **ALPN `pointman/video/1`** (docs/dev/video.md): a video pane's stream, the same way, with the video
 //!   attach; once attached the node writes only its frames on it (video.rs).
+//! - **ALPN `pointman/call/1`** (docs/dev/call.md): a call pane's stream, the same way, with the call attach;
+//!   once attached both ways are length-prefixed frames, an empty one a ping (call.rs, [`direct::call_wire`]).
 //! - **A stranger holds nothing:** anyone with the node's ID can reach it before attaching (through the relay
 //!   or a forwarded port), so no unidirectional streams and no datagrams, at most [`STREAMS_EACH`]
 //!   bidirectional streams a connection with small receive windows, at most [`CONNECTIONS`] connections, and
@@ -43,6 +45,8 @@ use crate::relays::{Relay, Relays};
 pub const ALPN: &[u8] = b"pointman/term/1";
 /// A video pane's frames (video.rs).
 pub const VIDEO_ALPN: &[u8] = b"pointman/video/1";
+/// A call pane's sound (call.rs).
+pub const CALL_ALPN: &[u8] = b"pointman/call/1";
 /// iroh connections at once.
 pub const CONNECTIONS: usize = 16;
 /// Bidirectional streams a connection may have open.
@@ -141,8 +145,8 @@ fn transport() -> QuicTransportConfig {
 pub type Also = (&'static [u8], Arc<dyn Fn(Connection) -> BoxFuture + Send + Sync>);
 pub type BoxFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
-/// The endpoint while it's up: each stream it's given goes to `on` as a path (a terminal's or a video pane's,
-/// by its connection's ALPN), and `moved` is called when its relay changes.
+/// The endpoint while it's up: each stream it's given goes to `on` as a path (a terminal's, a video pane's or a
+/// call pane's, by its connection's ALPN), and `moved` is called when its relay changes.
 pub struct Iroh {
     pub endpoint: Endpoint,
     accepting: tokio::task::JoinHandle<()>,
@@ -217,7 +221,7 @@ impl Iroh {
         moved: Arc<dyn Fn() + Send + Sync>,
         also: Vec<Also>,
     ) -> Result<Iroh, String> {
-        let mut alpns = vec![ALPN.to_vec(), VIDEO_ALPN.to_vec()];
+        let mut alpns = vec![ALPN.to_vec(), VIDEO_ALPN.to_vec(), CALL_ALPN.to_vec()];
         alpns.extend(also.iter().map(|(alpn, _)| alpn.to_vec()));
         let also = Arc::new(also);
         // the list as it is now, and its changes from here on
@@ -287,6 +291,7 @@ impl Iroh {
                     let proto = match conn.alpn() {
                         a if a == ALPN => Proto::Term,
                         a if a == VIDEO_ALPN => Proto::Video,
+                        a if a == CALL_ALPN => Proto::Call,
                         _ => return conn.close(VarInt::from_u32(0), b""),
                     };
                     // a connection none of whose streams has attached by then goes, and its streams with it
@@ -301,7 +306,7 @@ impl Iroh {
                             }
                         });
                     }
-                    // one stream a terminal (or video pane), each a path; past iroh's budget, one is turned away
+                    // one stream a terminal (or pane), each a path; past iroh's budget, one is turned away
                     loop {
                         let (send, recv) = match conn.accept_bi().await {
                             Ok(s) => s,
@@ -309,7 +314,10 @@ impl Iroh {
                         };
                         match Conn::take_up_to(&live, STREAMS) {
                             Some(c) => {
-                                let mut wire = direct::lines_wire(recv, send);
+                                let mut wire = match proto {
+                                    Proto::Call => direct::call_wire(recv, send),
+                                    _ => direct::lines_wire(recv, send),
+                                };
                                 let attached = attached.clone();
                                 wire.on_attach = Some(Box::new(move || attached.store(true, Ordering::SeqCst)));
                                 on(wire, peer.clone(), c, proto)

@@ -39,6 +39,10 @@ def seen(env, rid, version, who="james"):
     return env["client"].post(f"{R}/{rid}/seen", headers=env[who], json={"version": version})
 
 
+def dismiss(env, rid, version, who="james"):
+    return env["client"].post(f"{R}/{rid}/dismiss", headers=env[who], json={"version": version})
+
+
 def mine(env, who="james") -> list[dict]:
     r = env["client"].get(R, headers=env[who])
     assert r.status_code == 200, r.text
@@ -221,6 +225,46 @@ def test_a_done_record_shows_until_seen_at_its_version(env):  # noqa: F811
 
     assert seen(env, "studio/checks/none", 1).status_code == 404
     assert seen(env, done["id"], 1, who="scene").status_code == 403       # agents have no Needs you
+
+
+def test_a_dismissed_record_is_hidden_until_it_changes(env):  # noqa: F811
+    """MB-616: a person takes a record off their Needs you without acting, whatever its state."""
+    bind(env)
+    ana = make_token(env["data"], "ana", "member", "human")
+    stuck = {**BUILD, "for": ["james", "ana"]}
+    assert report(env, stuck).status_code == 200
+    [shown] = mine(env)
+    v1 = shown["version"]
+    # blocked: seen doesn't hide it, a dismiss does, his alone, and his other apps hear at once
+    assert seen(env, stuck["id"], v1).status_code == 204 and len(mine(env)) == 1
+    start = cursor(env)
+    assert dismiss(env, stuck["id"], v1).status_code == 204
+    assert mine(env) == [] and changed(env, start) == [[]]
+    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [stuck["id"]]
+    # reported again as it was: still dismissed; changed: back, at a newer version
+    assert report(env, stuck).status_code == 200 and mine(env) == []
+    after = cursor(env)
+    assert report(env, {**stuck, "msg": "Apply 4 to add?"}).status_code == 200
+    [back] = mine(env)
+    assert back["version"] > v1 and changed(env, after) == [[stuck["id"]]]
+    # a late dismiss of the old version doesn't hide the new; one it never had is refused
+    assert dismiss(env, stuck["id"], v1).status_code == 204 and len(mine(env)) == 1
+    assert dismiss(env, stuck["id"], back["version"] + 1).status_code == 409
+    # failed or done, the same
+    for state in ("error", "done"):
+        assert report(env, {**stuck, "state": state, "kind": None}).status_code == 200
+        [r] = mine(env)
+        assert r["state"] == state
+        assert dismiss(env, stuck["id"], r["version"]).status_code == 204 and mine(env) == []
+    # cleared and made again: a new record, shown
+    assert report(env).status_code == 200 and report(env, stuck).status_code == 200
+    assert [r["id"] for r in mine(env)] == [stuck["id"]]
+    # only his own: someone else's, or none, is 404; agents have no Needs you
+    assert report(env, stuck, {**BUILD, "id": "studio/checks/anas", "for": ["ana"]}).status_code == 200
+    assert dismiss(env, "studio/checks/anas", 1).status_code == 404
+    assert dismiss(env, "studio/checks/none", 1).status_code == 404
+    assert dismiss(env, stuck["id"], 1, who="scene").status_code == 403
+    assert sorted(r["id"] for r in mine({**env, "ana": ana}, "ana")) == ["studio/checks/anas", stuck["id"]]
 
 
 def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa: F811

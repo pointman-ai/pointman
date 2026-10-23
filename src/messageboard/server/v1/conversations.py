@@ -19,7 +19,7 @@ from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
                      DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
-                     LastPostOut, MentionOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
+                     LastPostOut, MentionOut, NeedDone, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostItemOut, PostOut, PresentOut,
                      StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
                      ReactionOut, ReadThrough, RenditionOut, ReplyQuoteOut, SearchOut, Settle, SideFollowOut, SideOut,
@@ -916,11 +916,15 @@ def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int)
 
 
 @router.post("/workspaces/{ws}/needs-you/{post}/done", status_code=204, tags=["attention"])
-def done_needs_you(post: str, w: Workspace = Depends(workspace), p=Depends(actor),
+def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                    c: sqlite3.Connection = Depends(conn)):
-    """Take an item off Needs you (you dealt with it somewhere else)."""
+    """Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
+    off without acting (`dismissed`)."""
+    reason = body.reason if body else "complete"
+    if reason not in decisions.DONE_REASONS:
+        raise ApiError(400, "invalid_request", f"reason: {' or '.join(decisions.DONE_REASONS)}")
     row = post_row(c, w, p, post)
-    decisions.mark_done(c, p.member_id, row["id"], by_person=True)
+    decisions.mark_done(c, p.member_id, row["id"], by_person=True, reason=reason)
     decisions.refresh(c, [p.member_id])          # needs_you.changed for their other apps, at once
     return Response(status_code=204)
 

@@ -100,6 +100,37 @@ pub fn waiting(longer: Duration) -> Vec<PathBuf> {
     said
 }
 
+/// The folder macOS guards that `path` is in, as people say it (`~/Documents`, iCloud Drive), on a Mac; None
+/// elsewhere, or for a path outside them.
+pub fn guarded_folder(path: &Path, home: &Path) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let at_home = [
+        ("Documents", "~/Documents"),
+        ("Desktop", "~/Desktop"),
+        ("Downloads", "~/Downloads"),
+        ("Library/Mobile Documents", "iCloud Drive"),
+        ("Library/CloudStorage", "a cloud drive"),
+    ];
+    let found = at_home.iter().find(|(rel, _)| path.starts_with(home.join(rel))).map(|(_, said)| said.to_string());
+    found.or_else(|| path.starts_with("/Volumes").then(|| "another volume".to_string()))
+}
+
+/// Why a folder can't be used now, with the fix: what a spawn or wake into it says.
+pub fn not_answering(folder: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "{folder} didn't answer in {}s: macOS is asking on this Mac's screen whether pointman-node may open it. \
+             Allow it there, or turn on pointman-node's switch for that folder in System Settings › Privacy & Security \
+             › Files & Folders, or use a folder outside Documents, Desktop and Downloads (agents start in ~/agents)",
+            WAIT.as_secs()
+        )
+    } else {
+        format!("{folder} didn't answer in {}s (a network mount that has gone?)", WAIT.as_secs())
+    }
+}
+
 /// [`look`] at one extension's folder in `dir`, with `read(dir, id)`: every scan of that folder (its client, its
 /// behaviour, its health) shares the one key, so a single look at it is out at a time.
 pub fn extension<T: Send + 'static>(
@@ -261,6 +292,41 @@ mod tests {
         answer.send(()).unwrap();
         gone("test/held");
         assert_eq!(look("test/held", at, WAIT, || "again"), Some("again"));
+    }
+
+    /// MB-612 (James, thread 1018 [18974]): a spawn or wake into a folder that doesn't answer fails at once, saying
+    /// how to fix it, rather than waiting on macOS's question.
+    #[test]
+    fn an_agents_folder_that_does_not_answer_fails_its_spawn_with_the_fix() {
+        let d = std::env::temp_dir().join(format!("mb-guarded-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let folder = d.join("Documents/agent");
+        let (answer, read) = held();
+        assert_eq!(look(&format!("folder {}", folder.display()), &folder, Duration::from_millis(10), read), None);
+        let t = Instant::now();
+        let e = crate::wakes::agent_folder(folder.to_str().unwrap()).unwrap_err();
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert!(e.contains("didn't answer") && e.contains(folder.to_str().unwrap()), "{e}");
+        if cfg!(target_os = "macos") {
+            assert!(e.contains("Files & Folders") && e.contains("~/agents"), "{e}");
+        }
+        answer.send(()).unwrap();
+        gone(&format!("folder {}", folder.display()));
+        assert!(crate::wakes::agent_folder(folder.to_str().unwrap()).unwrap().ends_with("Documents/agent"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_guarded_folder_is_named_as_people_say_it() {
+        let home = Path::new("/Users/j");
+        let said = |p: &str| guarded_folder(Path::new(p), home);
+        if cfg!(target_os = "macos") {
+            assert_eq!(said("/Users/j/Documents/youtube").as_deref(), Some("~/Documents"));
+            assert_eq!(said("/Users/j/Library/Mobile Documents/x").as_deref(), Some("iCloud Drive"));
+            assert_eq!(said("/Volumes/T7/media").as_deref(), Some("another volume"));
+        }
+        assert_eq!(said("/Users/j/agents/scout"), None);
+        assert_eq!(said("/Users/j/.local/share/x"), None);
     }
 
     #[test]

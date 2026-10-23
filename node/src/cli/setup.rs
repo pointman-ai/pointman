@@ -303,6 +303,17 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
     let root = publish_root(a.root, &p.home, m)?;
     write_template(&p.agent_toml, server, token, &root)?;
     writeln!(out, "wrote {}", p.agent_toml.display())?;
+    // a folder macOS guards asks the screen once (MB-612; James, thread 1018 [18726]): said now, while someone's here
+    if let Some(guarded) = crate::guarded::guarded_folder(&root, &p.home) {
+        writeln!(
+            out,
+            "note: {} is in {guarded}, which macOS guards. The first time pointman-node reads it, macOS asks on this \
+             Mac's screen: answer Allow once (a signed node keeps it across upgrades), or turn on pointman-node's \
+             switch in System Settings › Privacy & Security › Files & Folders. Until then the node leaves it out and \
+             says so on Needs you.",
+            root.display()
+        )?;
+    }
     if let Some(name) = &name {
         set_name(&p.agent_toml, name)?;
     }

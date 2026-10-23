@@ -45,6 +45,12 @@
 //!   through core; one over 4 MiB is dropped and logged once. The extension hears `pane.viewers {attached}`
 //!   when the paths attached change, and the app's hints as `pane.input {kind: "hint"}`. With no path attached
 //!   for 60 s it closes (`no_viewer`), and every close says `bytes_down` to core.
+//! - **Call** (docs/dev/call.md; VOICE-5): opens as a video pane does, its key of kind `call`. The extension
+//!   answers `{format: "call", title, call: {down, up}}`, each `{codec: "opus", rate, channels}` with a rate
+//!   Opus takes; `opened` carries `call` and `direct`. Its `pane.audio`, `pane.flush` and `pane.event` go
+//!   sealed on its direct paths only (call.rs, from the extension's reading task), and the app's mic and
+//!   controls come back to it as `pane.mic` and `pane.input`; `pane.viewers` and `no_viewer` as a video
+//!   pane's, and every close says `bytes_down` and `bytes_up` to core.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -61,6 +67,7 @@ use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
 use super::host::{Host, PaneNote};
+use crate::call::Call;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::{Stream, MAX_FRAME};
@@ -91,6 +98,8 @@ const OPEN_WAIT: Duration = Duration::from_secs(30);
 const INPUT_WAIT: Duration = Duration::from_secs(60);
 /// How long a pane waits for its extension to be running.
 const START_WAIT: Duration = Duration::from_secs(10);
+/// The rates Opus takes, the only ones a call's sound may have (docs/dev/call.md).
+const OPUS_RATES: [u64; 5] = [8000, 12000, 16000, 24000, 48000];
 /// Remote control's input (docs/dev/panes.md, "Remote control"; EXT-58): the pointer, scrolling, keys and pasted
 /// text, passed on only while a grant holds, a video pane's too.
 const CONTROL_INPUTS: [&str; 4] = ["pointer", "scroll", "key", "text"];
@@ -122,6 +131,7 @@ pub enum Format {
     Board,
     Page,
     Video,
+    Call,
 }
 
 impl Format {
@@ -131,6 +141,7 @@ impl Format {
             "board" => Some(Format::Board),
             "page" => Some(Format::Page),
             "video" => Some(Format::Video),
+            "call" => Some(Format::Call),
             _ => None,
         }
     }
@@ -141,6 +152,7 @@ impl Format {
             Format::Board => "board",
             Format::Page => "page",
             Format::Video => "video",
+            Format::Call => "call",
         }
     }
 }
@@ -568,6 +580,7 @@ pub fn clean(format: Format, mut content: Value) -> Result<(Value, Vec<String>),
         }
         Format::Page => return Err("a page has no content: its files are served".into()),
         Format::Video => return Err("a video pane has no content: its frames go direct".into()),
+        Format::Call => return Err("a call pane has no content: its sound goes direct".into()),
     }
     let size = json_size(&content);
     if size > MAX_CONTENT {
@@ -599,6 +612,7 @@ pub fn check(format: Format, content: &Value) -> Result<(), String> {
         }
         Format::Page => return Err("a page has no content".into()),
         Format::Video => return Err("a video pane has no content".into()),
+        Format::Call => return Err("a call pane has no content".into()),
     }
     let size = json_size(content);
     if size > MAX_CONTENT {
@@ -853,6 +867,10 @@ struct Live {
     dropped: AtomicU64,
     /// A video pane's frames and paths, once its key checked.
     video: OnceLock<Arc<Video>>,
+    /// A call pane's sound and paths, the same.
+    call: OnceLock<Arc<Call>>,
+    /// The thread its open named (`context.thread`, `thr_<id>`): a call's agents join in it (VOICE-6).
+    thread: Option<u64>,
     /// Said once: the extension sent a frame over 4 MiB.
     too_big: AtomicBool,
     /// Who controls it now, until when (EXT-58).
@@ -898,13 +916,23 @@ pub struct Panes {
     stream: Arc<Stream>,
     machine: String,
     open: Mutex<HashMap<String, Arc<Live>>>,
-    /// Video panes' keys, listener and iroh: terminals' ([`Panes::set_terminals`]).
+    /// Video and call panes' keys, listener and iroh: terminals' ([`Panes::set_terminals`]).
     terminals: OnceLock<Arc<crate::terminals::Terminals>>,
-    /// How long a video pane stays with no path attached (60 s; tests say less).
+    /// How long a video or call pane stays with no path attached (60 s; tests say less).
     no_viewer: OnceLock<Duration>,
+    /// Told each call pane that closes: its agents' live sessions leave (VOICE-6).
+    call_closed: OnceLock<CallClosed>,
 }
 
-/// What a video pane's task keeps of its paths.
+/// What's told a call pane's id as it closes.
+pub type CallClosed = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// A thread's id as a pane's context names it: `thr_<id>`, or the number.
+fn thread_id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.strip_prefix("thr_")?.parse().ok()).filter(|t| *t > 0)
+}
+
+/// What a video or call pane's task keeps of its paths.
 struct Watching {
     events: mpsc::UnboundedReceiver<video::Event>,
     /// Paths attached, as last heard.
@@ -1076,6 +1104,26 @@ fn video_shape(v: Option<&Value>) -> Result<Value, String> {
     Ok(shape)
 }
 
+/// A call pane's `call`, as its extension answered `pane.open`: `{down, up}`, each `{codec: "opus", rate,
+/// channels}` with a rate Opus takes (8, 12, 16, 24 or 48 kHz) and 1 or 2 channels, nothing else passed on.
+fn call_shape(v: Option<&Value>) -> Result<Value, String> {
+    let v = v.filter(|v| v.is_object()).ok_or("no call: {down, up}")?;
+    let way = |k: &str| {
+        let a = &v[k];
+        let rate = a["rate"].as_u64().filter(|r| OPUS_RATES.contains(r));
+        let channels = a["channels"].as_u64().filter(|c| matches!(c, 1 | 2));
+        match (a["codec"].as_str(), rate, channels) {
+            (Some("opus"), Some(rate), Some(channels)) => {
+                Ok(json!({"codec": "opus", "rate": rate, "channels": channels}))
+            }
+            _ => Err(format!(
+                "a call's {k}: {{codec: \"opus\", rate 8000, 12000, 16000, 24000 or 48000, channels 1 or 2}}"
+            )),
+        }
+    };
+    Ok(json!({"down": way("down")?, "up": way("up")?}))
+}
+
 impl Panes {
     pub fn new(stream: Arc<Stream>, machine: String) -> Arc<Panes> {
         Arc::new(Panes {
@@ -1084,11 +1132,31 @@ impl Panes {
             open: Mutex::default(),
             terminals: OnceLock::new(),
             no_viewer: OnceLock::new(),
+            call_closed: OnceLock::new(),
         })
     }
 
-    /// Video panes take terminals' keys, listener and iroh endpoint, and close after `no_viewer` without a
-    /// path attached. A node without them opens no video pane.
+    /// What's told each call pane that closes (once: the extensions' live sessions).
+    pub fn on_call_closed(&self, f: CallClosed) {
+        let _ = self.call_closed.set(f);
+    }
+
+    /// The thread of `ext`'s open call pane `pane`, for its agents to join a call in (VOICE-6): only its own, only
+    /// a call whose key checked, only one whose open named a thread.
+    pub fn call_thread(&self, pane: &str, ext: &str) -> Result<u64, String> {
+        let live =
+            self.open.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane:?} is open here"))?;
+        if live.ext != ext {
+            return Err(format!("pane {pane} is {}'s, not {ext}'s", live.ext));
+        }
+        if live.format != Format::Call || live.call.get().is_none() || *live.closed.borrow() {
+            return Err(format!("pane {pane} isn't an open call"));
+        }
+        live.thread.ok_or_else(|| format!("pane {pane}'s call names no thread (context.thread)"))
+    }
+
+    /// Video and call panes take terminals' keys, listener and iroh endpoint, and close after `no_viewer` without
+    /// a path attached. A node without them opens neither.
     pub fn set_terminals(&self, terminals: Arc<crate::terminals::Terminals>, no_viewer: Duration) {
         let _ = self.terminals.set(terminals);
         let _ = self.no_viewer.set(no_viewer);
@@ -1177,7 +1245,7 @@ impl Panes {
             live.held.store(false, Ordering::Relaxed);
             // core forgot which were direct (vidcore, thread 11576 [11672]): one watched still is, so it isn't
             // taken for idle
-            if live.video.get().is_some_and(|v| v.attached() > 0) {
+            if live.video.get().is_some_and(|v| v.attached() > 0) || live.call.get().is_some_and(|c| c.attached() > 0) {
                 self.ctl_of(live, "direct", json!({"on": true}));
             }
         }
@@ -1239,7 +1307,8 @@ impl Panes {
     }
 
     /// Closes one: its job ends, the extension is told when `ext`, and the apps when `apps`. A video pane always
-    /// tells core, with the bytes its paths carried (`bytes_down`), which core records.
+    /// tells core, with the bytes its paths carried (`bytes_down`), which core records; a call pane with both
+    /// ways' (`bytes_down`, `bytes_up`).
     pub fn close(&self, id: &str, reason: &str, apps: bool, ext: bool) {
         let Some(live) = self.open.lock().unwrap().remove(id) else { return };
         let reason = short(reason, 200);
@@ -1253,15 +1322,24 @@ impl Panes {
         if ext {
             let _ = live.host.notify("pane.close", json!({"pane": id, "reason": reason}));
         }
+        if live.format == Format::Call {
+            if let Some(f) = self.call_closed.get() {
+                f(id);
+            }
+        }
         let video = live.video.get().map(|v| {
             v.close();
-            if let Some(t) = self.terminals.get() {
-                t.video_closed(id);
-            }
-            v.bytes_down()
+            json!({"reason": reason, "bytes_down": v.bytes_down()})
         });
-        match video {
-            Some(down) => self.ctl(id, "closed", json!({"reason": reason, "bytes_down": down})),
+        let call = live.call.get().map(|c| {
+            c.close();
+            json!({"reason": reason, "bytes_down": c.bytes_down(), "bytes_up": c.bytes_up()})
+        });
+        if let (Some(_), Some(t)) = (video.as_ref().or(call.as_ref()), self.terminals.get()) {
+            t.pane_closed(id);
+        }
+        match video.or(call) {
+            Some(counts) => self.ctl(id, "closed", counts),
             None if apps => self.ctl(id, "closed", json!({"reason": reason})),
             None => {}
         }
@@ -1426,11 +1504,11 @@ impl Panes {
     fn note(&self, live: &Live, view: &mut View, method: &str, mut p: Value) {
         let mut take = |k: &str| p.get_mut(k).map(Value::take).unwrap_or(Value::Null);
         match method {
-            "pane.set" if !matches!(live.format, Format::Page | Format::Video) => {
+            "pane.set" if !matches!(live.format, Format::Page | Format::Video | Format::Call) => {
                 let content = take(live.format.as_str());
                 self.set(live, view, content)
             }
-            "pane.patch" if !matches!(live.format, Format::Page | Format::Video) => {
+            "pane.patch" if !matches!(live.format, Format::Page | Format::Video | Format::Call) => {
                 let ops = take("patch");
                 self.patch(live, view, ops)
             }
@@ -1464,6 +1542,11 @@ impl Panes {
             && (f["t"] == "pane" || !matches!(f["op"].as_str(), Some("context" | "close" | "control")))
         {
             debug!("pane {id}: a {} {} for a video pane, dropped", f["t"], f["op"]);
+            return;
+        }
+        // a call pane's sound and controls go on its direct paths: only its context and close come this way
+        if live.format == Format::Call && (f["t"] == "pane" || !matches!(f["op"].as_str(), Some("context" | "close"))) {
+            debug!("pane {id}: a {} {} for a call pane, dropped", f["t"], f["op"]);
             return;
         }
         if f["t"] == "pane" {
@@ -1652,17 +1735,23 @@ impl Panes {
             biased;
             _ = closed.wait_for(|c| *c) => Ok(()),
             r = async {
-                // a video pane's key, checked before its extension hears of it
-                if live.format == Format::Video {
-                    watching = Some(self.video_key(&live, cmd).await?);
+                // a video or call pane's key, checked before its extension hears of it
+                match live.format {
+                    Format::Video => watching = Some(self.video_key(&live, cmd).await?),
+                    Format::Call => watching = Some(self.call_key(&live, cmd).await?),
+                    _ => {}
                 }
                 self.open_one(&live, cmd, &mut notes, &mut view).await
             } => r,
         };
         if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
             warn!("pane {id} ({} {}) didn't open: {why}", live.ext, live.open);
-            // a video pane whose key was refused never reached its extension, so it hears nothing of it
-            let asked = live.format != Format::Video || live.video.get().is_some();
+            // a video or call pane whose key was refused never reached its extension, so it hears nothing of it
+            let asked = match live.format {
+                Format::Video => live.video.get().is_some(),
+                Format::Call => live.call.get().is_some(),
+                _ => true,
+            };
             self.close(&id, &why, true, asked);
             return Outcome { status: "failed", message: why, result: None };
         }
@@ -1720,6 +1809,11 @@ impl Panes {
             // sound that went before a slow path could write it
             result["sound_dropped"] = json!(v.sound_dropped());
         }
+        if let Some(c) = live.call.get() {
+            result["bytes_down"] = json!(c.bytes_down());
+            result["bytes_up"] = json!(c.bytes_up());
+            result["sound_dropped"] = json!(c.sound_dropped());
+        }
         Outcome {
             status: "done",
             message: format!("{} {} closed after {seconds} s: {reason}", live.ext, live.open),
@@ -1733,7 +1827,7 @@ impl Panes {
     /// on: findable by an app attaching, and fed by the extension's `pane.frame`s.
     async fn video_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
-        let key = terminals.video_key(&cmd.params).await?;
+        let key = terminals.pane_key(&cmd.params, "video").await?;
         let (video, events) = Video::new(&live.id, &key);
         live.host.watch_video(&live.id, video.clone());
         terminals.videos().add(video.clone());
@@ -1742,13 +1836,27 @@ impl Panes {
         Ok(Watching { events, viewers: 0, alone_until, hints: 0 })
     }
 
+    /// A call pane's key from its signed open, as a video pane's, and its sound and paths from now on: findable
+    /// by an app attaching, and fed by the extension's `pane.audio`, `pane.flush` and `pane.event`.
+    async fn call_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+        let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
+        let key = terminals.pane_key(&cmd.params, "call").await?;
+        let (call, events) = Call::new(&live.id, &key);
+        live.host.watch_call(&live.id, call.clone());
+        terminals.calls().add(call.clone());
+        let _ = live.call.set(call);
+        let alone_until = Some(Instant::now() + self.no_viewer());
+        Ok(Watching { events, viewers: 0, alone_until, hints: 0 })
+    }
+
     fn no_viewer(&self) -> Duration {
         self.no_viewer.get().copied().unwrap_or(video::NO_VIEWER)
     }
 
-    /// What a video pane's paths said: how many are attached (the extension hears, core hears when the first
-    /// attaches and the last goes, and with none the pane's time alone starts), the app's hint (the extension's
-    /// `pane.input`), or where the node can be reached now.
+    /// What a video or call pane's paths said: how many are attached (the extension hears, core hears when the
+    /// first attaches and the last goes, and with none the pane's time alone starts), the app's hint (the
+    /// extension's `pane.input`), where the node can be reached now, or a call's mic (`pane.mic`) and control
+    /// (`pane.input`, under the app's seq).
     fn video_event(&self, live: &Arc<Live>, w: &mut Watching, e: video::Event) {
         match e {
             video::Event::Viewers(n) => {
@@ -1785,6 +1893,32 @@ impl Panes {
                 }
             }
             video::Event::Reach(direct) => self.ctl_of(live, "direct", json!({"direct": direct})),
+            video::Event::Mic(mut mic) => {
+                mic["pane"] = json!(live.id);
+                if let Err(e) = live.host.notify("pane.mic", mic) {
+                    debug!("pane {}: the mic not sent to {}: {e}", live.id, live.ext);
+                }
+            }
+            video::Event::Control(seq, event) => {
+                live.inputs.fetch_add(1, Ordering::Relaxed);
+                match live.host.ask("pane.input", json!({"pane": live.id, "seq": seq, "event": event})) {
+                    Err(e) => debug!("pane {}: a control not sent to {}: {e}", live.id, live.ext),
+                    Ok(asked) => {
+                        let live = live.clone();
+                        tokio::spawn(async move {
+                            let mut closed = live.closed.subscribe();
+                            tokio::select! {
+                                answer = live.host.answer(asked, INPUT_WAIT) => {
+                                    if let Err(e) = answer {
+                                        debug!("pane {}: {} didn't take a control: {e}", live.id, live.ext);
+                                    }
+                                }
+                                _ = closed.wait_for(|c| *c) => {}
+                            }
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -1844,7 +1978,7 @@ impl Panes {
         let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
         let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
         let format = Format::parse(&decl.format).ok_or_else(|| {
-            format!("{ext}'s {open} pane has the format {:?}: blocks, board, page or video", decl.format)
+            format!("{ext}'s {open} pane has the format {:?}: blocks, board, page, video or call", decl.format)
         })?;
         let mut map = self.open.lock().unwrap();
         if map.contains_key(id) {
@@ -1860,6 +1994,7 @@ impl Panes {
             open: open.to_string(),
             target: p["target"].clone(),
             person: p["viewer"]["person"].clone(),
+            thread: thread_id(&p["context"]["thread"]),
             held: AtomicBool::new(false),
             format,
             host,
@@ -1877,6 +2012,7 @@ impl Panes {
             sent: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             video: OnceLock::new(),
+            call: OnceLock::new(),
             too_big: AtomicBool::new(false),
             control: Mutex::new(None),
         });
@@ -1942,7 +2078,17 @@ impl Panes {
             video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
-            if let Some(d) = terminals.video_opened(video).await {
+            if let Some(d) = terminals.pane_opened(video.clone()).await {
+                opened["direct"] = d;
+            }
+            self.ctl_of(live, "opened", opened);
+            return Ok(());
+        }
+        if let Some(call) = live.call.get() {
+            let shape = call_shape(answer.get("call")).map_err(|why| format!("{} sent {why}", live.ext))?;
+            let mut opened = json!({"format": format, "title": title, "call": shape});
+            let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
+            if let Some(d) = terminals.pane_opened(call.clone()).await {
                 opened["direct"] = d;
             }
             self.ctl_of(live, "opened", opened);

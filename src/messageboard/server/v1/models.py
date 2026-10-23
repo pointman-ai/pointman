@@ -558,7 +558,8 @@ class NeedRecordOut(BaseModel):
     failed, with one button that does something about it."""
     id: str = Field(description="stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`",
                     examples=["mac-m4/terminals/term_42/build"])
-    state: str = Field(description="blocked | error | done (a done one until you've seen it)")
+    state: str = Field(description="blocked | error | done (a done one until you've seen it); none you've dismissed "
+                                   "at its version")
     kind: str | None = Field(None, description="with blocked: permission | question | auth | setup | decision")
     app: str | None = Field(None, description="who reported it", examples=["claude-code"])
     title: str | None = None
@@ -566,7 +567,7 @@ class NeedRecordOut(BaseModel):
     progress: int | None = Field(None, description="0 to 100, when it's known")
     action: dict | None = Field(None, description="one button: `{label, open}` opens a https:// or pointman:// link; "
                                                   "`{label, command, machine, params}` runs a node command as you")
-    version: int = Field(description="goes up each time it changes: say it when you mark it seen")
+    version: int = Field(description="goes up each time it changes: say it when you mark it seen or dismiss it")
     alert: bool = Field(False, description="whether it notifies you (alerts.py): blocked on you or failed, not done")
     updated_at: str
     agent: str | None = Field(None, examples=["refposts"], description="the agent it's about (a handle), from its id")
@@ -577,6 +578,14 @@ class NeedRecordOut(BaseModel):
 
 class NeedSeen(BaseModel):
     version: int = Field(description="the version you were shown: a newer one shows again")
+
+
+class NeedDone(BaseModel):
+    # any value is taken here, so the route can say 400 to one that isn't a reason; the spec says what's right
+    reason: Any = Field("complete", examples=["dismissed"],
+                        json_schema_extra={"type": "string", "enum": list(decisions.DONE_REASONS)},
+                        description="complete (you dealt with it) or dismissed (taken off without acting), kept with "
+                                    "the mark")
 
 
 class NeedsReport(BaseModel):
@@ -1313,6 +1322,12 @@ class NodeAgentRegistration(AgentRegistration):
     """A node registering an agent for a person's tap (the `agents.register` job it's doing), or for a move (the
     `agents.move` job)."""
     job: int = Field(description="the agents.register or agents.move job, running on this node")
+
+
+class NodeLiveSession(BaseModel):
+    """A node starting an agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions")."""
+    pane: str = Field(examples=["pane_40"], description="the open call pane on this machine the agent joins")
+    thread: int = Field(examples=[17032], ge=1, description="the thread the call is in: its first post, or any in it")
 
 
 class UnregisteredAgentOut(BaseModel):

@@ -1,18 +1,19 @@
 //! Direct paths for terminals (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]): a
 //! terminal's frames skip core when the app can reach the node itself. Core still opens and closes every
 //! terminal; only the frames move. This is the listener and the attach; what flows once a path is attached,
-//! and how the node moves between paths, is terminals.rs's. Video panes' frames take the same paths, and only
-//! them (docs/dev/video.md; video.rs).
+//! and how the node moves between paths, is terminals.rs's. Video panes' frames take the same paths, and so
+//! does a call pane's sound (docs/dev/video.md, video.rs; docs/dev/call.md, call.rs).
 //!
-//! - **The listener:** a WebSocket at `/term` (a terminal's) and `/video` (a video pane's) on every interface
-//!   (IPv4 and IPv6), on agent.toml's `[terminals] direct_port` (7744; 0 switches it off). It's up only while
-//!   a terminal or a video pane is open here. No TLS: the frames are sealed already, and the attach proves
-//!   both ends hold the terminal's (or pane's) key.
+//! - **The listener:** a WebSocket at `/term` (a terminal's), `/video` (a video pane's) and `/call` (a call
+//!   pane's) on every interface (IPv4 and IPv6), on agent.toml's `[terminals] direct_port` (7744; 0 switches
+//!   it off). It's up only while a terminal, a video pane or a call pane is open here. No TLS: the frames are
+//!   sealed already, and the attach proves both ends hold the terminal's (or pane's) key.
 //! - **Attaching:** the node says `hello` with a 16-byte challenge; the app answers `term_attach` (or
-//!   `video_attach`) with its own challenge and its proof, HMAC-SHA256 under the attach key of `"app" ‖ node's
-//!   challenge ‖ id`; the node answers `term_attached` (`video_attached`) with `"node" ‖ app's challenge ‖ id`.
-//!   The attach key is HKDF-SHA256 of the terminal's key (no salt, info `pointman-term-attach-v1`; a video
-//!   pane's, `pointman-video-attach-v1`), never the key frames are sealed with.
+//!   `video_attach`, `call_attach`) with its own challenge and its proof, HMAC-SHA256 under the attach key of
+//!   `"app" ‖ node's challenge ‖ id`; the node answers `term_attached` (`video_attached`, `call_attached`) with
+//!   `"node" ‖ app's challenge ‖ id`. The attach key is HKDF-SHA256 of the terminal's key (no salt, info
+//!   `pointman-term-attach-v1`; a video pane's `pointman-video-attach-v1`, a call pane's
+//!   `pointman-call-attach-v1`), never the key frames are sealed with.
 //! - **Closed without a word:** a wrong proof, a terminal that isn't open here, anything that isn't the
 //!   attach, or no attach within 5 s. A request with an `Origin` header (a browser's) is refused. 64
 //!   connections in all.
@@ -60,20 +61,23 @@ pub const MAX_MESSAGE: usize = 128 * 1024;
 
 pub type Ws = WebSocketStream<TcpStream>;
 
-/// What a path is for: a terminal's frames, or a video pane's. The listener tells them by the WebSocket's path
-/// (`/term`, `/video`), iroh by the connection's ALPN; each has its own attach messages and attach key.
+/// What a path is for: a terminal's frames, a video pane's, or a call pane's sound. The listener tells them by
+/// the WebSocket's path (`/term`, `/video`, `/call`), iroh by the connection's ALPN; each has its own attach
+/// messages and attach key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proto {
     Term,
     Video,
+    Call,
 }
 
 impl Proto {
-    /// What its messages start with: `term` (`term_attach`, `term_attached`) or `video`.
+    /// What its messages start with: `term` (`term_attach`, `term_attached`), `video` or `call`.
     pub fn name(self) -> &'static str {
         match self {
             Proto::Term => "term",
             Proto::Video => "video",
+            Proto::Call => "call",
         }
     }
 
@@ -81,13 +85,14 @@ impl Proto {
         match self {
             Proto::Term => b"pointman-term-attach-v1",
             Proto::Video => b"pointman-video-attach-v1",
+            Proto::Call => b"pointman-call-attach-v1",
         }
     }
 
     fn valid_id(self, id: &str) -> bool {
         match self {
             Proto::Term => crate::terminals::valid_terminal_id(id),
-            Proto::Video => crate::extensions::panes::valid_pane_id(id),
+            Proto::Video | Proto::Call => crate::extensions::panes::valid_pane_id(id),
         }
     }
 }
@@ -99,8 +104,8 @@ pub fn attach_key(key: &[u8; 32]) -> [u8; 32] {
     attach_key_for(Proto::Term, key)
 }
 
-/// The attach key of a terminal's or a video pane's key: HKDF-SHA256, no salt, info `pointman-term-attach-v1`
-/// or `pointman-video-attach-v1`.
+/// The attach key of a terminal's, a video pane's or a call pane's key: HKDF-SHA256, no salt, info
+/// `pointman-term-attach-v1`, `pointman-video-attach-v1` or `pointman-call-attach-v1`.
 pub fn attach_key_for(proto: Proto, key: &[u8; 32]) -> [u8; 32] {
     let mut out = [0u8; 32];
     Hkdf::<Sha256>::new(None, key).expand(proto.info(), &mut out).expect("32 bytes is HKDF-SHA256's to give");
@@ -314,10 +319,12 @@ impl Drop for Listener {
 
 // ------------------------------------------------------------------------------- what carries a path
 
-/// What a path hears: a message, or a sign the far side is there (a WebSocket ping or pong).
+/// What a path hears: a message, or a sign the far side is there (a WebSocket ping or pong). Only a call pane's
+/// app sends binary ones (a sealed frame, or an empty one for a ping); the others' paths end on one.
 #[derive(Debug, PartialEq)]
 pub enum Heard {
     Text(String),
+    Binary(Bytes),
     Alive,
 }
 
@@ -406,14 +413,15 @@ impl<T> Ordered<T> {
 
 /// A path's two ways, whatever carries them (a WebSocket's text messages, or an iroh stream's lines):
 /// what it hears comes on `rx` (closed once it's gone), and what's sent on `tx` is written in order.
-/// Binary messages (a video pane's) are one binary WebSocket message each, or on a stream a 4-byte big-endian
-/// length and then the bytes: its sound from `sound`, in order, and its pictures from `frames`, newest wins.
-/// Text goes first, then sound, then the newest picture. `sent` counts the binary bytes once written.
-/// Dropping it ends both ways.
+/// Binary messages (a video pane's, a call pane's) are one binary WebSocket message each, or on a stream a
+/// 4-byte big-endian length and then the bytes: a call's events from `events`, in order, its sound from
+/// `sound`, in order, and a video's pictures from `frames`, newest wins. Text goes first, then events, then
+/// sound, then the newest picture. `sent` counts the binary bytes once written. Dropping it ends both ways.
 pub struct Wire {
     pub rx: mpsc::Receiver<Heard>,
     pub tx: mpsc::UnboundedSender<Arc<str>>,
     pub frames: Arc<Latest<Bytes>>,
+    pub events: Arc<Ordered<Bytes>>,
     pub sound: Arc<Ordered<Bytes>>,
     pub sent: Arc<AtomicU64>,
     /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
@@ -438,16 +446,24 @@ enum Out {
     Binary(Bytes),
 }
 
-/// The next thing to write on a path: text first (the attach's, which goes before anything else), then sound,
-/// in order, then the newest picture. None once nothing more can be sent.
-async fn next_out(
-    out: &mut mpsc::UnboundedReceiver<Arc<str>>,
-    sound: &Ordered<Bytes>,
-    frames: &Latest<Bytes>,
-) -> Option<Out> {
+/// What a path writes, binary: a call's events, sound, and a video's newest picture.
+#[derive(Clone, Default)]
+struct Binary {
+    events: Arc<Ordered<Bytes>>,
+    sound: Arc<Ordered<Bytes>>,
+    frames: Arc<Latest<Bytes>>,
+}
+
+/// The next thing to write on a path: text first (the attach's, which goes before anything else), then events
+/// and sound, each in order, then the newest picture. None once nothing more can be sent.
+async fn next_out(out: &mut mpsc::UnboundedReceiver<Arc<str>>, b: &Binary) -> Option<Out> {
+    let Binary { events, sound, frames } = b;
     loop {
         if let Ok(t) = out.try_recv() {
             return Some(Out::Text(t));
+        }
+        if let Some(b) = events.pop() {
+            return Some(Out::Binary(b));
         }
         if let Some(b) = sound.pop() {
             return Some(Out::Binary(b));
@@ -455,6 +471,7 @@ async fn next_out(
         tokio::select! {
             biased;
             t = out.recv() => return t.map(Out::Text),
+            _ = events.wait() => {}
             _ = sound.wait() => {}
             _ = frames.wait() => {
                 if let Some(b) = frames.take() {
@@ -469,7 +486,7 @@ fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE))
 }
 
-/// The WebSocket at `/term` or `/video` on a new connection, and which. None for any other path, or a
+/// The WebSocket at `/term`, `/video` or `/call` on a new connection, and which. None for any other path, or a
 /// request with an `Origin` header: only a browser sends one, so no web page reaches it (a page at
 /// 127.0.0.1:7744 could try).
 pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Proto)> {
@@ -481,6 +498,7 @@ pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Proto)> {
         let proto = match req.uri().path() {
             "/term" => Some(Proto::Term),
             "/video" => Some(Proto::Video),
+            "/call" => Some(Proto::Call),
             _ => None,
         };
         let refused = match proto {
@@ -500,29 +518,29 @@ pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Proto)> {
     Some((ws, proto))
 }
 
-/// A WebSocket's text messages as a path's (a binary one, or a close, ends it).
+/// A WebSocket's messages as a path's (a close ends it).
 pub fn ws_wire(ws: Ws) -> Wire {
     let (mut sink, mut source) = ws.split();
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sound, sent) =
-        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
+    let (binary, sent) = (Binary::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         // a ping's pong goes as the next read starts (tungstenite's)
         while let Some(Ok(m)) = source.next().await {
             let h = match m {
                 Message::Text(t) => Heard::Text(t.as_str().to_string()),
+                Message::Binary(b) => Heard::Binary(b),
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Heard::Alive,
-                Message::Close(_) | Message::Binary(_) => break,
+                Message::Close(_) => break,
             };
             if heard.send(h).await.is_err() {
                 break;
             }
         }
     });
-    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
+    let (next, counted) = (binary.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+        while let Some(o) = next_out(&mut out, &next).await {
             let (m, len) = match o {
                 Out::Text(t) => (Message::text(t.to_string()), None),
                 Out::Binary(b) => {
@@ -538,43 +556,81 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
-    Wire { rx, tx, frames, sound, sent, pings: true, on_attach: None, tasks: [reading, writing] }
+    let Binary { events, sound, frames } = binary;
+    Wire { rx, tx, frames, events, sound, sent, pings: true, on_attach: None, tasks: [reading, writing] }
 }
 
 /// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
 /// one that isn't UTF-8, ends it.
-pub fn lines_wire<R, W>(read: R, mut write: W) -> Wire
+pub fn lines_wire<R, W>(read: R, write: W) -> Wire
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    stream_wire(read, write, false)
+}
+
+/// A call pane's stream as a path's (docs/dev/call.md, "On the direct paths"): lines until its attach (empty
+/// ones skipped: the app opens its stream with one), then frames both ways, each a 4-byte big-endian length and
+/// that many bytes; an empty one is a ping. One over [`MAX_MESSAGE`] ends it.
+pub fn call_wire<R, W>(read: R, write: W) -> Wire
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    stream_wire(read, write, true)
+}
+
+fn stream_wire<R, W>(read: R, mut write: W, binary_after_attach: bool) -> Wire
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sound, sent) =
-        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
+    let (binary, sent) = (Binary::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         let mut read = BufReader::new(read);
         let mut line = Vec::new();
         loop {
             line.clear();
             match (&mut read).take(MAX_MESSAGE as u64 + 1).read_until(b'\n', &mut line).await {
-                Ok(0) | Err(_) => break,
+                Ok(0) | Err(_) => return,
                 Ok(_) => {}
             }
             if line.last() == Some(&b'\n') {
                 line.pop();
             } else if line.len() > MAX_MESSAGE {
-                break;
+                return;
             }
-            let Ok(text) = String::from_utf8(std::mem::take(&mut line)) else { break };
+            let Ok(text) = String::from_utf8(std::mem::take(&mut line)) else { return };
+            // the attach is the last line a call's app writes: frames follow it
+            let attach = binary_after_attach && !text.trim().is_empty();
             if heard.send(Heard::Text(text)).await.is_err() {
+                return;
+            }
+            if attach {
                 break;
             }
         }
+        loop {
+            let mut len = [0u8; 4];
+            if read.read_exact(&mut len).await.is_err() {
+                return;
+            }
+            let len = u32::from_be_bytes(len) as usize;
+            if len > MAX_MESSAGE {
+                return;
+            }
+            let mut b = vec![0u8; len];
+            if read.read_exact(&mut b).await.is_err() || heard.send(Heard::Binary(b.into())).await.is_err() {
+                return;
+            }
+        }
     });
-    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
+    let (next, counted) = (binary.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+        while let Some(o) = next_out(&mut out, &next).await {
             match o {
                 Out::Text(t) => {
                     let mut b = Vec::with_capacity(t.len() + 1);
@@ -595,16 +651,17 @@ where
         }
         let _ = write.shutdown().await;
     });
-    Wire { rx, tx, frames, sound, sent, pings: false, on_attach: None, tasks: [reading, writing] }
+    let Binary { events, sound, frames } = binary;
+    Wire { rx, tx, frames, events, sound, sent, pings: false, on_attach: None, tasks: [reading, writing] }
 }
 
 // ------------------------------------------------------------------------------- one attach
 
-/// The attach on a new path, as the doc says: `hello`, the app's `term_attach` (`video_attach` for a video
-/// path; empty lines before it are skipped: on iroh the app opens its stream with one), its proof checked
-/// under the attach key `find` gives for its terminal or pane (None: not open here). Gives what `find` found
-/// and the `term_attached` (`video_attached`) to send; None for anything else, and the path is closed without a
-/// word when it's dropped. The caller limits it to [`ATTACH_WITHIN`].
+/// The attach on a new path, as the doc says: `hello`, the app's `term_attach` (`video_attach`, `call_attach`
+/// for a pane's path; empty lines before it are skipped: on iroh the app opens its stream with one), its proof
+/// checked under the attach key `find` gives for its terminal or pane (None: not open here). Gives what `find`
+/// found and the `term_attached` (`video_attached`, `call_attached`) to send; None for anything else, and the
+/// path is closed without a word when it's dropped. The caller limits it to [`ATTACH_WITHIN`].
 pub async fn attach<T>(
     wire: &mut Wire,
     proto: Proto,
@@ -618,6 +675,7 @@ pub async fn attach<T>(
             Heard::Text(t) if t.trim().is_empty() => continue,
             Heard::Text(t) => break t,
             Heard::Alive => continue,
+            Heard::Binary(_) => return None,
         }
     };
     let v: Value = serde_json::from_str(&text).ok()?;

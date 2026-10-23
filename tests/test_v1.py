@@ -225,6 +225,42 @@ def test_decisions_inbox_needs_you_and_read(env):
     assert c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james).status_code == 204
 
 
+def test_needs_you_done_keeps_why(env):
+    """MB-616: a post taken off Needs you is complete (dealt with) or dismissed (taken off without acting)."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    asks = {}
+    for name in ("default", "complete", "dismissed"):
+        t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": name, "text": "go"},
+                   headers=james).json()
+        asks[name] = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"@james {name}, ok?"},
+                            headers=scene).json()["id"]
+
+    def waiting():
+        return {n["post"]["id"] for n in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()}
+
+    assert waiting() == set(asks.values())
+    done = "/v1/workspaces/ws_1/needs-you/{}/done"
+    # any other reason is refused, and the post stays
+    for bad in ({"reason": "later"}, {"reason": None}, {"reason": 3}, {"reason": ["dismissed"]}):
+        r = c.post(done.format(asks["dismissed"]), json=bad, headers=james)
+        assert r.status_code == 400 and "complete or dismissed" in r.json()["error"]["message"], (bad, r.text)
+    assert waiting() == set(asks.values())
+    assert c.post(done.format(asks["default"]), headers=james).status_code == 204
+    assert c.post(done.format(asks["complete"]), json={"reason": "complete"}, headers=james).status_code == 204
+    assert c.post(done.format(asks["dismissed"]), json={"reason": "dismissed"}, headers=james).status_code == 204
+    assert waiting() == set()
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        kept = {f"post_{r['message_id']}": r["reason"] for r in conn.execute(
+            "SELECT d.message_id, d.reason FROM needs_you_done d JOIN members m ON m.id = d.member_id "
+            "WHERE m.handle = 'james'")}
+    finally:
+        conn.close()
+    assert kept == {asks["default"]: "complete", asks["complete"]: "complete", asks["dismissed"]: "dismissed"}
+
+
 def test_the_inbox_pages_newest_first_and_counts_unread(env):
     """MB-253: the inbox reads one page at a time (newest first, `next` going back) and counts unread
     in the database, so every post is counted, not only those it read."""
