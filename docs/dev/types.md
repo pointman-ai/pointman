@@ -60,24 +60,24 @@ message ApprovalAsk {
 
 James, 5918 [19324]: "I want us to instead be very strongly typed across the stack, so I want via protobuf to define
 specific types and how those should be validated". JSON only carries values; the type lives in the .proto, and every
-language gets it from there, so a function that wants a post id won't take a thread id.
+language gets it from there, so a function that wants a task's id won't take a post's.
 
 ```proto
-message Post {
-  string id = 1        [(pointman.id) = POST];   // PostId everywhere, "post_1803" on the wire
-  string reply_to = 2  [(pointman.id) = POST];
+message Task {
+  string id = 1        [(pointman.id) = ITEM];     // ItemId everywhere, "item_412" on the wire
+  string parent = 2    [(pointman.id) = ITEM];
   google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
-  repeated Mention mentions = 4;                 // typed objects, not loose strings
-  string text = 5      [(pointman.text) = POST];   // PostText: our Markdown, at most 40,000 characters
+  repeated string doers = 4 [(pointman.id) = MEMBER];
+  Text body = 5;                                 // our Markdown, with its own limits and parse
 }
 ```
 
 | Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
 |---|---|---|---|---|
-| id, reply_to | PostId | PostId | PostID | `"post_1803"` |
+| id, parent | ItemId | ItemId | ItemID | `"item_412"` |
 | created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
-| mentions | Vec<Mention> | list[Mention] | [Mention] | `[{…}]` |
-| text | PostText | PostText | PostText | `"…"` |
+| doers | Vec<MemberId> | list[MemberId] | [MemberID] | `["mem_7"]` |
+| body | Text | Text | Text | `"…"` |
 
 - **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
   channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
