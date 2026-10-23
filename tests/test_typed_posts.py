@@ -99,7 +99,8 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     r = c.get("/next/openapi.json")
     assert r.status_code == 200
     d = r.json()
-    assert set(d["paths"]) == {"/v1/workspaces/{workspace}/posts", "/v1/workspaces/{workspace}/posts/{post}"}
+    # (every area's calls are here too: TYPES-5)
+    assert {"/v1/workspaces/{workspace}/posts", "/v1/workspaces/{workspace}/posts/{post}"} <= set(d["paths"])
     assert set(d["paths"]["/v1/workspaces/{workspace}/posts"]) == {"post", "get"}
     assert set(d["paths"]["/v1/workspaces/{workspace}/posts/{post}"]) == {"get", "delete"}
     schemas = d["components"]["schemas"]
