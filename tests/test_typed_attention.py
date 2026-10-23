@@ -205,8 +205,10 @@ def test_following_side_threads(env):  # noqa: F811
     f = made["follow"]
     assert (f["post"], f["thread"], f["reason"]) == ({"value": root}, {"value": thr}, "REASON_MANUAL")
     assert f["followedAt"].endswith("Z") and "latest" not in f
-    assert made["linked"]["posts"] == [{"id": {"value": root}, "thread": {"value": thr},
-                                        "author": made["linked"]["members"][0]["id"], "preview": "A root"}]
+    [summary] = made["linked"]["posts"]
+    assert summary == {"id": {"value": root}, "thread": {"value": thr}, "author": made["linked"]["members"][0]["id"],
+                       "preview": "A root", "createdAt": summary["createdAt"]} and summary["createdAt"].endswith("Z")
+    assert made["linked"]["threads"][0]["title"] == "Types"
     # a reply from someone else: unread, the newest, its post linked beside the root's
     reply = post(c, james, thr, "A reply", side_of=root)
     got = ok(c.get(f"{NEXT}/follows", headers=scene))

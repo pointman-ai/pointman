@@ -6,18 +6,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from google.protobuf import duration_pb2
 from starlette.routing import Mount
 
-from pointman.v1 import approvals_pb2, approvals_service_pb2 as svc, common_pb2, ids_pb2
+from pointman.v1 import approvals_pb2, approvals_service_pb2 as svc, ids_pb2
 
-from ..server import board
 from ..server.v1 import approvals as v1_approvals
-from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import encode
 from ..server.v1.models import ApprovalSigned, Signed
-from .attention import Linker, enum, word
-from .posts import stamp
+from .attention import enum, with_linked, word
+from .convert import seconds, stamp
 from .routes import Call
 
 A = approvals_pb2.Approval
@@ -53,7 +50,7 @@ def approval_pb(a, x: Call) -> approvals_pb2.Approval:
         if c.status is not None:
             call.status = c.status
     if a.lasts is not None:
-        out.lasts.CopyFrom(duration_pb2.Duration(seconds=a.lasts))
+        out.lasts.CopyFrom(seconds(a.lasts))
     if a.asker is not None:
         out.asker.CopyFrom(A.Asker(command=a.asker.command, tty=a.asker.tty, pid=a.asker.pid, at=a.asker.at))
     if a.setup is not None:
@@ -84,34 +81,27 @@ def v1_request(x: Call):
     return SimpleNamespace(app=v1)
 
 
-def linked(x: Call) -> common_pb2.Linked:
-    """What a card links: its person, the caller."""
-    who = Linker()
-    who.member(v1_conv.author_out(board.member(x.c, x.p.member_id), x.ctx))
-    return who.done()
-
-
 def ListApprovals(req: svc.ListApprovalsRequest, x: Call) -> svc.ListApprovalsResponse:
     state = word(A.State, req.state) if req.HasField("state") else None
     page = v1_approvals.list_approvals(state, w=x.w, p=x.p, c=x.c)
-    return svc.ListApprovalsResponse(approvals=[approval_pb(a, x) for a in page.items], linked=linked(x))
+    return with_linked(x, svc.ListApprovalsResponse(approvals=[approval_pb(a, x) for a in page.items]))
 
 
 def GetApproval(req: svc.GetApprovalRequest, x: Call) -> svc.GetApprovalResponse:
     a = v1_approvals.get_approval(req.approval.value, w=x.w, p=x.p, c=x.c)
-    return svc.GetApprovalResponse(approval=approval_pb(a, x), linked=linked(x))
+    return with_linked(x, svc.GetApprovalResponse(approval=approval_pb(a, x)))
 
 
 async def ApproveApproval(req: svc.ApproveApprovalRequest, x: Call) -> svc.ApproveApprovalResponse:
     body = ApprovalSigned(signed=Signed(device=req.signed.device, payload=req.signed.payload,
                                         signature=req.signed.signature))
     a = await v1_approvals.approve(req.approval.value, body, v1_request(x), w=x.w, p=x.p)
-    return svc.ApproveApprovalResponse(approval=approval_pb(a, x), linked=linked(x))
+    return with_linked(x, svc.ApproveApprovalResponse(approval=approval_pb(a, x)))
 
 
 def DenyApproval(req: svc.DenyApprovalRequest, x: Call) -> svc.DenyApprovalResponse:
     a = v1_approvals.deny(req.approval.value, w=x.w, p=x.p, c=x.c)
-    return svc.DenyApprovalResponse(approval=approval_pb(a, x), linked=linked(x))
+    return with_linked(x, svc.DenyApprovalResponse(approval=approval_pb(a, x)))
 
 
 IMPLS = {f"ApprovalService.{fn.__name__}": fn for fn in (ListApprovals, GetApproval, ApproveApproval, DenyApproval)}

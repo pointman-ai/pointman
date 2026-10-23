@@ -1,10 +1,10 @@
 """attention_service.proto's calls in core (TYPES-5): your inbox, Needs you and its records, unread mentions, read
 states, the side threads you follow, and the visits the apps log. Each is today's /v1 route underneath, answered as
-the .proto's messages, with the summaries of what they link beside them (common.proto's Linked)."""
+the .proto's messages, with the summaries of what they link beside them (common.proto's Linked, from convert.linked)."""
 
 from __future__ import annotations
 
-from pointman.v1 import attention_pb2, attention_service_pb2 as svc, common_pb2, conversations_pb2, ids_pb2, people_pb2
+from pointman.v1 import attention_pb2, attention_service_pb2 as svc, ids_pb2
 
 from ..server import board
 from ..server.v1 import conversations as v1_conv
@@ -12,8 +12,10 @@ from ..server.v1 import engage as v1_engage
 from ..server.v1 import needs as v1_needs
 from ..server.v1.common import ApiError, encode
 from ..server.v1.models import ChannelRead, EngagementClose, EngagementOpen, InboxSeen, NeedDone, NeedSeen, ReadThrough
+from . import convert
+from .convert import stamp
 from .doors import snake
-from .posts import post_pb, stamp
+from .posts import post_pb
 from .routes import Call
 
 
@@ -38,37 +40,10 @@ def page(req, default: int = 50, most: int = 200) -> tuple[str | None, int]:
     return (req.page.after if req.page.HasField("after") else None), limit
 
 
-class Linker:
-    """The summaries a response carries beside its messages, each once (James, 5918 [19400])."""
-
-    def __init__(self):
-        self.members: dict[str, people_pb2.MemberSummary] = {}
-        self.threads: dict[str, conversations_pb2.ThreadSummary] = {}
-        self.posts: dict[str, conversations_pb2.PostSummary] = {}
-
-    def member(self, a) -> None:
-        """An AuthorOut: a post's author, or an agent a record is about."""
-        if a.id not in self.members:
-            kind = {"human": people_pb2.Member.KIND_PERSON, "agent": people_pb2.Member.KIND_AGENT}.get(a.kind, 0)
-            m = people_pb2.MemberSummary(id=ids_pb2.MemberId(value=a.id), kind=kind, handle=a.handle, name=a.name)
-            if a.avatar_url:
-                m.avatar_url = a.avatar_url
-            self.members[a.id] = m
-
-    def thread(self, tid: str, title: str | None, channel: str) -> None:
-        self.threads.setdefault(tid, conversations_pb2.ThreadSummary(
-            id=ids_pb2.ThreadId(value=tid), title=title or "", channel=ids_pb2.ChannelId(value=channel)))
-
-    def post(self, q, summary: bool = False) -> None:
-        """A PostOut's author, and the post's own summary when it's linked by id rather than carried whole."""
-        self.member(q.author)
-        if summary and q.id not in self.posts:
-            self.posts[q.id] = conversations_pb2.PostSummary(
-                id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
-                author=ids_pb2.MemberId(value=q.author.id), preview=v1_conv.preview(q.text))
-
-    def done(self) -> common_pb2.Linked:
-        return common_pb2.Linked(members=self.members.values(), threads=self.threads.values(), posts=self.posts.values())
+def with_linked(x: Call, out):
+    """A response with the summaries of everything it links, once each, as the reader may see them (convert.linked)."""
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
 
 
 # ---------------------------------------------------------------- the inbox and mentions
@@ -78,16 +53,13 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     after, limit = page(req)
     got = v1_conv.list_inbox(after, limit, req.since.ToJsonString() if req.HasField("since") else None,
                              w=x.w, p=x.p, c=x.c, x=x.ctx)
-    out, linked = svc.ListInboxResponse(unread=got.unread), Linker()
+    out = svc.ListInboxResponse(unread=got.unread)
     for i in got.items:
         out.items.append(attention_pb2.InboxItem(post=post_pb(i.post), why=enum(attention_pb2.InboxItem.Why, i.why),
                                                  unread=i.unread, alert=i.alert))
-        linked.post(i.post)
-        linked.thread(i.post.thread, i.thread_title, i.post.channel)
     if got.next:
         out.page.next = got.next
-    out.linked.CopyFrom(linked.done())
-    return out
+    return with_linked(x, out)
 
 
 def ListUnreadMentions(req: svc.ListUnreadMentionsRequest, x: Call) -> svc.ListUnreadMentionsResponse:
@@ -131,14 +103,11 @@ def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> s
 
 
 def ListNeedsYou(req: svc.ListNeedsYouRequest, x: Call) -> svc.ListNeedsYouResponse:
-    out, linked = svc.ListNeedsYouResponse(), Linker()
+    out = svc.ListNeedsYouResponse()
     for i in v1_conv.list_needs_you(w=x.w, p=x.p, c=x.c, x=x.ctx):
         out.items.append(attention_pb2.NeedsYouItem(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind),
                                                     post=post_pb(i.post)))
-        linked.post(i.post)
-        linked.thread(i.thread.id, i.thread.title, i.thread.channel)
-    out.linked.CopyFrom(linked.done())
-    return out
+    return with_linked(x, out)
 
 
 def ClearNeedsYou(req: svc.ClearNeedsYouRequest, x: Call) -> svc.ClearNeedsYouResponse:
@@ -178,14 +147,11 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
 def ListNeedRecords(req: svc.ListNeedRecordsRequest, x: Call) -> svc.ListNeedRecordsResponse:
     records = v1_needs.my_records(w=x.w, p=x.p, c=x.c)
     handles = sorted({r.agent for r in records if r.agent})
-    linked = Linker()
-    if handles:   # the agents they're about, by id, each once: one query however many
-        for row in x.c.execute(f"""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
-                                   WHERE w.workspace_id = ? AND m.handle IN ({v1_conv.marks(handles)})""",
-                               (x.w.id, *handles)):
-            linked.member(v1_conv.author_out(row, x.ctx))
-    agents = {m.handle: m.id.value for m in linked.members.values()}
-    return svc.ListNeedRecordsResponse(need_records=[record_pb(r, agents) for r in records], linked=linked.done())
+    # the agents they're about, by id: the workspace's members of those handles, in one query however many
+    agents = {row["handle"]: encode("member", row["id"]) for row in x.c.execute(
+        f"""SELECT m.id, m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id
+            WHERE w.workspace_id = ? AND m.handle IN ({convert.marks(handles)})""", (x.w.id, *handles))} if handles else {}
+    return with_linked(x, svc.ListNeedRecordsResponse(need_records=[record_pb(r, agents) for r in records]))
 
 
 def AcknowledgeNeedRecord(req: svc.AcknowledgeNeedRecordRequest, x: Call) -> svc.AcknowledgeNeedRecordResponse:
@@ -201,29 +167,24 @@ def DismissNeedRecord(req: svc.DismissNeedRecordRequest, x: Call) -> svc.Dismiss
 # ---------------------------------------------------------------- side threads you follow
 
 
-def follow_pb(f, linked: Linker) -> attention_pb2.Follow:
-    """Today's SideFollowOut as a Follow, its root, newest reply and thread linked by id."""
+def follow_pb(f) -> attention_pb2.Follow:
+    """Today's SideFollowOut as a Follow: its root, newest reply and thread by id, their summaries in Linked."""
     out = attention_pb2.Follow(post=ids_pb2.PostId(value=f.root.id), thread=ids_pb2.ThreadId(value=f.thread.id),
                                unread=f.unread, done=f.done, reason=enum(attention_pb2.Follow.Reason, f.reason),
                                followed_at=stamp(f.followed_at))
-    linked.post(f.root, summary=True)
-    linked.thread(f.thread.id, f.thread.title, f.thread.channel)
     if f.latest is not None:
         out.latest.value = f.latest.id
-        linked.post(f.latest, summary=True)
     return out
 
 
 def ListFollows(req: svc.ListFollowsRequest, x: Call) -> svc.ListFollowsResponse:
-    linked = Linker()
-    follows = [follow_pb(f, linked) for f in v1_conv.list_side_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
-    return svc.ListFollowsResponse(follows=follows, linked=linked.done())
+    follows = [follow_pb(f) for f in v1_conv.list_side_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
+    return with_linked(x, svc.ListFollowsResponse(follows=follows))
 
 
 def CreateFollow(req: svc.CreateFollowRequest, x: Call) -> svc.CreateFollowResponse:
-    linked = Linker()
-    follow = follow_pb(v1_conv.follow_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx), linked)
-    return svc.CreateFollowResponse(follow=follow, linked=linked.done())
+    follow = follow_pb(v1_conv.follow_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx))
+    return with_linked(x, svc.CreateFollowResponse(follow=follow))
 
 
 def DeleteFollow(req: svc.DeleteFollowRequest, x: Call) -> svc.DeleteFollowResponse:
