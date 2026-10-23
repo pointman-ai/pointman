@@ -17,17 +17,18 @@ message Error {
   map<string, string> more = 4; // what else it says: a conflict's fields, a file's problems
 
   enum Code {
-    invalid = 0;       // 400 and 422 today
-    unauthenticated = 1;
-    forbidden = 2;
-    not_found = 3;
-    conflict = 4;
-    pending_approval = 5;  // waits on a person's signed approval
-    too_large = 6;
-    rate_limited = 7;
-    not_connected = 8;     // a machine's node isn't there
-    upstream = 9;          // another service failed
-    timeout = 10;
+    CODE_UNSPECIFIED = 0;
+    CODE_INVALID = 1;       // 400 and 422 today
+    CODE_UNAUTHENTICATED = 2;
+    CODE_FORBIDDEN = 3;
+    CODE_NOT_FOUND = 4;
+    CODE_CONFLICT = 5;
+    CODE_PENDING_APPROVAL = 6;  // waits on a person's signed approval
+    CODE_TOO_LARGE = 7;
+    CODE_RATE_LIMITED = 8;
+    CODE_NOT_CONNECTED = 9;     // a machine's node isn't there
+    CODE_UPSTREAM = 10;          // another service failed
+    CODE_TIMEOUT = 11;
   }
 }
 

@@ -5,50 +5,26 @@ package pointman.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// The kinds of object an id names (James, 5918 [19398]). An id field is a string marked with its kind: typed as
-// TaskId and the rest in every generated language, "task_412" in the JSON.
-enum IdKind {
-  id_kind_unspecified = 0;
-  workspace = 1;
-  channel = 2;
-  thread = 3;
-  post = 4;
-  block = 5;
-  member = 6;
-  device = 7;
-  file = 8;
-  file_version = 9;
-  initiative = 10;
-  project = 11;
-  epic = 12;
-  task = 13;
-  milestone = 14;
-  sprint = 15;
-  move = 17;
-  machine = 18;
-  run = 19;
-}
-
 // Rich text kinds: each has its own limits and parse.
 enum TextKind {
-  text_kind_unspecified = 0;
-  markdown = 1;  // our Markdown with references, at most 40,000 characters
-  title = 2;  // one line, at most 200 characters
+  TEXT_KIND_UNSPECIFIED = 0;
+  TEXT_KIND_MARKDOWN = 1;  // our Markdown with references, at most 40,000 characters
+  TEXT_KIND_TITLE = 2;  // one line, at most 200 characters
 }
 
 // Where a block may appear.
 enum BlockPlace {
-  block_place_unspecified = 0;  // posts and panels
-  panel_only = 1;               // takes input, or is a pane's own view
+  BLOCK_PLACE_UNSPECIFIED = 0;  // posts and panels
+  BLOCK_PLACE_PANEL_ONLY = 1;               // takes input, or is a pane's own view
 }
 
 // Who may call a method (James, 5918 [19381]): MCP offers agents only the tools they may use, and the CLI shows
 // only the commands its caller may run.
 enum Caller {
-  caller_unspecified = 0;
-  person = 1;  // a person, signed in on a device
-  agent = 2;   // an agent, through its node
-  node = 3;    // a machine's node itself
+  CALLER_UNSPECIFIED = 0;
+  CALLER_PERSON = 1;  // a person, signed in on a device
+  CALLER_AGENT = 2;   // an agent, through its node
+  CALLER_NODE = 3;    // a machine's node itself
 }
 
 message McpTool {
@@ -62,13 +38,13 @@ message CliCommand {
 }
 
 extend google.protobuf.FieldOptions {
-  IdKind id = 51001;
   TextKind text = 51002;
 }
 
 extend google.protobuf.MessageOptions {
   BlockPlace place = 51003;
   bool strict = 51004;      // refuse unknown fields on the way in (approvals, agent changes, charts, manifests)
+  string id_prefix = 51005; // an id type's wire form: "task" makes task_412
 }
 
 extend google.protobuf.MethodOptions {

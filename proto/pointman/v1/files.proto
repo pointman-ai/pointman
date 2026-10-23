@@ -6,10 +6,10 @@ package pointman.v1;
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/options.proto";
+import "pointman/v1/ids.proto";
 
 message File {
-  string id = 1 [(pointman.v1.id) = file];
+  FileId id = 1;
   string name = 2;
   string path = 3;  // where it sits in its project's files
   google.protobuf.Timestamp created_at = 4;
@@ -44,9 +44,9 @@ message File {
 }
 
 message FileVersion {
-  string id = 1 [(pointman.v1.id) = file_version];
+  FileVersionId id = 1;
   int32 number = 2;
-  string by = 3 [(pointman.v1.id) = member];
+  MemberId by = 3;
   google.protobuf.Timestamp at = 4;
   repeated Rendition renditions = 5;  // the original, thumbnail, poster, proxy, waveform…
 }
@@ -60,19 +60,20 @@ message Rendition {
   optional int32 width = 6;
   optional int32 height = 7;
   enum Role {
-    original = 0;
-    thumb = 1;
-    poster = 2;
-    proxy = 3;
-    waveform = 4;
+    ROLE_UNSPECIFIED = 0;
+    ROLE_ORIGINAL = 1;
+    ROLE_THUMB = 2;
+    ROLE_POSTER = 3;
+    ROLE_PROXY = 4;
+    ROLE_WAVEFORM = 5;
   }
 }
 
 // What a Files block draws for each file.
 message FileSummary {
-  string id = 1 [(pointman.v1.id) = file];
+  FileId id = 1;
   string name = 2;
   string kind = 3;  // the File's kind, by name
   optional string thumb_url = 4;
-  optional string version = 5 [(pointman.v1.id) = file_version];
+  optional FileVersionId version = 5;
 }

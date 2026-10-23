@@ -4,62 +4,67 @@ syntax = "proto3";
 package pointman.v1;
 
 import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 
 message Member {
-  string id = 1 [(pointman.v1.id) = member];
+  MemberId id = 1;
   Kind kind = 2;
   string handle = 3;   // without the @
   string name = 4;
-  optional string description = 5 [(pointman.v1.text) = markdown];
+  optional string description = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   Role role = 6;
-  optional string avatar = 7 [(pointman.v1.id) = file];
-  optional string machine = 8 [(pointman.v1.id) = machine];  // an agent's
+  optional FileId avatar = 7;
+  optional MachineId machine = 8;  // an agent's
   bool online = 9;
   optional google.protobuf.Timestamp last_seen_at = 10;
   optional google.protobuf.Timestamp despawned_at = 11;
 
   enum Kind {
-    person = 0;
-    agent = 1;
+    KIND_UNSPECIFIED = 0;
+    KIND_PERSON = 1;
+    KIND_AGENT = 2;
   }
   enum Role {
-    member = 0;
-    owner = 1;
-    admin = 2;
-    guest = 3;
+    ROLE_UNSPECIFIED = 0;
+    ROLE_MEMBER = 1;
+    ROLE_OWNER = 2;
+    ROLE_ADMIN = 3;
+    ROLE_GUEST = 4;
   }
 }
 
 // What a mention or an author pill draws.
 message MemberSummary {
-  string id = 1 [(pointman.v1.id) = member];
+  MemberId id = 1;
   Member.Kind kind = 2;
   string handle = 3;
   string name = 4;
-  optional string avatar = 5 [(pointman.v1.id) = file];
+  optional FileId avatar = 5;
 }
 
 // A person's device, trusted once per network.
 message Device {
-  string id = 1 [(pointman.v1.id) = device];
-  string owner = 2 [(pointman.v1.id) = member];
+  DeviceId id = 1;
+  MemberId owner = 2;
   string name = 3;
   Kind kind = 4;
   string fingerprint = 5;
   State state = 6;
-  optional string approved_by = 7 [(pointman.v1.id) = member];
+  optional MemberId approved_by = 7;
   google.protobuf.Timestamp created_at = 8;
 
   enum Kind {
-    phone = 0;
-    tablet = 1;
-    mac = 2;
-    other = 3;
+    KIND_UNSPECIFIED = 0;
+    KIND_PHONE = 1;
+    KIND_TABLET = 2;
+    KIND_MAC = 3;
+    KIND_OTHER = 4;
   }
   enum State {
-    pending = 0;
-    trusted = 1;
-    revoked = 2;
+    STATE_UNSPECIFIED = 0;
+    STATE_PENDING = 1;
+    STATE_TRUSTED = 2;
+    STATE_REVOKED = 3;
   }
 }

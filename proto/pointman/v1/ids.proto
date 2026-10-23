@@ -1,27 +1,120 @@
-// A link to any object (James, 5918 [19398]): in text, "waiting on", search results. Each is a string marked with
-// its kind, so it's typed in every generated language and plain ("task_412") in the JSON. DRAFT for review.
+// One id type per object type (James, 5918 [19398]), each its own message so the compiler keeps them apart in every
+// language and tool (James, [19431]). Its value is the prefix and core's number ("task_412"), checked wherever a
+// value comes in. Ids never change; a ref (MB-12) is a name. DRAFT for review.
 syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "pointman/v1/options.proto";
 
+message WorkspaceId {
+  option (pointman.v1.id_prefix) = "ws";
+  string value = 1 [(buf.validate.field).string.pattern = "^ws_[1-9][0-9]*$"];
+}
+
+message ChannelId {
+  option (pointman.v1.id_prefix) = "ch";
+  string value = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
+}
+
+message ThreadId {
+  option (pointman.v1.id_prefix) = "thr";
+  string value = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
+}
+
+message PostId {
+  option (pointman.v1.id_prefix) = "post";
+  string value = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+}
+
+message BlockId {
+  option (pointman.v1.id_prefix) = "block";
+  string value = 1 [(buf.validate.field).string.pattern = "^block_[1-9][0-9]*$"];
+}
+
+message MemberId {
+  option (pointman.v1.id_prefix) = "mem";
+  string value = 1 [(buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$"];
+}
+
+message DeviceId {
+  option (pointman.v1.id_prefix) = "dev";
+  string value = 1 [(buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"];
+}
+
+message FileId {
+  option (pointman.v1.id_prefix) = "file";
+  string value = 1 [(buf.validate.field).string.pattern = "^file_[1-9][0-9]*$"];
+}
+
+message FileVersionId {
+  option (pointman.v1.id_prefix) = "ver";
+  string value = 1 [(buf.validate.field).string.pattern = "^ver_[1-9][0-9]*$"];
+}
+
+message InitiativeId {
+  option (pointman.v1.id_prefix) = "init";
+  string value = 1 [(buf.validate.field).string.pattern = "^init_[1-9][0-9]*$"];
+}
+
+message ProjectId {
+  option (pointman.v1.id_prefix) = "project";
+  string value = 1 [(buf.validate.field).string.pattern = "^project_[1-9][0-9]*$"];
+}
+
+message EpicId {
+  option (pointman.v1.id_prefix) = "epic";
+  string value = 1 [(buf.validate.field).string.pattern = "^epic_[1-9][0-9]*$"];
+}
+
+message TaskId {
+  option (pointman.v1.id_prefix) = "task";
+  string value = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
+}
+
+message MilestoneId {
+  option (pointman.v1.id_prefix) = "ms";
+  string value = 1 [(buf.validate.field).string.pattern = "^ms_[1-9][0-9]*$"];
+}
+
+message SprintId {
+  option (pointman.v1.id_prefix) = "sprint";
+  string value = 1 [(buf.validate.field).string.pattern = "^sprint_[1-9][0-9]*$"];
+}
+
+message MoveId {
+  option (pointman.v1.id_prefix) = "move";
+  string value = 1 [(buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"];
+}
+
+message MachineId {
+  option (pointman.v1.id_prefix) = "machine";
+  string value = 1 [(buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$"];
+}
+
+message RunId {
+  option (pointman.v1.id_prefix) = "run";
+  string value = 1 [(buf.validate.field).string.pattern = "^run_[1-9][0-9]*$"];
+}
+
+// A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
 message ObjectId {
   oneof kind {
-    string workspace = 1 [(pointman.v1.id) = workspace];
-    string channel = 2 [(pointman.v1.id) = channel];
-    string thread = 3 [(pointman.v1.id) = thread];
-    string post = 4 [(pointman.v1.id) = post];
-    string member = 6 [(pointman.v1.id) = member];
-    string file = 8 [(pointman.v1.id) = file];
-    string initiative = 10 [(pointman.v1.id) = initiative];
-    string project = 11 [(pointman.v1.id) = project];
-    string epic = 12 [(pointman.v1.id) = epic];
-    string task = 13 [(pointman.v1.id) = task];
-    string milestone = 14 [(pointman.v1.id) = milestone];
-    string sprint = 15 [(pointman.v1.id) = sprint];
-    string machine = 18 [(pointman.v1.id) = machine];
-    string run = 19 [(pointman.v1.id) = run];
+    WorkspaceId workspace = 1;
+    ChannelId channel = 2;
+    ThreadId thread = 3;
+    PostId post = 4;
+    MemberId member = 5;
+    FileId file = 6;
+    InitiativeId initiative = 7;
+    ProjectId project = 8;
+    EpicId epic = 9;
+    TaskId task = 10;
+    MilestoneId milestone = 11;
+    SprintId sprint = 12;
+    MachineId machine = 13;
+    RunId run = 14;
     string url = 30;  // a link outside Pointman
   }
 }
