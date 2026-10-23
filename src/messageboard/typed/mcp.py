@@ -89,8 +89,21 @@ def words(enum) -> list[str]:
     return [v.name.removeprefix(prefix).lower() for v in enum.values if not v.name.endswith("UNSPECIFIED")]
 
 
-def annotation(f):
-    """A field's type as a tool input."""
+def is_map(f) -> bool:
+    return f.message_type is not None and f.message_type.GetOptions().map_entry
+
+
+def removes(d: dict, f) -> bool:
+    """A map's `<map>_remove` input (doors.removal): keys to take off, each sent as null."""
+    return is_map(f) and d["name"] == f"{f.name}_remove"
+
+
+def annotation(d: dict, f):
+    """A door input's type as a tool input, from its field."""
+    if removes(d, f):
+        return list[str]
+    if is_map(f):
+        return dict[str, Any]
     one = one_annotation(f)
     return list[one] if f.is_repeated else one
 
@@ -125,6 +138,8 @@ def described(d: dict) -> str:
 
 def value(f, given):
     """One input as the request's JSON, for its field."""
+    if is_map(f):
+        return given
     if f.is_repeated:
         return [value_one(f, g) for g in (given if isinstance(given, list) else [given])]
     return value_one(f, given)
@@ -178,7 +193,11 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
             at = body
             for i in range(1, len(d["at"])):   # into the messages above it (a task's `work`)
                 at = at.setdefault(leaf(req_cls, d["at"][:i]).json_name, {})
-            at[f.json_name] = value(f, given[d["name"]])
+            got = {k: None for k in given[d["name"]]} if removes(d, f) else value(f, given[d["name"]])
+            if isinstance(at.get(f.json_name), dict) and isinstance(got, dict):   # a map's entries and its removals
+                at[f.json_name].update(got)
+            else:
+                at[f.json_name] = got
         try:
             req = json_format.ParseDict(body, req_cls())
         except json_format.ParseError as e:
@@ -186,6 +205,8 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
         async with session(context) as (conn, p, _):
             if kind_of(p) not in allowed:
                 raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
+            if p.token_kind == "read" and door["http"] != "GET":   # a read card's token reads, as /next's caller says
+                raise ToolError("a read-only approval only reads")
             if has_workspace:   # (a call outside one, `me/…`, has none)
                 req.workspace.value = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id))
             try:
@@ -207,7 +228,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]
     for d, f in inputs:
-        t = annotation(f)
+        t = annotation(d, f)
         params.append(inspect.Parameter(
             d["name"], inspect.Parameter.KEYWORD_ONLY,
             annotation=Annotated[t if d["required"] else t | None, Field(description=described(d))],

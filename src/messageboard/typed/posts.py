@@ -3,8 +3,8 @@ route underneath, answered as the .proto's messages, with what's around each pos
 what they link (Linked). A post made here keeps its blocks as rows (blockrows.py), each with core's id; one made
 through /v1 reads as its words in one text block, with a placeholder id, and an Empty block saying what else it has.
 
-The calls agents get as MCP tools are this module's (typed/mcp.py registers IMPLS); PostService's others (UpdatePost,
-SearchPosts, PinPost, UnpinPost) are implemented beside the rest of their areas, so their tools come with step 4."""
+PostService's others (UpdatePost, SearchPosts, PinPost, UnpinPost) are implemented beside the rest of their areas.
+Every one agents may make is an MCP tool at /next/mcp (typed/mcp.py, TYPES-7)."""
 
 from __future__ import annotations
 
