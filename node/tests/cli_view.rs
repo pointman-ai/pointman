@@ -104,7 +104,8 @@ fn plain_pm_through_a_pipe_prints_help() {
 #[test]
 fn plain_pm_on_a_terminal_in_an_agents_session_prints_help() {
     let mut c = pm("off");
-    c.env("POINTMAN_VIEW", "off");
+    // plain help: on a terminal clap colours it for any TERM but dumb (irohnix, thread 15619 [19140])
+    c.env("POINTMAN_VIEW", "off").env("NO_COLOR", "1");
     let (_master, seen, mut child) = on_a_terminal(c);
     assert_eq!(exit_of(&mut child), Some(2));
     let got = wait_for(&seen, "Usage: pointman <COMMAND>");

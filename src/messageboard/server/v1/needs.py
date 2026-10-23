@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Response
 
-from .. import alerts, audit, decisions, needs, node_binding
+from .. import alerts, audit, decisions, needs, node_binding, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, encode, iso, person, workspace
 from .models import NeedRecordOut, NeedSeen, NeedsReport
@@ -71,7 +71,12 @@ def node_needs(body: NeedsReport, p=Depends(a_node), c: sqlite3.Connection = Dep
             if (newer := needs.take_rev(c, ws, machine, body.incarnation, body.rev)) is not None:
                 return {"refused": [], "stale": True, "newer": newer}
             records = needs.fill_for(c, ws, machine, body.records)
+            folders = f"{machine}/{waking.FOLDERS}"
+            held = "SELECT 1 FROM needs_records WHERE workspace_id = ? AND id = ?"
+            out = c.execute(held, (ws, folders)).fetchone()
             touched, refused_ = needs.replace_set(c, ws, machine, records, f"node:{machine}")
+            if out and not c.execute(held, (ws, folders)).fetchone():
+                waking.folders_answer(c, machine)     # its agents' folders answer: what they gave back wakes them
             if touched:
                 decisions.refresh(c, sorted(touched))
     except needs.Refused as e:
