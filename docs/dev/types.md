@@ -68,7 +68,7 @@ message Post {
   string reply_to = 2  [(pointman.id) = POST];
   google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
   repeated Mention mentions = 4;                 // typed objects, not loose strings
-  string text = 5      [(buf.validate.field).string.max_len = 40000];
+  string text = 5      [(pointman.text) = POST];   // PostText: our Markdown, at most 40,000 characters
 }
 ```
 
@@ -77,7 +77,7 @@ message Post {
 | id, reply_to | PostId | PostId | PostID | `"post_1803"` |
 | created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
 | mentions | Vec<Mention> | list[Mention] | [Mention] | `[{…}]` |
-| text | String, at most 40,000 | str, checked | String | `"…"` |
+| text | PostText | PostText | PostText | `"…"` |
 
 - **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
   channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
@@ -87,6 +87,12 @@ message Post {
   for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
   person (who approved something) checks that kind when it's read, as core does today. Anything at all is a `Ref`
   (references.md): a kind and an id.
+- **Text is a type** (James, 5918 [19336]): `PostText` (`pointman.text = POST`) and `Title` say, once, their limits
+  (40,000 characters for a post, 200 on one line for a title; no control characters), their syntax (Markdown, plus
+  what counts as a mention, channel, task, post number or link, nothing inside code: text_refs.py's rules), how
+  positions count (UTF-16, as Swift and JavaScript), and what parsing yields (`TextRef`s with spans). Core's parse is
+  the one that counts; the apps and CLI parse to highlight as you type. One set of known-answer texts keeps all three
+  agreeing.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
