@@ -108,6 +108,8 @@ def router(impls: dict[str, Callable]) -> APIRouter:
 def endpoint(desc, door: dict, fn: Callable):
     req_cls, callers = message(desc.input_type), door["callers"]
     fields = {f.name: f for f in req_cls.DESCRIPTOR.fields}
+    if "anyone" in callers:   # (no token: sign-in's calls, served once their limits are reviewed: options.proto)
+        raise RuntimeError(f"{door['method']} is for anyone, which /next doesn't serve yet")
     allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers}
 
     async def handle(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):

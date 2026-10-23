@@ -22,6 +22,7 @@ class Caller(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     CALLER_PERSON: _ClassVar[Caller]
     CALLER_AGENT: _ClassVar[Caller]
     CALLER_NODE: _ClassVar[Caller]
+    CALLER_ANYONE: _ClassVar[Caller]
 TEXT_KIND_UNSPECIFIED: TextKind
 TEXT_KIND_MARKDOWN: TextKind
 TEXT_KIND_TITLE: TextKind
@@ -31,6 +32,7 @@ CALLER_UNSPECIFIED: Caller
 CALLER_PERSON: Caller
 CALLER_AGENT: Caller
 CALLER_NODE: Caller
+CALLER_ANYONE: Caller
 TEXT_FIELD_NUMBER: _ClassVar[int]
 text: _descriptor.FieldDescriptor
 PLACE_FIELD_NUMBER: _ClassVar[int]
