@@ -12,12 +12,13 @@ from fastapi import Response
 from pointman.v1 import ids_pb2, people_pb2, you_pb2, you_service_pb2
 
 from ..server import avatars
-from ..server.v1 import people as v1_people, terminals as v1_terminals
+from ..server.v1 import people as v1_people
+from ..server.v1 import terminals as v1_terminals
 from ..server.v1.common import ApiError
 from ..server.v1.models import DeviceSettings, DeviceSigned, MeChanges, NewDevice, NewNode, NewPairing, PushDevice, Signed
 from .posts import stamp
 from .routes import Call
-from .workspaces import KINDS, paged, workspace_pb
+from .workspaces import KINDS, given, paged, workspace_pb
 
 
 def v1(model, **given):
@@ -27,14 +28,6 @@ def v1(model, **given):
     except pydantic.ValidationError as e:
         first = e.errors()[0]
         raise ApiError(422, "invalid_request", f"{'.'.join(str(p) for p in first['loc'])}: {first['msg']}") from None
-
-
-def given(changes, mask, allowed: set[str], what: str) -> set[str]:
-    """An update's change list: the mask's paths, else the fields given; any other is refused."""
-    paths = set(mask.paths) if mask.paths else {f.name for f, _ in changes.ListFields()}
-    if paths - allowed:
-        raise ApiError(422, "invalid_request", f"changes: {what}, not {', '.join(sorted(paths - allowed))}")
-    return paths
 
 
 def app_pb(a) -> you_pb2.App:
@@ -101,8 +94,10 @@ def GetMe(req: you_service_pb2.GetMeRequest, x: Call) -> you_service_pb2.GetMeRe
 def UpdateMe(req: you_service_pb2.UpdateMeRequest, x: Call) -> you_service_pb2.UpdateMeResponse:
     paths = given(req.changes, req.update_mask, {"handle", "name", "description"}, "your handle, name or description")
     ch = req.changes
-    body = v1(MeChanges, handle=ch.handle or None if "handle" in paths else None,
-              name=ch.name or None if "name" in paths else None,
+    for field in ("handle", "name"):
+        if field in paths and not getattr(ch, field):
+            raise ApiError(422, "invalid_request", f"changes.{field}: yours can't be empty")
+    body = v1(MeChanges, handle=ch.handle if "handle" in paths else None, name=ch.name if "name" in paths else None,
               description=ch.description if "description" in paths else None)
     return you_service_pb2.UpdateMeResponse(me=me_pb(v1_people.edit_me(body, x.request, x.p, x.c)))
 

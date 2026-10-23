@@ -45,6 +45,8 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     assert r.status_code == 422 and "kind" in r.text
     r = c.patch(ME, headers=james, json={"changes": {"handle": "Not A Handle"}})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
+    r = c.patch(ME, headers=james, json={"changes": {}, "updateMask": "name"})
+    assert r.status_code == 422 and "changes.name" in r.text
     r = c.patch(ME, headers=james, json={"changes": {"description": "x" * 601}})
     assert r.status_code == 422 and "changes.description" in r.text
     r = c.patch(ME, headers=scene, json={"changes": {"name": "Scene 2"}})
@@ -140,7 +142,8 @@ def test_devices_join_and_leave(core):  # noqa: F811
         made[name] = (k, public, d)
     # the same key again is the same device
     k, public, mac = made["James's Mac"]
-    again = c.post(f"{ME}/devices", headers=mac_app, json={"device": {"name": "James's Mac", "key": public, "kind": "KIND_DESKTOP"}})
+    again = c.post(f"{ME}/devices", headers=mac_app,
+                   json={"device": {"name": "James's Mac", "key": public, "kind": "KIND_DESKTOP"}})
     assert again.json()["existed"] is True and again.json()["device"]["id"] == mac["id"]
 
     # pinned on studio, the Mac lets the phone in, signed; then takes it out

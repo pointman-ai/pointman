@@ -7,10 +7,18 @@ from __future__ import annotations
 from google.protobuf import json_format
 from google.type import date_pb2
 
-from pointman.v1 import (common_pb2, conversations_pb2, ids_pb2, people_pb2, people_service_pb2, workspaces_pb2,
-                         workspaces_service_pb2)
+from pointman.v1 import (
+    common_pb2,
+    conversations_pb2,
+    ids_pb2,
+    people_pb2,
+    people_service_pb2,
+    workspaces_pb2,
+    workspaces_service_pb2,
+)
 
-from ..server.v1 import conversations as v1_conv, people as v1_people
+from ..server.v1 import conversations as v1_conv
+from ..server.v1 import people as v1_people
 from ..server.v1.common import ApiError, not_found
 from .posts import post_pb, stamp
 from .routes import Call
@@ -35,6 +43,14 @@ def paged(items: list, page: common_pb2.PageRequest, default: int = 100, most: i
     if start + limit < len(items):
         info.next = str(start + limit)
     return items[start:start + limit], info
+
+
+def given(changes, mask, allowed: set[str], what: str) -> set[str]:
+    """An update's change list (AIP-134): the mask's paths, else the fields given; any other is refused."""
+    paths = set(mask.paths) if mask.paths else {f.name for f, _ in changes.ListFields()}
+    if paths - allowed:
+        raise ApiError(422, "invalid_request", f"changes: {what}, not {', '.join(sorted(paths - allowed))}")
+    return paths
 
 
 def workspace_pb(w) -> conversations_pb2.Workspace:
@@ -205,11 +221,8 @@ def GetMember(req: people_service_pb2.GetMemberRequest, x: Call) -> people_servi
 def UpdateMember(req: people_service_pb2.UpdateMemberRequest, x: Call) -> people_service_pb2.UpdateMemberResponse:
     from ..server.v1.models import MemberChanges
 
-    paths = set(req.update_mask.paths) if req.HasField("update_mask") else {
-        f.name for f, _ in req.changes.ListFields()}
-    if paths - {"unlock_all"}:
-        raise ApiError(422, "invalid_request", f"changes: only unlock_all changes here, not {', '.join(sorted(paths - {'unlock_all'}))}"
-                                               " (each member changes their own name, handle and description)")
+    paths = given(req.changes, req.update_mask, {"unlock_all"},
+                  "only unlock_all changes here (each member changes their own name, handle and description)")
     body = MemberChanges(unlock_all=req.changes.unlock_all if "unlock_all" in paths else None)
     m = v1_people.edit_member(handle_of(x, req.member), body, x.request, w=x.w, p=x.p, c=x.c)
     return people_service_pb2.UpdateMemberResponse(member=members(x, [m])[0])

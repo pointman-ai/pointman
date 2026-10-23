@@ -2,8 +2,8 @@
 protobuf's standard JSON, each answering what today's /v1 route does, and refusing what it refuses (who may call,
 owners' and admins' calls, the values protovalidate checks)."""
 
-from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; editor; scene; mac)
 from tests.test_server import make_token
+from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; editor; scene; mac)
 
 NEXT = "/next/v1"
 WS = f"{NEXT}/workspaces/ws_1"
@@ -17,9 +17,8 @@ def test_workspaces_and_their_status(core):  # noqa: F811
     c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
     r = c.get(f"{NEXT}/workspaces", headers=james)
     assert r.status_code == 200, r.text
-    assert r.json()["workspaces"] == [{"id": {"value": "ws_1"}, "slug": c.get("/v1/workspaces/ws_1", headers=james).json()["slug"],
-                                       "name": c.get("/v1/workspaces/ws_1", headers=james).json()["name"],
-                                       "role": "ROLE_OWNER"}]
+    v1 = c.get("/v1/workspaces/ws_1", headers=james).json()
+    assert r.json()["workspaces"] == [{"id": {"value": "ws_1"}, "slug": v1["slug"], "name": v1["name"], "role": "ROLE_OWNER"}]
     got = c.get(f"{WS}", headers=scene)
     assert got.status_code == 200 and got.json()["workspace"]["id"] == {"value": "ws_1"}
     assert got.json()["workspace"]["role"] != "ROLE_OWNER"
@@ -107,7 +106,7 @@ def test_a_profile_and_its_posts(core):  # noqa: F811
     assert got["linked"]["channels"] == [{"id": {"value": general}, "kind": "KIND_CHANNEL", "name": "general"}]
     assert [m["handle"] for m in got["linked"]["members"]] == ["scene"]
     older = c.get(f"{WS}/members/scene/profile", headers=james, params={"after": got["page"]["next"]}).json()
-    assert [b["text"]["markdown"] for p in older["posts"] for b in p["blocks"]][0] == "post 0"
+    assert older["posts"][0]["blocks"][0]["text"]["markdown"] == "post 0"
     assert c.get(f"{WS}/members/scene/profile", headers=james, params={"limit": 101}).status_code == 422
     assert c.get(f"{WS}/members/nobody/profile", headers=james).status_code == 404
 
