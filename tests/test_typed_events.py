@@ -308,3 +308,16 @@ def test_following_on_skipping_and_waiting(env):  # noqa: F811
         conn.close()
     gone = since(c, james, start)
     assert gone["gap"] is True and gone.get("events", []) == [] and gone["next"] == live["next"]
+
+
+def test_every_kind_is_read_back_by_a_test():
+    """Done when (TYPES-6): each payload has a /next test that makes its change and reads it back, here or in the
+    other test_typed_events_*.py files."""
+    from pathlib import Path
+
+    from messageboard.typed.events import Event
+
+    text = "".join(p.read_text() for p in Path(__file__).parent.glob("test_typed_events*.py"))
+    names = [f.json_name for f in Event.DESCRIPTOR.oneofs_by_name["payload"].fields]
+    assert len(names) == 40
+    assert [n for n in names if f'"{n}"' not in text] == []
