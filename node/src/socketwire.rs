@@ -139,14 +139,14 @@ fn number(s: ScalarType, v: Value) -> Value {
     }
 }
 
-fn single(kind: SingularKind, v: Value, nulls: &[&str], full: bool) -> Value {
+fn single(kind: SingularKind, v: Value, nulls: &[&str], keep: &[&str], full: bool) -> Value {
     match kind {
         SingularKind::Scalar(s) => number(s, v),
         SingularKind::Message(i) => {
             let d = crate::types::pool().message(i);
             match v {
                 v if free_form(d.full_name()) => plain(v),
-                Value::Object(o) => Value::Object(object(d, o, nulls, full)),
+                Value::Object(o) => Value::Object(object(d, o, nulls, keep, full)),
                 v => v,
             }
         }
@@ -155,25 +155,25 @@ fn single(kind: SingularKind, v: Value, nulls: &[&str], full: bool) -> Value {
 }
 
 /// A message's JSON object in the socket's shape. `full` writes a field at its default.
-fn object(d: &MessageDescriptor, mut v: Map<String, Value>, nulls: &[&str], full: bool) -> Map<String, Value> {
+fn object(d: &MessageDescriptor, mut v: Map<String, Value>, nulls: &[&str], keep: &[&str], full: bool) -> Map<String, Value> {
     let mut out = Map::new();
     for f in d.fields() {
         let (name, standard) = (key(f), f.json_name());
         let got = v.shift_remove(standard).or_else(|| v.shift_remove(f.name()));
         let value = match (got, f.kind()) {
             (Some(Value::Null), _) | (None, _) if nulls.contains(&f.name()) => Some(Value::Null),
-            (Some(got), FieldKind::Singular(k)) => Some(single(k, got, nulls, full)),
+            (Some(got), FieldKind::Singular(k)) => Some(single(k, got, nulls, keep, full)),
             (Some(Value::Array(a)), FieldKind::List(k)) => {
-                Some(Value::Array(a.into_iter().map(|e| single(k, e, nulls, full)).collect()))
+                Some(Value::Array(a.into_iter().map(|e| single(k, e, nulls, keep, full)).collect()))
             }
             (Some(Value::Object(m)), FieldKind::Map { value: k, .. }) => {
                 let sorted: std::collections::BTreeMap<String, Value> =
-                    m.into_iter().map(|(k2, e)| (k2, single(k, e, nulls, full))).collect();
+                    m.into_iter().map(|(k2, e)| (k2, single(k, e, nulls, keep, full))).collect();
                 Some(Value::Object(sorted.into_iter().collect()))
             }
             (Some(got), _) => Some(got),
-            (None, FieldKind::List(_)) if full => Some(Value::Array(vec![])),
-            (None, FieldKind::Map { .. }) if full => Some(Value::Object(Map::new())),
+            (None, FieldKind::List(_)) if full || keep.contains(&f.name()) => Some(Value::Array(vec![])),
+            (None, FieldKind::Map { .. }) if full || keep.contains(&f.name()) => Some(Value::Object(Map::new())),
             (None, FieldKind::Singular(SingularKind::Scalar(s)))
                 if full && f.presence() == buffa::editions::FieldPresence::Implicit =>
             {
@@ -188,21 +188,26 @@ fn object(d: &MessageDescriptor, mut v: Map<String, Value>, nulls: &[&str], full
     out
 }
 
-fn written<M: Wired>(msg: &M, nulls: &[&str], head: Map<String, Value>, full: bool) -> Line {
+fn written<M: Wired>(msg: &M, nulls: &[&str], keep: &[&str], head: Map<String, Value>, full: bool) -> Line {
     let d = pool_message::<M>();
     let Value::Object(v) = serde_json::to_value(msg).expect("a message encodes") else { panic!("a message is an object") };
     let mut out = head;
-    out.extend(object(d, v, nulls, full));
+    out.extend(object(d, v, nulls, keep, full));
     Line(out)
 }
 
 /// An answer: every field written, those in `nulls` as `null` when unset. The caller adds the `id`.
 pub fn answer<M: Wired>(msg: &M, nulls: &[&str]) -> Line {
-    written(msg, nulls, Map::new(), true)
+    written(msg, nulls, &[], Map::new(), true)
 }
 
 /// A request line: `{id?, op?, …}` (a call line has no op), a field left out when it's unset or empty.
 pub fn request<M: Wired>(op: Option<&str>, id: Option<&Value>, msg: &M) -> Line {
+    request_keeping(op, id, msg, &[])
+}
+
+/// [`request`], writing the lists and maps named in `keep` even when they're empty.
+pub fn request_keeping<M: Wired>(op: Option<&str>, id: Option<&Value>, msg: &M, keep: &[&str]) -> Line {
     let mut head = Map::new();
     if let Some(id) = id {
         head.insert("id".into(), id.clone());
@@ -210,7 +215,7 @@ pub fn request<M: Wired>(op: Option<&str>, id: Option<&Value>, msg: &M) -> Line 
     if let Some(op) = op {
         head.insert("op".into(), Value::from(op));
     }
-    written(msg, &[], head, false)
+    written(msg, &[], keep, head, false)
 }
 
 /// A line read. A key it doesn't know is left out; a name may be the .proto's or protobuf JSON's.
@@ -319,5 +324,310 @@ mod tests {
             let full = format!("pointman.node.v1.{name}");
             assert!(crate::types::pool().message_by_name(&full).is_some(), "{full}");
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // The 21 ops and 2 lines as today's socket sends them, byte for byte (what the `json!` they replaced wrote).
+
+    fn s(v: &str) -> String {
+        v.to_string()
+    }
+
+    #[test]
+    fn node_ops_answer_as_they_did() {
+        // node.health
+        let part = SocketHealthPart {
+            id: s("node/sessions"),
+            kind: s("node"),
+            parent: Some(s("node")),
+            name: s("resident sessions"),
+            state: s("ok"),
+            why: Some(s("2 open")),
+            ..Default::default()
+        };
+        let a = SocketNodeHealthAnswer { ok: true, parts: vec![part], ..Default::default() };
+        assert_eq!(
+            text(answer(&a, &crate::health::PART_NULLS)),
+            r#"{"ok":true,"parts":[{"id":"node/sessions","kind":"node","parent":"node","name":"resident sessions","version":null,"latest":null,"state":"ok","needs":[],"why":"2 open","for":null}]}"#
+        );
+        // an extension's part, with what core wants of it
+        let ext = SocketHealthPart {
+            id: s("extension/rota"),
+            kind: s("extension"),
+            name: s("rota"),
+            version: Some(s("0.5.1")),
+            state: s("failing"),
+            needs: vec![s("restart")],
+            want: Some(s("0.6.0")),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&ext, &crate::health::PART_NULLS)),
+            r#"{"id":"extension/rota","kind":"extension","parent":null,"name":"rota","version":"0.5.1","latest":null,"state":"failing","needs":["restart"],"why":null,"for":null,"want":"0.6.0"}"#
+        );
+        // node.extensions
+        let a = SocketNodeExtensionsAnswer { extensions: Some(pb_list(&json!([{"id": "rota", "events": 2}]))).into(), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"extensions":[{"events":2,"id":"rota"}]}"#);
+        let a = SocketNodeExtensionsAnswer { extensions: Some(pb_list(&json!([]))).into(), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"extensions":[]}"#);
+        // node.fix
+        let a = SocketNodeFixAnswer { ok: true, message: s("studio's pointman-node is restarting"), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"message":"studio's pointman-node is restarting"}"#);
+        let a = SocketNodeFixAnswer { ok: true, message: s("Open it"), url: Some(s("https://x")), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"message":"Open it","url":"https://x"}"#);
+        let a = SocketNodeFixAnswer { ok: true, message: s("signed in"), signed_in: Some(true), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"message":"signed in","signed_in":true}"#);
+        // a failure, with and without a code
+        let f = SocketFailure { error: s("nothing to restart for node/sessions"), ..Default::default() };
+        assert_eq!(text(answer(&f, &[]).with_id(json!(14))), r#"{"error":"nothing to restart for node/sessions","id":14}"#);
+        let f = SocketFailure { error: s("no extension x runs here"), code: Some(s("not_found")), ..Default::default() };
+        assert_eq!(text(answer(&f, &[])), r#"{"error":"no extension x runs here","code":"not_found"}"#);
+    }
+
+    #[test]
+    fn node_gc_answers_as_it_did() {
+        let plan = vec![
+            SocketGcItem { stop: Some(s("node")), pid: Some(7), mb: Some(12.5), why: s("left running"), kind: s("processes"), ..Default::default() },
+            SocketGcItem { remove: Some(s("/tmp/x")), mb: Some(3.0), why: s("gone"), kind: s("scratch"), ..Default::default() },
+            SocketGcItem { keep: Some(s("/w")), why: s("work in it"), kind: s("worktrees"), ..Default::default() },
+            SocketGcItem { delete: Some(s("iPhone")), udid: Some(s("U-1")), mb: Some(1.5), why: s("despawned"), kind: s("simulators"), ..Default::default() },
+        ];
+        let dry = SocketNodeGcPlanAnswer { ok: true, dry_run: true, plan: plan.clone(), despawned_known: Some(true), uv: Some(s("uv cache prune")), ..Default::default() };
+        assert_eq!(
+            text(answer(&dry, &["uv"])),
+            concat!(
+                r#"{"ok":true,"dry_run":true,"plan":["#,
+                r#"{"stop":"node","pid":7,"mb":12.5,"why":"left running","kind":"processes"},"#,
+                r#"{"remove":"/tmp/x","mb":3.0,"why":"gone","kind":"scratch"},"#,
+                r#"{"keep":"/w","why":"work in it","kind":"worktrees"},"#,
+                r#"{"delete":"iPhone","udid":"U-1","mb":1.5,"why":"despawned","kind":"simulators"}],"#,
+                r#""despawned_known":true,"uv":"uv cache prune"}"#
+            )
+        );
+        let no_uv = SocketNodeGcPlanAnswer { ok: true, dry_run: true, despawned_known: Some(false), ..Default::default() };
+        assert_eq!(text(answer(&no_uv, &["uv"])), r#"{"ok":true,"dry_run":true,"plan":[],"despawned_known":false,"uv":null}"#);
+        let done = SocketNodeGcAnswer {
+            ok: true,
+            plan: vec![plan[1].clone()],
+            despawned_known: Some(true),
+            stopped: 1,
+            stopped_mb: 12.5,
+            removed: 1,
+            removed_mb: 3.0,
+            kinds: [(s("scratch"), SocketGcTotal { n: 1, mb: 3.0, ..Default::default() })].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&done, &["uv"])),
+            r#"{"ok":true,"dry_run":false,"plan":[{"remove":"/tmp/x","mb":3.0,"why":"gone","kind":"scratch"}],"despawned_known":true,"stopped":1,"stopped_mb":12.5,"removed":1,"removed_mb":3.0,"kinds":{"scratch":{"n":1,"mb":3.0}},"uv":null}"#
+        );
+    }
+
+    #[test]
+    fn session_ops_answer_as_they_did() {
+        let a = SocketSessionListAnswer {
+            ok: true,
+            sessions: vec![SocketSessionSummary { handle: s("scene"), pane: s("p1"), state: s("idle"), since: Some(1761000000.5), ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"sessions":[{"handle":"scene","pane":"p1","state":"idle","since":1761000000.5}]}"#);
+        let a = SocketSessionListAnswer { ok: true, ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"sessions":[]}"#);
+        // start: new, existing, a question, hooked
+        let a = SocketSessionStartAnswer { ok: true, pane: s("p1"), state: s("idle"), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"pane":"p1","state":"idle"}"#);
+        let a = SocketSessionStartAnswer { ok: true, pane: s("p1"), state: s("idle"), existing: Some(true), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"pane":"p1","state":"idle","existing":true}"#);
+        let a = SocketSessionStartAnswer { ok: true, pane: s("p1"), state: s("blocked"), question: Some(s("Trust?")), hooked: Some(true), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"pane":"p1","state":"blocked","question":"Trust?","hooked":true}"#);
+        // status: open and missing
+        let a = SocketSessionStatusAnswer { ok: true, pane: Some(s("p1")), state: s("idle"), ..Default::default() };
+        assert_eq!(text(answer(&a, &["pane"])), r#"{"ok":true,"pane":"p1","state":"idle"}"#);
+        let a = SocketSessionStatusAnswer { ok: true, state: s("missing"), ..Default::default() };
+        assert_eq!(text(answer(&a, &["pane"])), r#"{"ok":true,"pane":null,"state":"missing"}"#);
+        // prompt, stop, report
+        let a = SocketSessionPromptAnswer { ok: true, state: s("working"), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"state":"working"}"#);
+        assert_eq!(text(answer(&SocketSessionStopAnswer { ok: true, ..Default::default() }, &[])), r#"{"ok":true}"#);
+        let a = SocketSessionStopAnswer { ok: true, stopped: Some(true), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"stopped":true}"#);
+        let a = SocketSessionReportAnswer { ok: true, applied: false, ..Default::default() };
+        assert_eq!(text(answer(&a, &[]).with_id(json!(15))), r#"{"ok":true,"applied":false,"id":15}"#);
+    }
+
+    #[test]
+    fn agent_move_ops_answer_as_they_did() {
+        let a = SocketAgentMoveInNodeAnswer { ok: true, machine: s("studio"), state: s("in_node"), pane: s("p1"), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"machine":"studio","state":"in_node","pane":"p1"}"#);
+        let a = SocketAgentMoveCheckAnswer {
+            ok: true,
+            machine: s("studio"),
+            session_id: s("d8a4de48-cc41-44ab-850e-08769572238c"),
+            folder: s("/Users/x/scene"),
+            state: s("suspended"),
+            pid: Some(4242),
+            servers: vec![s("pointman")],
+            left_out: vec![],
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&a, &["pid"])),
+            r#"{"ok":true,"machine":"studio","session_id":"d8a4de48-cc41-44ab-850e-08769572238c","folder":"/Users/x/scene","state":"suspended","pid":4242,"servers":["pointman"],"left_out":[]}"#
+        );
+        let a = SocketAgentMoveCheckAnswer { state: s("closed"), ..a };
+        assert!(text(answer(&SocketAgentMoveCheckAnswer { pid: None, ..a }, &["pid"])).contains(r#""pid":null"#));
+        // status: a move, and none
+        let a = SocketAgentMoveStatusAnswer {
+            ok: true,
+            handle: s("scene"),
+            state: s("moving"),
+            steps: vec![SocketMoveStep { at: 1761000000.25, text: s("found it"), ..Default::default() }],
+            machine: s("studio"),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&a, &["new_pane", "why"])),
+            r#"{"ok":true,"handle":"scene","state":"moving","new_pane":null,"why":null,"steps":[{"at":1761000000.25,"text":"found it"}],"machine":"studio"}"#
+        );
+        let none = SocketAgentMoveStatusAnswer { ok: true, handle: s("scene"), state: s("none"), machine: s("studio"), ..Default::default() };
+        assert_eq!(text(answer(&none, &[])), r#"{"ok":true,"handle":"scene","state":"none","steps":[],"machine":"studio"}"#);
+        let a = SocketAgentMoveCancelAnswer { ok: true, cancelled: true, state: s("waiting"), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"cancelled":true,"state":"waiting"}"#);
+    }
+
+    #[test]
+    fn agent_restart_ops_answer_as_they_did() {
+        let a = SocketAgentRestartAnswer {
+            ok: true,
+            build: s("abc"),
+            dry_run: true,
+            sessions: vec![
+                SocketRestartPlan { handle: s("loupe"), pane: Some(s("p1")), state: s("idle"), will: s("restart"), current: false, ..Default::default() },
+                SocketRestartPlan { handle: s("gone"), state: s("missing"), will: s("none"), why: Some(s("no session in this node")), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&a, &["pane", "why"])),
+            r#"{"ok":true,"build":"abc","dry_run":true,"sessions":[{"handle":"loupe","pane":"p1","state":"idle","will":"restart","why":null,"current":false},{"handle":"gone","pane":null,"state":"missing","will":"none","why":"no session in this node","current":false}]}"#
+        );
+        let a = SocketAgentRestartStatusAnswer {
+            ok: true,
+            build: s("abc"),
+            restarts: vec![SocketRestartState { handle: s("loupe"), state: s("waiting"), waiting_on: Some(s("working")), asked: 1761000000.5, ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(
+            text(answer(&a, &["waiting_on", "pane", "why", "at"])),
+            r#"{"ok":true,"build":"abc","restarts":[{"handle":"loupe","state":"waiting","waiting_on":"working","pane":null,"why":null,"asked":1761000000.5,"at":null}]}"#
+        );
+        let a = SocketAgentRestartCancelAnswer { ok: true, cancelled: vec![s("loupe")], ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"cancelled":["loupe"]}"#);
+    }
+
+    #[test]
+    fn ext_and_person_ops_answer_as_they_did() {
+        let a = SocketExtCallAnswer { ok: true, result: Some(pb_value(&json!({"rev": 3, "items": [1, 2]}))).into(), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"result":{"items":[1,2],"rev":3}}"#);
+        let a = SocketExtWaitAnswer { ok: true, data: Some(pb_value(&json!({"rev": 7}))).into(), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"data":{"rev":7}}"#);
+        let a = SocketExtWaitAnswer { ok: true, data: Some(pb_value(&Value::Null)).into(), timeout: Some(true), ..Default::default() };
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"data":null,"timeout":true}"#);
+        let a = SocketPersonAskAnswer { approval: s("appr_1"), state: s("approved"), ends_at: Some(s("2026-10-24T23:30:00Z")), ..Default::default() };
+        assert_eq!(text(answer(&a, &["ends_at"])), r#"{"approval":"appr_1","state":"approved","ends_at":"2026-10-24T23:30:00Z"}"#);
+        let a = SocketPersonAskAnswer { approval: s("appr_1"), state: s("approved"), ..Default::default() };
+        assert_eq!(text(answer(&a, &["ends_at"])), r#"{"approval":"appr_1","state":"approved","ends_at":null}"#);
+        let a = SocketPersonCallAnswer { status: Some(200), body: Some(pb_value(&json!({"ok": true}))).into(), ..Default::default() };
+        assert_eq!(text(answer(&a, &["status"])), r#"{"status":200,"body":{"ok":true}}"#);
+    }
+
+    #[test]
+    fn the_cli_sends_each_op_as_it_did() {
+        let sent = |op: &str, id: Option<Value>, m: &dyn Fn() -> Line| {
+            let _ = (op, &id);
+            text(m())
+        };
+        let _ = sent;
+        let move_ask = SocketAgentMoveRequest {
+            handle: s("scene"),
+            session_id: Some(s("d8a4de48-cc41-44ab-850e-08769572238c")),
+            mcp_servers: vec![s("linear")],
+            fresh: Some(true),
+            folder: Some(s("/w")),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(request(Some("agent.move"), None, &move_ask)),
+            r#"{"op":"agent.move","handle":"scene","session_id":"d8a4de48-cc41-44ab-850e-08769572238c","mcp_servers":["linear"],"fresh":true,"folder":"/w"}"#
+        );
+        let named = SocketHandleRequest { handle: s("scene"), ..Default::default() };
+        assert_eq!(text(request(Some("agent.move.status"), None, &named)), r#"{"op":"agent.move.status","handle":"scene"}"#);
+        let r = SocketAgentRestartRequest { handles: vec![s("a")], dry_run: Some(false), outdated: Some(true), ..Default::default() };
+        assert_eq!(
+            text(request(Some("agent.restart"), None, &r)),
+            r#"{"op":"agent.restart","handles":["a"],"dry_run":false,"outdated":true}"#
+        );
+        let r = SocketAgentRestartCancelRequest { handles: vec![s("a")], ..Default::default() };
+        assert_eq!(text(request(Some("agent.restart.cancel"), None, &r)), r#"{"op":"agent.restart.cancel","handles":["a"]}"#);
+        assert_eq!(text(request(Some("agent.restart.status"), None, &SocketEmptyRequest::default())), r#"{"op":"agent.restart.status"}"#);
+        let r = SocketNodeGcRequest { dry_run: Some(true), ..Default::default() };
+        assert_eq!(text(request(Some("node.gc"), None, &r)), r#"{"op":"node.gc","dry_run":true}"#);
+        let ask = SocketPersonAskRequest {
+            command: s("pointman vault list"),
+            summary: s("List the workspace's secrets"),
+            routes: vec![SocketRoute { method: s("GET"), path: s("/v1/workspaces/{ws}/secrets"), ..Default::default() }],
+            limit: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(request(Some("person.ask"), Some(&json!(0)), &ask)),
+            r#"{"id":0,"op":"person.ask","command":"pointman vault list","summary":"List the workspace's secrets","routes":[{"method":"GET","path":"/v1/workspaces/{ws}/secrets"}],"limit":1}"#
+        );
+        let call = SocketPersonCallRequest { method: s("POST"), path: s("/v1/x"), body: Some(pb_value(&json!({"a": 1}))).into(), ..Default::default() };
+        assert_eq!(
+            text(request(Some("person.call"), Some(&json!(2)), &call)),
+            r#"{"id":2,"op":"person.call","method":"POST","path":"/v1/x","body":{"a":1}}"#
+        );
+        // a call line has no op; an update has an object
+        let line = SocketCallRequest {
+            id: Some(pb_value(&json!(3))).into(),
+            headers: [(s("authorization"), s("Bearer s"))].into_iter().collect(),
+            body: Some(pb_value(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            text(request(None, None, &line)),
+            r#"{"id":3,"headers":{"authorization":"Bearer s"},"body":{"id":1,"jsonrpc":"2.0","method":"tools/list"}}"#
+        );
+        let up = SocketUpdateRequest { id: Some(pb_value(&json!(1))).into(), update: Some(pb_struct(&json!({"kinds": ["node_ping"]}))).into(), ..Default::default() };
+        assert_eq!(text(request(None, None, &up)), r#"{"id":1,"update":{"kinds":["node_ping"]}}"#);
+        let up = SocketUpdateRequest { id: Some(pb_value(&json!(1))).into(), update: Some(pb_struct(&json!({"kinds": []}))).into(), ..Default::default() };
+        assert_eq!(text(request(None, None, &up)), r#"{"id":1,"update":{"kinds":[]}}"#);
+    }
+
+    #[test]
+    fn the_two_lines_answer_as_they_did() {
+        let a = SocketCallAnswer {
+            id: Some(pb_value(&json!(5))).into(),
+            status: 503,
+            body: Some(pb_value(&Value::Null)).into(),
+            error: Some(s("the node isn't connected")),
+            ..Default::default()
+        };
+        assert_eq!(text(answer(&a, &[])), r#"{"id":5,"status":503,"body":null,"error":"the node isn't connected"}"#);
+        let a = SocketCallAnswer {
+            id: Some(pb_value(&json!("abc"))).into(),
+            status: 200,
+            body: Some(pb_value(&json!({"jsonrpc": "2.0", "id": 1, "result": {}}))).into(),
+            ..Default::default()
+        };
+        assert_eq!(text(answer(&a, &[])), r#"{"id":"abc","status":200,"body":{"id":1,"jsonrpc":"2.0","result":{}}}"#);
+        let u = SocketCallAnswer {
+            id: Some(pb_value(&json!(6))).into(),
+            status: 200,
+            body: Some(pb_value(&json!({"kinds": ["node_ping"], "extensions": [], "sent": false}))).into(),
+            ..Default::default()
+        };
+        assert_eq!(text(answer(&u, &[])), r#"{"id":6,"status":200,"body":{"extensions":[],"kinds":["node_ping"],"sent":false}}"#);
     }
 }

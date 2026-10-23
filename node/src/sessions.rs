@@ -1229,7 +1229,7 @@ mod tests {
         let ok = SocketSessionStartRequest {
             folder: folder.clone(),
             argv: vec!["claude".into(), "hi".into()],
-            env: HashMap::from([("MB_RUN_ID".to_string(), "5".to_string())]),
+            env: [("MB_RUN_ID".to_string(), "5".to_string())].into_iter().collect(),
             ..Default::default()
         };
         assert!(check_launch(&ok).is_ok());
@@ -1240,7 +1240,7 @@ mod tests {
         let bad_env = SocketSessionStartRequest {
             folder,
             argv: vec!["a".into()],
-            env: HashMap::from([("A=B".to_string(), "x".to_string())]),
+            env: [("A=B".to_string(), "x".to_string())].into_iter().collect(),
             ..Default::default()
         };
         assert!(check_launch(&bad_env).unwrap_err().starts_with("env"));

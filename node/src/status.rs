@@ -776,7 +776,7 @@ mod tests {
         }
 
         /// A hook's report, from a session in one of the node's panes (its keeper: sessions.rs), or in none.
-        fn hook(&mut self, session: &str, pane: &str, event: &str, more: Value) -> Value {
+        fn hook(&mut self, session: &str, pane: &str, event: &str, more: Value) -> SocketSessionReportAnswer {
             self.seq = (self.seq + 1).max(now_nanos()); // as a hook's: when it started
             let mut v = json!({"event": event, "session_id": session, "seq": self.seq});
             if !pane.is_empty() {
@@ -788,7 +788,7 @@ mod tests {
             self.status.report(serde_json::from_value(v).unwrap()).unwrap()
         }
 
-        fn agent(&mut self, session: &str, event: &str, more: Value) -> Value {
+        fn agent(&mut self, session: &str, event: &str, more: Value) -> SocketSessionReportAnswer {
             self.hook(session, "w1:p1", event, more)
         }
     }
@@ -938,7 +938,7 @@ mod tests {
         let late = serde_json::from_value(json!({"event": "Notification", "session_id": "s1", "seq": 5,
             "notification": "permission_prompt", "pane": "w1:p1"}))
         .unwrap();
-        assert_eq!(t.status.report(late).unwrap()["applied"], false);
+        assert!(!t.status.report(late).unwrap().applied);
         assert!(t.needs.keys().is_empty());
     }
 
@@ -1098,7 +1098,7 @@ mod tests {
         again.set_needs(needs.clone());
         assert_eq!(needs.keys(), vec!["sessions/loupe/permission"]);
         // and the next report goes on from there (an older one is still dropped)
-        assert_eq!(again.report(report("Stop", 1, json!({}))).unwrap()["applied"], false);
+        assert!(!again.report(report("Stop", 1, json!({}))).unwrap().applied);
         again.report(report("Stop", 3, json!({}))).unwrap();
         assert!(needs.keys().is_empty());
         std::fs::remove_dir_all(dir).ok();

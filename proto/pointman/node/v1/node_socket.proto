@@ -102,22 +102,36 @@ message SocketNodeGcRequest {
   optional bool dry_run = 1;
 }
 
-message SocketNodeGcAnswer {
+// A dry run: what it would collect, and nothing collected.
+message SocketNodeGcPlanAnswer {
   bool ok = 1;
+  // `true`.
   bool dry_run = 2;
   // Each thing it found: one of stop, remove, keep or delete is set.
   repeated SocketGcItem plan = 3;
   // Whether core said who's despawned.
-  bool despawned_known = 4;
-  // What it did (not a dry run): processes stopped, and their size.
-  optional uint32 stopped = 5;
-  optional double stopped_mb = 6;
+  optional bool despawned_known = 4;
+  // `uv cache prune` is what it would run (null when there's no uv here).
+  optional string uv = 5;
+}
+
+// What it collected.
+message SocketNodeGcAnswer {
+  bool ok = 1;
+  // `false`.
+  bool dry_run = 2;
+  // Each thing it found, as a dry run says.
+  repeated SocketGcItem plan = 3;
+  optional bool despawned_known = 4;
+  // Processes stopped, and their size.
+  uint32 stopped = 5;
+  double stopped_mb = 6;
   // Folders and simulators removed, and their size.
-  optional uint32 removed = 7;
-  optional double removed_mb = 8;
+  uint32 removed = 7;
+  double removed_mb = 8;
   // By kind: builds, worktrees, simulators, scratch, processes.
   map<string, SocketGcTotal> kinds = 9;
-  // What `uv cache prune` said, or in a dry run that it would (null when there's no uv here).
+  // What `uv cache prune` said (null when there's no uv here).
   optional string uv = 10;
 }
 

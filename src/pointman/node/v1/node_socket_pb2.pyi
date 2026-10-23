@@ -91,6 +91,20 @@ class SocketNodeGcRequest(_message.Message):
     dry_run: bool
     def __init__(self, dry_run: _Optional[bool] = ...) -> None: ...
 
+class SocketNodeGcPlanAnswer(_message.Message):
+    __slots__ = ("ok", "dry_run", "plan", "despawned_known", "uv")
+    OK_FIELD_NUMBER: _ClassVar[int]
+    DRY_RUN_FIELD_NUMBER: _ClassVar[int]
+    PLAN_FIELD_NUMBER: _ClassVar[int]
+    DESPAWNED_KNOWN_FIELD_NUMBER: _ClassVar[int]
+    UV_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    dry_run: bool
+    plan: _containers.RepeatedCompositeFieldContainer[SocketGcItem]
+    despawned_known: bool
+    uv: str
+    def __init__(self, ok: _Optional[bool] = ..., dry_run: _Optional[bool] = ..., plan: _Optional[_Iterable[_Union[SocketGcItem, _Mapping]]] = ..., despawned_known: _Optional[bool] = ..., uv: _Optional[str] = ...) -> None: ...
+
 class SocketNodeGcAnswer(_message.Message):
     __slots__ = ("ok", "dry_run", "plan", "despawned_known", "stopped", "stopped_mb", "removed", "removed_mb", "kinds", "uv")
     class KindsEntry(_message.Message):

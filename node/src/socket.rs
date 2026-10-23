@@ -308,7 +308,7 @@ async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
                 let dry_run = socketwire::read::<SocketNodeGcRequest>(line).is_ok_and(|g| g.dry_run == Some(true));
                 let (r, said) = (r.clone(), r.roster().await);
                 let done = tokio::task::spawn_blocking(move || r.gc(dry_run, said)).await.map_err(|e| e.to_string())?;
-                Ok(socketwire::answer(&done, &["uv"]))
+                Ok(done.line())
             }
             None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
         },
@@ -399,6 +399,7 @@ fn encode(id: &Value, status: u16, body: Option<&RawValue>, error: Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions;
     use crate::stream::Stream;
     use serde_json::Value;
     use std::time::Duration;
