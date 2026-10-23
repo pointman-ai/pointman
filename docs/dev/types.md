@@ -111,7 +111,10 @@ message Task {
   `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
   a post brings the File objects it names beside it, as references come. A block's own name is `string key`, not an id
   type: it names its place inside one post or panel (what a live update replaces), and "Id" is kept for things that
-  point at real objects.
+  point at real objects. It's optional (James, [19361]): panels need it (Trace's "replace the items of `recent`"),
+  as do posts that change in place (an extension's updating answer, `update_chart`, a decision filled in); other
+  post blocks are numbered by core. Today's rule that every post block carries an id only came from reusing the
+  panels' checks, and goes.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
