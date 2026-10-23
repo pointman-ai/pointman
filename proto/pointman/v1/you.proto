@@ -134,11 +134,10 @@ message App {
 // A machine you added from one of your devices (the Mac app setting up its node): yours, with its node's own token.
 message MyMachine {
   option (google.api.resource) = { type: "pointman.ai/MyMachine" pattern: "me/machines/{machine}" };
-  // Its name, as `--nodes` takes it: letters, digits, - and _. Core names machines by name, across workspaces.
-  string name = 1 [
+  // Its name, as `--nodes` takes it. Core names machines by name, across workspaces, and never `all`.
+  MachineId machine = 1 [
     (google.api.field_behavior) = REQUIRED,
-    (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).string = {pattern: "^[A-Za-z0-9_-]{1,32}$", not_in: ["all"]}
+    (google.api.field_behavior) = IMMUTABLE
   ];
   google.protobuf.Timestamp created_at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app that added it; unset once that app is signed out.

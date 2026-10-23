@@ -111,13 +111,13 @@ class App(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., name: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., current: _Optional[bool] = ..., device: _Optional[bool] = ...) -> None: ...
 
 class MyMachine(_message.Message):
-    __slots__ = ("name", "created_at", "app", "last_seen_at")
-    NAME_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("machine", "created_at", "app", "last_seen_at")
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     APP_FIELD_NUMBER: _ClassVar[int]
     LAST_SEEN_AT_FIELD_NUMBER: _ClassVar[int]
-    name: str
+    machine: _ids_pb2.MachineId
     created_at: _timestamp_pb2.Timestamp
     app: _ids_pb2.AppId
     last_seen_at: _timestamp_pb2.Timestamp
-    def __init__(self, name: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

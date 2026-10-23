@@ -69,7 +69,8 @@ def device_pb(d) -> people_pb2.Device:
     """Today's DeviceOut as a Device."""
     out = people_pb2.Device(id=ids_pb2.DeviceId(value=d.id), name=d.name, kind=DEVICE_KINDS.get(d.kind, 0),
                             fingerprint=d.fingerprint, state=DEVICE_STATES.get(d.state, 0), created_at=stamp(d.created_at),
-                            key=d.key, current=d.current, shares=d.shares, roots_on=d.roots_on)
+                            key=d.key, current=d.current, shares=d.shares,
+                            roots_on=[ids_pb2.MachineId(value=m) for m in d.roots_on])
     if d.approved_by:
         out.approved_by = d.approved_by
     if d.app:
@@ -78,7 +79,7 @@ def device_pb(d) -> people_pb2.Device:
 
 
 def machine_pb(m) -> you_pb2.MyMachine:
-    out = you_pb2.MyMachine(name=m.machine, created_at=stamp(m.created_at))
+    out = you_pb2.MyMachine(machine=ids_pb2.MachineId(value=m.machine), created_at=stamp(m.created_at))
     if m.app:
         out.app.value = m.app
     if m.last_seen_at:
@@ -231,13 +232,13 @@ def ListMyMachines(req: you_service_pb2.ListMyMachinesRequest, x: Call) -> you_s
 
 
 def CreateMyMachine(req: you_service_pb2.CreateMyMachineRequest, x: Call) -> you_service_pb2.CreateMyMachineResponse:
-    made = v1_people.add_node(v1(NewNode, name=req.my_machine.name), x.request, x.p, x.c)
+    made = v1_people.add_node(v1(NewNode, name=req.my_machine.machine.value), x.request, x.p, x.c)
     m = next(m for m in v1_people.list_my_nodes(x.p, x.c) if m.machine == made.machine)
     return you_service_pb2.CreateMyMachineResponse(my_machine=machine_pb(m), token=made.token)
 
 
 def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you_service_pb2.DeleteMyMachineResponse:
-    v1_people.remove_node(req.machine, x.p, x.c)
+    v1_people.remove_node(req.machine.value, x.p, x.c)
     return you_service_pb2.DeleteMyMachineResponse()
 
 

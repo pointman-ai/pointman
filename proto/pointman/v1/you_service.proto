@@ -305,8 +305,8 @@ message CreateMyMachineResponse {
 }
 
 message DeleteMyMachineRequest {
-  // The machine, by its name.
-  string machine = 1 [(buf.validate.field).string = {pattern: "^[A-Za-z0-9_-]{1,32}$"}];
+  // The machine.
+  MachineId machine = 1 [(buf.validate.field).required = true];
 }
 
 message DeleteMyMachineResponse {}

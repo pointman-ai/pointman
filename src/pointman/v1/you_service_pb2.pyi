@@ -256,8 +256,8 @@ class CreateMyMachineResponse(_message.Message):
 class DeleteMyMachineRequest(_message.Message):
     __slots__ = ("machine",)
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    machine: str
-    def __init__(self, machine: _Optional[str] = ...) -> None: ...
+    machine: _ids_pb2.MachineId
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class DeleteMyMachineResponse(_message.Message):
     __slots__ = ()

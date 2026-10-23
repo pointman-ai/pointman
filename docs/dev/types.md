@@ -338,6 +338,8 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
    description and its CLI help: write them for that reader, short.
 6. **Implement and test.** `messageboard/typed/<area>.py` answers each call over today's route functions, as posts.py
    does, and its tests go through `/next`, the MCP tools and the CLI's doors.
+   Not typed, by design: what comes from outside in its own shape (GitHub's signed webhook body) and bytes (a package,
+   a file's content) stay plain routes. Deprecated aliases (`/integrations`) go rather than get types.
 7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
    is deleted.
 

@@ -13,8 +13,8 @@ import "pointman/v1/ids.proto";
 // changes here, a workspace's owners and admins change (UpdateMember).
 message Member {
   option (google.api.resource) = { type: "pointman.ai/Member" pattern: "workspaces/{workspace}/members/{member}" };
-  reserved 7, 8;
-  reserved "avatar", "machine";
+  reserved 7;
+  reserved "avatar";
   MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Without the @.
@@ -26,6 +26,8 @@ message Member {
   Role role = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   // A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
   bool online = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // An agent's: the machine its node runs it on.
+  optional MachineId machine = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp last_seen_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp despawned_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Their picture, a 512 px square WebP, signed; unset: their initials.
@@ -52,8 +54,8 @@ message Member {
 
 // Where an agent's session runs.
 message AgentSession {
-  // The machine, by its name (core names machines by name, not number).
-  optional string machine = 1;
+  // The machine it runs on.
+  optional MachineId machine = 1;
   // Its folder there.
   optional string folder = 2;
   bool open = 3;
@@ -118,8 +120,8 @@ message Device {
   bool current = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // It shares its panes with your other devices that share; off, it keeps its own.
   optional bool shares = 11;
-  // The machines that pinned it, by name, as their heartbeats say.
-  repeated string roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The machines that pinned it, as their heartbeats say.
+  repeated MachineId roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app sign-in it registered from, so removing it can sign that out too. Unset for a machine's key, and once
   // that sign-in is gone.
   optional AppId app = 13 [(google.api.field_behavior) = OUTPUT_ONLY];

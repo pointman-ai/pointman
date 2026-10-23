@@ -58,7 +58,7 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         s = out.session
         s.open = m.session.open
         if m.session.machine:
-            s.machine = m.session.machine
+            s.machine.value = m.session.machine
         if m.session.folder:
             s.folder = m.session.folder
         if m.session.parent and (parent := (parents or {}).get(m.session.parent)):
