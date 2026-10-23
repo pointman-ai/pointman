@@ -315,6 +315,7 @@
 		6FA92FB1FB2EB8A5E97C62EC /* OldTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B9CB5890A2AACEE4564B52 /* OldTypes.swift */; };
 		C9CDD61C7C5A2F4B319F8FD8 /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01D5825A6E3D104F5FEED4AB /* Typed.swift */; };
 		DB30F76D729851C498F03983 /* TypedIds.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4864737EE2B1B943E19163 /* TypedIds.swift */; };
+		8CECB6C8944E3957E1472002 /* TypedBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19A617EC8E647AD69E70B7E /* TypedBlocks.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -644,6 +645,7 @@
 		74B9CB5890A2AACEE4564B52 /* OldTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldTypes.swift; sourceTree = "<group>"; };
 		01D5825A6E3D104F5FEED4AB /* Typed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typed.swift; sourceTree = "<group>"; };
 		DA4864737EE2B1B943E19163 /* TypedIds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedIds.swift; sourceTree = "<group>"; };
+		E19A617EC8E647AD69E70B7E /* TypedBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedBlocks.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -860,6 +862,7 @@
 				AD802D8A1EAF10A5025B7319 /* Old */,
 				01D5825A6E3D104F5FEED4AB /* Typed.swift */,
 				DA4864737EE2B1B943E19163 /* TypedIds.swift */,
+				E19A617EC8E647AD69E70B7E /* TypedBlocks.swift */,
 			);
 			path = V1;
 			sourceTree = "<group>";
@@ -1532,6 +1535,7 @@
 				225F757540114304BAF7F604 /* Types.swift in Sources */,
 				5CE150CDF446E86C8CDFAF2E /* Uploader.swift in Sources */,
 				C8C560315204F532EC5F9927 /* V1Models.swift in Sources */,
+				8CECB6C8944E3957E1472002 /* TypedBlocks.swift in Sources */,
 				DB30F76D729851C498F03983 /* TypedIds.swift in Sources */,
 				C9CDD61C7C5A2F4B319F8FD8 /* Typed.swift in Sources */,
 				98E4DDA9083F0819B3DC6E81 /* Vault.swift in Sources */,
