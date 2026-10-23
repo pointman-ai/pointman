@@ -6,6 +6,8 @@ syntax = "proto3";
 package pointman.v1;
 
 import "google/api/resource.proto";
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
@@ -71,13 +73,36 @@ message ItemRef {
   }
 }
 
+// A task named the way people name it (cairn, 5918 [19459]): its id, or its ref, current or past (MB-625).
+message TaskRef {
+  oneof kind {
+    TaskId id = 1;
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$"];  // MB-12
+  }
+}
+
+message EpicRef {
+  oneof kind {
+    EpicId id = 1;
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$"];
+  }
+}
+
+// A project by its id or its key (MB).
+message ProjectRef {
+  oneof kind {
+    ProjectId id = 1;
+    string key = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}$"];
+  }
+}
+
 // What tasks, epics, projects and initiatives share: who, when, how far.
 message Work {
-  string title = 1 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  string title = 1 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = REQUIRED];
   optional string body = 2 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   string kind = 3;               // a Kind's name
-  State state = 4;
-  optional Outcome outcome = 5;  // once closed
+  State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];       // changed by a transition
+  optional Outcome outcome = 5 [(google.api.field_behavior) = OUTPUT_ONLY];  // once closed
   optional MemberId owner = 6;
   repeated MemberId doers = 7;
   repeated MemberId reviewers = 8;
@@ -90,11 +115,11 @@ message Work {
   optional google.type.Date target = 15;
   optional google.type.Date deadline = 16;
   optional string why = 17 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-  google.protobuf.Timestamp created_at = 18;
-  google.protobuf.Timestamp updated_at = 19;
-  optional google.protobuf.Timestamp closed_at = 20;
-  optional ThreadId thread = 21;  // its own thread
-  int32 revision = 22;           // send back as If-Match
+  google.protobuf.Timestamp created_at = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp closed_at = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional ThreadId thread = 21 [(google.api.field_behavior) = OUTPUT_ONLY];  // its own thread
+  int32 revision = 22 [(google.api.field_behavior) = OUTPUT_ONLY];           // send back as If-Match
 }
 
 message Initiative {
@@ -140,10 +165,10 @@ message EpicSummary {
 
 message Task {
   option (google.api.resource) = { type: "pointman.ai/Task" pattern: "workspaces/{workspace}/tasks/{task}" };
-  TaskId id = 1;
-  string ref = 2;                  // MB-12
-  repeated string past_refs = 3;   // still resolve to it (MB-625)
-  ProjectId project = 4;
+  TaskId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-12
+  repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
+  ProjectId project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create, changed by a move
   optional EpicId epic = 5;
   Work work = 6;
   optional SprintId sprint = 7;
@@ -151,13 +176,13 @@ message Task {
   optional TaskId duplicate_of = 9;
   optional Priority priority = 10;
   optional double estimate = 11;
-  string rank = 12;                // its place in the one manual order
+  string rank = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
   enum Priority {
     PRIORITY_UNSPECIFIED = 0;
-    PRIORITY_LOW = 1;
-    PRIORITY_MEDIUM = 2;
-    PRIORITY_HIGH = 3;
-    PRIORITY_URGENT = 4;
+    PRIORITY_URGENT = 1;
+    PRIORITY_HIGH = 2;
+    PRIORITY_NORMAL = 3;
+    PRIORITY_LOW = 4;
   }
 }
 

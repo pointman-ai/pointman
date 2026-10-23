@@ -56,9 +56,9 @@ message ThreadSummary {
   ChannelId channel = 3;
 }
 
-// Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122).
+// Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
 message Post {
-  option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}" };
+  option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/posts/{post}" };
   PostId id = 1;
   ThreadId thread = 2;
   MemberId author = 3;

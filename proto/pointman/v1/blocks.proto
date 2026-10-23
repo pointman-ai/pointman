@@ -15,7 +15,7 @@ import "pointman/v1/options.proto";
 // post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
 // through the pane's own updates, not through these routes, since panels aren't stored in core.
 message Block {
-  option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}/blocks/{block}" };
+  option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
   BlockId id = 1;
   oneof family {
     Text text = 10;

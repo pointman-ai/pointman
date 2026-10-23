@@ -2,27 +2,24 @@
 // are derived from each method's name and kind and its resource's address, and their inputs, flags and help from the
 // request's fields and comments. DRAFT for review: the shape every service follows.
 //
-//   CreatePost  POST   /v1/workspaces/{workspace}/threads/{thread}/posts    create_post   pointman posts create
-//   ListPosts   GET    /v1/workspaces/{workspace}/threads/{thread}/posts    list_posts    pointman posts list
-//   GetPost     GET    /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              get_post
-//   DeletePost  DELETE /v1/workspaces/{workspace}/threads/{thread}/posts/{post}              delete_post
+//   CreatePost  POST   /v1/workspaces/{workspace}/posts                         create_post   (thread in the body)
+//   ListPosts   GET    /v1/workspaces/{workspace}/posts?thread=…                list_posts
+//   GetPost     GET    /v1/workspaces/{workspace}/posts/{post}                  get_post
+//   DeletePost  DELETE /v1/workspaces/{workspace}/posts/{post}                  delete_post
 //
-// Blocks are a resource inside a post (James, [19446]), so editing one takes the standard methods:
-//   CreateBlock POST   …/posts/{post}/blocks                 create_block   pointman blocks create (with after)
-//   UpdateBlock PATCH  …/posts/{post}/blocks/{block}         update_block   pointman blocks update
-//   DeleteBlock DELETE …/posts/{post}/blocks/{block}         delete_block   pointman blocks delete
-//   MoveBlock   POST   …/posts/{post}/blocks/{block}:move    move_block     pointman blocks move   (the one custom verb)
-//
-// (CLI: pointman posts get | delete, and the same as /posts and /blocks slash commands.)
+// Blocks are a resource inside a post (James, [19446]): create, update, delete, and :move.
+// Post paths are flat, since a post's id is unique (cairn, [19459]).
 syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/projects.proto";
 
 service PostService {
   // Post in a thread: the answer first, then the blocks.
@@ -56,21 +53,21 @@ service BlockService {
 message CreatePostRequest {
   WorkspaceId workspace = 1;
   // The thread.
-  ThreadId thread = 2;
+  ThreadId thread = 2 [(buf.validate.field).required = true];
   // The post's words: they become its first text block.
   string text = 3 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   // Blocks under the text: tables, charts, a decision…
   repeated Block blocks = 4;
   // The post it answers, in the same thread.
   optional PostId reply_to = 5;
-  // The task it's about. Tasks its text names are found by themselves.
-  optional TaskId task = 6;
+  // The task it's about: its id or ref (MB-12). Tasks its text names are found by themselves.
+  optional TaskRef task = 6;
 }
 
 message ListPostsRequest {
   WorkspaceId workspace = 1;
   // The thread.
-  ThreadId thread = 2;
+  ThreadId thread = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 
@@ -83,8 +80,6 @@ message ListPostsResponse {
 
 message GetPostRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 3;
   // The post.
   PostId post = 2;
 }
@@ -96,8 +91,6 @@ message PostResponse {
 
 message DeletePostRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 3;
   // The post.
   PostId post = 2;
 }
@@ -106,8 +99,6 @@ message DeletePostResponse {}
 
 message CreateBlockRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 2;
   // The post.
   PostId post = 3;
   optional BlockId after = 4;  // unset: first
@@ -117,8 +108,6 @@ message CreateBlockRequest {
 // The block itself, its id saying which (AIP-134).
 message UpdateBlockRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 2;
   // The post.
   PostId post = 3;
   // The block.
@@ -127,8 +116,6 @@ message UpdateBlockRequest {
 
 message DeleteBlockRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 2;
   // The post.
   PostId post = 3;
   // The block.
@@ -137,8 +124,6 @@ message DeleteBlockRequest {
 
 message MoveBlockRequest {
   WorkspaceId workspace = 1;
-  // The thread.
-  ThreadId thread = 2;
   // The post.
   PostId post = 3;
   // The block.

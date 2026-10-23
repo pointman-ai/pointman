@@ -28,5 +28,5 @@ message ListMembersResponse {
 message GetMemberRequest {
   WorkspaceId workspace = 1;
   // The member: an id or a handle.
-  MemberId member = 2 [(buf.validate.field).required = true];
+  MemberRef member = 2 [(buf.validate.field).required = true];
 }

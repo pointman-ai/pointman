@@ -7,6 +7,7 @@ import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/files.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/projects.proto";
 
 service FileService {
   // A project's files, newest first.
@@ -19,8 +20,8 @@ service FileService {
 
 message ListFilesRequest {
   WorkspaceId workspace = 1;
-  // Only this project's.
-  optional ProjectId project = 2;
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 2;
   PageRequest page = 3;
 }
 message ListFilesResponse {
@@ -40,8 +41,8 @@ message CreateFileRequest {
   int64 size = 3;
   // Its type, like video/mp4.
   string mime = 4;
-  // The project it belongs to.
-  optional ProjectId project = 5;
+  // The project it belongs to: its id or key (MB).
+  optional ProjectRef project = 5;
 }
 message CreateFileResponse {
   FileId file = 1;

@@ -4,6 +4,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "google/api/resource.proto";
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
@@ -33,6 +34,14 @@ message Member {
     ROLE_OWNER = 2;
     ROLE_ADMIN = 3;
     ROLE_GUEST = 4;
+  }
+}
+
+// A member the way people name them: an id, or a handle.
+message MemberRef {
+  oneof kind {
+    MemberId id = 1;
+    string handle = 2 [(buf.validate.field).string.pattern = "^@?[a-z0-9][a-z0-9_-]{0,63}$"];
   }
 }
 

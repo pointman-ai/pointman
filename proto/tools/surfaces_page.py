@@ -15,6 +15,11 @@ def short(doc):
     words = first.split()
     return " ".join(words[:10])
 
+def inputs_cell(m):
+    """Its inputs for a table cell: required ones first, at most six, then how many more."""
+    names = [f["name"] + "*" for f in m["fields"] if f["required"]] + [f["name"] for f in m["fields"] if not f["required"]]
+    return ", ".join(names[:6]) + (f", +{len(names) - 6} more" if len(names) > 6 else "")
+
 def id_hint(t):
     return t.endswith(" id") or t.startswith("list of ") and t.endswith(" id")
 
@@ -85,7 +90,7 @@ def cli_help(m):
 
 ex = next(m for m in calls if m["method"] == "CreatePost")
 rows_api = "".join(f"<tr><th scope='row'>{E(m['method'])}</th><td>{E(m['http'])}</td><td><code>{E(m['path'].replace('/v1/workspaces/{workspace}', '…'))}</code></td></tr>" for m in calls)
-rows_mcp = "".join(f"<tr><th scope='row'><code>{E(m['mcp'])}</code></th><td>{E(short(m['doc']))}</td><td>{E(', '.join(f['name'] + ('*' if f['required'] else '') for f in m['fields']))}</td></tr>" for m in tools)
+rows_mcp = "".join(f"<tr><th scope='row'><code>{E(m['mcp'])}</code></th><td>{E(short(m['doc']))}</td><td>{E(inputs_cell(m))}</td></tr>" for m in tools)
 rows_cli = "".join(f"<tr><th scope='row'><code>{E(m['cli'][9:])}</code></th><td>{E(short(m['doc']))}</td><td>{'' if 'agents' in m['callers'] else 'people only'}</td></tr>" for m in calls)
 helps = "".join(f"<pre class='block'>{E(cli_help(m))}</pre>" for m in calls)
 schemas = "".join(f"<pre class='block'>{E(json.dumps(mcp_schema(m), indent=2, ensure_ascii=False))}</pre>" for m in tools)
@@ -146,19 +151,20 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <tr><th scope="row">Get, list, update, delete</th><td>GET, GET the list, PATCH, DELETE</td><td>a tool each</td><td>a command each</td></tr>
 <tr><th scope="row">Any other verb</th><td>a POST, with the verb after a colon</td><td>a tool named for it</td><td>a command named for it</td></tr>
 <tr><th scope="row">A request field</th><td>path, body or query</td><td>a tool input</td><td>an argument or a flag</td></tr>
+<tr><th scope="row">A create or update</th><td>the resource's own fields</td><td>one input each</td><td>the id, then a flag each</td></tr>
 <tr><th scope="row">Its comment</th><td>the API docs</td><td>the tool's description</td><td>the command's help</td></tr>
 <tr><th scope="row">Who may call</th><td>checked on each call</td><td>agents get only theirs</td><td>shown to who may run it</td></tr>
 </tbody></table></div>
-<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text.</p>
+<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text, or a ref like MB-12. An update changes only the fields given.</p>
 </section>
 
 <section data-ss-section="example">
 <h2 data-ss-id="example-h2">One call through all three doors: create a post</h2>
 <p data-ss-id="example-p">The same method, as each kind of caller meets it. The JSON body is protobuf's standard form, as decided.</p>
 <h3 data-ss-id="example-h3a">Web API</h3>
-<pre class="block" data-ss-id="example-api">POST /v1/workspaces/ws_1/threads/thr_868/posts
+<pre class="block" data-ss-id="example-api">POST /v1/workspaces/ws_1/posts
 
-{{"text": "Release 48 is live.", "replyTo": {{"value": "post_19443"}}}}</pre>
+{{"thread": {{"value": "thr_868"}}, "text": "Release 48 is live.", "replyTo": {{"value": "post_19443"}}}}</pre>
 <h3 data-ss-id="example-h3b">MCP tool, as an agent sees it</h3>
 <pre class="block" data-ss-id="example-mcp">{E(json.dumps(mcp_schema(ex), indent=2, ensure_ascii=False))}</pre>
 <h3 data-ss-id="example-h3c">CLI</h3>

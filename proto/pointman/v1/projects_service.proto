@@ -4,8 +4,10 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
 
 service ProjectService {
@@ -22,10 +24,12 @@ service TaskService {
   rpc GetTask(GetTaskRequest) returns (Task);
   // A new task in a project.
   rpc CreateTask(CreateTaskRequest) returns (Task);
-  // Change a task's fields, its project included (MB-625).
+  // Change a task's fields. Its state changes by a transition, and its project by a move.
   rpc UpdateTask(UpdateTaskRequest) returns (Task);
   // Move a task to another state, with why and on what evidence.
   rpc TransitionTask(TransitionTaskRequest) returns (Task);
+  // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+  rpc MoveTask(MoveTaskRequest) returns (Task);
 }
 
 message ListProjectsRequest {
@@ -38,17 +42,17 @@ message ListProjectsResponse {
 }
 message GetProjectRequest {
   WorkspaceId workspace = 1;
-  // The project: an id or its key (MB).
-  ProjectId project = 2 [(buf.validate.field).required = true];
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
 }
 message ListTasksRequest {
   WorkspaceId workspace = 1;
   // Words, a ref or a number.
   optional string query = 2;
-  // Only this project's.
-  optional ProjectId project = 3;
-  // Only tasks this member owns or does.
-  optional MemberId member = 4;
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 3;
+  // Only tasks this member owns or does: an id or a handle.
+  optional MemberRef member = 4;
   // Only tasks in this category.
   optional Category category = 5;
   // Closed ones too.
@@ -61,39 +65,47 @@ message ListTasksResponse {
 }
 message GetTaskRequest {
   WorkspaceId workspace = 1;
-  // The task: an id or its ref (MB-12).
-  TaskId task = 2 [(buf.validate.field).required = true];
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
 }
+// The task to make: every field it can be given, as for an update (cairn, [19459]).
 message CreateTaskRequest {
   WorkspaceId workspace = 1;
-  // The project it goes in.
-  ProjectId project = 2 [(buf.validate.field).required = true];
-  // What it is, in a line.
-  string title = 3 [(buf.validate.field).string.min_len = 1];
-  // What done means, and anything else.
-  optional string body = 4;
-  // The epic it goes under.
-  optional EpicId epic = 5;
-  // Who owns it.
-  optional MemberId owner = 6;
-  // Its kind: task, bug, feature, or the workspace's own.
-  optional string kind = 7;
+  // The project it goes in: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The task: its title and whatever else it starts with.
+  Task task = 3;
 }
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateTaskRequest {
   WorkspaceId workspace = 1;
-  // The task, with the fields to change set; its id says which.
-  Task task = 2;
-  // Which fields to change.
-  repeated string fields = 3;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  Task changes = 3;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 4;
 }
 message TransitionTaskRequest {
   WorkspaceId workspace = 1;
-  // The task: an id or its ref (MB-12).
-  TaskId task = 2 [(buf.validate.field).required = true];
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
   // The state to move it to: its name, or a category.
   string to = 3 [(buf.validate.field).string.min_len = 1];
   // Why, in a line.
   optional string reason = 4;
+  // What shows it: a commit, a PR or a post, as a link.
+  optional string evidence = 5;
   // When closing: completed, not planned or duplicate.
-  optional Outcome outcome = 5;
+  optional Outcome outcome = 6;
+}
+
+message MoveTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // The project to move it to: its id or key (GTM).
+  ProjectRef to = 3 [(buf.validate.field).required = true];
+  // An epic in that project to put it under: its id or ref.
+  optional EpicRef epic = 4;
 }

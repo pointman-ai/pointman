@@ -42,11 +42,11 @@ def load(pb_path: str, gen: str):
     from google.protobuf import descriptor_pb2
 
     from buf.validate import validate_pb2  # noqa: F401  (registers the extensions)
-    from google.api import resource_pb2
+    from google.api import field_behavior_pb2, resource_pb2
     from pointman.v1 import options_pb2
 
     fds = descriptor_pb2.FileDescriptorSet.FromString(open(pb_path, "rb").read())
-    return fds, resource_pb2, options_pb2, validate_pb2
+    return fds, resource_pb2, options_pb2, validate_pb2, field_behavior_pb2
 
 
 def comments(f) -> dict[tuple, str]:
@@ -56,7 +56,8 @@ def comments(f) -> dict[tuple, str]:
 
 
 def main(pb_path: str, gen: str) -> dict:
-    fds, resource_pb2, options_pb2, validate_pb2 = load(pb_path, gen)
+    fds, resource_pb2, options_pb2, validate_pb2, behavior_pb2 = load(pb_path, gen)
+    OUTPUT_ONLY, IDENTIFIER, REQUIRED = 3, 8, 2   # google.api.FieldBehavior
     messages: dict[str, tuple] = {}   # full name -> (DescriptorProto, its comments, its path)
     resources: dict[str, str] = {}    # short name -> pattern
 
@@ -81,7 +82,15 @@ def main(pb_path: str, gen: str) -> dict:
         kind = field.options.Extensions[options_pb2.text] if field.options.HasExtension(options_pb2.text) else 0
         if field.type == 11:   # a message
             short = field.type_name.rsplit(".", 1)[-1]
-            typ = (f"{short[:-2].lower()} id" if short.endswith("Id") else short)
+            if short == "ItemRef":
+                typ = "task, epic, project or initiative id"
+            elif field.type_name in (".google.protobuf.Timestamp", ".google.type.Date", ".google.protobuf.Duration"):
+                typ = {"Timestamp": "time", "Date": "date (YYYY-MM-DD)", "Duration": "duration"}[short]
+            elif short.endswith("Ref"):   # an id, or the name people use
+                base = short[:-3].lower()
+                typ = f"{base} id or " + {"project": "key", "member": "handle"}.get(base, "ref")
+            else:
+                typ = f"{short[:-2].lower()} id" if short.endswith("Id") else short
         elif field.type == 14:
             typ = "one of " + field.type_name.rsplit(".", 1)[-1]
         else:
@@ -93,7 +102,8 @@ def main(pb_path: str, gen: str) -> dict:
         elif kind == 2:
             typ = "a title"
             limits.append("one line, at most 200 characters")
-        required = False
+        behaviors = list(field.options.Extensions[behavior_pb2.field_behavior])
+        required = REQUIRED in behaviors
         if rules is not None:
             if rules.required:
                 required = True
@@ -107,6 +117,32 @@ def main(pb_path: str, gen: str) -> dict:
         repeated = field.label == 3
         return {"name": field.name, "type": ("list of " + typ) if repeated else typ, "required": required,
                 "optional": field.proto3_optional, "doc": doc, "limits": limits}
+
+    PLAIN = (".google.protobuf.Timestamp", ".google.type.Date", ".google.protobuf.Duration")
+
+    def real_oneof(msg) -> bool:
+        """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
+        return any(f.HasField("oneof_index") and not f.proto3_optional for f in msg.field)
+
+    def settable(msg_full: str, update: bool, depth: int = 0) -> list[dict]:
+        """A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its
+        id), and one level into a message it holds (Task's Work), so `--title`, not `--work`."""
+        msg = messages[msg_full][0]
+        out = []
+        for g in msg.field:
+            behaviors = list(g.options.Extensions[behavior_pb2.field_behavior])
+            if OUTPUT_ONLY in behaviors or IDENTIFIER in behaviors:
+                continue
+            inner = g.type_name
+            if (g.type == 11 and g.label != 3 and depth == 0 and inner not in PLAIN
+                    and not inner.endswith(("Id", "Ref")) and not real_oneof(messages[inner][0])):
+                out += settable(inner, update, depth + 1)
+                continue
+            d = field_doc(msg_full, g)
+            if update:
+                d["required"] = False
+            out.append(d)
+        return out
 
     services = []
     for f in fds.file:
@@ -146,8 +182,19 @@ def main(pb_path: str, gen: str) -> dict:
                 http = HTTP.get(verb, "POST")
                 in_path = set(re.findall(r"\{(\w+)", path or ""))
                 docs = []
+                whole = None   # a resource kept as one input, its id the argument (a block: one of many kinds)
                 for fl in req.field:
-                    if fl.name in IMPLIED:
+                    if fl.name in IMPLIED or fl.type_name == ".google.protobuf.FieldMask":
+                        continue   # the change list: the fields given
+                    held = messages.get(fl.type_name)
+                    if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11:
+                        if real_oneof(held[0]):
+                            whole = fl.name
+                            d = field_doc(req_full, fl)
+                            d["type"] = f"{held[0].name} (JSON file)"
+                            docs.append(d)
+                        else:
+                            docs += settable(fl.type_name, verb == "Update")
                         continue
                     if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
                         docs += [{"name": "after", "type": "text", "required": False, "optional": True,
@@ -162,10 +209,15 @@ def main(pb_path: str, gen: str) -> dict:
                 rest = [d["name"] for d in docs if d["name"] not in in_path]
                 callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
                 own = noun.lower()
-                positional = [own] if own in fields and verb not in ("Create", "List") else []
-                if verb == "Create":   # its words: the first Markdown or title field, else the first required text
-                    positional = ([d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1]
-                                  or [d["name"] for d in docs if d["required"] and d["type"] == "text"][:1])
+                positional = [own] if own in fields and verb not in ("Create", "List") and own != whole else []
+                if whole and verb == "Update":   # the id from the path is the argument; the block itself a file
+                    positional = [f"{own}_id"]
+                    docs.insert(0, {"name": f"{own}_id", "type": f"{own} id", "required": True, "optional": False,
+                                    "doc": f"The {own}.", "limits": []})
+                if verb == "Create":   # what it's called or says: a required title or text first, else its words
+                    words = ("Markdown", "a title", "text")
+                    positional = ([d["name"] for d in docs if d["required"] and d["type"] in words][:1]
+                                  or [d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1])
                 flags = [d for d in docs if d["name"] not in positional]
                 group = kebab(plural(noun))
                 command = f"{group} {kebab(verb) if verb not in STANDARD else verb.lower()}"
