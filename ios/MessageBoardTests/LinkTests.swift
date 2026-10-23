@@ -614,6 +614,11 @@ final class TaskLinkTests: XCTestCase {
     }
 }
 
+/// Tasks in the board's search (James, thread 9495 [16508]: typing AGC-16 found the threads that talk about it, never the
+/// task): core's `items` become search's tasks in core's order; an answer with none has none; a task found opens as its
+/// ref does.
+@MainActor
+final class SearchTaskTests: XCTestCase {
     /// SearchPosts' answers as core gives them for two searches of the same board (two threads in ch_1, posts naming
     /// AGC-16 and AGC-8): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first.
     private func found(posts: [Int], items: [(Int, String, String)]) -> [String: Any] {
@@ -625,6 +630,9 @@ final class TaskLinkTests: XCTestCase {
                 "linked": Typed.linked(threads: posts.map { Typed.threadSummary($0, channel: 1, title: titles[$0] ?? "") },
                                        channels: [Typed.channelSummary(1, name: "agc")],
                                        tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]
+    }
+    private func summary(_ n: Int, _ ref: String, _ title: String, _ state: String, _ category: String) -> [String: Any] {
+        ["id": Typed.id("task", n), "ref": ref, "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
     }
     private var exact: [String: Any] { found(posts: [2, 1], items: [(17, "AGC-16", "Node: one ClientSpec per client")]) }
     private var words: [String: Any] {
