@@ -28,10 +28,9 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     post = r.json()["post"]
     assert post["id"]["value"].startswith("post_") and post["thread"] == {"value": thr}
     assert post["author"]["value"].startswith("mem_") and post["createdAt"].endswith("Z")
-    # (two text blocks read back as one until step 2 keeps blocks: cairn, 5918 [19677])
-    number = int(post["id"]["value"].split("_")[1])
-    assert post["blocks"] == [{"id": {"value": f"block_{number * 100 + 1}"},
-                               "text": {"markdown": "Release 50 is live.\n\nBoth nodes too."}}]
+    # each block as it was sent, with core's own id (TYPES-13: kept as rows)
+    assert [b["text"] for b in post["blocks"]] == [{"markdown": "Release 50 is live."}, {"markdown": "Both nodes too."}]
+    assert len({b["id"]["value"] for b in post["blocks"]}) == 2
     # the same post through today's /v1: one post, the blocks' words as its text
     assert c.get(f"/v1/workspaces/ws_1/posts/{post['id']['value']}", headers=james).json()["post"]["text"] == \
         "Release 50 is live.\n\nBoth nodes too."
@@ -60,7 +59,7 @@ def test_what_the_typed_routes_refuse(env):  # noqa: F811
     r = create(c, james, thr, "x", text="the old field")   # unknown fields are refused
     assert r.status_code == 400 and "text" in r.text
     r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [{"empty": {}}]})
-    assert r.status_code == 422 and "only text blocks" in r.text
+    assert r.status_code == 422 and "needs words too" in r.text
     assert c.post(f"{NEXT}/posts", headers=james, content=b"not json",
                   ).status_code == 400
 

@@ -526,15 +526,25 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
     """Start a thread with its first post."""
+    return post_thread(ch, body, request, idempotency_key, w, p, c, x)
+
+
+def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str | None, w: Workspace, p,
+                c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, then=None):
+    """new_thread's work, as post_reply's: a typed thread's first post (TYPES-13) gives its files as `attachments`,
+    checked, and `then(post id)` writes its blocks in the same transaction."""
     channel = visible(c, w, p, decode("channel", ch))
-    attachments = attachable(c, request, w, p, body.files)
+    attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     item = task(c, w, body.item)
 
     def make():
         mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
-                      ctx=request.app.state.ctx) or board.post(
-            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments, item_id=item,
-            blocks=body.blocks)
+                      ctx=request.app.state.ctx)
+        if mid is None:
+            mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments,
+                             item_id=item, blocks=body.blocks)
+            if then is not None:
+                then(mid)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
     return once(c, p, idempotency_key, make)
@@ -695,8 +705,15 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
     a post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or
     side_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side
     with no reply_to. @mentions in the text reach who they name."""
+    return post_reply(thr, body, request, idempotency_key, w, p, c, x)
+
+
+def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None, w: Workspace, p,
+               c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, then=None):
+    """reply's work. A typed post (TYPES-13) gives its files as `attachments`, checked, and `then(post id)`, which
+    writes its blocks in the same transaction once an ordinary post is made (not a command's)."""
     root = thread_row(c, w, p, thr)
-    attachments = attachable(c, request, w, p, body.files)
+    attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     asked = github_watch.ask(c, body.text, thread_id=root["id"])    # GitHub, before the transaction
     reply_to = decode("post", body.reply_to) if body.reply_to else None
     side_of = decode("post", body.side_of) if body.side_of else None
@@ -704,10 +721,13 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 
     def make():
         mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
-                      workspace_id=w.id, ctx=request.app.state.ctx) or board.post(
-            c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments,
-            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread, item_id=item,
-            blocks=body.blocks)
+                      workspace_id=w.id, ctx=request.app.state.ctx)
+        if mid is None:
+            mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
+                             attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
+                             also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks)
+            if then is not None:
+                then(mid)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     try:
         return once(c, p, idempotency_key, make)

@@ -163,8 +163,14 @@ def router(impls: dict[str, Callable]) -> APIRouter:
     for name, fn in impls.items():
         s, m = methods[name]
         desc = next(x for x in services[s["service"]].method if x.name == m["method"])
-        r.add_api_route(m["path"], endpoint(desc, m, fn), methods=[m["http"]], name=name, summary=m["doc"] or None)
+        r.add_api_route(served(m["path"]), endpoint(desc, m, fn), methods=[m["http"]], name=name,
+                        summary=m["doc"] or None)
     return r
+
+
+def served(path: str) -> str:
+    """A door's path as FastAPI takes it: a field of a field (AIP-134's {block.id}) as {block__id}."""
+    return re.sub(r"\{(\w+)\.(\w+)\}", r"{\1__\2}", path)
 
 
 def endpoint(desc, door: dict, fn: Callable):
@@ -187,10 +193,17 @@ def endpoint(desc, door: dict, fn: Callable):
         else:
             given = from_query(fields, request.query_params)
         for var, value in request.path_params.items():
-            f = fields.get(var)
-            if f is None:
+            outer, _, inner = var.partition("__")
+            f = fields.get(outer)
+            sub = f.message_type.fields_by_name.get(inner) if f is not None and inner and f.message_type else None
+            if f is None or (inner and sub is None):
                 raise ApiError(500, "internal", f"{door['path']} names {var}, which the request hasn't")
-            given[f.json_name] = from_text(f, value)
+            if inner:   # the resource's own id, in the path: the path's, whatever the body says
+                if not isinstance(given.setdefault(f.json_name, {}), dict):
+                    raise ApiError(400, "invalid_request", f"{f.json_name}: a {f.message_type.name} object")
+                given[f.json_name][sub.json_name] = from_text(sub, value)
+            else:
+                given[f.json_name] = from_text(f, value)
         try:
             req = json_format.ParseDict(given, req_cls())
         except json_format.ParseError as e:
