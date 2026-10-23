@@ -299,6 +299,92 @@ final class PostPinsTests: XCTestCase {
                        ["/v1/workspaces/ws_1/pins/post_12", "/v1/workspaces/ws_1/pins/post_30", "/v1/workspaces/ws_1/pins/post_31"])
     }
 
+    // MARK: renders (TEST_RUNNER_PINS_RENDER_DIR=<dir>): the real tabs in a window, by day and by night
+
+    private func renderModel() throws -> AppModel {
+        let model = AppModel()
+        let now = Date().timeIntervalSince1970
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        let loupe: [String: Any] = ["id": 4, "handle": "loupe", "name": "Loupe", "kind": "agent"]
+        model.me = try decode(Member.self, james)
+        model.members = try [james, loupe].map { try decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400, "unread": 0,
+                                                    "last_read": 0, "mentions": 0, "title": "#board-eng"])]
+        func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double, pinned: String? = nil) throws -> Message {
+            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
+                                    "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+                                    "reactions": [], "mentions": []]
+            if id == 649 { m["thread_id"] = nil }
+            var made = try decode(Message.self, m)
+            made.pinned = pinned.flatMap(PinKind.init(rawValue:))
+            return made
+        }
+        let thread = try decode(ForumThread.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
+                                                   "kind": "thread", "last_post_at": now - 60, "reply_count": 3, "unread": 0, "mentions": 0,
+                                                   "preview": "", "attachments": [], "attachment_count": 0])
+        model.threadCache[649] = ThreadDetail(thread: thread, posts: [
+            try post(649, james, "can we add pinned messages and subthreads?", ago: 7200),
+            try post(19393, loupe, "Pins are yours alone, like bookmarks: a post, or a side thread's root with its side thread.", ago: 3600, pinned: "post"),
+            try post(19404, loupe, "Pinned goes before Board in the sidebar, and it's a tab on the iPhone.", ago: 1800),
+            try post(19422, james, "Ship it on Friday.", ago: 60),
+        ])
+        let items = [Self.pin(19422, at: "2026-10-24T06:58:00Z", text: "Ship it on Friday."),
+                     Self.pin(19387, side: true, at: "2026-10-24T06:50:00Z",
+                              text: "can we add pinned messages / subthreads? When a message gets pinned it keeps a different colour"),
+                     Self.pin(19393, at: "2026-10-24T06:40:00Z", text: "Pins are yours alone, like bookmarks: a post, or a side thread's root."),
+                     Self.pin(18966, gone: true)]
+        let page = try decoded(Components.Schemas.PagePostPinOut.self, #"{"items": [\#(items.joined(separator: ", "))], "next": null}"#)
+        let pins = page.items.compactMap { PostPin($0) }
+        model.pins.took(pins, whole: false)
+        return model
+    }
+
+    private func shoot(_ name: String, _ setUp: (AppModel) -> Void) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PINS_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("PINS_RENDER_DIR not set")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            let model = try renderModel()
+            let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-pins"))
+            kept.removePersistentDomain(forName: "touch-pins")
+            let tiles = TouchTiles(defaults: kept, key: "tiles")
+            tiles.connect(model)
+            setUp(model)
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+            let url = dir.appendingPathComponent("\(device)-pins-\(name)-\(look).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// The Pinned tab: newest first, a side pin's line saying so, a deleted post's row.
+    func testRenderThePinnedList() async throws {
+        try await shoot("list") { model in model.tab = .pinned }
+    }
+
+    /// A thread with a pinned post: its tint, its edge and its pin.
+    func testRenderAThreadWithAPinnedPost() async throws {
+        try await shoot("thread") { model in
+            model.tab = .board
+            model.paths[.board] = [.thread(649)]
+        }
+    }
+
     /// pointman://pinned is the list; a thread link with side=1 opens that post's side thread.
     func testTheLinks() throws {
         XCTAssertTrue(PinnedLink.matches(try XCTUnwrap(URL(string: "pointman://pinned"))))
