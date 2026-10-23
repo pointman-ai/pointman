@@ -35,6 +35,7 @@ mod health;
 mod hooks;
 mod irohpaths;
 mod joined;
+mod jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON
 mod jobs;
 mod limits;
 mod logs;
