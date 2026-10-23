@@ -79,7 +79,7 @@ class Agent(_message.Message):
     handle: str
     name: str
     description: str
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     folder: str
     client: Client
     model: str
@@ -97,7 +97,7 @@ class Agent(_message.Message):
     wakes: bool
     updated_at: _timestamp_pb2.Timestamp
     updated_by: _ids_pb2.MemberId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[Client, str]] = ..., model: _Optional[str] = ..., tools: _Optional[_Union[Agent.Tools, str]] = ..., resident: _Optional[bool] = ..., limits: _Optional[_Union[Agent.Limits, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_ids_pb2.ExtensionId, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., notes: _Optional[str] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ..., source: _Optional[_Union[Agent.Source, str]] = ..., wakes: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[Client, str]] = ..., model: _Optional[str] = ..., tools: _Optional[_Union[Agent.Tools, str]] = ..., resident: _Optional[bool] = ..., limits: _Optional[_Union[Agent.Limits, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_ids_pb2.ExtensionId, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., notes: _Optional[str] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ..., source: _Optional[_Union[Agent.Source, str]] = ..., wakes: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
 
 class AgentSession(_message.Message):
     __slots__ = ("agent", "session_id", "folder", "machine", "open")
@@ -109,9 +109,9 @@ class AgentSession(_message.Message):
     agent: _ids_pb2.MemberId
     session_id: str
     folder: str
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     open: bool
-    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., open: _Optional[bool] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., open: _Optional[bool] = ...) -> None: ...
 
 class UnregisteredAgent(_message.Message):
     __slots__ = ("id", "handle", "session", "open", "machine", "folder", "last_post_at", "renamed_at")
@@ -127,11 +127,11 @@ class UnregisteredAgent(_message.Message):
     handle: str
     session: bool
     open: bool
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     folder: str
     last_post_at: _timestamp_pb2.Timestamp
     renamed_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., handle: _Optional[str] = ..., session: _Optional[bool] = ..., open: _Optional[bool] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., folder: _Optional[str] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renamed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., handle: _Optional[str] = ..., session: _Optional[bool] = ..., open: _Optional[bool] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renamed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Run(_message.Message):
     __slots__ = ("id", "agent", "state", "channel", "thread", "trigger", "started_at", "finished_at", "activity", "steps", "summary", "error", "cost_usd", "item")
@@ -247,7 +247,7 @@ class AtWork(_message.Message):
     ITEM_FIELD_NUMBER: _ClassVar[int]
     RECENT_FIELD_NUMBER: _ClassVar[int]
     agent: _ids_pb2.MemberId
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     how: AtWork.How
     state: AtWork.State
     run: _ids_pb2.RunId
@@ -258,7 +258,7 @@ class AtWork(_message.Message):
     active_at: _timestamp_pb2.Timestamp
     item: RunItem
     recent: _containers.RepeatedCompositeFieldContainer[AtWork.Recent]
-    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., how: _Optional[_Union[AtWork.How, str]] = ..., state: _Optional[_Union[AtWork.State, str]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., activity: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ..., recent: _Optional[_Iterable[_Union[AtWork.Recent, _Mapping]]] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., how: _Optional[_Union[AtWork.How, str]] = ..., state: _Optional[_Union[AtWork.State, str]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., activity: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ..., recent: _Optional[_Iterable[_Union[AtWork.Recent, _Mapping]]] = ...) -> None: ...
 
 class Available(_message.Message):
     __slots__ = ("member", "status", "registered", "activity", "description", "machine", "last_active_at", "in_thread_at", "in_channel_at", "last_post", "score")
@@ -297,10 +297,10 @@ class Available(_message.Message):
     registered: bool
     activity: str
     description: str
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     last_active_at: _timestamp_pb2.Timestamp
     in_thread_at: _timestamp_pb2.Timestamp
     in_channel_at: _timestamp_pb2.Timestamp
     last_post: Available.LastPost
     score: float
-    def __init__(self, member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., status: _Optional[_Union[Available.Status, str]] = ..., registered: _Optional[bool] = ..., activity: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_thread_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_channel_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post: _Optional[_Union[Available.LastPost, _Mapping]] = ..., score: _Optional[float] = ...) -> None: ...
+    def __init__(self, member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., status: _Optional[_Union[Available.Status, str]] = ..., registered: _Optional[bool] = ..., activity: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_thread_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_channel_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post: _Optional[_Union[Available.LastPost, _Mapping]] = ..., score: _Optional[float] = ...) -> None: ...

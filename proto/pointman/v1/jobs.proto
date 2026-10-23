@@ -28,7 +28,7 @@ message Job {
   // The file it published, when it did.
   optional FileId file = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The machine it's for; unset: any that can.
-  optional MachineName machine = 9;
+  optional MachineId machine = 9;
   // Who asked for it.
   optional MemberId requested_by = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The node doing it.

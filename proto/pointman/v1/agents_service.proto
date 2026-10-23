@@ -121,7 +121,7 @@ message RegisterAgentRequest {
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // The machine whose node runs it.
-  MachineName machine = 3 [(buf.validate.field).required = true];
+  MachineId machine = 3 [(buf.validate.field).required = true];
   // Its folder there: an absolute path, or ~/….
   string folder = 4 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The client it runs on; unset: as it was, else Claude Code.
@@ -143,9 +143,9 @@ message MoveAgentRequest {
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // The machine it runs on; unset: the one core knows for its session.
-  optional MachineName from_machine = 3;
+  optional MachineId from_machine = 3;
   // The machine whose node it moves into; unset: the one it runs on.
-  optional MachineName to_machine = 4;
+  optional MachineId to_machine = 4;
   // Its folder there, for a move to another machine; unset: the same path, the home folder swapped.
   optional string folder = 5 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The nodes say what they would do, and do nothing.

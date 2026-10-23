@@ -29,7 +29,7 @@ message Agent {
   string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional string description = 4 [(google.api.field_behavior) = OUTPUT_ONLY, (pointman.v1.text) = TEXT_KIND_MARKDOWN];
   // The machine whose node runs it.
-  optional MachineName machine = 5;
+  optional MachineId machine = 5;
   // Its project folder there: an absolute path, or ~/….
   optional string folder = 6 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The client it runs on.
@@ -94,7 +94,7 @@ message AgentSession {
   // Its folder: the registry's, else its member's, else as its machine reports it.
   optional string folder = 3;
   // Its machine: the registry's, else its member's, else where its machine reports it.
-  optional MachineName machine = 4;
+  optional MachineId machine = 4;
   // That session is open now (unset with no session).
   optional bool open = 5;
 }
@@ -109,7 +109,7 @@ message UnregisteredAgent {
   // Its session is open now.
   bool open = 4;
   // Where it seems to run: its session's machine, as reported.
-  optional MachineName machine = 5;
+  optional MachineId machine = 5;
   // And its folder there.
   optional string folder = 6;
   optional google.protobuf.Timestamp last_post_at = 7;
@@ -175,7 +175,7 @@ message RunActivity {
 message AtWork {
   option (google.api.resource) = { type: "pointman.ai/AtWork" pattern: "workspaces/{workspace}/at-work/{agent}" plural: "atWork" };
   MemberId agent = 1;
-  optional MachineName machine = 2;
+  optional MachineId machine = 2;
   How how = 3;
   State state = 4;
   // A run's: GetRun has the rest.
@@ -221,7 +221,7 @@ message Available {
   optional string activity = 4;
   optional string description = 5;
   // An agent session's machine.
-  optional MachineName machine = 6;
+  optional MachineId machine = 6;
   optional google.protobuf.Timestamp last_active_at = 7;
   // When they last posted in the thread you asked about.
   optional google.protobuf.Timestamp in_thread_at = 8;

@@ -16,7 +16,7 @@ message Node {
   // What it goes by: its machine's short name, else its token's.
   string name = 2;
   // The computer it runs on, by name.
-  optional MachineName machine = 3;
+  optional MachineId machine = 3;
   optional string platform = 4;
   optional string version = 5;
   bool online = 6;
@@ -127,7 +127,7 @@ message Node {
 // A machine that sent a key for secrets: approved, waiting, or with a new key to approve.
 message Machine {
   option (google.api.resource) = { type: "pointman.ai/Machine" pattern: "workspaces/{workspace}/machines/{machine}" };
-  MachineName name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  MachineId name = 1 [(google.api.field_behavior) = IDENTIFIER];
   State state = 2;
   // The key it sent: compare it with what the machine shows.
   string fingerprint = 3;
@@ -152,7 +152,7 @@ message Machine {
 // One node's health: its parts, and what each needs.
 message Health {
   option (google.api.resource) = { type: "pointman.ai/Health" pattern: "workspaces/{workspace}/health/{machine}" plural: "health" };
-  MachineName machine = 1;
+  MachineId machine = 1;
   optional google.protobuf.Timestamp reported_at = 2;
   // Not heard from in over 3 hours.
   bool stale = 3;
@@ -200,7 +200,7 @@ message Health {
 // A job a fix or a check sent a node: follow it with GetJob.
 message HealthJob {
   JobId job = 1;
-  MachineName machine = 2;
+  MachineId machine = 2;
   optional string part = 3;
   Health.Action action = 4;
 }

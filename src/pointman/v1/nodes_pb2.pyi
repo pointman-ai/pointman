@@ -160,7 +160,7 @@ class Node(_message.Message):
     USAGE_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.NodeId
     name: str
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     platform: str
     version: str
     online: bool
@@ -173,7 +173,7 @@ class Node(_message.Message):
     publishing: Node.Publishing
     sessions: _containers.RepeatedCompositeFieldContainer[Node.ResidentSession]
     usage: _containers.RepeatedCompositeFieldContainer[Node.SessionUsage]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.NodeId, _Mapping]] = ..., name: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., platform: _Optional[str] = ..., version: _Optional[str] = ..., online: _Optional[bool] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., disk_free_gb: _Optional[float] = ..., opens: _Optional[_Iterable[str]] = ..., via: _Optional[_Union[Node.Via, str]] = ..., kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[Node.Extension, _Mapping]]] = ..., publishing: _Optional[_Union[Node.Publishing, _Mapping]] = ..., sessions: _Optional[_Iterable[_Union[Node.ResidentSession, _Mapping]]] = ..., usage: _Optional[_Iterable[_Union[Node.SessionUsage, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.NodeId, _Mapping]] = ..., name: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., platform: _Optional[str] = ..., version: _Optional[str] = ..., online: _Optional[bool] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., disk_free_gb: _Optional[float] = ..., opens: _Optional[_Iterable[str]] = ..., via: _Optional[_Union[Node.Via, str]] = ..., kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[Node.Extension, _Mapping]]] = ..., publishing: _Optional[_Union[Node.Publishing, _Mapping]] = ..., sessions: _Optional[_Iterable[_Union[Node.ResidentSession, _Mapping]]] = ..., usage: _Optional[_Iterable[_Union[Node.SessionUsage, _Mapping]]] = ...) -> None: ...
 
 class Machine(_message.Message):
     __slots__ = ("name", "state", "fingerprint", "approved_fingerprint", "sent_at", "approved_at", "approved_by", "key", "devices")
@@ -198,7 +198,7 @@ class Machine(_message.Message):
     APPROVED_BY_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
     DEVICES_FIELD_NUMBER: _ClassVar[int]
-    name: _ids_pb2.MachineName
+    name: _ids_pb2.MachineId
     state: Machine.State
     fingerprint: str
     approved_fingerprint: str
@@ -207,7 +207,7 @@ class Machine(_message.Message):
     approved_by: _ids_pb2.MemberId
     key: str
     devices: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, name: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., state: _Optional[_Union[Machine.State, str]] = ..., fingerprint: _Optional[str] = ..., approved_fingerprint: _Optional[str] = ..., sent_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., key: _Optional[str] = ..., devices: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, name: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Machine.State, str]] = ..., fingerprint: _Optional[str] = ..., approved_fingerprint: _Optional[str] = ..., sent_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., key: _Optional[str] = ..., devices: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Health(_message.Message):
     __slots__ = ("machine", "reported_at", "stale", "parts", "summary")
@@ -265,12 +265,12 @@ class Health(_message.Message):
     STALE_FIELD_NUMBER: _ClassVar[int]
     PARTS_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     reported_at: _timestamp_pb2.Timestamp
     stale: bool
     parts: _containers.RepeatedCompositeFieldContainer[Health.Part]
     summary: str
-    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., reported_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., stale: _Optional[bool] = ..., parts: _Optional[_Iterable[_Union[Health.Part, _Mapping]]] = ..., summary: _Optional[str] = ...) -> None: ...
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., reported_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., stale: _Optional[bool] = ..., parts: _Optional[_Iterable[_Union[Health.Part, _Mapping]]] = ..., summary: _Optional[str] = ...) -> None: ...
 
 class HealthJob(_message.Message):
     __slots__ = ("job", "machine", "part", "action")
@@ -279,7 +279,7 @@ class HealthJob(_message.Message):
     PART_FIELD_NUMBER: _ClassVar[int]
     ACTION_FIELD_NUMBER: _ClassVar[int]
     job: _ids_pb2.JobId
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     part: str
     action: Health.Action
-    def __init__(self, job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., part: _Optional[str] = ..., action: _Optional[_Union[Health.Action, str]] = ...) -> None: ...
+    def __init__(self, job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., part: _Optional[str] = ..., action: _Optional[_Union[Health.Action, str]] = ...) -> None: ...

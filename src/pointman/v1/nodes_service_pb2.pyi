@@ -53,9 +53,9 @@ class ApproveMachineRequest(_message.Message):
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     fingerprint: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., fingerprint: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., fingerprint: _Optional[str] = ...) -> None: ...
 
 class ApproveMachineResponse(_message.Message):
     __slots__ = ("machine", "linked")
@@ -70,8 +70,8 @@ class RejectMachineRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    machine: _ids_pb2.MachineName
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ...) -> None: ...
+    machine: _ids_pb2.MachineId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class RejectMachineResponse(_message.Message):
     __slots__ = ()
@@ -84,10 +84,10 @@ class ListHealthRequest(_message.Message):
     ALL_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    machine: _ids_pb2.MachineName
+    machine: _ids_pb2.MachineId
     all: bool
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., all: _Optional[bool] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., all: _Optional[bool] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListHealthResponse(_message.Message):
     __slots__ = ("health", "linked", "page")
@@ -107,11 +107,11 @@ class FixHealthRequest(_message.Message):
         PART_FIELD_NUMBER: _ClassVar[int]
         ACTION_FIELD_NUMBER: _ClassVar[int]
         FORCE_FIELD_NUMBER: _ClassVar[int]
-        machine: _ids_pb2.MachineName
+        machine: _ids_pb2.MachineId
         part: str
         action: _nodes_pb2.Health.Action
         force: bool
-        def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ..., part: _Optional[str] = ..., action: _Optional[_Union[_nodes_pb2.Health.Action, str]] = ..., force: _Optional[bool] = ...) -> None: ...
+        def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., part: _Optional[str] = ..., action: _Optional[_Union[_nodes_pb2.Health.Action, str]] = ..., force: _Optional[bool] = ...) -> None: ...
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     FIXES_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
@@ -131,8 +131,8 @@ class CheckHealthRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    machine: _ids_pb2.MachineName
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineName, _Mapping]] = ...) -> None: ...
+    machine: _ids_pb2.MachineId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class CheckHealthResponse(_message.Message):
     __slots__ = ("jobs", "linked")
