@@ -18,10 +18,17 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 
 What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
 `allow`, `channel`, `machine fingerprint|key`, `devices add|remove`, `import-mcp` (this machine's ~/.claude.json),
-`push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it), `agents …` (this
-node's sessions and wake.toml), `secrets run` (a ticket, used here), `permissions add|remove` (this machine's settings
-file), `config edit` and `themes check` (files here), `projects export|apply|check` and `workflows edit` (TOML files
-here), and plain `pm` (the view, on this terminal).
+`push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
+`agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
+`permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
+`config set|unset` (this machine's `node.*` keys, which core never sees), `projects export|apply|check` and
+`workflows edit` (TOML files here), and plain `pm` (the view, on this terminal).
+
+**Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
+`/<group> <verb>`, with the same arguments and flags, and answers its response's JSON. Their reference is the calls'
+own comments: `pointman <group> <verb> --help`, `/next/openapi.json`, and the generated surfaces page
+(proto/tools/surfaces_page.py); [types.md](types.md) says how they're made. A group that shares a name below
+(`secrets`, `themes`, `github`) has its typed verbs and these hand-written ones.
 
 **One table** (`src/messageboard/server/commands.py`): every board command's name, usage and verbs. The "/" menu
 reads it, and `docs/dev/commands.json` is written from it (`uv run python -m messageboard.server.commands --json`; a
@@ -43,25 +50,19 @@ on the CLI.
 | `remove <ext> [--nodes a,b]` (tool `remove_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
-| `secrets list\|add\|get\|remove\|allow\|disallow` | `/secrets list\|add\|get\|remove\|allow\|disallow` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent |
-| `permissions list\|request` | `/permissions list [--machine M]` · `/permissions request <list> <rule> --why …` | A machine's Claude Code rules, or a card asking for one |
-| `config list\|get\|set\|unset [--on L]` | `/config list\|get\|set\|unset [--on L]` | Your app settings |
-| `themes list\|new <id> [--from T]` | `/themes list\|new <id> [--from T]` | Built-in themes and yours |
-| `health [show\|check\|fix] [machine] [part]` | `/health [show\|check\|fix] [machine] [part]` | What each node needs |
-| `nodes` · `status [--nodes a,b\|all]` | `/nodes` · `/status [--nodes a,b\|all]` | The nodes core knows, and each one's state |
-| `devices [list]` | `/devices [list]` | Your devices, in or waiting |
-| `posts create <blocks>…\|list\|get <post>\|delete <post>` | `/posts create <blocks>…\|list\|get <post>\|delete <post>` | Posts as the API has them, from posts_service.proto (TYPES-4): post each block's words, a thread's posts, one post, delete your own |
-| `tasks search <words>` · `projects list\|archive\|restore` | `/tasks search <words>` · `/projects list\|archive\|restore` | Find a task; the workspace's projects, and archiving one or bringing it back |
-| `workflows list\|show\|test\|runs <name>` | `/workflows list\|show\|test\|runs <name>` | Workflows, a dry run, their runs; `pointman workflows edit` edits one's file |
+| `secrets add\|share` | `/secrets add\|share` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent (its typed list, get, update, revoke beside them) |
+| `themes new <id> [--from T]` | `/themes new <id> [--from T]` | A theme of yours, copied from another (its typed list, update, delete beside it) |
+| `status [--nodes a,b\|all]` | `/status [--nodes a,b\|all]` | Each node's state: connected, its sessions, its jobs |
+| `tasks list --query <words>` · `posts create <blocks>…` · `health list` · … | `/tasks list --query <words>` · `/posts create <blocks>…` · `/health list` · … | Every call of the .proto's, as above |
 | `rota usage` (an extension's verb) | `/rota usage` | From the extension's manifest, as a job on its machine |
 
 **A secret's value is never posted** (James, thread 7431 [13773]). `/secrets add NAME` opens the apps' form, and
 `pointman secrets add NAME` asks for it in the terminal: either seals it on that device, stores the sealed copies, and
 sends `/secrets add NAME pointman://secret/NAME`, which stays in the thread as a pointer to it (agents `use_secret`
 it; the apps draw it as a hidden chip that a tap reveals). Core refuses any other value with `400 a secret's value
-goes in the vault, not a post: …`, and never repeats it. `/secrets get NAME` in a thread (`pointman secrets get NAME
---thread N`) posts the chip again for one that's stored already, `/secrets get NAME pointman://secret/NAME`, if you may
-use it (James, thread 649 [15747]).
+goes in the vault, not a post: …`, and never repeats it. `/secrets share NAME` in a thread (`pointman secrets share
+NAME --thread N`) posts the chip again for one that's stored already, `/secrets share NAME pointman://secret/NAME`, if
+you may use it (James, thread 649 [15747]; it was `/secrets get` until the typed get took the name).
 
 ## Day to day
 

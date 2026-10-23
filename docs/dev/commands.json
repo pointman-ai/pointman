@@ -30,14 +30,16 @@
     },
     {
       "name": "github",
-      "usage": "/github watch <PR link or #123> · /github unwatch [PR] · /github watching",
+      "usage": "/github get · /github watch <PR link or #123> · /github unwatch [PR] · /github watching",
       "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention of you",
       "verbs": [
+        "get",
         "watch",
         "unwatch",
         "watching"
       ],
-      "thread": true
+      "thread": true,
+      "typed": true
     },
     {
       "name": "agent",
@@ -143,67 +145,32 @@
     },
     {
       "name": "secrets",
-      "usage": "/secrets list · /secrets add <name> pointman://secret/<name> · /secrets get <name> · /secrets remove <name> · /secrets allow|disallow <name> @who…",
-      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); get posts one's pointer again, to reveal and copy; who may use each",
+      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> · /secrets reveal <secret> --signed <Signed> · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
+      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
       "verbs": [
         "list",
+        "get",
+        "update",
+        "revoke",
+        "reveal",
         "add",
-        "get",
-        "remove",
-        "allow",
-        "disallow"
+        "share"
       ],
-      "thread": false
-    },
-    {
-      "name": "permissions",
-      "usage": "/permissions list [--machine M] · /permissions request <list> <rule> --why <why> [--machine M]",
-      "summary": "Claude Code permission rules on a machine: what's there, or ask for one (a card in this thread for a person to approve)",
-      "verbs": [
-        "list",
-        "request"
-      ],
-      "thread": false
-    },
-    {
-      "name": "config",
-      "usage": "/config list [key] [--on L] · /config get <key> [--on L] · /config set <key> <value> [--on L] · /config unset <key> [--on L]",
-      "summary": "Your app settings, which follow you to every device (--on: a group's or a device's)",
-      "verbs": [
-        "list",
-        "get",
-        "set",
-        "unset"
-      ],
-      "thread": false
+      "thread": false,
+      "typed": true
     },
     {
       "name": "themes",
-      "usage": "/themes list · /themes new <id> [--from <theme>] [--force]",
+      "usage": "/themes list [flags] · /themes update <theme> --toml <text> [flags] · /themes delete <theme> [flags] · /themes new <id> [--from <theme>] [--force]",
       "summary": "Themes: the built-in ones and yours, or a new one of yours copied from another",
       "verbs": [
         "list",
+        "update",
+        "delete",
         "new"
       ],
-      "thread": false
-    },
-    {
-      "name": "health",
-      "usage": "/health [show|check|fix] [machine] [part] [--what update|auth|restart] [--force] [--all]",
-      "summary": "What each node runs that's outdated, needs signing in or a restart; check again; fix it",
-      "verbs": [
-        "show",
-        "check",
-        "fix"
-      ],
-      "thread": false
-    },
-    {
-      "name": "nodes",
-      "usage": "/nodes",
-      "summary": "The nodes core knows: how each reaches it, its jobs, its resident sessions",
-      "verbs": [],
-      "thread": false
+      "thread": false,
+      "typed": true
     },
     {
       "name": "status",
@@ -213,57 +180,1152 @@
       "thread": false
     },
     {
-      "name": "devices",
-      "usage": "/devices [list]",
-      "summary": "Your devices and machines, in or waiting",
+      "name": "agents",
+      "usage": "/agents list [flags] · /agents get <agent> · /agents update <agent> [flags] · /agents register <agent> --machine <machine id> --folder <text> [flags] · /agents move <agent> [flags]",
+      "summary": "agents: list, get, update, register, move",
+      "verbs": [
+        "list",
+        "get",
+        "update",
+        "register",
+        "move"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "agent-sessions",
+      "usage": "/agent-sessions get --agent <member id or handle>",
+      "summary": "agent-sessions: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "unregistered-agents",
+      "usage": "/unregistered-agents list [flags]",
+      "summary": "unregistered-agents: list",
       "verbs": [
         "list"
       ],
-      "thread": false
+      "thread": false,
+      "typed": true
     },
     {
-      "name": "tasks",
-      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N]",
-      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first",
+      "name": "runs",
+      "usage": "/runs list [flags] · /runs get <run> · /runs stop <run>",
+      "summary": "runs: list, get, stop",
       "verbs": [
+        "list",
+        "get",
+        "stop"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "run-activities",
+      "usage": "/run-activities list --run <run id> [flags]",
+      "summary": "run-activities: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "at-work",
+      "usage": "/at-work list [flags] · /at-work get --agent <member id or handle>",
+      "summary": "at-work: list, get",
+      "verbs": [
+        "list",
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "available",
+      "usage": "/available list [flags]",
+      "summary": "available: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "approvals",
+      "usage": "/approvals list [flags] · /approvals get <approval> · /approvals approve <approval> --signed <Signed> · /approvals deny <approval>",
+      "summary": "approvals: list, get, approve, deny",
+      "verbs": [
+        "list",
+        "get",
+        "approve",
+        "deny"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "inbox",
+      "usage": "/inbox list [flags]",
+      "summary": "Your inbox, and what @mentions you",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "unread-mentions",
+      "usage": "/unread-mentions list --channel <channel id> [flags]",
+      "summary": "Your inbox, and what @mentions you",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "inbox-read-states",
+      "usage": "/inbox-read-states update --through <post id>",
+      "summary": "How far you've read",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "thread-read-states",
+      "usage": "/thread-read-states update --thread <thread id> [flags]",
+      "summary": "How far you've read",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "channel-read-states",
+      "usage": "/channel-read-states update --channel <channel id> [flags]",
+      "summary": "How far you've read",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "needs-you",
+      "usage": "/needs-you list · /needs-you clear --post <post id> [flags]",
+      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "verbs": [
+        "list",
+        "clear"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "need-records",
+      "usage": "/need-records list · /need-records acknowledge --record <needrecord id> [flags] · /need-records dismiss --record <needrecord id> [flags]",
+      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "verbs": [
+        "list",
+        "acknowledge",
+        "dismiss"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "follows",
+      "usage": "/follows list [flags] · /follows create --post <post id> · /follows delete --post <post id> · /follows complete --post <post id>",
+      "summary": "The side threads you follow",
+      "verbs": [
+        "list",
+        "create",
+        "delete",
+        "complete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "engagements",
+      "usage": "/engagements create --source <one of mention, search, list, push, link, other> [flags] · /engagements close <engagement> --dwell <duration> [flags]",
+      "summary": "The visits the apps log: what's opened, from where, and for how long",
+      "verbs": [
+        "create",
+        "close"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "config",
+      "usage": "/config get [flags] · /config update [flags]",
+      "summary": "config: get, update",
+      "verbs": [
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "channels",
+      "usage": "/channels list [flags] · /channels get <channel> · /channels create <name> [flags] · /channels update <channel> --name <text> · /channels delete <channel> · /channels restore <channel>",
+      "summary": "channels: list, get, create, update, delete, restore",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "restore"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "dms",
+      "usage": "/dms open --members <list of member id or handle>",
+      "summary": "dms: open",
+      "verbs": [
+        "open"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "threads",
+      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> --channel <channel id> [flags] · /threads update <thread> --title <a title> · /threads search --query <text> [flags]",
+      "summary": "threads: list, get, create, update, search",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "update",
         "search"
       ],
-      "thread": false
+      "thread": false,
+      "typed": true
     },
     {
-      "name": "posts",
-      "usage": "/posts create <blocks>... [--thread ID] [--reply-to ID] · /posts list [--thread ID] · /posts get <post> · /posts delete <post>",
-      "summary": "Posts as the API has them: post in a thread (each block's words), its posts, one post, or delete one",
+      "name": "thread-pins",
+      "usage": "/thread-pins list --thread <thread id>",
+      "summary": "thread-pins: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "thread-files",
+      "usage": "/thread-files list --thread <thread id>",
+      "summary": "thread-files: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "commands",
+      "usage": "/commands list · /commands run <command> [flags]",
+      "summary": "commands: list, run",
+      "verbs": [
+        "list",
+        "run"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "docs",
+      "usage": "/docs list · /docs publish",
+      "summary": "docs: list, publish",
+      "verbs": [
+        "list",
+        "publish"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "packages",
+      "usage": "/packages list [flags]",
+      "summary": "packages: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "package-versions",
+      "usage": "/package-versions list --package <extension id> [flags]",
+      "summary": "package-versions: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "extensions",
+      "usage": "/extensions list [flags] · /extensions create <repo> [flags] · /extensions delete <extension> · /extensions install <extension> [flags] · /extensions uninstall <extension> [flags] · /extensions approve <extension> --version <text>",
+      "summary": "extensions: list, create, delete, install, uninstall, approve",
+      "verbs": [
+        "list",
+        "create",
+        "delete",
+        "install",
+        "uninstall",
+        "approve"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "mcp-servers",
+      "usage": "/mcp-servers create <name> [flags] · /mcp-servers update --mcp-server <extension id> [flags] · /mcp-servers delete --mcp-server <extension id>",
+      "summary": "mcp-servers: create, update, delete",
+      "verbs": [
+        "create",
+        "update",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "sign-ins",
+      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <signin id> · /sign-ins answer --sign-in <signin id> --code <text>",
+      "summary": "sign-ins: create, get, answer",
+      "verbs": [
+        "create",
+        "get",
+        "answer"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "agent-extensions",
+      "usage": "/agent-extensions grant --agent <member id or handle> [flags] · /agent-extensions revoke --agent <member id or handle> [flags]",
+      "summary": "agent-extensions: grant, revoke",
+      "verbs": [
+        "grant",
+        "revoke"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "files",
+      "usage": "/files list [flags] · /files get <file> · /files create <name> --renditions <list of NewRendition> [flags] · /files delete <file>",
+      "summary": "files: list, get, create, delete",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "file-versions",
+      "usage": "/file-versions create --file <file id> --renditions <list of NewRendition> [flags]",
+      "summary": "file-versions: create",
+      "verbs": [
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "file-posts",
+      "usage": "/file-posts list --file <file id> [flags]",
+      "summary": "file-posts: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "uploads",
+      "usage": "/uploads create [flags] · /uploads complete <upload>",
+      "summary": "uploads: create, complete",
+      "verbs": [
+        "create",
+        "complete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "notes",
+      "usage": "/notes list --file <file id> [flags] · /notes create <text> --file <file id> [flags] · /notes update <note> [flags] · /notes delete <note>",
+      "summary": "notes: list, create, update, delete",
+      "verbs": [
+        "list",
+        "create",
+        "update",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-apps",
+      "usage": "/github-apps offer [flags]",
+      "summary": "github-apps: offer",
+      "verbs": [
+        "offer"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-links",
+      "usage": "/github-links get --url <text>",
+      "summary": "github-links: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-issues",
+      "usage": "/github-issues create --task <task id or ref> [flags]",
+      "summary": "github-issues: create",
+      "verbs": [
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-follows",
+      "usage": "/github-follows list [flags] · /github-follows create --channel <channel id> [flags] · /github-follows delete --github-follow <githubfollow id>",
+      "summary": "github-follows: list, create, delete",
+      "verbs": [
+        "list",
+        "create",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-repos",
+      "usage": "/github-repos list [flags] · /github-repos rename [flags]",
+      "summary": "github-repos: list, rename",
+      "verbs": [
+        "list",
+        "rename"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github-installations",
+      "usage": "/github-installations connect · /github-installations list [flags] · /github-installations delete --github-installation <githubinstallation id>",
+      "summary": "github-installations: connect, list, delete",
+      "verbs": [
+        "connect",
+        "list",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "jobs",
+      "usage": "/jobs list [flags] · /jobs get <job> · /jobs create <kind> [flags] · /jobs cancel <job>",
+      "summary": "jobs: list, get, create, cancel",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "cancel"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "memories",
+      "usage": "/memories list [flags] · /memories create <text> [flags] · /memories update <memory> [flags] · /memories delete <memory> · /memories recall [flags]",
+      "summary": "memories: list, create, update, delete, recall",
+      "verbs": [
+        "list",
+        "create",
+        "update",
+        "delete",
+        "recall"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "nodes",
+      "usage": "/nodes list [flags]",
+      "summary": "nodes: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "machines",
+      "usage": "/machines list [flags] · /machines approve <machine> --fingerprint <text> · /machines reject <machine>",
+      "summary": "machines: list, approve, reject",
+      "verbs": [
+        "list",
+        "approve",
+        "reject"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "health",
+      "usage": "/health list [flags] · /health fix --fixes <list of Fix> · /health check [flags]",
+      "summary": "health: list, fix, check",
+      "verbs": [
+        "list",
+        "fix",
+        "check"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "panes",
+      "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags]",
+      "summary": "panes: create, list, get, delete, control",
       "verbs": [
         "create",
         "list",
         "get",
+        "delete",
+        "control"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "layout",
+      "usage": "/layout get · /layout update --windows <list of Window> [flags]",
+      "summary": "layout: get, update",
+      "verbs": [
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "members",
+      "usage": "/members list [flags] · /members get <member> · /members update <member> [flags]",
+      "summary": "members: list, get, update",
+      "verbs": [
+        "list",
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "profiles",
+      "usage": "/profiles get --member <member id or handle> [flags]",
+      "summary": "profiles: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "permissions",
+      "usage": "/permissions create <rule> --why <text> --thread <thread id> [flags] · /permissions get <permission> · /permissions approve <permission> --signed <Signed> · /permissions decline <permission>",
+      "summary": "permissions: create, get, approve, decline",
+      "verbs": [
+        "create",
+        "get",
+        "approve",
+        "decline"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "permission-rules",
+      "usage": "/permission-rules list --machine <machine id>",
+      "summary": "permission-rules: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "posts",
+      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post>",
+      "summary": "posts: create, list, get, update, delete, search, pin, unpin",
+      "verbs": [
+        "create",
+        "list",
+        "get",
+        "update",
+        "delete",
+        "search",
+        "pin",
+        "unpin"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "reactions",
+      "usage": "/reactions create <emoji> --post <post id> · /reactions delete --post <post id> --emoji <text>",
+      "summary": "Reactions: one emoji at a time, yours",
+      "verbs": [
+        "create",
         "delete"
       ],
-      "thread": false
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "decisions",
+      "usage": "/decisions answer <decision> [flags] · /decisions settle <decision> [flags]",
+      "summary": "A post's decision: the choice an agent put to people",
+      "verbs": [
+        "answer",
+        "settle"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "actions",
+      "usage": "/actions tap <action> --post <post id>",
+      "summary": "The buttons of an extension's answer (MB-276)",
+      "verbs": [
+        "tap"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "post-pins",
+      "usage": "/post-pins list [flags]",
+      "summary": "The posts you pinned, like bookmarks (docs/dev/pins.md, MB-624)",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "blocks",
+      "usage": "/blocks create --post <post id> [flags] · /blocks update <block_id> --post <post id> --block <Block (JSON file)> · /blocks delete <block> --post <post id> · /blocks move <block> --post <post id> [flags]",
+      "summary": "One block of a post: an agent sends only the block it changes",
+      "verbs": [
+        "create",
+        "update",
+        "delete",
+        "move"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "tasks",
+      "usage": "/tasks list [flags] · /tasks get <task> · /tasks create <title> --project <project id or key> [flags] · /tasks update <task> [flags] · /tasks delete <task> · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> · /tasks move <task> --to <project id or key> [flags]",
+      "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "transition",
+        "rank",
+        "discuss",
+        "move"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "epics",
+      "usage": "/epics list [flags] · /epics get <epic> · /epics create <title> --project <project id or key> [flags] · /epics update <epic> [flags] · /epics delete <epic> · /epics transition <epic> --to <text> [flags] · /epics rank <epic> [flags] · /epics discuss <epic>",
+      "summary": "epics: list, get, create, update, delete, transition, rank, discuss",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "transition",
+        "rank",
+        "discuss"
+      ],
+      "thread": false,
+      "typed": true
     },
     {
       "name": "projects",
-      "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
-      "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it",
+      "usage": "/projects list [flags] · /projects get <project> · /projects create <key> --title <a title> [flags] · /projects update <project> [flags] · /projects delete <project> · /projects transition <project> --to <text> [flags] · /projects rank <project> [flags] · /projects discuss <project> · /projects archive <project> · /projects restore <project>",
+      "summary": "projects: list, get, create, update, delete, transition, rank, discuss, archive, restore",
       "verbs": [
         "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "transition",
+        "rank",
+        "discuss",
         "archive",
         "restore"
       ],
-      "thread": false
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "initiatives",
+      "usage": "/initiatives list [flags] · /initiatives get <initiative> · /initiatives create <title> [flags] · /initiatives update <initiative> [flags] · /initiatives delete <initiative> · /initiatives transition <initiative> --to <text> [flags] · /initiatives rank <initiative> [flags] · /initiatives discuss <initiative>",
+      "summary": "initiatives: list, get, create, update, delete, transition, rank, discuss",
+      "verbs": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "transition",
+        "rank",
+        "discuss"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "moves",
+      "usage": "/moves list [flags] · /moves undo <move>",
+      "summary": "The evidence log: every move an item has made",
+      "verbs": [
+        "list",
+        "undo"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "sprints",
+      "usage": "/sprints list [flags] · /sprints create <name> --start <date (YYYY-MM-DD)> --finish <date (YYYY-MM-DD)> --team <text>",
+      "summary": "Teams' sprints",
+      "verbs": [
+        "list",
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "milestones",
+      "usage": "/milestones list [flags] · /milestones create <title> --project <project id or key> --slug <text> [flags]",
+      "summary": "Projects' milestones",
+      "verbs": [
+        "list",
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "project-files",
+      "usage": "/project-files get --project <project id or key> · /project-files update --project <project id or key> [flags]",
+      "summary": "A project as its file: read it with its revision, and send it back changed",
+      "verbs": [
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workspace-files",
+      "usage": "/workspace-files get · /workspace-files update [flags]",
+      "summary": "The workspace's own file: teams and their sprint cadences, initiatives, and kinds",
+      "verbs": [
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "relays",
+      "usage": "/relays register --endpoint-id <text>",
+      "summary": "relays: register",
+      "verbs": [
+        "register"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "secret-versions",
+      "usage": "/secret-versions create <secret> [flags] · /secret-versions seal --secret <text> --secret-version <secret id> --seals <list of Seal>",
+      "summary": "secret-versions: create, seal",
+      "verbs": [
+        "create",
+        "seal"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "syncs",
+      "usage": "/syncs list [flags] · /syncs create <path> [flags] · /syncs delete <sync>",
+      "summary": "syncs: list, create, delete",
+      "verbs": [
+        "list",
+        "create",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "folders",
+      "usage": "/folders get [flags]",
+      "summary": "folders: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "questions",
+      "usage": "/questions get <question> · /questions answer <question> --key <text> [flags]",
+      "summary": "questions: get, answer",
+      "verbs": [
+        "get",
+        "answer"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "terminals",
+      "usage": "/terminals create <sealed_key> --machine <machine id> [flags] · /terminals list [flags] · /terminals delete <terminal>",
+      "summary": "terminals: create, list, delete",
+      "verbs": [
+        "create",
+        "list",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "todos",
+      "usage": "/todos list --tz <text> [flags] · /todos create <text> [flags] · /todos update <todo> [flags] · /todos delete <todo>",
+      "summary": "todos: list, create, update, delete",
+      "verbs": [
+        "list",
+        "create",
+        "update",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "todo-days",
+      "usage": "/todo-days list --tz <text> [flags]",
+      "summary": "todo-days: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "today",
+      "usage": "/today get --tz <text> [flags]",
+      "summary": "today: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "today-sections",
+      "usage": "/today-sections input --today-section <text> --tz <text> --block <text> --input <TodayInput>",
+      "summary": "today-sections: input",
+      "verbs": [
+        "input"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "usage",
+      "usage": "/usage get [flags]",
+      "summary": "usage: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "telemetry",
+      "usage": "/telemetry get [flags]",
+      "summary": "telemetry: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "telemetry-layout",
+      "usage": "/telemetry-layout update [flags]",
+      "summary": "telemetry-layout: update",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "telemetry-events",
+      "usage": "/telemetry-events list --events <text> --from-day <date (YYYY-MM-DD)> --to-day <date (YYYY-MM-DD)> [flags]",
+      "summary": "telemetry-events: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "timings",
+      "usage": "/timings record [flags] · /timings list [flags]",
+      "summary": "timings: record, list",
+      "verbs": [
+        "record",
+        "list"
+      ],
+      "thread": false,
+      "typed": true
     },
     {
       "name": "workflows",
-      "usage": "/workflows list · /workflows show <name> · /workflows test <name> · /workflows runs <name> [<run>]",
-      "summary": "Workflows: each one's trigger and last run, its file, a dry run step by step, its runs and logs",
+      "usage": "/workflows list · /workflows get <workflow> [flags] · /workflows save <workflow> --text <text> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow>",
+      "summary": "workflows: list, get, save, delete, test, propose, rekey",
       "verbs": [
         "list",
-        "show",
+        "get",
+        "save",
+        "delete",
         "test",
-        "runs"
+        "propose",
+        "rekey"
       ],
-      "thread": false
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workflow-sender-keys",
+      "usage": "/workflow-sender-keys update --workflow <workflow id or ref> [flags]",
+      "summary": "workflow-sender-keys: update",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workflow-events",
+      "usage": "/workflow-events list --workflow <workflow id or ref> [flags]",
+      "summary": "workflow-events: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workflow-runs",
+      "usage": "/workflow-runs list --workflow <workflow id or ref> [flags]",
+      "summary": "workflow-runs: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workflow-schemas",
+      "usage": "/workflow-schemas get",
+      "summary": "workflow-schemas: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workspaces",
+      "usage": "/workspaces list [flags] · /workspaces get <workspace>",
+      "summary": "workspaces: list, get",
+      "verbs": [
+        "list",
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workspace-status",
+      "usage": "/workspace-status get",
+      "summary": "workspace-status: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "api-calls",
+      "usage": "/api-calls list [flags]",
+      "summary": "api-calls: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "audit-events",
+      "usage": "/audit-events list [flags]",
+      "summary": "audit-events: list",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "me",
+      "usage": "/me get · /me update [flags]",
+      "summary": "me: get, update",
+      "verbs": [
+        "get",
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "avatar",
+      "usage": "/avatar update [flags] · /avatar delete",
+      "summary": "avatar: update, delete",
+      "verbs": [
+        "update",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "my-progress",
+      "usage": "/my-progress get [flags]",
+      "summary": "my-progress: get",
+      "verbs": [
+        "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "push-tokens",
+      "usage": "/push-tokens create <token> [flags]",
+      "summary": "push-tokens: create",
+      "verbs": [
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "pairings",
+      "usage": "/pairings create [flags]",
+      "summary": "pairings: create",
+      "verbs": [
+        "create"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "apps",
+      "usage": "/apps create [flags] · /apps list [flags] · /apps delete <app>",
+      "summary": "apps: create, list, delete",
+      "verbs": [
+        "create",
+        "list",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "devices",
+      "usage": "/devices list [flags] · /devices create <name> --key <text> [flags] · /devices update <device> [flags] · /devices delete <device> · /devices join <device> --signed <Signed> · /devices leave <device> --signed <Signed>",
+      "summary": "devices: list, create, update, delete, join, leave",
+      "verbs": [
+        "list",
+        "create",
+        "update",
+        "delete",
+        "join",
+        "leave"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "my-machines",
+      "usage": "/my-machines list [flags] · /my-machines create --machine <machine id> · /my-machines delete --machine <machine id>",
+      "summary": "my-machines: list, create, delete",
+      "verbs": [
+        "list",
+        "create",
+        "delete"
+      ],
+      "thread": false,
+      "typed": true
     }
   ],
   "local": [
@@ -279,7 +1341,10 @@
     "post",
     "import-mcp",
     "mcp",
-    "agents",
+    "agents restart",
+    "agents export",
+    "agents add",
+    "agents remove",
     "machine fingerprint",
     "machine key",
     "devices add",
@@ -288,6 +1353,8 @@
     "permissions add",
     "permissions remove",
     "config edit",
+    "config set",
+    "config unset",
     "themes check",
     "projects export",
     "projects apply",
