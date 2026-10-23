@@ -96,3 +96,18 @@ def test_only_the_web_apis_package_has_doors():
     assert isinstance(other, descriptor_pb2.FileDescriptorProto)
     served = {s["service"] for s in doors(fds)["services"]}
     assert "PostService" in served and "HostService" not in served
+
+
+def test_core_writes_whole_numbers_as_integers():
+    """Python's protobuf JSON writes a Struct's 5 as 5.0; core's answers write it as 5, the same number to every
+    reader (jsonout.py; the node's writer too: typessocket, 5918 [19954])."""
+    from google.protobuf import struct_pb2
+
+    from messageboard.typed.jsonout import as_json
+
+    s = struct_pb2.Struct()
+    json_format.ParseDict({"count": 5, "share": 2.5, "rows": [[1, 2.0]], "big": 2.0 ** 60}, s)
+    out = as_json(s)
+    assert out["count"] == 5 and isinstance(out["count"], int) and out["share"] == 2.5
+    assert out["rows"] == [[1, 2]] and all(isinstance(n, int) for n in out["rows"][0])
+    assert isinstance(out["big"], float)   # past 2^53 a double is all it can be

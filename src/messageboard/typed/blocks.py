@@ -26,6 +26,7 @@ from google.protobuf import any_pb2, json_format, struct_pb2, timestamp_pb2
 from pointman.v1 import blocks_pb2, ids_pb2
 
 from ..server import charts
+from .jsonout import as_json
 
 B = blocks_pb2
 TONES = {"good": B.TONE_GOOD, "warn": B.TONE_WARN, "bad": B.TONE_BAD, "info": B.TONE_INFO, "neutral": B.TONE_NEUTRAL}
@@ -342,16 +343,8 @@ def chart_pb(spec: dict, out: blocks_pb2.Chart | None = None) -> blocks_pb2.Char
 
 
 def plain(m):
-    """A Struct, ListValue or Value as plain JSON, a whole number as an int (they keep every number as a double)."""
-    def ints(x):
-        if isinstance(x, float) and x.is_integer() and abs(x) <= 2 ** 53:
-            return int(x)
-        if isinstance(x, list):
-            return [ints(y) for y in x]
-        if isinstance(x, dict):
-            return {k: ints(y) for k, y in x.items()}
-        return x
-    return ints(json_format.MessageToDict(m))
+    """A Struct, ListValue or Value as plain JSON, a whole number as an int (jsonout.py)."""
+    return as_json(m)
 
 
 def word(enum, value: int, prefix: str) -> str:

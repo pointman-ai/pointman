@@ -28,6 +28,7 @@ from pointman.v1 import options_pb2
 from ..server import node_binding
 from ..server.v1.common import ApiError, Workspace, bounded, caller, conn, install_errors, workspace
 from .doors import descriptors, doors
+from .jsonout import as_json
 
 PREFIX = "/next"
 
@@ -218,7 +219,7 @@ def endpoint(desc, door: dict, fn: Callable):
         out = fn(req, Call(request, c, w, p))
         if inspect.isawaitable(out):   # an implementation may be async (a long poll)
             out = await out
-        return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
+        return JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
 
     handle.__name__ = door["method"]
     return handle
