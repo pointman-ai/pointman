@@ -64,3 +64,21 @@ def test_what_the_job_routes_refuse(env):  # noqa: F811
     assert r.status_code == 422 and "node_ping takes node_ping, not rescan" in r.text
     assert c.get(f"{NEXT}/jobs/job_99999", headers=james).status_code == 404
     assert c.get(f"{NEXT}/jobs/99", headers=james).status_code == 422
+
+
+def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
+    from tests.test_board import channel_id
+    c, james = env["client"], env["james"]
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Render it"},
+                  headers=james).json()
+    job = {"kind": "resolve_render", "params": {"extension": {"timeline": "Cut 2"}}}
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": f"thr_{root['id']}"}})
+    assert r.status_code == 201, r.text
+    assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
+    v1 = c.get(f"/v1/workspaces/ws_1/jobs/{r.json()['job']['id']['value']}", headers=james).json()
+    assert v1["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}            # as run_on_machine sends it
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": "thr_999999"}})
+    assert r.status_code == 404
+    r = c.post(f"{NEXT}/jobs", headers=james,
+               json={"job": {"kind": "node_ping"}, "thread": {"value": f"thr_{root['id']}"}})
+    assert r.status_code == 422 and "own params say where it posts" in r.text

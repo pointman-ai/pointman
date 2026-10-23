@@ -7,6 +7,7 @@ from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.common import ApiError
+from ..server.v1.conversations import thread_row
 from ..server.v1.models import JobOut, NewJob
 from . import jobparams
 from .agents import body, enum, member_id, paged, put, word
@@ -59,7 +60,13 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
     want = jobparams.member(req.job.kind) if jobparams.built_in(req.job.kind) else jobparams.EXTENSION
     if given not in (None, want):
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind} takes {want}, not {given}")
-    b = body(NewJob, kind=req.job.kind, params=jobparams.params_dict(req.job.params),
+    params = jobparams.params_dict(req.job.params)
+    if req.HasField("thread"):
+        # where an extension's command posts its result: a thread the caller sees, as run_on_machine's thread_id
+        if jobparams.built_in(req.job.kind):
+            raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
+        params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.value)["id"]
+    b = body(NewJob, kind=req.job.kind, params=params,
              machine=req.job.machine.value if req.job.HasField("machine") else None)
     j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
                                     w=x.w, p=x.p, c=x.c))

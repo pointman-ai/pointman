@@ -65,6 +65,8 @@ message CreateJobRequest {
   Job job = 2 [(buf.validate.field).required = true];
   // Send the same one again within a day and the job is made once: a retry gets the first answer.
   optional string request_id = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
+  optional ThreadId thread = 4;
 }
 message CreateJobResponse {
   Job job = 1;
