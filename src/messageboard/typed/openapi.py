@@ -1,0 +1,131 @@
+"""The OpenAPI of the calls from the .proto files (TYPES-4, docs/dev/types.md): each implemented call's path and method
+from its doors, and each message as the JSON schema of its protobuf standard JSON, so the apps' Swift client is
+generated from the same files (TYPES-11). Served at /next/openapi.json until the switch."""
+
+from __future__ import annotations
+
+import re
+
+from google.protobuf import descriptor_pb2
+
+from buf.validate import validate_pb2
+
+from .doors import comments, descriptors, doors
+
+F = descriptor_pb2.FieldDescriptorProto
+WELL_KNOWN = {".google.protobuf.Timestamp": {"type": "string", "format": "date-time"},
+              ".google.protobuf.Duration": {"type": "string", "pattern": r"^-?\d+(\.\d+)?s$"},
+              ".google.protobuf.FieldMask": {"type": "string", "description": "field paths, comma-separated"},
+              ".google.protobuf.Struct": {"type": "object"},
+              ".google.protobuf.Value": {},
+              ".google.protobuf.ListValue": {"type": "array", "items": {}},
+              ".google.type.Date": {"type": "object", "properties": {"year": {"type": "integer"},
+                                                                     "month": {"type": "integer"},
+                                                                     "day": {"type": "integer"}}}}
+SCALAR = {F.TYPE_DOUBLE: {"type": "number"}, F.TYPE_FLOAT: {"type": "number"}, F.TYPE_BOOL: {"type": "boolean"},
+          F.TYPE_STRING: {"type": "string"}, F.TYPE_BYTES: {"type": "string", "format": "byte"},
+          F.TYPE_INT32: {"type": "integer", "format": "int32"}, F.TYPE_SINT32: {"type": "integer", "format": "int32"},
+          F.TYPE_SFIXED32: {"type": "integer", "format": "int32"}, F.TYPE_UINT32: {"type": "integer", "format": "int64"},
+          F.TYPE_FIXED32: {"type": "integer", "format": "int64"},
+          # 64-bit numbers are strings in protobuf's JSON
+          F.TYPE_INT64: {"type": "string", "format": "int64"}, F.TYPE_SINT64: {"type": "string", "format": "int64"},
+          F.TYPE_SFIXED64: {"type": "string", "format": "int64"}, F.TYPE_UINT64: {"type": "string", "format": "uint64"},
+          F.TYPE_FIXED64: {"type": "string", "format": "uint64"}}
+
+
+def needed(field) -> bool:
+    """A field protovalidate requires: `required`, or a list with at least one."""
+    if not field.options.HasExtension(validate_pb2.field):
+        return False
+    rules = field.options.Extensions[validate_pb2.field]
+    return rules.required or (rules.HasField("repeated") and rules.repeated.min_items > 0)
+
+
+def schema_name(full: str) -> str:
+    """.pointman.v1.CreatePostRequest -> CreatePostRequest; a nested one joins its parents (Task.Priority -> TaskPriority)."""
+    return "".join(full.removeprefix(".pointman.v1.").split("."))
+
+
+def spec(impls) -> dict:
+    """The OpenAPI document of the calls in `impls`."""
+    fds = descriptors()
+    messages, enums, notes = {}, {}, {}
+
+    def walk(f, msg, prefix, path):
+        full = f"{prefix}.{msg.name}"
+        messages[full] = (msg, f, path)
+        for i, inner in enumerate(msg.nested_type):
+            walk(f, inner, full, path + (3, i))
+        for e in msg.enum_type:
+            enums[f"{full}.{e.name}"] = e
+
+    for f in fds.file:
+        notes[f.name] = comments(f)
+        for i, m in enumerate(f.message_type):
+            walk(f, m, f".{f.package}", (4, i))
+        for e in f.enum_type:
+            enums[f".{f.package}.{e.name}"] = e
+
+    wanted: dict[str, dict] = {}
+
+    def ref(full: str) -> dict:
+        if full in WELL_KNOWN:
+            return dict(WELL_KNOWN[full])
+        if full in enums:
+            name = schema_name(full)
+            wanted.setdefault(name, {"type": "string", "enum": [v.name for v in enums[full].value]})
+            return {"$ref": f"#/components/schemas/{name}"}
+        name = schema_name(full)
+        if name not in wanted:
+            wanted[name] = {}
+            wanted[name] = message_schema(full)
+        return {"$ref": f"#/components/schemas/{name}"}
+
+    def message_schema(full: str) -> dict:
+        msg, f, path = messages[full]
+        props = {}
+        for i, field in enumerate(msg.field):
+            s = ref(field.type_name) if field.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[field.type])
+            if field.label == F.LABEL_REPEATED:
+                entry = messages.get(field.type_name)
+                if entry and entry[0].options.map_entry:
+                    value = entry[0].field[1]
+                    inner = ref(value.type_name) if value.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[value.type])
+                    s = {"type": "object", "additionalProperties": inner}
+                else:
+                    s = {"type": "array", "items": s}
+            if doc := notes[f.name].get(path + (2, i)):
+                s = {**s, "description": doc} if "$ref" not in s else {"allOf": [s], "description": doc}
+            props[field.json_name] = s
+        out = {"type": "object", "properties": props}
+        if required := [g.json_name for g in msg.field if needed(g)]:
+            out["required"] = required
+        if doc := notes[f.name].get(path):
+            out["description"] = doc
+        return out
+
+    paths: dict[str, dict] = {}
+    services = {svc.name: svc for f in fds.file for svc in f.service}
+    for s in doors(fds)["services"]:
+        for door in s["methods"]:
+            if f"{s['service']}.{door['method']}" not in impls:
+                continue
+            desc = next(x for x in services[s["service"]].method if x.name == door["method"])
+            op = {"operationId": door["method"][0].lower() + door["method"][1:], "summary": door["doc"],
+                  "tags": [s["service"]],
+                  "responses": {"201" if door["method"].startswith("Create") else "200": {
+                      "description": door["response"],
+                      "content": {"application/json": {"schema": ref(desc.output_type)}}}}}
+            in_path = re.findall(r"\{(\w+)", door["path"])
+            params = [{"name": v, "in": "path", "required": True, "schema": {"type": "string"}} for v in in_path]
+            if door["where"] == "body":
+                op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(desc.input_type)}}}
+            else:
+                params += [{"name": f["name"], "in": "query", "required": f["required"], "schema": {"type": "string"},
+                            "description": f["doc"]} for f in door["fields"] if f["name"] not in in_path]
+            if params:
+                op["parameters"] = params
+            paths.setdefault(door["path"], {})[door["http"].lower()] = op
+    return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": "next"},
+            "servers": [{"url": "/next"}], "paths": paths,
+            "components": {"schemas": dict(sorted(wanted.items()))}}

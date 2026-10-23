@@ -65,6 +65,9 @@ def build(ctx, impls: dict[str, Callable]) -> FastAPI:
     app.state.ctx = ctx
     install_errors(app)
     app.include_router(router(impls))
+    from .openapi import spec   # (it reads the doors too)
+    document = spec(impls)
+    app.add_api_route("/openapi.json", lambda: document, methods=["GET"], include_in_schema=False)
     return app
 
 

@@ -82,3 +82,24 @@ def test_the_post_tools_agents_get(env):  # noqa: F811
     assert not err and post in json.loads(text)["posts"]
     text, err = call(c, scene, "create_post", thread=thr, blocks=[])
     assert err and "blocks" in text
+
+
+def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
+    """/next/openapi.json: each call's path and method from its doors, each message as its standard JSON's schema, every
+    reference defined, and what protovalidate requires marked required."""
+    import json
+
+    c = env["client"]
+    r = c.get("/next/openapi.json")
+    assert r.status_code == 200
+    d = r.json()
+    assert set(d["paths"]) == {"/v1/workspaces/{workspace}/posts", "/v1/workspaces/{workspace}/posts/{post}"}
+    assert set(d["paths"]["/v1/workspaces/{workspace}/posts"]) == {"post", "get"}
+    assert set(d["paths"]["/v1/workspaces/{workspace}/posts/{post}"]) == {"get", "delete"}
+    schemas = d["components"]["schemas"]
+    refs = {m.split("/")[-1] for m in __import__("re").findall(r'"#/components/schemas/(\w+)"', json.dumps(d))}
+    assert refs <= set(schemas), refs - set(schemas)
+    req = schemas["CreatePostRequest"]
+    assert set(req["required"]) == {"thread", "blocks"} and "replyTo" in req["properties"]
+    assert schemas["PostId"]["properties"]["value"] == {"type": "string"}
+    assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
