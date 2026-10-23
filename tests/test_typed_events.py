@@ -2,7 +2,7 @@
 kind of event its own payload in Event's oneof, holding what changed as step 2's resources, with the summaries of what
 they link. Each test makes the real change and reads its event back."""
 
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
 
@@ -130,7 +130,7 @@ def test_side_threads_follows_and_pins(env):  # noqa: F811
     assert not of(since(c, editor, theirs), "pinAdded")
 
 
-def member_id(env, handle: str) -> int:
+def member_id(env, handle: str) -> int:  # noqa: F811
     from messageboard.server import db
 
     conn = db.connect(env["data"] / "board.db")
@@ -140,7 +140,7 @@ def member_id(env, handle: str) -> int:
         conn.close()
 
 
-def sql(env, statement: str, args=()):
+def sql(env, statement: str, args=()):  # noqa: F811
     from messageboard.server import db
 
     conn = db.connect(env["data"] / "board.db")
