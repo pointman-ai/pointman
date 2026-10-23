@@ -38,6 +38,8 @@ struct PaneBlock: Identifiable, Hashable {
         case empty(title: String?, note: String?)
         /// agents' work as a live trace (PaneTrace.swift, PaneTraceView.swift): a pane's only
         case waterfall(PaneTrace)
+        /// the trace navigator's list (EXT-70): a machine's traces, running first, then the last `days` days
+        case traces(PaneTraceSummaries)
         /// a type this app doesn't know yet: drawn as `empty`, naming it
         case unknown(String)
     }
@@ -461,6 +463,8 @@ private struct Reading {
             return .empty(title: try f.may("title", \.string, "a string"), note: try f.may("note", \.string, "a string"))
         case "waterfall":
             return .waterfall(try waterfall(f))
+        case "traces":
+            return .traces(try traces(f))
         default:
             return .unknown(type)
         }
@@ -511,6 +515,39 @@ private struct Reading {
                          compact: try f.may("compact", \.bool, "true or false") ?? false,
                          thread: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"),
                          machine: try f.may("machine", \.string, "a machine's name"))
+    }
+}
+
+extension Reading {
+    /// A `traces` list (Trace 0.2.0; patchbay 17979 [19179]): each item a thread's trace on this machine, with its title,
+    /// live or done, when it started and ended, its agents and machines, and its totals.
+    fileprivate func traces(_ f: Fields) throws -> PaneTraceSummaries {
+        var items: [PaneTraceSummaries.Item] = []
+        for (i, x) in (try f.need("items", \.list, "a list")).enumerated() {
+            let t = try f.each(x, "items[\(i)]")
+            let st = try t.may("state", \.string, "live or done") ?? "done"
+            guard let state = PaneTrace.State(rawValue: st) else { throw Unfit(why: "items[\(i)]: state must be live or done") }
+            var totals = PaneTrace.Totals()
+            if let o = try t.may("totals", \.object, "an object") {
+                let tf = Fields(o, place: "items[\(i)].totals: ")
+                totals = PaneTrace.Totals(ms: try tf.may("ms", \.double, "a number"), cost: try tf.may("cost_usd", \.double, "a number"),
+                                          tokens: try tf.may("tokens", \.double, "a number"),
+                                          tokensCached: try tf.may("tokens_cached", \.double, "a number"),
+                                          llmCalls: try tf.may("llm_calls", \.double, "a number"),
+                                          toolCalls: try tf.may("tool_calls", \.double, "a number"), errors: try tf.may("errors", \.double, "a number"))
+            }
+            let names: (JSONValue) -> [String]? = { v in v.list.map { $0.compactMap(\.string) } }
+            items.append(.init(id: try t.need("id", \.string, "a string"),
+                               thread: try t.may("thread", { $0.wholeInt ?? $0.string.flatMap { Int($0.hasPrefix("thr_") ? String($0.dropFirst(4)) : $0) } }, "a thread's number"),
+                               title: try t.may("title", \.string, "a string") ?? "", state: state,
+                               start: PaneTime.date(try t.may("start", \.string, "an ISO 8601 time")),
+                               end: PaneTime.date(try t.may("end", \.string, "an ISO 8601 time")),
+                               agents: try t.may("agents", names, "a list of handles") ?? [],
+                               machines: try t.may("machines", names, "a list of machines") ?? [], totals: totals))
+        }
+        try f.unique(items.map(\.id), "item")
+        return PaneTraceSummaries(days: try f.may("days", \.wholeInt, "a whole number") ?? 7, more: try f.may("more", \.bool, "true or false") ?? false,
+                                  loading: try f.may("loading", \.bool, "true or false") ?? false, items: items)
     }
 }
 

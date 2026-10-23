@@ -81,6 +81,13 @@ enum PaneTime {
         f.formatOptions = [.withInternetDateTime]
         return f.date(from: text)
     }
+
+    /// A time as the node reads one: ISO 8601 with milliseconds, in UTC (a `traces` list's `before`).
+    static func text(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: date)
+    }
 }
 
 @MainActor @Observable

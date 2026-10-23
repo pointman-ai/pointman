@@ -257,7 +257,7 @@ struct PostComponents: Hashable {
         case .list(let items, _, _, let limit, let style):
             kind = .list(items: items.map { var item = $0; item.swipe = []; return item }, tap: false, more: false,
                          limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style)
-        case .tabs, .checklist, .actions, .form, .credential, .waterfall:
+        case .tabs, .checklist, .actions, .form, .credential, .waterfall, .traces:
             kind = .empty(title: "Can't show this in a post", note: "“\(block.type)” blocks work in panes.")
         default:
             kind = block.kind

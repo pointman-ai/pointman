@@ -111,6 +111,13 @@ struct PaneGroupView: View {
         let blocks: [PaneBlock]
     }
 
+    /// one machine's `traces` list, its block's id, and its pane
+    private struct List {
+        let pane: PaneSession
+        let id: String
+        let summaries: PaneTraceSummaries
+    }
+
     /// one machine's trace, and its pane
     private struct Source {
         let part: PaneTrace.Part
@@ -127,8 +134,17 @@ struct PaneGroupView: View {
             }
         }
         let whole = sources.filter { !$0.part.trace.compact }
+        let lists = read.flatMap { r in
+            r.blocks.compactMap { b -> List? in b.traceList.map { List(pane: r.pane, id: $0.id, summaries: $0.summaries) } }
+        }
         Group {
-            if !whole.isEmpty, let trace = PaneTrace.merged(whole.map(\.part)) {
+            if !lists.isEmpty {
+                // the trace navigator (EXT-70): every machine's traces as one list, and older ones asked of each
+                TraceNavigator(summaries: .merged(lists.map { $0.summaries }), live: PaneTrace.live(sources.map(\.part))) { before in
+                    for l in lists { l.pane.send(.more(block: l.id, before: PaneTime.text(before))) }
+                }
+                .disabled(!enabled)
+            } else if !whole.isEmpty, let trace = PaneTrace.merged(whole.map(\.part)) {
                 PaneTraceView(id: "group", trace: trace, fills: true)      // a thread's waterfall, every machine's agents
                     .environment(\.paneSend, route(whole))
             } else if read.allSatisfy({ $0.pane.content == nil }) {

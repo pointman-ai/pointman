@@ -558,6 +558,16 @@ struct PaneTraceList: View {
     static func noteList(_ selected: String?, keys: Bool) {
         if on { list = (selected, keys) }
     }
+
+    /// the navigator's (EXT-70): what it lists, the line picked, the thread open on its right, and what has the keys
+    /// (`list`, `search`, `trace` or nil)
+    static var navigator: (shown: [String], selected: String?, opened: Int?, keys: String?)?
+    /// the panel the navigator last asked for (⌥↩)
+    static var popped: PanelContent?
+
+    static func noteNavigator(_ shown: [String], selected: String?, opened: Int?, keys: String?) {
+        if on { navigator = (shown, selected, opened, keys) }
+    }
 }
 #endif
 
@@ -857,7 +867,8 @@ extension TraceRowView.Tint {
 }
 
 /// A row's bar: the axis's grid and breaks, the bar (a folded row's calls marked along it), its time and cost after
-/// it (else before it, else inside its end), SLOWEST, and the playhead while it's live.
+/// it (else before it, else inside its end, clear of the playhead where it can be), SLOWEST, and the playhead while
+/// it's live.
 private struct TraceLane: View {
     let look: TraceRowView.Look
 
@@ -917,11 +928,21 @@ private struct TraceLane: View {
             let badge = context.resolve(Text("SLOWEST").font(.caption2.weight(.bold)).tracking(0.5).foregroundStyle(Tone.warm))
             let badgeSize = l.slowest ? badge.measure(in: size) : .zero
             let need = size0.width + 6 + (l.slowest ? badgeSize.width + 14 : 0)
+            // now, while it's live: under the labels, which keep clear of it where they can (loupe, 17979 [19322])
+            let now: CGFloat? = l.playhead.map { axis.x($0) * w }.flatMap { $0 >= 0 && $0 <= w ? $0 : nil }
+            if let now {
+                context.fill(Path(CGRect(x: now, y: 0, width: 1.5, height: size.height)), with: .color(Tone.working.opacity(0.75)))
+            }
+            func clear(_ a: CGFloat) -> Bool { now.map { a + need + 2 < $0 || a - 2 > $0 + 1.5 } ?? true }
+            let after = right + need + 4 <= w ? right + 6 : nil
+            let before = left - need - 4 >= 0 ? left - need - 2 : nil
+            let within = right - max(left, 0) >= need + 8 ? right - need - 4 : nil
             var at: CGFloat?
             var inside = false
-            if right + need + 4 <= w { at = right + 6 }
-            else if left - need - 4 >= 0 { at = left - need - 2 }
-            else if right - max(left, 0) >= need + 8 { at = right - need - 4; inside = true }
+            if let a = after, clear(a) { at = a }
+            else if let a = before, clear(a) { at = a }
+            else if let a = within { at = a; inside = true }
+            else if let a = after ?? before { at = a; inside = true }  // nowhere clear of now: on a backing, over it
             if let at {
                 if inside {                                              // over the bar's marks: on a backing, to read
                     let back = CGRect(x: at - 4, y: mid - size0.height / 2 - 1, width: size0.width + 8, height: size0.height + 2)
@@ -932,13 +953,6 @@ private struct TraceLane: View {
                     let r = CGRect(x: at + size0.width + 8, y: mid - badgeSize.height / 2 - 1, width: badgeSize.width + 10, height: badgeSize.height + 2)
                     context.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(Tone.warm.opacity(Fill.chip)))
                     context.draw(badge, at: CGPoint(x: r.midX, y: mid))
-                }
-            }
-            // now, while it's live
-            if let now = l.playhead {
-                let x = axis.x(now) * w
-                if x >= 0 && x <= w {
-                    context.fill(Path(CGRect(x: x, y: 0, width: 1.5, height: size.height)), with: .color(Tone.working.opacity(0.75)))
                 }
             }
         }
@@ -1081,6 +1095,42 @@ private struct TraceCard: View {
     }
 }
 
+/// A trace's agents, each folded to one bar on one time axis: a compact trace's body (TraceCompact), and a running
+/// trace's line in the navigator (EXT-70).
+struct TraceAgentBars: View {
+    let trace: PaneTrace
+    let tree: PaneTrace.Tree
+    let now: Double
+    let width: CGFloat
+
+    var body: some View {
+        let axis = tree.axis(scope: nil, now: now)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            ForEach(tree.roots, id: \.self) { i in
+                let s = tree.spans[i]
+                HStack(spacing: Space.s) {
+                    Text(s.name).font(.caption).lineLimit(1).frame(width: min(140, width * 0.3), alignment: .leading)
+                    TraceLane(look: TraceRowView.Look(
+                        id: s.id, depth: 0, foldable: true, open: false, name: s.name, dim: "", symbol: "", agent: s.agent,
+                        kind: s.kind, error: s.state == .error, errorsBelow: tree.errorsBelow[i], count: tree.below[i],
+                        running: trace.state == .live && s.state == .running, start: s.start,
+                        end: s.state == .running && trace.state == .live ? now : max(s.end ?? now, s.start),
+                        label: TraceText.duration(max((s.state == .running && trace.state == .live ? now : s.end ?? now) - s.start, 0)),
+                        tint: s.state == .error ? .error : .parent,
+                        marks: tree.calls(under: .span(i)).map { c in
+                            let x = tree.spans[c]
+                            return TraceRowView.Mark(start: x.start, end: x.state == .running ? now : max(x.end ?? now, x.start),
+                                                     tint: x.state == .error ? .error : x.kind == .llm ? .model : .tool)
+                        },
+                        slowest: false, selected: false, axis: axis, playhead: trace.state == .live ? now : nil,
+                        narrow: true, treeWidth: 0, laneWidth: 0))
+                    .frame(height: 16)
+                }
+            }
+        }
+    }
+}
+
 /// A compact trace (EXT-55's Live pane, loupe 17979 [18063]): one line (its title, agents, how long, its cost, Live or
 /// when it ended), then each agent's bar folded. ↩ or a tap opens the whole trace.
 private struct TraceCompact: View {
@@ -1091,7 +1141,6 @@ private struct TraceCompact: View {
     let openWhole: () -> Void
 
     var body: some View {
-        let axis = tree.axis(scope: nil, now: now)
         let first = trace.spans.map(\.start).min() ?? 0
         let agents = tree.roots.filter { tree.spans[$0].kind == .agent }.count
         let machines = trace.machines.count
@@ -1115,27 +1164,7 @@ private struct TraceCompact: View {
                     }
                 }
                 .font(.callout)
-                ForEach(tree.roots, id: \.self) { i in
-                    let s = tree.spans[i]
-                    HStack(spacing: Space.s) {
-                        Text(s.name).font(.caption).lineLimit(1).frame(width: min(140, width * 0.3), alignment: .leading)
-                        TraceLane(look: TraceRowView.Look(
-                            id: s.id, depth: 0, foldable: true, open: false, name: s.name, dim: "", symbol: "", agent: s.agent,
-                            kind: s.kind, error: s.state == .error, errorsBelow: tree.errorsBelow[i], count: tree.below[i],
-                            running: trace.state == .live && s.state == .running, start: s.start,
-                            end: s.state == .running && trace.state == .live ? now : max(s.end ?? now, s.start),
-                            label: TraceText.duration(max((s.state == .running && trace.state == .live ? now : s.end ?? now) - s.start, 0)),
-                            tint: s.state == .error ? .error : .parent,
-                            marks: tree.calls(under: .span(i)).map { c in
-                                let x = tree.spans[c]
-                                return TraceRowView.Mark(start: x.start, end: x.state == .running ? now : max(x.end ?? now, x.start),
-                                                         tint: x.state == .error ? .error : x.kind == .llm ? .model : .tool)
-                            },
-                            slowest: false, selected: false, axis: axis, playhead: trace.state == .live ? now : nil,
-                            narrow: true, treeWidth: 0, laneWidth: 0))
-                        .frame(height: 16)
-                    }
-                }
+                TraceAgentBars(trace: trace, tree: tree, now: now, width: width)
             }
             .padding(Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)

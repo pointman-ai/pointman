@@ -678,6 +678,16 @@ struct API {
         try V1Models.message(try await v1.post("post_\(id)", in: try await ws())).orThrow()
     }
 
+    /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the
+    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]). Each is a Ref, `thr_17979`.
+    func projectThreads(_ key: String) async throws -> [Int] {
+        struct Ref: Decodable { let id: String }
+        struct Threads: Decodable { let threads: [Ref] }
+        let key = key.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? key
+        let answer: Threads = try await v1Call(request("GET", "/v1/workspaces/\(try await ws())/projects/\(key)/threads"))
+        return answer.threads.compactMap { Int($0.id.hasPrefix("thr_") ? String($0.id.dropFirst(4)) : $0.id) }
+    }
+
     /// Marks every thread in a channel read.
     func markChannelRead(_ channel: Int) async throws { try await v1.readChannel("ch_\(channel)", in: try await ws()) }
 

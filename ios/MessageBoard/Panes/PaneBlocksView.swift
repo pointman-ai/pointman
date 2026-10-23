@@ -40,6 +40,14 @@ struct PaneBlocksView: View {
                 PaneTraceView(id: blocks[0].id, trace: trace, fills: true)      // the pane is the trace: its rows scroll, its header stays
                     .saturation(enabled ? 1 : 0)
                     .opacity(enabled ? 1 : 0.6)
+            } else if scrolls, problems.isEmpty, let list = blocks.lazy.compactMap(\.traceList).first {
+                // the trace navigator (EXT-70): Trace's Live pane, its compact waterfalls (or "Nothing running") then the list
+                TraceNavigator(summaries: list.summaries, live: traces) { before in
+                    sending(.more(block: list.id, before: PaneTime.text(before)))
+                }
+                .disabled(!enabled)
+                .saturation(enabled ? 1 : 0)
+                .opacity(enabled ? 1 : 0.6)
             } else if scrolls, !blocks.isEmpty, problems.isEmpty, traces.count == blocks.count {
                 ScrollView { PaneTraceList(traces: traces).padding(Space.m) }                // the Live pane: a list of compact traces
                     .disabled(!enabled)
@@ -233,6 +241,9 @@ struct PaneBlockView: View {
             PaneEmpty(title: title, note: note)
         case .waterfall(let trace):
             PaneTraceView(id: block.id, trace: trace)
+        case .traces(let summaries):
+            TraceNavigator(summaries: summaries, live: []) { before in send(.more(block: block.id, before: PaneTime.text(before))) }
+                .frame(minHeight: 420)
         case .unknown(let type):
             PaneEmpty(title: "Can't show this yet", note: "This app doesn't know “\(type)” blocks. An update may.")
         }
