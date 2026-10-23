@@ -238,6 +238,12 @@ cover those.
   (text_refs), a file version's renditions, trace summaries (cached on disk), a task's post count (computed on every
   read). One rule for all of them: derived, cached, recomputed when a named input changes. Not part of steps 1–7.
 
+- **WASM renderers** (James, 5918 [19376]): an extension ships a WASM function from its own message (its .proto) to
+  `repeated Block`; the apps draw the result natively, with no web view and no app code per extension. Sandboxed, on
+  every platform (wasmtime in the node and CLI; an interpreter such as WasmKit on iPhone and Mac, where there's no
+  JIT), and cacheable, since the same value gives the same blocks. Browser panels stay for what blocks can't express.
+  Further out: whole extensions as WASM, portable and sandboxed instead of a process per node.
+
 ## Not checked
 
 - The plugin's size and the day counts are estimates.
