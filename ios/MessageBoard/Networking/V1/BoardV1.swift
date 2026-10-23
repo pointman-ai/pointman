@@ -14,13 +14,8 @@ struct BoardV1 {
     typealias Me = OldComponents.Schemas.MeOut
     typealias App = OldComponents.Schemas.AppOut
     typealias Workspace = OldComponents.Schemas.WorkspaceOut
-    typealias Node = OldComponents.Schemas.NodeOut
-    typealias Extension = OldComponents.Schemas.WorkspaceExtensionOut
-    typealias Agent = OldComponents.Schemas.AgentOut
-    typealias AgentChanges = OldComponents.Schemas.AgentChanges
     typealias Event = OldComponents.Schemas.EventOut
     typealias Post = OldComponents.Schemas.PostOut
-    typealias Doc = OldComponents.Schemas.DocOut
     typealias Launch = OldComponents.Schemas.LaunchOut
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
@@ -221,19 +216,21 @@ struct BoardV1 {
     // MARK: a workspace
 
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
-    func nodes(in ws: String) async throws -> [Node] {
-        switch try await old.listNodes(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    func nodes(in ws: String) async throws -> [Components.Schemas.Node] {
+        try await Self.everyPage { after in
+            switch try await client.listNodes(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json
+                return (got.nodes ?? [], got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// Our docs and their published pages: a link to a doc on GitHub opens its page (Support/Docs.swift).
     func docs(in ws: String) async throws -> [Doc] {
-        switch try await old.listDocs(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        switch try await client.listDocs(path: .init(workspace: ws)) {
+        case .ok(let ok): return (try ok.body.json.docs ?? []).compactMap(Doc.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -241,21 +238,83 @@ struct BoardV1 {
     /// How an agent runs (core's registry): its machine, folder, client, model, tools, whether it's
     /// resident, its limits, and where those came from.
     func agent(_ handle: String, in ws: String) async throws -> Agent {
-        switch try await old.getAgent(path: .init(handle: handle, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an agent.")
+        switch try await client.getAgent(path: .init(workspace: ws, agent: handle)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try Agent(got.agent, linked: Linked(got.linked)).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Changes how an agent runs (owners and admins; audited). Only the fields given change; the
-    /// agent's machine still checks every wake against its own allowed folders and clients.
+    /// Changes how an agent runs (owners and admins; audited). Only the fields given change (the update's mask);
+    /// the agent's machine still checks every wake against its own allowed folders and clients.
     func editAgent(_ handle: String, in ws: String, _ changes: AgentChanges) async throws -> Agent {
-        switch try await old.editAgent(path: .init(handle: handle, ws: ws), body: .json(changes)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those settings.")
+        switch try await client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(changes.request(handle))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try Agent(got.agent, linked: Linked(got.linked)).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// An agent's settings as the screens read them: core's Agent from the typed calls, or /v1's AgentOut while
+    /// launch and events still bring that. Kinds as their words (`claude`, `board`), a member as their handle.
+    struct Agent: Hashable, Sendable {
+        var id: String
+        var handle: String
+        var name: String
+        var description: String?
+        var machine: String?
+        var folder: String?
+        /// `claude`, `codex`, or a client a newer core adds (its word)
+        var client: String?
+        var model: String?
+        /// its tools: `board` (the board's only) or `all` (every connector)
+        var mcp: String?
+        var resident: Bool?
+        var limits: AgentLimits?
+        var behaviors: [String]?
+        var mcpServers: [String]?
+        var permissions: [String]?
+        var profile: String?
+        var notes: String?
+        var voice: String?
+        var voiceSpeed: Double?
+        /// where its settings come from: `node` (its wake.toml) or `core` (edited here)
+        var source: String?
+        var updatedAt: Date?
+        /// who edited it last, by handle
+        var updatedBy: String?
+        var wakes: Bool?
+    }
+
+    /// Its limits; 0 or none is no limit.
+    struct AgentLimits: Hashable, Sendable {
+        var maxBudgetUsd: Double?
+        var maxMinutes: Double?
+        var maxRunsPerHour: Double?
+    }
+
+    /// What an edit changes: only the fields set (the update's mask); an empty `notes` clears them.
+    struct AgentChanges: Hashable, Sendable {
+        var client: String?
+        var folder: String?
+        var limits: AgentLimits?
+        var machine: String?
+        var mcp: String?
+        var model: String?
+        var notes: String?
+        var permissions: [String]?
+        var profile: String?
+        var resident: Bool?
+        var voice: String?
+        var voiceSpeed: Double?
+    }
+
+    /// One of our docs and its published page.
+    struct Doc: Hashable, Sendable {
+        var source: String?
+        var pageUrl: String
     }
 
     /// A thread's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
@@ -318,10 +377,13 @@ struct BoardV1 {
     /// Everything added to the workspace (MB-237): extensions on its nodes, in core (GitHub), MCP
     /// servers and behaviours, each with what it adds, its state and the nodes that have it.
     func extensions(in ws: String) async throws -> [Extension] {
-        switch try await old.listWorkspaceExtensions(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await Self.everyPage { after in
+            switch try await client.listExtensions(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.extensions ?? []).compactMap { Extension($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
@@ -343,6 +405,23 @@ struct BoardV1 {
         }
     }
 
+    // MARK: lists
+
+    /// A page's most, as core takes it: 200 (typed/agents.py's MOST).
+    static let most = "200"
+
+    /// A whole list, as /v1 answered it, from the typed call's pages: asked `most` at a time, on from each page's
+    /// `next` until there's none.
+    static func everyPage<T>(_ page: (_ after: String?) async throws -> (items: [T], next: String?)) async throws -> [T] {
+        var all: [T] = [], after: String? = nil
+        repeat {
+            let got = try await page(after)
+            all += got.items
+            after = got.next
+        } while after != nil
+        return all
+    }
+
     // MARK: ids
 
     /// The number in a /v1 id ("post_1803" -> 1803). A bridge while the rest of the apps keep
@@ -357,12 +436,9 @@ struct BoardV1 {
     /// list shows it once it runs. `want` is the versions they keep to (`""`: any, so the newest: an Update); left out,
     /// what each kept to before.
     func install(_ ext: String, on nodes: McpScope = .all, want: String? = nil, in ws: String) async throws {
-        var fields: [String: JSONValue] = ["nodes": nodes.json]
-        if let want { fields["want"] = .string(want) }
-        let body = try McpServers.generated(OldComponents.Schemas.ExtensionInstallIn.self, from: fields)
-        switch try await old.installExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
-        case .accepted: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those machines.")
+        let body = Components.Schemas.InstallExtensionRequest(extension: .init(ext), nodes: nodes.machines, want: want)
+        switch try await client.installExtension(path: .init(workspace: ws, extension: ext), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -373,20 +449,18 @@ struct BoardV1 {
     /// adds only once an owner or admin confirmed the warning, `allowUnverified`; else core answers 409
     /// `unverified_publisher` (docs/dev/marketplace.md, "Installing from it").
     func addToCatalogue(_ repo: String, allowUnverified: Bool = false, in ws: String) async throws {
-        let body = OldComponents.Schemas.ReleaseIn(allowUnverified: allowUnverified ? true : nil, repo: repo)
-        switch try await old.addToCatalogue(path: .init(ws: ws), body: .json(body)) {
+        let body = Components.Schemas.CreateExtensionRequest(allowUnverified: allowUnverified ? true : nil, repo: repo)
+        switch try await client.createExtension(path: .init(workspace: ws), body: .json(body)) {
         case .created: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Stops an extension on its nodes, every one unless `nodes` names some, and turns it off there (owners and admins).
     func remove(_ ext: String, from nodes: McpScope = .all, in ws: String) async throws {
-        let body = try McpServers.generated(OldComponents.Schemas.ExtensionNodesIn.self, from: ["nodes": nodes.json])
-        switch try await old.uninstallExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
-        case .accepted: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those machines.")
+        let body = Components.Schemas.UninstallExtensionRequest(extension: .init(ext), nodes: nodes.machines)
+        switch try await client.uninstallExtension(path: .init(workspace: ws, extension: ext), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -679,4 +753,92 @@ final class Locked<Value>: @unchecked Sendable {
     private var value: Value
     init(_ value: Value) { self.value = value }
     func withLock<T>(_ body: (inout Value) -> T) -> T { lock.lock(); defer { lock.unlock() }; return body(&value) }
+}
+
+// MARK: agents and docs, from either API (TYPES-11)
+
+extension BoardV1.Agent {
+    /// core's Agent; nil without a handle. Who edited it last comes from the response's members.
+    init?(_ a: Components.Schemas.Agent?, linked: Linked) {
+        guard let a, let handle = a.handle else { return nil }
+        self.init(id: a.id?.value ?? "", handle: handle, name: a.name ?? handle, description: a.description,
+                  machine: a.machine?.value, folder: a.folder, client: BoardV1.word(a.client, "CLIENT_"), model: a.model,
+                  mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
+                  limits: a.limits.map { l in
+                      BoardV1.AgentLimits(maxBudgetUsd: l.maxBudgetUsd, maxMinutes: BoardV1.minutes(l.maxDuration),
+                                          maxRunsPerHour: l.maxRunsPerHour.map(Double.init))
+                  },
+                  behaviors: a.behaviors?.compactMap(\.value), mcpServers: a.mcpServers, permissions: a.permissions,
+                  profile: a.profile?.value, notes: a.notes, voice: a.voice, voiceSpeed: a.voiceSpeed,
+                  source: BoardV1.word(a.source, "SOURCE_"), updatedAt: a.updatedAt,
+                  updatedBy: linked.member(a.updatedBy)?.handle, wakes: a.wakes)
+    }
+
+    /// /v1's AgentOut, as launch and agent.updated still bring it.
+    init(_ a: OldComponents.Schemas.AgentOut) {
+        self.init(id: a.id, handle: a.handle, name: a.name, description: a.description, machine: a.machine, folder: a.folder,
+                  client: a.client, model: a.model, mcp: a.mcp, resident: a.resident,
+                  limits: a.limits.map { .init(maxBudgetUsd: $0.maxBudgetUsd, maxMinutes: $0.maxMinutes, maxRunsPerHour: $0.maxRunsPerHour) },
+                  behaviors: a.behaviors, mcpServers: a.mcpServers, permissions: a.permissions, profile: a.profile, notes: a.notes,
+                  voice: a.voice, voiceSpeed: a.voiceSpeed, source: a.source,
+                  updatedAt: BoardV1.seconds(a.updatedAt).map { Date(timeIntervalSince1970: $0) }, updatedBy: a.updatedBy,
+                  wakes: a.wakes)
+    }
+}
+
+extension BoardV1.AgentChanges {
+    /// UpdateAgent's request: the changes as an Agent, and a mask naming each one set, so only those change.
+    func request(_ handle: String) -> Components.Schemas.UpdateAgentRequest {
+        var a = Components.Schemas.Agent()
+        var mask: [String] = []
+        func set<T>(_ value: T?, _ path: String, _ put: (T) -> Void) {
+            guard let value else { return }
+            put(value)
+            mask.append(path)
+        }
+        set(machine, "machine") { a.machine = .init($0) }
+        set(folder, "folder") { a.folder = $0 }
+        set(client, "client") { a.client = BoardV1.enumValue($0, "CLIENT_") }
+        set(model, "model") { a.model = $0 }
+        set(mcp, "tools") { a.tools = BoardV1.enumValue($0, "TOOLS_") }
+        set(resident, "resident") { a.resident = $0 }
+        set(limits, "limits") { l in
+            a.limits = .init(maxBudgetUsd: l.maxBudgetUsd, maxDuration: l.maxMinutes.map(BoardV1.duration(minutes:)),
+                             maxRunsPerHour: l.maxRunsPerHour.map { Int32($0) })
+        }
+        set(notes, "notes") { a.notes = $0 }
+        set(permissions, "permissions") { a.permissions = $0 }
+        set(profile, "profile") { a.profile = .init($0) }
+        set(voice, "voice") { a.voice = $0 }
+        set(voiceSpeed, "voiceSpeed") { a.voiceSpeed = $0 }
+        return .init(agent: .init(handle: handle), changes: a, updateMask: mask.joined(separator: ","))
+    }
+}
+
+extension BoardV1.Doc {
+    init?(_ d: Components.Schemas.Doc) {
+        guard let page = d.pageUrl else { return nil }
+        self.init(source: d.source, pageUrl: page)
+    }
+
+    init(_ d: OldComponents.Schemas.DocOut) { self.init(source: d.source, pageUrl: d.pageUrl) }
+}
+
+extension BoardV1 {
+    /// A protobuf Duration as JSON writes it (`5400s`, `0.5s`) in seconds.
+    static func seconds(duration: String?) -> Double? {
+        guard let duration, duration.hasSuffix("s") else { return nil }
+        return Double(duration.dropLast())
+    }
+
+    /// The same in minutes.
+    static func minutes(_ duration: String?) -> Double? { seconds(duration: duration).map { $0 / 60 } }
+
+    /// Seconds as a protobuf Duration's JSON: `12s`, `12.345s`.
+    static func duration(seconds s: Double) -> String {
+        s == s.rounded() ? "\(Int(s))s" : String(format: "%.3fs", s)
+    }
+
+    /// Minutes as a protobuf Duration's JSON: `5400s`.
+    static func duration(minutes: Double) -> String { duration(seconds: minutes * 60) }
 }

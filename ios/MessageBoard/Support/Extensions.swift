@@ -258,14 +258,14 @@ enum ExtensionList {
     /// An agent profile (MB-396): `/spawn <name> --profile <id>` makes an agent from it; `agents` are those it made.
     static func isProfile(_ e: BoardV1.Extension) -> Bool { e.kind == "profile" }
 
-    /// A profile's `[agent]` table, as the list gives it in `detail.agent` (patchbay, thread 7431 [13379]); a core
+    /// A profile's `[agent]` table, as the list gives it (`profile`; patchbay, thread 7431 [13379]); a core
     /// from before that gives only its id and name.
     static func profile(_ e: BoardV1.Extension) -> AgentProfile? {
         guard isProfile(e) else { return nil }
-        let agent = e.detail?.additionalProperties.value["agent"] as? [String: Any] ?? [:]
-        func text(_ key: String) -> String? { (agent[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        return AgentProfile(id: e.id, name: e.name, version: e.version, description: text("description"),
-                            clients: agent["clients"] as? [String] ?? [], client: text("client"), model: text("model"))
+        let agent = e.profile
+        func text(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
+        return AgentProfile(id: e.id, name: e.name, version: e.version, description: text(agent?.description),
+                            clients: agent?.clients ?? [], client: text(agent?.client), model: text(agent?.model))
     }
 
     /// The workspace's agent profiles, by id.
@@ -307,7 +307,7 @@ enum ExtensionList {
         return (e.nodes ?? []).compactMap { n in
             let machine = n.machine ?? n.node
             guard seen.insert(machine).inserted else { return nil }
-            let how = n.status?.additionalProperties.value["how"] as? String ?? ""
+            let how = n.status?.object?["how"]?.string ?? ""
             return ClientOn(machine: machine, added: how == "pointman", how: how,
                             version: n.version.flatMap { $0.isEmpty ? nil : $0 })
         }

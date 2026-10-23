@@ -387,15 +387,9 @@ enum ExtensionLinks {
 
     /// The rules of the extensions some node runs, from the extensions list. GitHub's pills are its own.
     static func rules(from list: [BoardV1.Extension]) -> [Rule] {
-        struct Detail: Decodable {
-            struct Raw: Decodable { let kind: String; let match: String; let show: [String]? }
-            let links: [Raw]?
-        }
         let running = list.filter { i in i.id != "github" && (i.nodes ?? []).contains { $0.state == "running" } }
         return running.flatMap { i -> [Rule] in
-            guard let data = try? JSONEncoder().encode(i.detail),
-                  let links = (try? JSONDecoder().decode(Detail.self, from: data))?.links else { return [] }
-            return links.map { Rule(ext: i.id, name: i.name, kind: $0.kind, match: $0.match, show: $0.show ?? []) }
+            (i.links ?? []).map { Rule(ext: i.id, name: i.name, kind: $0.kind, match: $0.match, show: $0.show) }
         }
     }
 

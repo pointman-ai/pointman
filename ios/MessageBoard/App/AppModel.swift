@@ -1130,7 +1130,7 @@ final class AppModel {
             learn(all)
             if member.id == me?.id { me = member }
         case "agent.updated":                               // whether it wakes when mentioned; an open profile's settings
-            if let a = e.agent { agentUpdated = a }
+            if let a = e.agent { agentUpdated = BoardV1.Agent(a) }
             guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
             let m = members[i]
             guard m.wake != a.wakes else { return true }

@@ -335,27 +335,15 @@ struct ProjectOffer: Hashable, Identifiable {
     var id: String { ext + "/" + pane }
 
     /// Every board pane with `targets`, of the extensions a node runs now (GET …/extensions).
-    static func offers(in extensions: JSONValue) -> [ProjectOffer] {
-        guard case .array(let list) = extensions else { return [] }
-        return list.flatMap { e -> [ProjectOffer] in
-            guard let o = e.object, let id = o["id"]?.string else { return [] }
-            let machines: [String] = Self.array(o["nodes"]).compactMap { n in
-                guard let n = n.object, n["state"]?.string == "running" else { return nil }
-                return n["machine"]?.string ?? n["node"]?.string
-            }
+    static func offers(in extensions: [BoardV1.Extension]) -> [ProjectOffer] {
+        extensions.flatMap { e -> [ProjectOffer] in
+            let machines = (e.nodes ?? []).filter { $0.state == "running" }.map { $0.machine ?? $0.node }
             guard !machines.isEmpty else { return [] }
-            return Self.array(o["panes"]).compactMap { p in
-                guard let p = p.object, p["format"]?.string == "board", let pane = p["id"]?.string,
-                      let command = p["targets"]?.string, !command.isEmpty else { return nil }
-                return ProjectOffer(ext: id, title: o["name"]?.string ?? id.capitalized, pane: pane, command: command,
-                                    machines: machines)
+            return (e.panes ?? []).compactMap { p in
+                guard p.format == "board", let command = p.targets, !command.isEmpty else { return nil }
+                return ProjectOffer(ext: e.id, title: e.name, pane: p.id, command: command, machines: machines)
             }
         }
-    }
-
-    private static func array(_ v: JSONValue?) -> [JSONValue] {
-        if case .array(let a)? = v { return a }
-        return []
     }
 }
 
@@ -769,7 +757,7 @@ struct AddProjectSheet: View {
     private func ask() async {
         guard let api = model.api else { return }
         if !connected.loaded { await connected.load(api) }
-        let found = ProjectOffer.offers(in: (try? await api.extensionsListed()) ?? .null)
+        let found = ProjectOffer.offers(in: (try? await api.extensionsListed()) ?? [])
         offers = found
         await withTaskGroup(of: (String, Listed).self) { group in
             for offer in found {
