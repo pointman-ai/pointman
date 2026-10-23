@@ -274,6 +274,25 @@ changes on the wire for anyone until then.
 9. **The switch (TYPES-12).** Core, the nodes, the CLI, the apps and every extension in one release; buf breaking
    checks against it from then on.
 
+## Step 1 as built (TYPES-4, on `shipwright/types`)
+
+- **Lint:** proto/buf.yaml, buf's STANDARD rules, checked in core's tests (tests/test_types_proto.py, `npx
+  @bufbuild/buf@1.75.0 lint`). STANDARD wants each call's own response, so every call answers `<Call>Response`: its
+  resource and `Linked`, the summaries of what it links. `buf breaking` starts at the switch.
+- **Python types:** proto/tools/gen.sh writes google.protobuf classes, typed by their .pyi, into src/pointman (and
+  buf.validate's into src/buf), plus src/pointman/descriptors.pb, every file with its comments. google.api and
+  google.type come from googleapis-common-protos; protovalidate (2.1) checks a message against its rules. A test
+  fails while the generated files are stale.
+- **No plugin for the doors:** core derives them at start from descriptors.pb (messageboard/typed/doors.py, which
+  proto/tools/surfaces.py now calls), as the CLI derives its commands through buffa's reflection. Same rules,
+  read at run time, nothing generated per call.
+- **Routes:** messageboard/typed/routes.py builds each implemented call's route from its doors, served under
+  `/next/v1/…` beside today's `/v1` until the switch: standard JSON in and out, unknown fields refused (400),
+  protovalidate's violations as 422 `{"error": {"violations": [{field, message}]}}`, and only the call's callers let
+  through (deleting a post is a person's).
+- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its text blocks;
+  other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:

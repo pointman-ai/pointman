@@ -1,0 +1,59 @@
+"""Posts' calls from posts_service.proto (TYPES-4, docs/dev/types.md): the routes core builds from the .proto, under
+/next until the switch, take and answer protobuf's standard JSON, are checked by protovalidate on the way in, and let
+only the method's callers through (deleting a post is a person's)."""
+
+from tests.test_board import env  # noqa: F401  (a fixture)
+
+NEXT = "/next/v1/workspaces/ws_1"
+
+
+def thread(c, who) -> str:
+    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()}
+    r = c.post(f"/v1/workspaces/ws_1/channels/{chans['general']['id']}/threads", json={"title": "Types", "text": "Step 1"},
+               headers=who)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def create(c, who, thr, *words, **more):
+    return c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr},
+                                                       "blocks": [{"text": {"markdown": w}} for w in words], **more})
+
+
+def test_a_post_through_the_typed_routes(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = thread(c, james)
+    r = create(c, scene, thr, "Release 50 is live.", "Both nodes too.")
+    assert r.status_code == 201, r.text
+    post = r.json()["post"]
+    assert post["id"]["value"].startswith("post_") and post["thread"] == {"value": thr}
+    assert post["author"]["value"].startswith("mem_") and post["createdAt"].endswith("Z")
+    assert post["blocks"] == [{"text": {"markdown": "Release 50 is live.\n\nBoth nodes too."}}]
+    # the same post through today's /v1: one post, the blocks' words as its text
+    assert c.get(f"/v1/workspaces/ws_1/posts/{post['id']['value']}", headers=james).json()["post"]["text"] == \
+        "Release 50 is live.\n\nBoth nodes too."
+    got = c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james)
+    assert got.status_code == 200 and got.json()["post"] == post
+    listed = c.get(f"{NEXT}/posts", headers=james, params={"thread": thr, "limit": 50})
+    assert listed.status_code == 200, listed.text
+    assert post in listed.json()["posts"]
+    # deleting is a person's: an agent doesn't get it, the person does
+    r = c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=scene)
+    assert r.status_code == 403 and "people" in r.text
+    assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 200
+    assert c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 404
+
+
+def test_what_the_typed_routes_refuse(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    thr = thread(c, james)
+    r = create(c, james, thr)   # no blocks: a post is at least one
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "blocks", r.text
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": "868"}, "blocks": [{"text": {"markdown": "x"}}]})
+    assert r.status_code == 422 and "thread" in r.text
+    r = create(c, james, thr, "x", text="the old field")   # unknown fields are refused
+    assert r.status_code == 400 and "text" in r.text
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [{"empty": {}}]})
+    assert r.status_code == 422 and "only text blocks" in r.text
+    assert c.post(f"{NEXT}/posts", headers=james, content=b"not json",
+                  ).status_code == 400
