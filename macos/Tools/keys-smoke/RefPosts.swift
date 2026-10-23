@@ -17,6 +17,7 @@ import SwiftUI
     let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
     let loupe = #"{"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}"#
     let task = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"}"#
+    let named = #"{"id": "item_13", "ref": "PFE-13", "title": "Relay numbers", "state": "Done", "category": "done"}"#
     func post(_ id: Int, _ text: String, by: String, extra: String = "") -> String {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
         return #"{"id": "post_\#(id)", "thread": "thr_160", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)"\#(extra)}"#
@@ -26,7 +27,7 @@ import SwiftUI
                  post(1601, asked, by: loupe, extra: #", "mentions": ["james"]"#),
                  post(1602, "Looking now.", by: james, extra: #", "reply_to": "post_1601", "reply_quote": {"id": "post_1601", "text": "\#(asked)", "author": \#(loupe)}"#),
                  post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: loupe,
-                      extra: #", "mentions": ["james"], "item": \#(task)"#),
+                      extra: #", "mentions": ["james"], "item": \#(task), "items": [\#(task), \#(named)]"#),     // and names PFE-13 (MB-618)
                  post(1604, "Thanks, switching it over.", by: james)]
     let head = #"{"id": "thr_160", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 4, "posts": [\#(posts.joined(separator: ", "))]}"#
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
@@ -118,7 +119,7 @@ import SwiftUI
     await onPost(3)                                             // 1603, about PFE-12
     await press("t", window: window)
     for _ in 0..<12 where nav.detailPath.last != .item("PFE-12") { await settle(0.25) }
-    check("T on a selected post opens the task its chip names", nav.detailPath.last == .item("PFE-12"), "path \(nav.detailPath)")
+    check("T on a selected post opens the task its first chip names (of two: MB-618)", nav.detailPath.last == .item("PFE-12"), "path \(nav.detailPath)")
 
     nav.detailPath = []
     nav.cardKeys = false

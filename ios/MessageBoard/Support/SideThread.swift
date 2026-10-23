@@ -756,7 +756,7 @@ struct SideThreadView: View {
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
         case "post.task":
-            if let link = m.task?.link {
+            if let link = m.tasks.first?.link {            // its first chip's (MB-618)
                 nav?.cardKeys = true                    // its Posts take the keys
                 openURL(link)
             } else {

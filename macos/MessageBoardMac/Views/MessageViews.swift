@@ -155,8 +155,8 @@ struct MessageRow: View {
 
     private var mine: Bool { message.author?.id == model.me?.id }
 
-    /// the task chip it shows (MB-526): none on a deleted post
-    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+    /// the task chips it shows (MB-526, MB-618): none on a deleted post
+    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
 
     /// Name and time; the ✦ on the face says agent, and the machine is in the tooltip.
     private var header: some View {
@@ -191,16 +191,16 @@ struct MessageRow: View {
                     .opacity(hovering ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 5) {
-                if showHeader, let chip {
-                    // its task beside the name and time where they fit (a narrow panel: under them)
+                if showHeader, !chips.isEmpty {
+                    // its tasks beside the name and time where they fit (a narrow panel: under them)
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
-                        VStack(alignment: .leading, spacing: 5) { header; TaskChip(task: chip) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
+                        VStack(alignment: .leading, spacing: 5) { header; PostTaskChips(tasks: chips) }
                     }
                 } else if showHeader {
                     header
-                } else if let chip {
-                    TaskChip(task: chip)                       // under the one before it, by the same person
+                } else if !chips.isEmpty {
+                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -317,10 +317,12 @@ struct MessageRow: View {
         }
     }
 
-    /// Its task's card (MB-526), as its chip opens it (post.task in keys.toml: T on the selected post).
+    /// Its tasks' cards (MB-526, MB-618), as its chips open them (post.task in keys.toml: T on the selected post, its first).
     @ViewBuilder private var openTask: some View {
-        if let task = message.task, let link = task.link, !message.deleted {
-            Button("Open \(task.ref ?? "Its Task")") { openURL(link) }
+        if !message.deleted {
+            ForEach(message.tasks, id: \.id) { task in
+                if let link = task.link { Button("Open \(task.ref ?? "Its Task")") { openURL(link) } }
+            }
         }
     }
 

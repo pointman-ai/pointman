@@ -58,6 +58,7 @@ enum V1Models {
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = p.side.flatMap(side)
         m.task = p.item.map(task)
+        m.items = p.items.map { $0.map(task) }
     }
 
     /// A post's components (blocks version 2), drawn under its text; none at another version.

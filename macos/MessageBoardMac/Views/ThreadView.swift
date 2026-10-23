@@ -775,7 +775,7 @@ struct ThreadView: View {
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
         case "post.task":                               // its task's card, as its chip opens it (MB-526)
-            if let link = m.task?.link {
+            if let link = m.tasks.first?.link {            // its first chip's (MB-618)
                 nav?.cardKeys = true                    // its Posts take the keys
                 openURL(link)
             } else {

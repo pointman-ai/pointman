@@ -7314,6 +7314,15 @@
       "$ref": "#/components/schemas/PostItemOut",
       "description": "the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it"
      },
+     "items": {
+      "default": [],
+      "description": "every project item it's about, once each: `item` first, then each its text names, in the order written (MB-618). Each lists it in its posts. An app that knows this shows these and leaves `item` for older ones",
+      "items": {
+       "$ref": "#/components/schemas/PostItemOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
      "kind": {
       "default": "message",
       "description": "message | chart | \u2026 (the apps draw a chart from `chart`)",

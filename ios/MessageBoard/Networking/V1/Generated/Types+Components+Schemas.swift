@@ -10214,6 +10214,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/item`.
             internal var item: Components.Schemas.PostItemOut?
+            /// every project item it's about, once each: `item` first, then each its text names, in the order written (MB-618). Each lists it in its posts. An app that knows this shows these and leaves `item` for older ones
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/items`.
+            internal var items: [Components.Schemas.PostItemOut]?
             /// message | chart | … (the apps draw a chart from `chart`)
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/kind`.
@@ -10302,6 +10306,7 @@ extension Components {
             ///   - files: the files attached, in order
             ///   - id:
             ///   - item: the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it
+            ///   - items: every project item it's about, once each: `item` first, then each its text names, in the order written (MB-618). Each lists it in its posts. An app that knows this shows these and leaves `item` for older ones
             ///   - kind: message | chart | … (the apps draw a chart from `chart`)
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
@@ -10330,6 +10335,7 @@ extension Components {
                 files: [Components.Schemas.AttachedFileOut]? = nil,
                 id: Swift.String,
                 item: Components.Schemas.PostItemOut? = nil,
+                items: [Components.Schemas.PostItemOut]? = nil,
                 kind: Swift.String? = nil,
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
@@ -10358,6 +10364,7 @@ extension Components {
                 self.files = files
                 self.id = id
                 self.item = item
+                self.items = items
                 self.kind = kind
                 self.machine = machine
                 self.mentions = mentions
@@ -10387,6 +10394,7 @@ extension Components {
                 case files
                 case id
                 case item
+                case items
                 case kind
                 case machine
                 case mentions

@@ -408,6 +408,8 @@ struct Message: Codable, Hashable, Identifiable {
     var side: SideInfo? = nil
     /// the task it's about (its task_id, or the task whose own thread it's in; MB-526): its chip opens the task
     var task: PostTask? = nil
+    /// every task it's about, `task` first, then those its text names (MB-618); nil from a core before that (`tasks`)
+    var items: [PostTask]? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

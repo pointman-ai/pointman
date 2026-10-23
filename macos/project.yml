@@ -208,6 +208,9 @@ targets:
       # a channel's @N opens its mentions (MB-610)
       - path: ../ios/MessageBoard/Support/Mentions.swift
         group: Shared
+      # a post's task chips, each task it names (MB-618)
+      - path: ../ios/MessageBoard/Support/PostTasks.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/MachineParts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ExtensionForms.swift

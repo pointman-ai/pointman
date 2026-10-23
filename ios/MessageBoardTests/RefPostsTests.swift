@@ -250,6 +250,57 @@ final class RefPostsTests: XCTestCase {
         XCTAssertNil(SearchHit(thread: 649, title: "UI/UX", channelId: 3, post: nil, matches: 1).jump)
     }
 
+    // MARK: a post's tasks (MB-618)
+
+    /// a post as core sends it: `item` its task_id's, `items` every task it's about; `items: nil` as a core before MB-618
+    private func post(item: Int?, items: [Int]?) throws -> Message {
+        func task(_ n: Int) -> String {
+            #"{"id": "item_\#(n)", "ref": "MB-\#(n)", "title": "Task \#(n)", "state": "\#(n == 612 ? "Done" : "In progress")", "category": "\#(n == 612 ? "done" : "active")"}"#
+        }
+        let fields = [item.map { #""item": \#(task($0))"# }, items.map { #""items": [\#($0.map(task).joined(separator: ", "))]"# }]
+            .compactMap { $0 }.joined(separator: ", ")
+        let json = #"{"id": "post_19164", "thread": "thr_2141", "channel": "ch_3", "author": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "MB-611 and MB-612", "created_at": "2026-10-23T02:30:00Z"\#(fields.isEmpty ? "" : ", " + fields)}"#
+        return try XCTUnwrap(V1Models.message(JSONDecoder().decode(BoardV1.Post.self, from: Data(json.utf8))))
+    }
+
+    /// three tasks: a chip each, in core's order (its task_id's, then those its text names), none behind "+N"
+    func testThreeTasksAreThreeChips() throws {
+        let m = try post(item: 610, items: [610, 611, 612])
+        let chips = PostTask.chips(on: m, threadTask: nil)
+        XCTAssertEqual(chips.map(\.ref), ["MB-610", "MB-611", "MB-612"])
+        let split = PostTaskChips.split(chips)
+        XCTAssertEqual(split.shown.map(\.ref), ["MB-610", "MB-611", "MB-612"])
+        XCTAssertTrue(split.more.isEmpty)
+        XCTAssertEqual(split.shown.map(\.isDone), [false, false, true], "a done one is drawn dimmed")
+        XCTAssertEqual(split.shown.compactMap(\.link).map(\.absoluteString),
+                       ["pointman://item/MB-610", "pointman://item/MB-611", "pointman://item/MB-612"])
+    }
+
+    /// five: three chips, and "+2" with the last two
+    func testFiveTasksAreThreeChipsAndTwoMore() throws {
+        let m = try post(item: nil, items: [611, 612, 613, 614, 615])
+        let split = PostTaskChips.split(PostTask.chips(on: m, threadTask: nil))
+        XCTAssertEqual(split.shown.map(\.ref), ["MB-611", "MB-612", "MB-613"])
+        XCTAssertEqual(split.more.map(\.ref), ["MB-614", "MB-615"])
+    }
+
+    /// none: no chips
+    func testATaskFreePostHasNoChips() throws {
+        let m = try post(item: nil, items: [])
+        XCTAssertTrue(m.tasks.isEmpty)
+        XCTAssertTrue(PostTask.chips(on: m, threadTask: nil).isEmpty)
+    }
+
+    /// from a core before MB-618 (no `items`), its one `item`, as before; a reply in its own task's thread leaves it off
+    func testAnOlderCoresPostShowsItsItem() throws {
+        let m = try post(item: 610, items: nil)
+        XCTAssertNil(m.items)
+        XCTAssertEqual(PostTask.chips(on: m, threadTask: nil).map(\.ref), ["MB-610"])
+        XCTAssertTrue(PostTask.chips(on: m, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
+        let named = try post(item: 610, items: [610, 611])
+        XCTAssertEqual(PostTask.chips(on: named, threadTask: "item_610").map(\.ref), ["MB-611"], "its thread's task off, the named one on")
+    }
+
     // MARK: renders
 
     /// Needs you on the iPhone (its rows open their posts; a record's agent its profile) and a thread's posts (the poster
@@ -320,6 +371,25 @@ final class RefPostsTests: XCTestCase {
                     MessageRow(message: chip, inThread: true)
                     ThreadStatusLines(lines: [StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: now - 1800,
                                                          waitingOn: ["Ref Cards", "Ref Posts"], waitingOnHandles: ["refcards", "refposts"])])
+                }
+            }
+            .navigationTitle("Projects UI design")
+            .navigationBarTitleDisplayMode(.inline)
+        })
+        // a post naming two tasks (MB-618), one of them done, and one naming five: three chips and "+2"
+        var two = message(19164, by: loupe, "MB-618's apps half: the chips for MB-611 and MB-612, as core's items list them.", ago: 300)
+        two.items = [PostTask(id: "item_618", ref: "MB-618", title: "A post is about every task it names", state: "In progress", category: "active"),
+                     PostTask(id: "item_611", ref: "MB-611", title: "Every reference carries its object", state: "In review", category: "review"),
+                     PostTask(id: "item_612", ref: "MB-612", title: "Node stalls on a Documents prompt", state: "Done", category: "done")]
+        var five = message(19166, by: shipwright, "Released with MB-611, MB-612, MB-615, MB-616 and MB-617.", ago: 60)
+        five.items = [611, 612, 615, 616, 617].map {
+            PostTask(id: "item_\($0)", ref: "MB-\($0)", title: "Task \($0)", state: "In progress", category: "active")
+        }
+        try await shoot("refposts-tasks", NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    MessageRow(message: two, inThread: true)
+                    MessageRow(message: five, inThread: true)
                 }
             }
             .navigationTitle("Projects UI design")

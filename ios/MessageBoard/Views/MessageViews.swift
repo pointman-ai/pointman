@@ -223,8 +223,8 @@ struct MessageRow: View {
     /// the post's code blocks, which take sideways drags themselves
     @State private var codeFrames: [CGRect] = []
 
-    /// the task chip it shows (MB-526): none on a deleted post
-    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+    /// the task chips it shows (MB-526, MB-618): none on a deleted post
+    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
 
     /// Name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the largest text sizes the
     /// time goes under the name: side by side in a narrow column (an iPad's tiles), each broke mid-word (iobugs, thread 7376)
@@ -251,17 +251,17 @@ struct MessageRow: View {
                 Color.clear.frame(width: 36, height: 1)
             }
             VStack(alignment: .leading, spacing: Space.xs) {
-                if showHeader, let chip {
-                    // its task beside the name and time where they fit, else under them: squeezed, the time broke
+                if showHeader, !chips.isEmpty {
+                    // its tasks beside the name and time where they fit, else under them: squeezed, the time broke
                     // a letter to a line
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
-                        VStack(alignment: .leading, spacing: Space.xs) { header; TaskChip(task: chip) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
+                        VStack(alignment: .leading, spacing: Space.xs) { header; PostTaskChips(tasks: chips) }
                     }
                 } else if showHeader {
                     header
-                } else if let chip {
-                    TaskChip(task: chip)                       // under the one before it, by the same person
+                } else if !chips.isEmpty {
+                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -391,8 +391,12 @@ struct MessageRow: View {
                 }
             } label: { Label(on ? "Unfollow side thread" : "Follow side thread", systemImage: on ? "bell.slash" : "bell") }
         }
-        if let task = message.task, let link = task.link, !message.deleted {
-            Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
+        if !message.deleted {
+            ForEach(message.tasks, id: \.id) { task in
+                if let link = task.link {
+                    Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
+                }
+            }
         }
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)

@@ -147,6 +147,7 @@
 		83947110C92BD4BFFADFAF93 /* VimKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D7AC7069D397B7EC3042C8 /* VimKeysTests.swift */; };
 		85C729516BAED9E498B720F1 /* RefLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BABBDAF2CFC367180E9C87 /* RefLink.swift */; };
 		65D490B99BDB17E25FF8B6CB /* Mentions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A6801D8B284DCB106BF0C6 /* Mentions.swift */; };
+		9C1F36E040F242C8CD6EA335 /* PostTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9DC1982FED2DCED9C550EE /* PostTasks.swift */; };
 		86012DFA8010C417D1E68ABA /* PanelTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A691582577E1DA132BC34144 /* PanelTreeTests.swift */; };
 		86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B2949541CC7B4C98882B84 /* ThreadListView.swift */; };
 		8636AD983F67B942FA51963F /* SidebarArrange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C17922279315A417EB56C34 /* SidebarArrange.swift */; };
@@ -355,6 +356,7 @@
 		38DBC6733F036726B55284F6 /* ReadPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadPlace.swift; path = ../ios/MessageBoard/Support/ReadPlace.swift; sourceTree = "<group>"; };
 		39BABBDAF2CFC367180E9C87 /* RefLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefLink.swift; path = ../ios/MessageBoard/Support/RefLink.swift; sourceTree = "<group>"; };
 		90A6801D8B284DCB106BF0C6 /* Mentions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Mentions.swift; path = ../ios/MessageBoard/Support/Mentions.swift; sourceTree = "<group>"; };
+		8E9DC1982FED2DCED9C550EE /* PostTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostTasks.swift; path = ../ios/MessageBoard/Support/PostTasks.swift; sourceTree = "<group>"; };
 		3A1D8BB5C9AD3BC3EC6C639B /* TodayBefore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayBefore.swift; sourceTree = "<group>"; };
 		3B0E80514F987B9878CF5B03 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Presence.swift; path = ../ios/MessageBoard/Support/Presence.swift; sourceTree = "<group>"; };
 		3B866A9789247A8F9ECAA12D /* PaneCardRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCardRenderTests.swift; sourceTree = "<group>"; };
@@ -747,6 +749,7 @@
 				38DBC6733F036726B55284F6 /* ReadPlace.swift */,
 				39BABBDAF2CFC367180E9C87 /* RefLink.swift */,
 				90A6801D8B284DCB106BF0C6 /* Mentions.swift */,
+				8E9DC1982FED2DCED9C550EE /* PostTasks.swift */,
 				AA09929603B73175C3E45CBB /* Replies.swift */,
 				6CF5A136D52CF76E07632D84 /* SceneKindsMore.swift */,
 				B9CA2CFCCC07106A7C0F7A06 /* SceneLayers.swift */,
@@ -1397,6 +1400,7 @@
 				80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */,
 				85C729516BAED9E498B720F1 /* RefLink.swift in Sources */,
 				65D490B99BDB17E25FF8B6CB /* Mentions.swift in Sources */,
+				9C1F36E040F242C8CD6EA335 /* PostTasks.swift in Sources */,
 				B57A1C6964A3C975DDD6ED63 /* Replies.swift in Sources */,
 				E14FD0D1873E661DD5B10252 /* SceneKindsMore.swift in Sources */,
 				D91170AA13A3D158DD854E95 /* SceneLayers.swift in Sources */,
