@@ -32,10 +32,11 @@ from . import config as v1_config, extensions, health as v1_health, items as v1_
 from . import project_files as v1_project_files
 from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes, workflows as v1_workflows
 from .common import ApiError, Workspace, conn, encode, iso, not_found, person, workspace
+from . import conversations as v1_conv
 from .conversations import _registry, actor, command, visible
 from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ConfigIn, ExtensionInstallIn,
                      ExtensionNodesIn, ExtensionSignInStart, HealthCheck, HealthFix, HealthFixItem, McpExtensionIn,
-                     NewPermission, ThemeIn, WorkflowTestIn)
+                     NewPermission, NewPost, ThemeIn, WorkflowTestIn)
 
 router = APIRouter()
 
@@ -726,6 +727,40 @@ def projects(x: Call, given: list[str]) -> str:
     return lines([f"- {it.ref} · {it.state} · {it.title}" for it in page.items], "No projects yet.")
 
 
+# ---------------------------------------------------------------- /posts (TYPES-4)
+
+
+def posts(x: Call, given: list[str]) -> str:
+    """/posts create, list, get and delete: posts_service.proto's PostService, each as its route gives it to the caller.
+    create's words after the verb are its blocks, one text block each; the thread is the one it's run in unless
+    --thread names another. Deleting is a person's, as the route has it."""
+    usage = table.BY_NAME["posts"]["usage"]
+    verb, rest = (given[0], given[1:]) if given else ("", [])
+    if verb in ("create", "list"):
+        pos, opts = options(rest, usage, values=("thread", "reply-to"))
+        thread = opts.get("thread") or (encode("thread", x.root["id"]) if x.root else None)
+        if thread is None:
+            raise Usage(f"/posts {verb} needs a thread: run it in one, or give --thread")
+        if verb == "create":
+            if not pos:
+                raise Usage("/posts create needs its blocks: the words to post")
+            body = NewPost(text="\n\n".join(pos), reply_to=opts.get("reply-to"))
+            out = v1_conv.reply(thread, body, x.request, None, w=x.w, p=x.p, c=x.c, x=x.ctx)
+            return f"Posted {out['id'] if isinstance(out, dict) else out.id} in {thread}."   # (the route answers a dict)
+        if pos or opts.get("reply-to"):
+            raise Usage(f"usage: {usage}")
+        page = v1_conv.list_posts(thread, None, 50, "newest", None, w=x.w, p=x.p, c=x.c, x=x.ctx)
+        return lines([f"- {q.id} · @{q.author.handle} · {hhmm(q.created_at)} · {q.text[:80]}" for q in page.items],
+                     "No posts yet.")
+    if verb in ("get", "delete") and len(rest) == 1:
+        if verb == "delete":
+            v1_conv.delete_post(rest[0], w=x.w, p=x.p, c=x.c)
+            return f"Deleted {rest[0]}."
+        q = v1_conv.get_post(rest[0], w=x.w, p=x.p, c=x.c, x=x.ctx).post
+        return f"{q.id} · @{q.author.handle} · {hhmm(q.created_at)}\n{q.text}"
+    raise Usage(f"usage: {usage}")
+
+
 # ---------------------------------------------------------------- /workflows (FLOW-5)
 
 
@@ -780,5 +815,6 @@ def run_state(r) -> str:
 # each run command: (call, the words after its name) -> its reply
 RUN = {"add": add, "remove": remove, "upgrade": upgrade, "list": listing, "sign-in": sign_in, "ext": ext,
        "permissions": permission_rules, "config": config, "themes": themes, "health": health, "nodes": nodes,
-       "status": status, "devices": devices, "tasks": tasks, "projects": projects, "workflows": workflows}
+       "status": status, "devices": devices, "tasks": tasks, "projects": projects, "workflows": workflows,
+       "posts": posts}
 assert set(RUN) | {"secrets"} | set(admin_commands.NAMES) == {c["name"] for c in table.COMMANDS if c.get("private")}

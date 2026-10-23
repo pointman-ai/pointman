@@ -1,0 +1,72 @@
+"""The typed definitions (TYPES-4, docs/dev/types.md): proto/ is one set of .proto files, `buf lint` passes on them,
+the Python types generated from them (proto/tools/gen.sh) are current, and a post goes through protobuf's standard JSON
+and protovalidate's checks as the design has it."""
+
+import filecmp
+import shutil
+import subprocess
+from pathlib import Path
+
+import protovalidate
+import pytest
+from google.protobuf import json_format
+
+from pointman.v1 import blocks_pb2, ids_pb2, posts_service_pb2
+
+ROOT = Path(__file__).resolve().parents[1]
+BUF = ["npx", "-y", "@bufbuild/buf@1.75.0"]
+
+
+def test_buf_lint_passes():
+    if shutil.which("npx") is None:
+        pytest.skip("buf runs through npx, and this machine has no Node")
+    r = subprocess.run([*BUF, "lint"], cwd=ROOT / "proto", capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_generated_types_are_current(tmp_path):
+    subprocess.run(["sh", str(ROOT / "proto/tools/gen.sh"), str(tmp_path)], cwd=ROOT, check=True, timeout=600)
+    for pkg in ("pointman", "buf"):
+        cmp = filecmp.dircmp(tmp_path / pkg, ROOT / "src" / pkg)
+        stale = []
+
+        def walk(d, at):
+            stale.extend(f"{at}{n}" for n in d.diff_files + d.left_only + d.right_only if n != "__pycache__")
+            for name, sub in d.subdirs.items():
+                if name != "__pycache__":
+                    walk(sub, f"{at}{name}/")
+        walk(cmp, f"src/{pkg}/")
+        assert not stale, f"run proto/tools/gen.sh: {stale}"
+
+
+def post_request(**over):
+    req = posts_service_pb2.CreatePostRequest(
+        workspace=ids_pb2.WorkspaceId(value="ws_1"), thread=ids_pb2.ThreadId(value="thr_868"),
+        blocks=[blocks_pb2.Block(text=blocks_pb2.Text(markdown="Release 50 is live."))])
+    for k, v in over.items():
+        if k == "blocks":
+            del req.blocks[:]
+            req.blocks.extend(v)
+        else:
+            getattr(req, k).CopyFrom(v)
+    return req
+
+
+def test_a_post_is_standard_json_both_ways():
+    req = post_request(reply_to=ids_pb2.PostId(value="post_19443"))
+    wire = json_format.MessageToDict(req)
+    assert wire == {"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
+                    "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"value": "post_19443"}}
+    assert json_format.ParseDict(wire, posts_service_pb2.CreatePostRequest()) == req
+    with pytest.raises(json_format.ParseError):   # unknown fields are refused on the way in, until a message says
+        json_format.ParseDict({**wire, "text": "the old field"}, posts_service_pb2.CreatePostRequest())
+
+
+def test_protovalidate_checks_a_post_on_the_way_in():
+    protovalidate.validate(post_request())
+    for bad, why in ((post_request(blocks=[]), "blocks"),
+                     (post_request(thread=ids_pb2.ThreadId(value="868")), "thread"),
+                     (post_request(reply_to=ids_pb2.PostId(value="task_12")), "reply_to")):
+        with pytest.raises(protovalidate.ValidationError) as e:
+            protovalidate.validate(bad)
+        assert why in str(e.value), (why, e.value)

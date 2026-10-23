@@ -1,0 +1,43 @@
+from google.protobuf import descriptor_pb2 as _descriptor_pb2
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from typing import ClassVar as _ClassVar
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class TextKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TEXT_KIND_UNSPECIFIED: _ClassVar[TextKind]
+    TEXT_KIND_MARKDOWN: _ClassVar[TextKind]
+    TEXT_KIND_TITLE: _ClassVar[TextKind]
+
+class BlockPlace(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    BLOCK_PLACE_UNSPECIFIED: _ClassVar[BlockPlace]
+    BLOCK_PLACE_PANEL_ONLY: _ClassVar[BlockPlace]
+
+class Caller(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    CALLER_UNSPECIFIED: _ClassVar[Caller]
+    CALLER_PERSON: _ClassVar[Caller]
+    CALLER_AGENT: _ClassVar[Caller]
+    CALLER_NODE: _ClassVar[Caller]
+TEXT_KIND_UNSPECIFIED: TextKind
+TEXT_KIND_MARKDOWN: TextKind
+TEXT_KIND_TITLE: TextKind
+BLOCK_PLACE_UNSPECIFIED: BlockPlace
+BLOCK_PLACE_PANEL_ONLY: BlockPlace
+CALLER_UNSPECIFIED: Caller
+CALLER_PERSON: Caller
+CALLER_AGENT: Caller
+CALLER_NODE: Caller
+TEXT_FIELD_NUMBER: _ClassVar[int]
+text: _descriptor.FieldDescriptor
+PLACE_FIELD_NUMBER: _ClassVar[int]
+place: _descriptor.FieldDescriptor
+STRICT_FIELD_NUMBER: _ClassVar[int]
+strict: _descriptor.FieldDescriptor
+ID_PREFIX_FIELD_NUMBER: _ClassVar[int]
+id_prefix: _descriptor.FieldDescriptor
+CALLERS_FIELD_NUMBER: _ClassVar[int]
+callers: _descriptor.FieldDescriptor

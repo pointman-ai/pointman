@@ -50,6 +50,7 @@ on the CLI.
 | `health [show\|check\|fix] [machine] [part]` | `/health [show\|check\|fix] [machine] [part]` | What each node needs |
 | `nodes` · `status [--nodes a,b\|all]` | `/nodes` · `/status [--nodes a,b\|all]` | The nodes core knows, and each one's state |
 | `devices [list]` | `/devices [list]` | Your devices, in or waiting |
+| `posts create <blocks>…\|list\|get <post>\|delete <post>` | `/posts create <blocks>…\|list\|get <post>\|delete <post>` | Posts as the API has them, from posts_service.proto (TYPES-4): post each block's words, a thread's posts, one post, delete your own |
 | `tasks search <words>` · `projects list\|archive\|restore` | `/tasks search <words>` · `/projects list\|archive\|restore` | Find a task; the workspace's projects, and archiving one or bringing it back |
 | `workflows list\|show\|test\|runs <name>` | `/workflows list\|show\|test\|runs <name>` | Workflows, a dry run, their runs; `pointman workflows edit` edits one's file |
 | `rota usage` (an extension's verb) | `/rota usage` | From the extension's manifest, as a job on its machine |

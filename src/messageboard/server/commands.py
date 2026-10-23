@@ -105,6 +105,11 @@ COMMANDS: list[dict] = [
     {"name": "tasks", "private": True, "verbs": ["search"],
      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N]",
      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first"},
+    # TYPES-4: posts_service.proto's PostService as commands, the CLI's from the same file (docs/dev/types.md)
+    {"name": "posts", "private": True, "verbs": ["create", "list", "get", "delete"],
+     "usage": "/posts create <blocks>... [--thread ID] [--reply-to ID] · /posts list [--thread ID] · /posts get <post> · "
+              "/posts delete <post>",
+     "summary": "Posts as the API has them: post in a thread (each block's words), its posts, one post, or delete one"},
     {"name": "projects", "private": True, "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
      "verbs": ["list", "archive", "restore"],
      "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it"},
@@ -227,6 +232,8 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("status", [nodes]),
         menu("devices", [{"name": "verb", "optional": True, "choices": ["list"]}]),
         menu("tasks", [_verb("tasks"), {"name": "words", "rest": True, "hint": "286, MB-28, or words"}]),
+        menu("posts", [_verb("posts"), {"name": "words", "rest": True,
+                                        "hint": "create: its words; get, delete: a post (post_1803)"}]),
         menu("projects", [_verb("projects"),
                           {"name": "key", "optional": True, "choices": live + archived,
                            "choices_by": {"arg": "verb", "values": {"archive": live, "restore": archived}},

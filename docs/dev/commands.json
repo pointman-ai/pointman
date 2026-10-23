@@ -231,6 +231,18 @@
       "thread": false
     },
     {
+      "name": "posts",
+      "usage": "/posts create <blocks>... [--thread ID] [--reply-to ID] · /posts list [--thread ID] · /posts get <post> · /posts delete <post>",
+      "summary": "Posts as the API has them: post in a thread (each block's words), its posts, one post, or delete one",
+      "verbs": [
+        "create",
+        "list",
+        "get",
+        "delete"
+      ],
+      "thread": false
+    },
+    {
       "name": "projects",
       "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
       "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it",
