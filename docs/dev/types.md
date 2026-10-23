@@ -345,20 +345,35 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 
 ## Posts' blocks in their own table (TYPES-13)
 
-A post is only its blocks, so they're kept as rows, not inside the post:
+A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py):
 
 | Kept | How |
 |---|---|
-| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent (a stack's children), its position, its family and its family message as protobuf JSON |
-| Ids | never reused, kept through edits and moves; nested blocks have their own |
-| `messages.text` | the post's words, worked out from its text blocks in order whenever they change: a cache for search, notifications and agents' prompts, never written another way |
-| `messages.blocks` | today's JSON list: read until the switch, gone at it |
+| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent and slot (a stack's children; a tab's, by its id; a custom block's fallback), its place among its siblings, its family, and the Block as protobuf JSON, its id and children left out (they're rows) |
+| Ids | never reused, kept through edits and moves: a block sent back with its id keeps its row, one without is new, one left out goes; nested blocks have their own |
+| `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
+| Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
+| `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
 
-- **Before the switch** (on `shipwright/types`): /next's CreatePost and BlockService write rows and the words cache;
-  /v1 keeps reading `messages`. A post made through /v1 has no rows yet, and /next shows its words as block 1 with
-  a placeholder id and says what else it has.
-- **At the switch:** every post moves in, its text becoming its first text block and each of its v1 blocks the
-  matching family, tested first on a copy of production's posts. Then `messages.blocks` is dropped.
+- **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
+  takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ. A
+  question is a decision (DecisionService), and a /spawn card is core's. A post with other blocks needs words saying
+  what they show, as /v1's does.
+- **Calls:** CreatePost and CreateThread write the rows in the post's own transaction (`post_reply` and
+  `post_thread`, /v1's with a `then`; a command's post gets none). UpdatePost replaces them whole; BlockService
+  creates after another block (or first), updates by `{block.id}`, deletes, and moves after another (into that one's
+  list) or first among its siblings. Each saves the whole post through the same check, so its words, mentions,
+  references, files and audit follow.
+- **Before the switch** (on `shipwright/types`): /v1 reads a /next post's words and files, not its other blocks, and
+  refuses to edit it (`board.edit`: it changes through its blocks). A post made through /v1 has no rows: /next shows
+  its words and files as blocks with placeholder ids (its post's number × 100 + 1 and + 2, and + 99 for an Empty
+  saying what else it has). One with only words and files moves in on its first change, those ids taken as new rows;
+  any other is changed through /v1 until the switch (409).
+- **What a post's words name** (PostActivity.refs) is found in its body, then given back in the text block it's in,
+  counted from that block's start in UTF-16.
+- **At the switch:** every post moves in, its text becoming its first text block, its files a files block and each
+  of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
+  Then the meta's blocks are dropped.
 
 ## Later
 
