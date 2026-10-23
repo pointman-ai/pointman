@@ -1,0 +1,76 @@
+// Your themes' calls (v1/themes.py): a person's, through an app. One version for all of them: any change moves it
+// on, and a change sends the version you read. A node keeps your themes' files through its own routes.
+//
+//   ListThemes   GET    /v1/me/themes
+//   UpdateTheme  PATCH  /v1/me/themes/{theme}
+//   DeleteTheme  DELETE /v1/me/themes/{theme}
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/themes.proto";
+
+service ThemeService {
+  // Your own themes, each its whole file, by id.
+  rpc ListThemes(ListThemesRequest) returns (ListThemesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Add or change one of your themes, with the version you read: refused with `current` if they moved on, and for a
+  // file that isn't a theme (each problem with its key and line), one whose [theme] id isn't this one, or a
+  // built-in's id. Your apps hear `themes.updated`.
+  rpc UpdateTheme(UpdateThemeRequest) returns (UpdateThemeResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Delete one of your themes, with the version you read: refused with `current` if they moved on.
+  rpc DeleteTheme(DeleteThemeRequest) returns (DeleteThemeResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message ListThemesRequest {
+  PageRequest page = 1;
+}
+
+message ListThemesResponse {
+  repeated Theme themes = 1;
+  // 0: none yet. One version for all of them: send it back with a change.
+  int32 version = 2;
+  optional google.protobuf.Timestamp updated_at = 3;
+  // Who changed them last.
+  optional MemberId updated_by = 4;
+  Linked linked = 5;
+  PageInfo page = 6;
+}
+
+message UpdateThemeRequest {
+  // The theme: its id, the [theme] id in its file.
+  ThemeId theme = 1 [(buf.validate.field).required = true];
+  // The version you read: 0 for none yet.
+  int32 version = 2 [(buf.validate.field).int32.gte = 0];
+  // The whole file, at most 64 KB.
+  string toml = 3 [(buf.validate.field).string = {min_len: 1, max_len: 65536}];
+}
+
+message UpdateThemeResponse {
+  Theme theme = 1;
+  // Your themes' version now.
+  int32 version = 2;
+  Linked linked = 3;
+}
+
+message DeleteThemeRequest {
+  // The theme.
+  ThemeId theme = 1 [(buf.validate.field).required = true];
+  // The version you read.
+  int32 version = 2 [(buf.validate.field).int32.gte = 0];
+}
+
+message DeleteThemeResponse {
+  // Your themes' version now.
+  int32 version = 1;
+}
