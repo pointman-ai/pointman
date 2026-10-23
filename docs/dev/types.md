@@ -93,11 +93,13 @@ message Post {
   positions count (UTF-16, as Swift and JavaScript), and what parsing yields (`TextRef`s with spans). Core's parse is
   the one that counts; the apps and CLI parse to highlight as you type. One set of known-answer texts keeps all three
   agreeing.
-- **A post is exactly one thing** (James, 5918 [19340]): `oneof body` of Message (text, optional display blocks,
-  optional decision), PermissionAsk, ExtensionAnswer, Chart, Spawn, SecretRequest, Question. Live posts, 23 Oct:
-  decision + blocks 27 (a question with its tables: kept as Message's add-ons), decision + permission 55 (one thing:
-  PermissionAsk), extension + blocks (+ chart) 21 (one thing: ExtensionAnswer), any other pair 0. `kind` also holds
-  dailies, note, folder and sync, which the API never lists: each gets a body or goes.
+- **A post is its text and a list of blocks** (James, 5918 [19340], [19342]: "I think you guys like complicated
+  things"): `Post { id, thread, author, created_at, text: PostText, blocks: [Block], reply_to }`. A decision, a
+  chart, a permission ask, a spawn card and files are each a block type, like tables; a new feature adds a block
+  type, never a post field (today's PostOut has 30). Reading a post also brings what others did to it, beside it:
+  reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
+  times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
+  (dailies, note, folder, sync) become block types or go.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
