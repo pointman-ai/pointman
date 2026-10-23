@@ -373,7 +373,8 @@ private struct MoveTransport: ClientTransport {
                 sent = String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]), as: UTF8.self)
             }
         }
-        let full = request.path ?? ""
+        let base = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty ? "" : baseURL.path
+        let full = base + (request.path ?? "")
         let path = full.components(separatedBy: "?").first ?? full
         let query = full.contains("?") ? String(full.split(separator: "?", maxSplits: 1)[1]) : ""
         let (status, text) = core.answer(request.method.rawValue, path, query: query, ifMatch: request.headerFields[.ifMatch], body: sent)
