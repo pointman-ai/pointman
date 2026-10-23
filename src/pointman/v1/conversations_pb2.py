@@ -23,13 +23,15 @@ _sym_db = _symbol_database.Default()
 
 
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
+from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from pointman.v1 import blocks_pb2 as pointman_dot_v1_dot_blocks__pb2
 from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import text_pb2 as pointman_dot_v1_dot_text__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/conversations.proto\x12\x0bpointman.v1\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/blocks.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\"M\n\tWorkspace\x12$\n\x02id\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x0c\n\x04slug\x18\x02 \x01(\t\x12\x0c\n\x04name\x18\x03 \x01(\t\"\xfb\x03\n\x07\x43hannel\x12\"\n\x02id\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12+\n\tworkspace\x18\x02 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x04kind\x18\x03 \x01(\x0e\x32\x19.pointman.v1.Channel.Kind\x12\x11\n\x04name\x18\x04 \x01(\tH\x00\x88\x01\x01\x12\x18\n\x05topic\x18\x05 \x01(\tB\x04\xd0\xf3\x18\x02H\x01\x88\x01\x01\x12&\n\x07members\x18\x06 \x03(\x0b\x32\x15.pointman.v1.MemberId\x12\x35\n\x0clast_post_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x34\n\x0b\x61rchived_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x03\x88\x01\x01\";\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x10\n\x0cKIND_CHANNEL\x10\x01\x12\x0b\n\x07KIND_DM\x10\x02:C\xea\x41@\n\x13pointman.ai/Channel\x12)workspaces/{workspace}/channels/{channel}B\x07\n\x05_nameB\x08\n\x06_topicB\x0f\n\r_last_post_atB\x0e\n\x0c_archived_at\"y\n\x0e\x43hannelSummary\x12\"\n\x02id\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12\'\n\x04kind\x18\x02 \x01(\x0e\x32\x19.pointman.v1.Channel.Kind\x12\x11\n\x04name\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x07\n\x05_name\"\x90\x03\n\x06Thread\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\'\n\x07\x63hannel\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12\x13\n\x05title\x18\x03 \x01(\tB\x04\xd0\xf3\x18\x02\x12)\n\nstarted_by\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x35\n\x0clast_post_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x0f\n\x07replies\x18\x07 \x01(\x05\x12&\n\x04task\x18\x08 \x01(\x0b\x32\x13.pointman.v1.TaskIdH\x01\x88\x01\x01:@\xea\x41=\n\x12pointman.ai/Thread\x12\'workspaces/{workspace}/threads/{thread}B\x0f\n\r_last_post_atB\x07\n\x05_task\"j\n\rThreadSummary\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\r\n\x05title\x18\x02 \x01(\t\x12\'\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x16.pointman.v1.ChannelId\"\xf5\x03\n\x04Post\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12%\n\x06\x61uthor\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x32\n\tedited_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12*\n\x08reply_to\x18\x06 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x01\x88\x01\x01\x12)\n\x07side_of\x18\x07 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x02\x88\x01\x01\x12\x16\n\x0e\x61lso_in_thread\x18\x08 \x01(\x08\x12\"\n\x06\x62locks\x18\t \x03(\x0b\x32\x12.pointman.v1.Block\x12$\n\x05\x61\x62out\x18\n \x03(\x0b\x32\x15.pointman.v1.ObjectId::\xea\x41\x37\n\x10pointman.ai/Post\x12#workspaces/{workspace}/posts/{post}B\x0c\n\n_edited_atB\x0b\n\t_reply_toB\n\n\x08_side_of\"\x8d\x01\n\x0bPostSummary\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12%\n\x06\x61uthor\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12\x0f\n\x07preview\x18\x04 \x01(\t\"\x90\x01\n\x0cPostActivity\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12(\n\treactions\x18\x02 \x03(\x0b\x32\x15.pointman.v1.Reaction\x12*\n\x04side\x18\x03 \x01(\x0b\x32\x17.pointman.v1.SideThreadH\x00\x88\x01\x01\x42\x07\n\x05_side\"<\n\x08Reaction\x12\r\n\x05\x65moji\x18\x01 \x01(\t\x12!\n\x02\x62y\x18\x02 \x03(\x0b\x32\x15.pointman.v1.MemberId\"\xc1\x01\n\nSideThread\x12\r\n\x05\x63ount\x18\x01 \x01(\x05\x12&\n\x04last\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x88\x01\x01\x12\x30\n\x07last_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12%\n\x06people\x18\x04 \x03(\x0b\x32\x15.pointman.v1.MemberId\x12\x0e\n\x06unread\x18\x05 \x01(\x05\x42\x07\n\x05_lastB\n\n\x08_last_atb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/conversations.proto\x12\x0bpointman.v1\x1a\x19google/api/resource.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/blocks.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/text.proto\"M\n\tWorkspace\x12$\n\x02id\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x0c\n\x04slug\x18\x02 \x01(\t\x12\x0c\n\x04name\x18\x03 \x01(\t\"\xb3\x05\n\x07\x43hannel\x12\"\n\x02id\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12+\n\tworkspace\x18\x02 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x04kind\x18\x03 \x01(\x0e\x32\x19.pointman.v1.Channel.Kind\x12\x11\n\x04name\x18\x04 \x01(\tH\x00\x88\x01\x01\x12\x18\n\x05topic\x18\x05 \x01(\tB\x04\xd0\xf3\x18\x02H\x01\x88\x01\x01\x12&\n\x07members\x18\x06 \x03(\x0b\x32\x15.pointman.v1.MemberId\x12\x35\n\x0clast_post_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x34\n\x0b\x61rchived_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x03\x88\x01\x01\x12\x0e\n\x06unread\x18\t \x01(\x05\x12\x10\n\x08mentions\x18\n \x01(\x05\x12\x14\n\x0cthread_count\x18\x0b \x01(\x05\x12\x31\n\rlatest_thread\x18\x0c \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x04\x88\x01\x01\x12+\n\tlast_post\x18\r \x01(\x0b\x32\x13.pointman.v1.PostIdH\x05\x88\x01\x01\";\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x10\n\x0cKIND_CHANNEL\x10\x01\x12\x0b\n\x07KIND_DM\x10\x02:C\xea\x41@\n\x13pointman.ai/Channel\x12)workspaces/{workspace}/channels/{channel}B\x07\n\x05_nameB\x08\n\x06_topicB\x0f\n\r_last_post_atB\x0e\n\x0c_archived_atB\x10\n\x0e_latest_threadB\x0c\n\n_last_post\"\x86\x01\n\x02\x44m\x12\"\n\x02id\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12&\n\x07members\x18\x02 \x03(\x0b\x32\x15.pointman.v1.MemberId:4\xea\x41\x31\n\x0epointman.ai/Dm\x12\x1fworkspaces/{workspace}/dms/{dm}\"y\n\x0e\x43hannelSummary\x12\"\n\x02id\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12\'\n\x04kind\x18\x02 \x01(\x0e\x32\x19.pointman.v1.Channel.Kind\x12\x11\n\x04name\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x07\n\x05_name\"\xa3\x05\n\x06Thread\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\'\n\x07\x63hannel\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12\x13\n\x05title\x18\x03 \x01(\tB\x04\xd0\xf3\x18\x02\x12)\n\nstarted_by\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x35\n\x0clast_post_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x0f\n\x07replies\x18\x07 \x01(\x05\x12(\n\x04item\x18\x08 \x01(\x0b\x32\x15.pointman.v1.ObjectIdH\x01\x88\x01\x01\x12\x14\n\x07preview\x18\t \x01(\tH\x02\x88\x01\x01\x12+\n\tlast_post\x18\n \x01(\x0b\x32\x13.pointman.v1.PostIdH\x03\x88\x01\x01\x12\x12\n\nfile_count\x18\x0b \x01(\x05\x12,\n\nfirst_file\x18\x0c \x01(\x0b\x32\x13.pointman.v1.FileIdH\x04\x88\x01\x01\x12\x0e\n\x06unread\x18\r \x01(\x05\x12\x10\n\x08mentions\x18\x0e \x01(\x05\x12.\n\x0cread_through\x18\x0f \x01(\x0b\x32\x13.pointman.v1.PostIdH\x05\x88\x01\x01:@\xea\x41=\n\x12pointman.ai/Thread\x12\'workspaces/{workspace}/threads/{thread}B\x0f\n\r_last_post_atB\x07\n\x05_itemB\n\n\x08_previewB\x0c\n\n_last_postB\r\n\x0b_first_fileB\x0f\n\r_read_through\"j\n\rThreadSummary\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\r\n\x05title\x18\x02 \x01(\t\x12\'\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x16.pointman.v1.ChannelId\"\xaf\x04\n\x04Post\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12%\n\x06\x61uthor\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x32\n\tedited_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12*\n\x08reply_to\x18\x06 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x01\x88\x01\x01\x12)\n\x07side_of\x18\x07 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x02\x88\x01\x01\x12\x16\n\x0e\x61lso_in_thread\x18\x08 \x01(\x08\x12\"\n\x06\x62locks\x18\t \x03(\x0b\x32\x12.pointman.v1.Block\x12$\n\x05\x61\x62out\x18\n \x03(\x0b\x32\x15.pointman.v1.ObjectId\x12,\n\x07machine\x18\x0b \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x03\x88\x01\x01::\xea\x41\x37\n\x10pointman.ai/Post\x12#workspaces/{workspace}/posts/{post}B\x0c\n\n_edited_atB\x0b\n\t_reply_toB\n\n\x08_side_ofB\n\n\x08_machine\"\xbd\x01\n\x0bPostSummary\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12%\n\x06\x61uthor\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12\x0f\n\x07preview\x18\x04 \x01(\t\x12.\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"\xaa\x02\n\x0cPostActivity\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12(\n\treactions\x18\x02 \x03(\x0b\x32\x15.pointman.v1.Reaction\x12*\n\x04side\x18\x03 \x01(\x0b\x32\x17.pointman.v1.SideThreadH\x00\x88\x01\x01\x12\x30\n\x06pinned\x18\x04 \x01(\x0e\x32 .pointman.v1.PostActivity.Pinned\x12\"\n\x04refs\x18\x05 \x03(\x0b\x32\x14.pointman.v1.TextRef\"B\n\x06Pinned\x12\x16\n\x12PINNED_UNSPECIFIED\x10\x00\x12\x0f\n\x0bPINNED_POST\x10\x01\x12\x0f\n\x0bPINNED_SIDE\x10\x02\x42\x07\n\x05_side\"\x8e\x01\n\x08Reaction\x12\r\n\x05\x65moji\x18\x01 \x01(\t\x12!\n\x02\x62y\x18\x02 \x03(\x0b\x32\x15.pointman.v1.MemberId:P\xea\x41M\n\x14pointman.ai/Reaction\x12\x35workspaces/{workspace}/posts/{post}/reactions/{emoji}\"\xc1\x01\n\nSideThread\x12\r\n\x05\x63ount\x18\x01 \x01(\x05\x12&\n\x04last\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x88\x01\x01\x12\x30\n\x07last_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12%\n\x06people\x18\x04 \x03(\x0b\x32\x15.pointman.v1.MemberId\x12\x0e\n\x06unread\x18\x05 \x01(\x05\x42\x07\n\x05_lastB\n\n\x08_last_at\"\x8c\x02\n\x08Presence\x12%\n\x06member\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12*\n\x05state\x18\x02 \x01(\x0e\x32\x1b.pointman.v1.Presence.State\x12\x12\n\x05\x64oing\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0f\n\x07working\x18\x04 \x01(\x08\x12.\n\x05until\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\"D\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x10\n\x0cSTATE_ACTIVE\x10\x01\x12\x12\n\x0eSTATE_WATCHING\x10\x02\x42\x08\n\x06_doingB\x08\n\x06_until\"\xc5\x04\n\nStatusLine\x12%\n\x06member\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12,\n\x05state\x18\x02 \x01(\x0e\x32\x1d.pointman.v1.StatusLine.State\x12\x12\n\x05\x64oing\x18\x03 \x01(\tH\x00\x88\x01\x01\x12)\n\x05since\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x37\n\x0elast_active_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12)\n\nwaiting_on\x18\x06 \x03(\x0b\x32\x15.pointman.v1.MemberId\x12\x32\n\texpect_by\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12$\n\x03run\x18\x08 \x01(\x0b\x32\x12.pointman.v1.RunIdH\x03\x88\x01\x01\x12*\n\x06thread\x18\t \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x04\x88\x01\x01\"{\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n\rSTATE_WORKING\x10\x01\x12\x0f\n\x0bSTATE_QUIET\x10\x02\x12\x11\n\rSTATE_WAITING\x10\x03\x12\x11\n\rSTATE_OVERDUE\x10\x04\x12\x11\n\rSTATE_OFFLINE\x10\x05\x42\x08\n\x06_doingB\x11\n\x0f_last_active_atB\x0c\n\n_expect_byB\x06\n\x04_runB\t\n\x07_thread\"\xe6\x01\n\tThreadPin\x12\x0b\n\x03url\x18\x01 \x01(\t\x12\x12\n\x05title\x18\x02 \x01(\tH\x00\x88\x01\x01\x12(\n\tpinned_by\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12-\n\tpinned_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp:U\xea\x41R\n\x15pointman.ai/ThreadPin\x12\x39workspaces/{workspace}/threads/{thread}/pins/{thread_pin}B\x08\n\x06_title\"\xc2\x02\n\nThreadFile\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12!\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileId\x12\x30\n\x07version\x18\x03 \x01(\x0b\x32\x1a.pointman.v1.FileVersionIdH\x00\x88\x01\x01\x12\x13\n\x06number\x18\x04 \x01(\x05H\x01\x88\x01\x01\x12\x30\n\x08timecode\x18\x05 \x01(\x0b\x32\x19.google.protobuf.DurationH\x02\x88\x01\x01:Q\xea\x41N\n\x16pointman.ai/ThreadFile\x12\x34workspaces/{workspace}/threads/{thread}/files/{file}B\n\n\x08_versionB\t\n\x07_numberB\x0b\n\t_timecode\"\xc0\x02\n\x07PostPin\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\'\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12\x0c\n\x04side\x18\x04 \x01(\x08\x12-\n\tpinned_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12%\n\x06\x61uthor\x18\x06 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12\x0f\n\x07\x65xcerpt\x18\x07 \x01(\t\x12\x0f\n\x07missing\x18\x08 \x01(\x08:<\xea\x41\x39\n\x13pointman.ai/PostPin\x12\"workspaces/{workspace}/pins/{post}\"\x94\x01\n\x08\x44\x65\x63ision\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12\x1d\n\x03\x61sk\x18\x02 \x01(\x0b\x32\x10.pointman.v1.Ask:F\xea\x41\x43\n\x14pointman.ai/Decision\x12+workspaces/{workspace}/decisions/{decision}\"\x8a\x01\n\x06\x41\x63tion\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12\x0e\n\x06\x61\x63tion\x18\x02 \x01(\x05:M\xea\x41J\n\x12pointman.ai/Action\x12\x34workspaces/{workspace}/posts/{post}/actions/{action}\"\xf0\x05\n\x07\x43ommand\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05usage\x18\x02 \x01(\t\x12\x0f\n\x07summary\x18\x03 \x01(\t\x12&\n\x04\x61rgs\x18\x04 \x03(\x0b\x32\x18.pointman.v1.Command.Arg\x12\x0f\n\x07private\x18\x05 \x01(\x08\x12\x16\n\textension\x18\x06 \x01(\tH\x00\x88\x01\x01\x12(\n\x05verbs\x18\x07 \x03(\x0b\x32\x19.pointman.v1.Command.Verb\x1a\xe6\x01\n\x03\x41rg\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x11\n\x04hint\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x11\n\tomittable\x18\x03 \x01(\x08\x12\x0c\n\x04rest\x18\x04 \x01(\x08\x12\x0f\n\x07\x63hoices\x18\x05 \x03(\t\x12\x10\n\x08prefixes\x18\x06 \x03(\t\x12\x11\n\x04\x66lag\x18\x07 \x01(\tH\x01\x88\x01\x01\x12\x37\n\nchoices_by\x18\x08 \x01(\x0b\x32\x1e.pointman.v1.Command.ChoicesByH\x02\x88\x01\x01\x12\r\n\x05verbs\x18\t \x03(\tB\x07\n\x05_hintB\x07\n\x05_flagB\r\n\x0b_choices_by\x1a\xa1\x01\n\tChoicesBy\x12\x0b\n\x03\x61rg\x18\x01 \x01(\t\x12:\n\x06values\x18\x02 \x03(\x0b\x32*.pointman.v1.Command.ChoicesBy.ValuesEntry\x1aK\n\x0bValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12+\n\x05value\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.Command.Choices:\x02\x38\x01\x1a\x19\n\x07\x43hoices\x12\x0e\n\x06values\x18\x01 \x03(\t\x1a\x41\n\x04Verb\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07summary\x18\x02 \x01(\t\x12\x11\n\x04\x66orm\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x07\n\x05_form:C\xea\x41@\n\x13pointman.ai/Command\x12)workspaces/{workspace}/commands/{command}B\x0c\n\n_extension\"\xac\x02\n\x03\x44oc\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x12\n\x05title\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x13\n\x06source\x18\x03 \x01(\tH\x01\x88\x01\x01\x12\x17\n\ngithub_url\x18\x04 \x01(\tH\x02\x88\x01\x01\x12\x10\n\x08page_url\x18\x05 \x01(\t\x12\x13\n\x06\x63ommit\x18\x06 \x01(\tH\x03\x88\x01\x01\x12\x35\n\x0cpublished_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x04\x88\x01\x01:7\xea\x41\x34\n\x0fpointman.ai/Doc\x12!workspaces/{workspace}/docs/{doc}B\x08\n\x06_titleB\t\n\x07_sourceB\r\n\x0b_github_urlB\t\n\x07_commitB\x0f\n\r_published_at\"y\n\x05Relay\x12\x0b\n\x03url\x18\x01 \x01(\t\x12\x16\n\tquic_port\x18\x02 \x01(\x05H\x00\x88\x01\x01:=\xea\x41:\n\x11pointman.ai/Relay\x12%workspaces/{workspace}/relays/{relay}B\x0c\n\n_quic_portb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,32 +42,92 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CHANNEL'].fields_by_name['topic']._serialized_options = b'\320\363\030\002'
   _globals['_CHANNEL']._loaded_options = None
   _globals['_CHANNEL']._serialized_options = b'\352A@\n\023pointman.ai/Channel\022)workspaces/{workspace}/channels/{channel}'
+  _globals['_DM']._loaded_options = None
+  _globals['_DM']._serialized_options = b'\352A1\n\016pointman.ai/Dm\022\037workspaces/{workspace}/dms/{dm}'
   _globals['_THREAD'].fields_by_name['title']._loaded_options = None
   _globals['_THREAD'].fields_by_name['title']._serialized_options = b'\320\363\030\002'
   _globals['_THREAD']._loaded_options = None
   _globals['_THREAD']._serialized_options = b'\352A=\n\022pointman.ai/Thread\022\'workspaces/{workspace}/threads/{thread}'
   _globals['_POST']._loaded_options = None
   _globals['_POST']._serialized_options = b'\352A7\n\020pointman.ai/Post\022#workspaces/{workspace}/posts/{post}'
-  _globals['_WORKSPACE']._serialized_start=184
-  _globals['_WORKSPACE']._serialized_end=261
-  _globals['_CHANNEL']._serialized_start=264
-  _globals['_CHANNEL']._serialized_end=771
-  _globals['_CHANNEL_KIND']._serialized_start=591
-  _globals['_CHANNEL_KIND']._serialized_end=650
-  _globals['_CHANNELSUMMARY']._serialized_start=773
-  _globals['_CHANNELSUMMARY']._serialized_end=894
-  _globals['_THREAD']._serialized_start=897
-  _globals['_THREAD']._serialized_end=1297
-  _globals['_THREADSUMMARY']._serialized_start=1299
-  _globals['_THREADSUMMARY']._serialized_end=1405
-  _globals['_POST']._serialized_start=1408
-  _globals['_POST']._serialized_end=1909
-  _globals['_POSTSUMMARY']._serialized_start=1912
-  _globals['_POSTSUMMARY']._serialized_end=2053
-  _globals['_POSTACTIVITY']._serialized_start=2056
-  _globals['_POSTACTIVITY']._serialized_end=2200
-  _globals['_REACTION']._serialized_start=2202
-  _globals['_REACTION']._serialized_end=2262
-  _globals['_SIDETHREAD']._serialized_start=2265
-  _globals['_SIDETHREAD']._serialized_end=2458
+  _globals['_REACTION']._loaded_options = None
+  _globals['_REACTION']._serialized_options = b'\352AM\n\024pointman.ai/Reaction\0225workspaces/{workspace}/posts/{post}/reactions/{emoji}'
+  _globals['_THREADPIN']._loaded_options = None
+  _globals['_THREADPIN']._serialized_options = b'\352AR\n\025pointman.ai/ThreadPin\0229workspaces/{workspace}/threads/{thread}/pins/{thread_pin}'
+  _globals['_THREADFILE']._loaded_options = None
+  _globals['_THREADFILE']._serialized_options = b'\352AN\n\026pointman.ai/ThreadFile\0224workspaces/{workspace}/threads/{thread}/files/{file}'
+  _globals['_POSTPIN']._loaded_options = None
+  _globals['_POSTPIN']._serialized_options = b'\352A9\n\023pointman.ai/PostPin\022\"workspaces/{workspace}/pins/{post}'
+  _globals['_DECISION']._loaded_options = None
+  _globals['_DECISION']._serialized_options = b'\352AC\n\024pointman.ai/Decision\022+workspaces/{workspace}/decisions/{decision}'
+  _globals['_ACTION']._loaded_options = None
+  _globals['_ACTION']._serialized_options = b'\352AJ\n\022pointman.ai/Action\0224workspaces/{workspace}/posts/{post}/actions/{action}'
+  _globals['_COMMAND_CHOICESBY_VALUESENTRY']._loaded_options = None
+  _globals['_COMMAND_CHOICESBY_VALUESENTRY']._serialized_options = b'8\001'
+  _globals['_COMMAND']._loaded_options = None
+  _globals['_COMMAND']._serialized_options = b'\352A@\n\023pointman.ai/Command\022)workspaces/{workspace}/commands/{command}'
+  _globals['_DOC']._loaded_options = None
+  _globals['_DOC']._serialized_options = b'\352A4\n\017pointman.ai/Doc\022!workspaces/{workspace}/docs/{doc}'
+  _globals['_RELAY']._loaded_options = None
+  _globals['_RELAY']._serialized_options = b'\352A:\n\021pointman.ai/Relay\022%workspaces/{workspace}/relays/{relay}'
+  _globals['_WORKSPACE']._serialized_start=240
+  _globals['_WORKSPACE']._serialized_end=317
+  _globals['_CHANNEL']._serialized_start=320
+  _globals['_CHANNEL']._serialized_end=1011
+  _globals['_CHANNEL_KIND']._serialized_start=799
+  _globals['_CHANNEL_KIND']._serialized_end=858
+  _globals['_DM']._serialized_start=1014
+  _globals['_DM']._serialized_end=1148
+  _globals['_CHANNELSUMMARY']._serialized_start=1150
+  _globals['_CHANNELSUMMARY']._serialized_end=1271
+  _globals['_THREAD']._serialized_start=1274
+  _globals['_THREAD']._serialized_end=1949
+  _globals['_THREADSUMMARY']._serialized_start=1951
+  _globals['_THREADSUMMARY']._serialized_end=2057
+  _globals['_POST']._serialized_start=2060
+  _globals['_POST']._serialized_end=2619
+  _globals['_POSTSUMMARY']._serialized_start=2622
+  _globals['_POSTSUMMARY']._serialized_end=2811
+  _globals['_POSTACTIVITY']._serialized_start=2814
+  _globals['_POSTACTIVITY']._serialized_end=3112
+  _globals['_POSTACTIVITY_PINNED']._serialized_start=3037
+  _globals['_POSTACTIVITY_PINNED']._serialized_end=3103
+  _globals['_REACTION']._serialized_start=3115
+  _globals['_REACTION']._serialized_end=3257
+  _globals['_SIDETHREAD']._serialized_start=3260
+  _globals['_SIDETHREAD']._serialized_end=3453
+  _globals['_PRESENCE']._serialized_start=3456
+  _globals['_PRESENCE']._serialized_end=3724
+  _globals['_PRESENCE_STATE']._serialized_start=3636
+  _globals['_PRESENCE_STATE']._serialized_end=3704
+  _globals['_STATUSLINE']._serialized_start=3727
+  _globals['_STATUSLINE']._serialized_end=4308
+  _globals['_STATUSLINE_STATE']._serialized_start=4123
+  _globals['_STATUSLINE_STATE']._serialized_end=4246
+  _globals['_THREADPIN']._serialized_start=4311
+  _globals['_THREADPIN']._serialized_end=4541
+  _globals['_THREADFILE']._serialized_start=4544
+  _globals['_THREADFILE']._serialized_end=4866
+  _globals['_POSTPIN']._serialized_start=4869
+  _globals['_POSTPIN']._serialized_end=5189
+  _globals['_DECISION']._serialized_start=5192
+  _globals['_DECISION']._serialized_end=5340
+  _globals['_ACTION']._serialized_start=5343
+  _globals['_ACTION']._serialized_end=5481
+  _globals['_COMMAND']._serialized_start=5484
+  _globals['_COMMAND']._serialized_end=6236
+  _globals['_COMMAND_ARG']._serialized_start=5665
+  _globals['_COMMAND_ARG']._serialized_end=5895
+  _globals['_COMMAND_CHOICESBY']._serialized_start=5898
+  _globals['_COMMAND_CHOICESBY']._serialized_end=6059
+  _globals['_COMMAND_CHOICESBY_VALUESENTRY']._serialized_start=5984
+  _globals['_COMMAND_CHOICESBY_VALUESENTRY']._serialized_end=6059
+  _globals['_COMMAND_CHOICES']._serialized_start=6061
+  _globals['_COMMAND_CHOICES']._serialized_end=6086
+  _globals['_COMMAND_VERB']._serialized_start=6088
+  _globals['_COMMAND_VERB']._serialized_end=6153
+  _globals['_DOC']._serialized_start=6239
+  _globals['_DOC']._serialized_end=6539
+  _globals['_RELAY']._serialized_start=6541
+  _globals['_RELAY']._serialized_end=6662
 # @@protoc_insertion_point(module_scope)
