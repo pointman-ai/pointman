@@ -1,0 +1,296 @@
+# Typed codebase: one protobuf definition for the API, MCP and the CLI
+
+James, thread 5918: "I think schema-first, not fully connectrpc" ([19070]), then "I say we keep both - but we define
+everything in an extended protobuf. Those definitions define our api, mcp, and cli" ([19257]), in a project of its
+own ([19264]). This is that design, for review: project TYPES, epic TYPES-2, this doc TYPES-1, steps TYPES-4 to
+TYPES-10. The page: https://spacesheep.dev/@james/one-protobuf-definition-for-the-api-mcp-and-the-cli. What crosses
+each boundary today, with the drift fixes since 1 Oct: [types-inventory.md](types-inventory.md).
+
+## The answer
+
+Every message and every call is written once, in .proto files. Each call's web route, MCP tool and CLI command are
+derived from it by convention (see What it looks like); only who may call is annotated. Three tools, agreed with James
+in 5918 [19311]–[19312]:
+
+| Job | Tool |
+|---|---|
+| Write, lint and check the .proto files; run the generators | buf |
+| Rust types for the node, the CLI and the extension host | buffa (https://github.com/anthropics/buffa) |
+| The CLI's and slash commands | buffa's reflection, reading `pointman.cli` at run time |
+| Core's Python models and the SDK's types | our plugin, `protoc-gen-pointman` |
+| Web routes, and the OpenAPI the apps' Swift comes from | our plugin |
+| MCP tools | our plugin |
+
+The wire moves to protobuf's standard JSON, every program in one release (James, [19316], [19431]). MCP and the CLI
+both stay.
+buffa is customised through its own settings first; changes go upstream rather than into a fork.
+
+## What it looks like
+
+The schema is the one place (James, 5918 [19442]): a method's name and kind (Create, Get, List, Update, Delete, or a
+custom verb) and its resource's address give its web route, MCP tool and CLI command, by Google's API design rules
+(AIP); its request's fields and comments give their inputs, flags and help; its validation rules give required and
+limits. Only what the schema can't say is annotated: who may call, where it differs from people and agents.
+
+```proto
+message Post {
+  option (google.api.resource) = { pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}" };
+  ...
+}
+
+service Posts {
+  // Post in a thread: the answer first, then the blocks.
+  rpc CreatePost(CreatePostRequest) returns (PostResponse);
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service Blocks {   // a block is a resource inside its post (James, [19446])
+  rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
+  rpc UpdateBlock(UpdateBlockRequest) returns (PostResponse);
+  rpc DeleteBlock(DeleteBlockRequest) returns (PostResponse);
+  rpc MoveBlock(MoveBlockRequest) returns (PostResponse);   // the one custom verb: …/blocks/{block}:move
+}
+```
+
+| Method | Web API | MCP | CLI |
+|---|---|---|---|
+| CreatePost | POST /v1/workspaces/{workspace}/threads/{thread}/posts | create_post | pointman posts create, /posts create |
+| ListPosts | GET …/threads/{thread}/posts | list_posts | pointman posts list |
+| UpdateBlock | PATCH …/posts/{post}/blocks/{block} | update_block | pointman blocks update |
+| MoveBlock (custom) | POST …/blocks/{block}:move | move_block | pointman blocks move |
+| a request field | body or query | a tool input | a flag or argument |
+
+Today's tool names change with the conventions (`post_message` becomes `create_post`); pre-release, without aliases.
+The full drafts are in `proto/pointman/v1`.
+
+## Every value has a real type
+
+James, 5918 [19324]: "I want us to instead be very strongly typed across the stack, so I want via protobuf to define
+specific types and how those should be validated". JSON only carries values; the type lives in the .proto, and every
+language gets it from there, so a function that wants a task's id won't take a post's.
+
+```proto
+message TaskId {                                 // its own type: the compiler keeps ids apart
+  option (pointman.v1.id_prefix) = "task";
+  string value = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
+}
+
+message Task {
+  TaskId id = 1;
+  EpicId epic = 2;                               // a TaskId here won't compile, in any language
+  google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
+  repeated MemberId doers = 4;
+  string body = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+}
+```
+
+| Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
+|---|---|---|---|---|
+| id | TaskId | TaskId | TaskID | `{"value": "task_412"}` |
+| epic | EpicId | EpicId | EpicID | `{"value": "epic_40"}` |
+| created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
+| doers | Vec<MemberId> | list[MemberId] | [MemberID] | `[{"value": "mem_7"}]` |
+| body | Text | Text | Text | `"…"` |
+
+- **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
+  channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
+  string type; our plugin makes the Python and Swift ones.
+- **Every object type is its own message with its own id type** (James, 5918 [19398]): `TaskId`, `EpicId`,
+  `ProjectId`, `InitiativeId` (today one `items` table and one item id; a level is fixed when an item is made, so the
+  split is safe), `PostId`, `ThreadId`, `ChannelId`, `MemberId`, `FileId` and the rest. On the wire the id says what it
+  is (`task_412`, `project_3`), so its path comes from the id alone (pointman://task/412). A pill's words and state
+  ("MB-12 · Voice picker", In review) come once, beside the message, as the linked object's summary, so the app draws
+  it with no second request. A link to any object (a reference in text, "waiting on") is a oneof of the typed ids,
+  replacing today's Ref kind and id strings.
+- **An id and a ref** (James, [19405], [19407]): `TaskId` is core's number and never changes; the ref (`MB-12`) is the
+  task's name: shown on the pill, typed by people and agents, and accepted wherever a TaskId is (core turns it into
+  the id on the way in). Refs can change (a Linear mirror renames one; a move across projects, MB-625, makes MB-12 into
+  GTM-7), so core keeps a task's past refs and old text still resolves.
+- **Ids in messages, summaries beside them** (James, [19400]: "what would be faster when rendering for the UI"):
+  each object type has its full message (`Task`, when you open it) and a summary (`TaskSummary`: id, ref, title,
+  state: what a pill draws). A response carries the summary of everything its messages link, once each. That's
+  faster than embedding whole objects: a page naming one task 50 times carries one summary, the app keeps summaries
+  by id so a state change updates one entry and every pill follows, and objects it already holds don't come again.
+- **People and agents are both members** (James, 5918 [19332]; core's one `members` table): a mention is a
+  `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One id type
+  for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
+  person (who approved something) checks that kind when it's read, as core does today. Anything at all is a `Ref`
+  (references.md): a kind and an id.
+- **Text is a type** (James, 5918 [19336]): `PostText` (`pointman.text = POST`) and `Title` say, once, their limits
+  (40,000 characters for a post, 200 on one line for a title; no control characters), their syntax (Markdown, plus
+  what counts as a mention, channel, task, post number or link, nothing inside code: text_refs.py's rules), how
+  positions count (UTF-16, as Swift and JavaScript), and what parsing yields (`TextRef`s with spans). Core's parse is
+  the one that counts; the apps and CLI parse to highlight as you type. One set of known-answer texts keeps all three
+  agreeing.
+- **A post is a list of blocks** (James, 5918 [19340], [19342]: "I think you guys like complicated
+  things"): `Post { id, thread, author, created_at, reply_to, blocks: [Block] }`, text being a block too (James,
+  [19345]): a text block holds a `Text`, and words can sit between a table and a chart. A decision, a chart, a
+  permission ask, a spawn card and files are each a block type; a new feature adds a block type, never a post field
+  (today's PostOut has 30). What needs "the post's words" (notifications, search, previews, an agent's prompt) reads
+  its text blocks in order; a `TextRef` names the block it's in. Creating a post takes only blocks, at least one (James, [19472]: "should
+  text not be inside blocks?", "isn't blocks required too?"); at the MCP and CLI doors, plain words where a
+  post's blocks go are a text block: `pointman posts create "Release 48 is live."`,
+  `create_post(blocks=["Release 48 is live."])`. The CLI's arguments are that same list, one block each, and
+  `@table.json` reads a block from a file. Reading a post also brings what others did to it, beside it:
+  reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
+  times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
+  (dailies, note, folder, sync) become block types or go.
+- **`Block` is one of 11 families, each with its kinds inside** (James, [19351], [19368]; draft
+  `proto/pointman/v1/blocks.proto`, compiles): Text; Chart (line, area, bar, scatter, pie, heatmap, stat, table: one
+  model of rows, chart/v1, so today's separate stat, meter, ring and table blocks are chart types); List (rows, cards,
+  lines, timeline); Files; Code (source, diff); Layout (stack, tabs); Ask (choice, permission, secret, question,
+  sharing state, who decides and the answer); Spawn; Input (checklist, actions, form, credential: panels only); View
+  (review, waterfall, traces: panels only); Custom (an extension's own type); Empty. A oneof is a closed set in every language, so drawing code must
+  handle every kind. `Text` serves task bodies and panels too; `Title` stays separate.
+- **Files vary by the file, not the block** (James, [19371]): a `File` has its kind (image, video, audio, page, 3D
+  model, document, timeline, other) with typed details per kind; the Files block lists FileIds and the app draws each
+  by its kind.
+- **Extensions add block and file kinds without touching core or app code** (James, [19371], [19372]): a `Custom`
+  block holds `type` (the extension's own message, `resolve.timeline`), `value` (`google.protobuf.Any`) and
+  `fallback` (standard blocks). The extension ships its .proto and a renderer page in its package. Core and the node
+  load the .proto as data to check values (buffa's run-time reflection; nothing compiled in). The apps draw the value
+  with the renderer page in the sandboxed web view they use for pages, or the fallback blocks where a page doesn't
+  fit (a long thread shows the fallback and opens the renderer on tap). File kinds the same, with a preview page per
+  kind. Core and the apps change once to support Custom and renderer pages, then never per extension. A kind many
+  extensions want can become one of ours later.
+- **Blocks hold ids, never copies** (James, [19355]): `Files` is `repeated FileId` (each optionally pinned to a
+  `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
+  a post brings the File objects it names beside it, as references come. Every block has a `BlockId` (James, [19363]: "swap out a specific
+  block - especially for agents as it means less token usage for edits"): core gives it when the block is made, and
+  it's kept through edits. Position is the block's place in the list, with no field of its own. Edits by id: replace
+  X, insert after X (or first), remove X, move X after Y; an agent sends only the block it changes. The MCP tools and
+  the CLI get create_block, update_block, delete_block and move_block beside today's whole-post edit. Panels differ: an extension names its own panel's blocks, and they change through the pane's own updates, not the Blocks routes, since panels aren't stored in core.
+- **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
+- **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
+  (`buf.validate.field`), checked on the way in.
+
+## Where it fits
+
+```
+proto/pointman/*.proto ──► buf generate ─┬─► buffa ──► node + CLI: Rust types; the CLI reads its commands at run time
+        │                                 └─► protoc-gen-pointman (Python) ──► core: models, route table, MCP tools
+        │                                                                  ├─► OpenAPI ──► swift-openapi-generator (apps)
+        └─► buf lint + breaking (WIRE_JSON vs main)                         └─► extension SDK: typed calls
+```
+
+- **Core:** `v1/models.py` is generated. Handlers stay code; a test checks every call with a web route has its
+  handler, and that the served OpenAPI equals the generated one. `mcp_tools.py`'s tool definitions become generated
+  wrappers over the same handlers.
+- **Node and CLI:** buffa's Rust types; command bodies stay code. The CLI builds its command tree from `pointman.cli`
+  through buffa's reflection over an embedded descriptor set, and slash commands come from the same option, so the CLI
+  and slash commands stay mirrored (cli.md's rule).
+- **Apps:** fed our generated OpenAPI instead of FastAPI's; the Swift generator and its script are unchanged. Stream
+  frames and events get Codable types too.
+- **Extensions:** the 42 JSON-RPC methods in .proto; the SDK and the node's host typed from them.
+- **Direct paths:** sound, video and terminal byte layouts stay in terminals.md, video.md and call.md, with
+  known-answer vectors.
+
+## The wire: protobuf's standard JSON, switched all at once
+
+James, 5918 [19316]: "switch everything across at once - regardless of choice"; [19431]: "I say compiler enforced".
+Every language's stock protobuf library reads and writes the standard JSON, so nobody writes JSON code, and an
+extension in any language interoperates through its own library. Every program switches in one release: core, the
+nodes, the CLI, the apps and extensions. A device left on an old build stops talking until it updates.
+
+| On the wire | Today | From the switch |
+|---|---|---|
+| Field names | `reply_to` | `replyTo` |
+| Ids | `"task_412"` | `{"value": "task_412"}`: each id is its own message, so the compiler keeps ids apart in every language and tool |
+| Kinds and states | `"review"` | `"CATEGORY_REVIEW"`: standard prefixed enum values, so no buf checks are turned off |
+| 64-bit numbers | numbers | strings |
+| Empty fields | sent | left out |
+| Unknown fields | skipped | skipped; refused where a message is marked `strict` |
+
+Agents mostly read the MCP tools' formatted text, not raw JSON, so the wordier ids cost the CLI's `--json` output,
+extension authors and debugging rather than every agent turn. Binary protobuf or gRPC stays possible later, for the
+node's stream say, from the same files.
+
+## Others do one piece each
+
+| Piece | Done before by | Fits us? |
+|---|---|---|
+| MCP tools from protobuf | Redpanda's protoc-gen-go-mcp; EnterpriseDB's custom method options | Go only; the idea we copy |
+| CLI commands from protobuf | protoc-gen-cobra, proto-cli, Cosmos autocli | Go only; same idea |
+| Rust types | buffa (Anthropic, Apache-2.0, 0.9) | yes: the node and the CLI |
+| Python models | protobuf-to-pydantic | models only, no routes or MCP |
+| Web routes | google.api.http | yes: we reuse the rule |
+| Change checks | buf breaking, WIRE_JSON | yes, as it is |
+
+buffa covers Rust. The rest has been done before only one language at a time, so one plugin of ours does it: protoc
+plugins read a `CodeGeneratorRequest` on stdin and write files, which is plain Python.
+
+## What changes and what stays
+
+| Changes | Stays |
+|---|---|
+| Core's models are generated, not written | JSON on every connection, in the standard form |
+| The MCP tools are generated wrappers | Handlers: what each call does is code |
+| The CLI and slash commands are read from the .proto | The apps' Swift generator, fed our OpenAPI |
+| Stream messages and job parameters are typed on every side | MCP and the CLI, both, with today's names |
+| buf fails a change that would break an older reader | Byte layouts in the docs, with test vectors |
+
+## Against core's own models (the first design)
+
+| | Extended protobuf (James's pick) | Core's Python models |
+|---|---|---|
+| Web, MCP and CLI | one definition | web only; MCP and CLI by hand |
+| Breaking changes | buf stops them | tests we'd write |
+| Tied to one language | no | Python |
+| Code we own | a plugin, ~1,500 lines (estimate) | none new |
+| New tools | buf, protoc and buffa | one, for Rust |
+| Time to all steps | ~3 weeks (estimate) | ~1½ weeks |
+
+Proto has no string unions, defaults or value bounds of its own: `pointman.field` options and buf's protovalidate
+cover those.
+
+## Four rules keep older apps and nodes working
+
+1. **Add, don't change.** New fields are optional; a rename takes three releases (references.md's three moves). buf
+   checks it.
+2. **Never reuse a number.** A removed field's number and name are `reserved`. buf checks it.
+3. **Open lists.** Kinds and ops are strings on the reading side, never closed enums.
+4. **Skip the unknown.** Readers skip an unknown message, op or field. Inputs marked strict (approvals, agent changes,
+   charts, manifests) refuse one, as today.
+
+## Steps (TYPES-4 to TYPES-12, approved: James, 5918 [19551])
+
+They build on one branch, `shipwright/types`, merged from main daily, and ship together in the switch: nothing
+changes on the wire for anyone until then.
+
+1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buffa, buf lint and breaking in CI; posts'
+   web calls, MCP tools and CLI commands from .proto, posts typed (PostId, ThreadId, Timestamp, Mention) and
+   validated. Three days.
+2. **The rest of the web API (TYPES-5).** A one-off script turns today's OpenAPI (234 operations, 285 schemas) into
+   .proto; models.py is generated; served and generated specs must match. Three days.
+3. **The stream and jobs (TYPES-6).** All 17 message kinds and 38 job kinds, typed in Rust and Swift. Three days.
+4. **Every MCP tool (TYPES-7).** Generated, with descriptions from the .proto. Two days.
+5. **The CLI and slash commands (TYPES-8).** Both read from the .proto through buffa, so they stay mirrored. Three days.
+6. **Extensions (TYPES-9).** The 42 methods; one typed SDK and host. Two days.
+7. **Node and CLI internals (TYPES-10).** The socket's 21 ops typed from the same files. One day.
+8. **The apps (TYPES-11, loupe).** The v1 client regenerated from step 2's OpenAPI, with the standard JSON.
+9. **The switch (TYPES-12).** Core, the nodes, the CLI, the apps and every extension in one release; buf breaking
+   checks against it from then on.
+
+## Later
+
+- **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
+  each computation's inputs and output, marked "same inputs, same answer", so it can be cached by its inputs, reused,
+  and recomputed only when an input changes. Today each is cached by hand in its own way: references found in text
+  (text_refs), a file version's renditions, trace summaries (cached on disk), a task's post count (computed on every
+  read). One rule for all of them: derived, cached, recomputed when a named input changes. Not part of steps 1–7.
+
+- **WASM renderers** (James, 5918 [19376]): an extension ships a WASM function from its own message (its .proto) to
+  `repeated Block`; the apps draw the result natively, with no web view and no app code per extension. Sandboxed, on
+  every platform (wasmtime in the node and CLI; an interpreter such as WasmKit on iPhone and Mac, where there's no
+  JIT), and cacheable, since the same value gives the same blocks. Browser panels stay for what blocks can't express.
+  Further out: whole extensions as WASM, portable and sandboxed instead of a process per node.
+
+## Not checked
+
+- The plugin's size and the day counts are estimates.
+- buffa was read about (README and guide), not run; step 1 runs it.
+- No .proto has been written for the tagged stream messages yet; step 3 tries it.
+- The tools above were read about, not run.

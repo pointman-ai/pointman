@@ -1,0 +1,74 @@
+// Channels and threads. Routes, tools and commands are derived from the methods (types.md). DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+service ChannelService {
+  // Every channel you can read, and your DMs.
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // One channel.
+  rpc GetChannel(GetChannelRequest) returns (Channel);
+  // A new channel, open to the workspace.
+  rpc CreateChannel(CreateChannelRequest) returns (Channel);
+}
+
+service ThreadService {
+  // A channel's threads, the latest activity first.
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
+  // One thread: its title, and who's in it.
+  rpc GetThread(GetThreadRequest) returns (Thread);
+  // Start a thread: a title, and the first post's words.
+  rpc CreateThread(CreateThreadRequest) returns (Thread);
+}
+
+message ListChannelsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListChannelsResponse {
+  repeated Channel channels = 1;
+  PageInfo page = 2;
+}
+message GetChannelRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+}
+message CreateChannelRequest {
+  WorkspaceId workspace = 1;
+  // Its name, without the #.
+  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9-]{0,63}$"];
+  // What it's for, in a line.
+  optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
+}
+message ListThreadsRequest {
+  WorkspaceId workspace = 1;
+  // The channel whose threads to list.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+message ListThreadsResponse {
+  repeated Thread threads = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+message GetThreadRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+message CreateThreadRequest {
+  WorkspaceId workspace = 1;
+  // The channel to start it in.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+  // A short title.
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.min_len = 1];
+  // The first post's words.
+  string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+}
