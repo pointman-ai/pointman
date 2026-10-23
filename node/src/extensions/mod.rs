@@ -82,8 +82,11 @@ const PREPARE_WAIT: Duration = Duration::from_secs(10);
 /// A run's preparing by one extension this slow is logged.
 const SLOW_PREPARE: Duration = Duration::from_millis(500);
 
-/// Signing an extension's account in from the apps (MB-216; agent/sign_in.py).
-const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code"];
+/// Signing an extension's account in from the apps (MB-216; agent/sign_in.py), and one that finishes by itself
+/// once its page says yes (`credential.wait`, EXT-69).
+const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code", "credential.wait"];
+/// How long a sign-in that waits gives its extension: under core's 15 minutes for it (sign_ins.GIVE_UP_WAITING).
+const SIGN_IN_WAIT: Duration = Duration::from_secs(14 * 60);
 
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
@@ -1405,10 +1408,10 @@ impl Extensions {
             return self.panes.perform(host, cmd).await;
         }
         if SIGN_IN_KINDS.contains(&cmd.kind.as_str()) {
-            let out = if cmd.kind == "credential.sign_in" {
-                self.sign_in(&cmd.params).await
-            } else {
-                self.sign_in_code(&cmd.params).await
+            let out = match cmd.kind.as_str() {
+                "credential.sign_in" => self.sign_in(&cmd.params).await,
+                "credential.wait" => self.sign_in_wait(&cmd.params).await,
+                _ => self.sign_in_code(&cmd.params).await,
             };
             return match out {
                 Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
@@ -1897,7 +1900,31 @@ impl Extensions {
             .chars()
             .take(200)
             .collect();
-        Ok((format!("Open the link and sign in for {item}"), json!({"url": url, "prompt": prompt, "item": item})))
+        let mut out = json!({"url": url, "prompt": prompt, "item": item});
+        // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
+        if got.get("waits").and_then(Value::as_bool) == Some(true) {
+            let code: String = got.get("code").and_then(Value::as_str).unwrap_or("").chars().take(64).collect();
+            if code.is_empty() {
+                return Err(format!("{} said its sign-in waits but gave no code", host.manifest.extension.name));
+            }
+            out["code"] = json!(code);
+            out["waits"] = json!(true);
+        }
+        Ok((format!("Open the link and sign in for {item}"), out))
+    }
+
+    /// `credential.wait` (EXT-69): a sign-in that finishes by itself. The extension answers once its page has said
+    /// yes (GitHub's device flow), and the value is stored as `credential.code` stores it.
+    async fn sign_in_wait(&self, p: &Value) -> Result<(String, Value), String> {
+        let (host, form, item) = self.sign_in_form(p)?;
+        let sign_in = p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string();
+        let got = host
+            .call("credentials.wait", json!({"form": form.id, "session": sign_in}), SIGN_IN_WAIT, Duration::from_secs(30))
+            .await
+            .map_err(|e| e.message)?;
+        let value = got.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
+        let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
+        self.store_signed_in(&sign_in, &item, value).await
     }
 
     /// `credential.code`: core gives the pasted code once, the extension turns it into the value, and
@@ -1923,6 +1950,12 @@ impl Extensions {
             .map_err(|e| e.message)?;
         let value = got.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
+        self.store_signed_in(&sign_in, &item, value).await
+    }
+
+    /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine
+    /// core names. No message, result or log line has the value.
+    async fn store_signed_in(&self, sign_in: &str, item: &str, value: &str) -> Result<(String, Value), String> {
         let (status, made) =
             self.core("POST", "/v1/node/secrets", Map::new(), Some(json!({"sign_in": sign_in, "name": item}))).await?;
         if status >= 300 {

@@ -1443,11 +1443,16 @@ class ExtensionSignInStart(BaseModel):
 class ExtensionSignInOut(BaseModel):
     id: str | None = Field(None, examples=["sgn_12"], description="an account's sign-in, to follow and send "
                                                                   "the code to; none for an extension's own")
-    state: str = Field(description="starting | code (open `url`, then send the code) | open (open `url`; "
+    state: str = Field(description="starting | code (open `url`, then send the code) | waiting (show `code`, "
+                                   "open `url`: it finishes by itself once the page says yes) | open (open `url`; "
                                    "nothing to send) | storing | done | failed")
     job: str | None = Field(None, examples=["job_12"], description="the node's job that starts it")
     url: str | None = Field(None, description="the sign-in page, once the node has it")
     prompt: str | None = Field(None, description="what to tell the person about the code")
+    code: str | None = Field(None, examples=["B6A7-33B7"], description="waiting: the code the person enters on "
+                                                                         "the page, to show large with a Copy button")
+    waits: bool = Field(False, description="nothing is sent back: the sign-in finishes once the page says yes "
+                                           "(EXT-69)")
     item: str | None = Field(None, description="the vault item it stores, like rota.work")
     version: int | None = Field(None, description="the version stored, once done")
     error: str | None = None

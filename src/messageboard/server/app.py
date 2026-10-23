@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -2168,6 +2168,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if r["kind"] == "agent.prompt" and (body.result or {}).get("reason") == waking.RUN_ENDED:
                     waking.wake_again(conn, r)    # its run had ended: they wake it in a new one now (MB-520)
                 unheard.refused(conn, r, body.message)   # and if it's stuck on a question, the thread is told
+        if r["kind"] == sign_ins.START and body.status == "done" and r["status"] != "done":
+            with db.transaction(conn):
+                sign_ins.started(conn, rid)       # one that waits for its page: its node waits for it now (EXT-69)
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 docs.on_done(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
