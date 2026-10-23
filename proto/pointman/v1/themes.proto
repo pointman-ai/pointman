@@ -1,0 +1,23 @@
+// Your own themes (MB-382; docs/dev/themes.md § Sync): theme files, the same on every device of yours and in
+// ~/.config/pointman/themes/ on the machines you approved. The built-in ones aren't here: the apps bundle themes/.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+// One of your theme files.
+message Theme {
+  option (google.api.resource) = {
+    type: "pointman.ai/Theme"
+    pattern: "me/themes/{theme}"
+  };
+  // Its file's name, and the [theme] id in it.
+  ThemeId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // The file, as written: checked against themes/schema.toml.
+  string toml = 2;
+  google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

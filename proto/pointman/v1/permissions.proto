@@ -1,0 +1,65 @@
+// Permission rules in a machine's ~/.claude/settings.json (permissions.py, docs/dev/permissions.md; MB-335): anyone in
+// a thread asks for one, as a card there; an owner approves it signed by their device, or declines it; the machine's
+// node checks the signature again and adds the rule.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "pointman/v1/ids.proto";
+
+// Which list in the settings file a rule is in.
+enum PermissionList {
+  PERMISSION_LIST_UNSPECIFIED = 0;
+  PERMISSION_LIST_ALLOW = 1;                  // permissions.allow
+  PERMISSION_LIST_ASK = 2;                    // permissions.ask
+  PERMISSION_LIST_DENY = 3;                   // permissions.deny
+  PERMISSION_LIST_AUTO_MODE_ALLOW = 4;        // autoMode.allow: in words
+  PERMISSION_LIST_AUTO_MODE_ENVIRONMENT = 5;  // autoMode.environment: in words
+}
+
+// A rule asked for, as its card shows it. A signed approval names it, its rule, list, machine and file.
+message Permission {
+  option (google.api.resource) = {
+    type: "pointman.ai/Permission"
+    pattern: "workspaces/{workspace}/permissions/{permission}"
+  };
+  PermissionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
+  string rule = 2;
+  PermissionList list = 3;
+  // Whose settings file.
+  MachineId machine = 4;
+  // The file, like ~/.claude/settings.json.
+  string file = 5;
+  // What it's for, in a line.
+  string why = 6;
+  MemberId asked_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  State state = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who approved or declined it.
+  optional MemberId decided_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The device that signed the approval: its fingerprint.
+  optional string device = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What the node said: added, or why it couldn't.
+  optional string result = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPEN = 1;
+    STATE_APPROVED = 2;  // its node is adding it
+    STATE_ADDED = 3;
+    STATE_FAILED = 4;
+    STATE_DECLINED = 5;
+  }
+}
+
+// A rule in a machine's settings file now, as its node read it.
+message PermissionRule {
+  option (google.api.resource) = {
+    type: "pointman.ai/PermissionRule"
+    pattern: "workspaces/{workspace}/machines/{machine}/permissionRules/{permission_rule}"
+  };
+  PermissionList list = 1;
+  string rule = 2;
+}

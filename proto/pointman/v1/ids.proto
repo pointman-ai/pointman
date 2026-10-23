@@ -277,3 +277,17 @@ message ObjectId {
     string url = 30;  // a link outside Pointman
   }
 }
+
+// Files (typesfiles, TYPES-5): ids that aren't a prefix and a number.
+
+// An upload's id is random, not a number: 32 hex digits.
+message UploadId {
+  option (pointman.v1.id_prefix) = "upl";
+  string value = 1 [(buf.validate.field).string.pattern = "^upl_[0-9a-f]{32}$"];
+}
+
+// A theme's id is its own name, the [theme] id in its file (dusk), not a number: a-z, 0-9 and -, 2 to 32,
+// starting with a letter.
+message ThemeId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$"];
+}

@@ -1,0 +1,118 @@
+// Memory (memory.py, thread 7286): what a member keeps for itself, and what recall finds in it and in the posts the
+// member can see. Nobody else's memories: an agent's are its own.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+// One statement a member keeps, with the posts it comes from. Only that member sees it.
+message Memory {
+  option (google.api.resource) = {
+    type: "pointman.ai/Memory"
+    pattern: "workspaces/{workspace}/memories/{memory}"
+    plural: "memories"
+    singular: "memory"
+  };
+  MemoryId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What kind of thing it is.
+  Kind kind = 2;
+  // One statement that stands alone.
+  string text = 3;
+  // The posts it comes from, each with its thread.
+  repeated Source sources = 4;
+  google.protobuf.Timestamp created_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_FACT = 1;
+    KIND_DECISION = 2;
+    KIND_PREFERENCE = 3;
+    KIND_TODO = 4;
+    KIND_NOTE = 5;
+  }
+
+  // A post a memory came from, and the thread it's in.
+  message Source {
+    PostId post = 1;
+    ThreadId thread = 2;
+  }
+}
+
+// One of recall's results: a memory of yours or a post you can see, with its fused score and its rank in each
+// lane that found it (0 is first).
+message RecallHit {
+  double score = 1;
+  // Each lane that found it (words, meaning…), with its rank there.
+  map<string, int32> lanes = 2;
+  oneof found {
+    Memory memory = 3;
+    RecallPost post = 4;
+  }
+}
+
+// A post recall found, with its thread, the posts around it and your memories that cite it.
+message RecallPost {
+  PostId id = 1;
+  ThreadId thread = 2;
+  ChannelId channel = 3;
+  MemberId author = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // Its words.
+  string text = 6;
+  // Your memories that cite it.
+  repeated Citing memories = 7;
+  // The posts just before and after it in its thread.
+  repeated NearPost before = 8;
+  repeated NearPost after = 9;
+
+  // A memory of yours that cites the post: the post comes back in its place.
+  message Citing {
+    MemoryId id = 1;
+    Memory.Kind kind = 2;
+    string text = 3;
+  }
+}
+
+// A post beside one recall found.
+message NearPost {
+  PostId id = 1;
+  MemberId author = 2;
+  google.protobuf.Timestamp created_at = 3;
+  string text = 4;
+}
+
+// A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see.
+message RecallNote {
+  MemoryId id = 1;
+  Kind kind = 2;
+  // What it's about, in a few words.
+  optional string about = 3;
+  string text = 4;
+  ThreadId thread = 5;
+  // The posts it comes from.
+  repeated PostId posts = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  double score = 8;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_DECISION = 1;
+    KIND_CAUSE = 2;
+    KIND_FACT = 3;
+    KIND_STATUS = 4;
+    KIND_OWNER = 5;
+  }
+}
+
+// Where recall looks.
+enum RecallScope {
+  RECALL_SCOPE_UNSPECIFIED = 0;  // all
+  RECALL_SCOPE_MINE = 1;         // your memories only
+  RECALL_SCOPE_BOARD = 2;        // the posts you can see and the board's notes
+  RECALL_SCOPE_ALL = 3;          // both
+}
