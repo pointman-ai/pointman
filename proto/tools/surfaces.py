@@ -59,6 +59,11 @@ def main(pb_path: str, gen: str) -> dict:
     fds, resource_pb2, options_pb2, validate_pb2, behavior_pb2 = load(pb_path, gen)
     OUTPUT_ONLY, IDENTIFIER, REQUIRED = 3, 8, 2   # google.api.FieldBehavior
     messages: dict[str, tuple] = {}   # full name -> (DescriptorProto, its comments, its path)
+    enums: dict[str, list[str]] = {}  # full name -> its values as people type them (normal, not PRIORITY_NORMAL)
+
+    def words(enum) -> list[str]:
+        prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
+        return [v.name.removeprefix(prefix).lower() for v in enum.value if not v.name.endswith("UNSPECIFIED")]
     resources: dict[str, str] = {}    # short name -> pattern
 
     def walk(f, msg, prefix, path, notes):
@@ -68,11 +73,15 @@ def main(pb_path: str, gen: str) -> dict:
             resources[msg.name] = msg.options.Extensions[resource_pb2.resource].pattern[0]
         for i, inner in enumerate(msg.nested_type):
             walk(f, inner, full, path + (3, i), notes)
+        for e in msg.enum_type:
+            enums[f"{full}.{e.name}"] = words(e)
 
     for f in fds.file:
         notes = comments(f)
         for i, m in enumerate(f.message_type):
             walk(f, m, f".{f.package}", (4, i), notes)
+        for e in f.enum_type:
+            enums[f".{f.package}.{e.name}"] = words(e)
 
     def field_doc(msg_full: str, field) -> dict:
         msg, notes, path = messages[msg_full]
@@ -91,8 +100,8 @@ def main(pb_path: str, gen: str) -> dict:
                 typ = f"{base} id or " + {"project": "key", "member": "handle"}.get(base, "ref")
             else:
                 typ = f"{short[:-2].lower()} id" if short.endswith("Id") else short
-        elif field.type == 14:
-            typ = "one of " + field.type_name.rsplit(".", 1)[-1]
+        elif field.type == 14:   # an enum: its values as people type them
+            typ = "one of " + ", ".join(enums.get(field.type_name, [field.type_name.rsplit(".", 1)[-1]]))
         else:
             typ = SCALARS.get(field.type, "text")
         limits = []
@@ -193,8 +202,16 @@ def main(pb_path: str, gen: str) -> dict:
                             d = field_doc(req_full, fl)
                             d["type"] = f"{held[0].name} (JSON file)"
                             docs.append(d)
-                        else:
-                            docs += settable(fl.type_name, verb == "Update")
+                        else:   # a list is changed by its _add and _remove when the request has them
+                            edits = {n[:-4] for n in fields if n.endswith("_add")}
+                            docs += [d for d in settable(fl.type_name, verb == "Update") if d["name"] not in edits]
+                        continue
+                    if fl.name.endswith(("_add", "_remove")):
+                        d = field_doc(req_full, fl)
+                        base = fl.name.rsplit("_", 1)[0]
+                        d["doc"] = (f"Add to its {base}, keeping what's there." if fl.name.endswith("_add")
+                                    else f"Take these from its {base}.")
+                        docs.append(d)
                         continue
                     if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
                         docs += [{"name": "after", "type": "text", "required": False, "optional": True,

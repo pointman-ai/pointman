@@ -77,14 +77,14 @@ message ItemRef {
 message TaskRef {
   oneof kind {
     TaskId id = 1;
-    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$"];  // MB-12
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"];  // MB-12
   }
 }
 
 message EpicRef {
   oneof kind {
     EpicId id = 1;
-    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$"];
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"];
   }
 }
 
@@ -92,28 +92,42 @@ message EpicRef {
 message ProjectRef {
   oneof kind {
     ProjectId id = 1;
-    string key = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}$"];
+    string key = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{1,9}$"];
   }
 }
 
 // What tasks, epics, projects and initiatives share: who, when, how far.
 message Work {
+  // What it is, in a line.
   string title = 1 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = REQUIRED];
+  // What done means, and anything else worth knowing.
   optional string body = 2 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // Its kind: task, bug, feature, or one of the workspace's own.
   string kind = 3;               // a Kind's name
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];       // changed by a transition
   optional Outcome outcome = 5 [(google.api.field_behavior) = OUTPUT_ONLY];  // once closed
+  // Who owns it.
   optional MemberId owner = 6;
+  // Who does the work.
   repeated MemberId doers = 7;
+  // Who reviews it before it's done.
   repeated MemberId reviewers = 8;
+  // Free words to group it by.
   repeated string labels = 9;    // free words on the item
+  // What must close before it can start.
   repeated ItemRef needs = 10;   // open ones make it wait
   repeated ItemRef relates = 11;
+  // Pages about it: PRs, docs, designs.
   repeated string links = 12;    // pages about it
+  // Evidence that closes it by itself, like pr.merged.
   repeated string done_when = 13;
+  // When work is planned to start.
   optional google.type.Date start = 14;
+  // When it should be done.
   optional google.type.Date target = 15;
+  // When it must be done, and why in `why`.
   optional google.type.Date deadline = 16;
+  // Why it matters, in the asker's words with a link to their post.
   optional string why = 17 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   google.protobuf.Timestamp created_at = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp updated_at = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -169,12 +183,18 @@ message Task {
   string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-12
   repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
   ProjectId project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create, changed by a move
+  // The epic it sits under.
   optional EpicId epic = 5;
   Work work = 6;
+  // The sprint it's planned in.
   optional SprintId sprint = 7;
+  // The milestone it counts toward.
   optional MilestoneId milestone = 8;
+  // The task it duplicates, when closed as a duplicate.
   optional TaskId duplicate_of = 9;
+  // How urgent it is.
   optional Priority priority = 10;
+  // Its size, in points or hours: 0 to 1,000.
   optional double estimate = 11;
   string rank = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
   enum Priority {

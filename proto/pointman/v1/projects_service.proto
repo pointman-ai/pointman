@@ -30,6 +30,8 @@ service TaskService {
   rpc TransitionTask(TransitionTaskRequest) returns (Task);
   // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
   rpc MoveTask(MoveTaskRequest) returns (Task);
+  // Put a task just before or after another, in the one manual order boards and backlogs use.
+  rpc RankTask(RankTaskRequest) returns (Task);
 }
 
 message ListProjectsRequest {
@@ -85,6 +87,19 @@ message UpdateTaskRequest {
   Task changes = 3;
   // Which of them to change: the fields given.
   google.protobuf.FieldMask update_mask = 4;
+  // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
+  repeated string links_add = 10;
+  repeated string links_remove = 11;
+  repeated string labels_add = 12;
+  repeated string labels_remove = 13;
+  repeated MemberRef doers_add = 14;
+  repeated MemberRef doers_remove = 15;
+  repeated MemberRef reviewers_add = 16;
+  repeated MemberRef reviewers_remove = 17;
+  repeated ItemRef needs_add = 18;
+  repeated ItemRef needs_remove = 19;
+  repeated ItemRef relates_add = 20;
+  repeated ItemRef relates_remove = 21;
 }
 message TransitionTaskRequest {
   WorkspaceId workspace = 1;
@@ -108,4 +123,14 @@ message MoveTaskRequest {
   ProjectRef to = 3 [(buf.validate.field).required = true];
   // An epic in that project to put it under: its id or ref.
   optional EpicRef epic = 4;
+}
+
+message RankTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // Put it just before this task.
+  optional TaskRef before = 3;
+  // Or just after this one.
+  optional TaskRef after = 4;
 }
