@@ -1791,7 +1791,7 @@ pub mod tests {
         assert_eq!(items.default, json!(["today", "needs_you", "extensions", "board"]));
         assert_eq!(coerce(items, "board, today,board").unwrap(), json!(["board", "today"]));
         assert_eq!(coerce(items, "channels").unwrap_err(),
-                   "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines");
+                   "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, workflows");
 
         let groups = key("app.sidebar.groups");
         let typed = r#"[{"name": " Work ", "folded": true, "channels": [3, 5]}, {"name": "Later", "channels": []}]"#;
