@@ -168,8 +168,8 @@ final class PaneHub: PaneLink {
     private func reportHeld() {
         guard heldDue, let socket, inFlight.isEmpty, opening == 0 else { return }
         heldDue = false
-        var ids = Set(panes.values.filter { !$0.unopened }.map(\.id))
-        for (_, kept) in parked where !kept.pane.unopened { ids.insert(kept.pane.id) }
+        var ids = Set(panes.values.filter { !$0.unopened }.flatMap(\.everyID))         // a group's: each machine's
+        for (_, kept) in parked where !kept.pane.unopened { ids.formUnion(kept.pane.everyID) }
         socket.send(["t": "panes_held", "ids": ids.sorted()])
         Self.log.notice("panes held, told core: \(ids.sorted().joined(separator: " "), privacy: .public)")
     }
@@ -199,9 +199,10 @@ final class PaneHub: PaneLink {
         if (try? await streaming.value) == nil, !reconnecting {         // no stream yet: it comes back by itself
             Task { await self.dropped() }
         }
-        let mine = early.filter { $0["id"] as? String == pane.id }
-        early.removeAll { $0["id"] as? String == pane.id }
-        mine.forEach(pane.receive)
+        let ids = Set(pane.everyID)                                    // a group's other machines' frames too
+        let mine = early.filter { ($0["id"] as? String).map(ids.contains) ?? false }
+        early.removeAll { ($0["id"] as? String).map(ids.contains) ?? false }
+        for frame in mine { if let id = frame["id"] as? String { pane.session(for: id)?.receive(frame) } }
         if !wasUp, !pane.unopened, mine.isEmpty { pane.resend() }
         return pane
     }
@@ -229,11 +230,12 @@ final class PaneHub: PaneLink {
         let wasOpen: Bool
         if case .closed = pane.phase { wasOpen = false } else { wasOpen = !pane.unopened }
         if case .away = pane.phase { pane.close(); return }             // its node went: core closed it already
+        let ids = pane.everyID
         pane.close()
         guard wasOpen else { return }
         Self.log.notice("pane \(pane.id, privacy: .public) closed (\(why, privacy: .public)): \(Self.name(pane.request), privacy: .public)")
-        let id = pane.id, closer = closer
-        Task { try? await closer(id) }
+        let closer = closer
+        Task { for id in ids { try? await closer(id) } }                // a group's: each machine's pane
     }
 
     private static func name(_ r: PaneRequest?) -> String { r.map { "\($0.ext)/\($0.open)" } ?? "?" }
@@ -359,7 +361,7 @@ final class PaneHub: PaneLink {
     /// closed for a reason that passes opens again, `gone` (core no longer holds it) at once.
     func take(_ frame: [String: Any]) {
         guard let t = frame["t"] as? String, t == "pane" || t == "pane_ctl", let id = frame["id"] as? String else { return }
-        if let pane = panes.values.first(where: { $0.id == id }) {
+        if let pane = panes.values.lazy.compactMap({ $0.session(for: id) }).first {   // a group's member too
             pane.receive(frame)
             if t == "pane_ctl", frame["op"] as? String == "closed", pane.reopens {
                 retryWaiting(first: frame["reason"] as? String == "gone" ? .milliseconds(200) : .seconds(15))

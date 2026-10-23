@@ -1057,6 +1057,7 @@ private struct TraceCompact: View {
         let axis = tree.axis(scope: nil, now: now)
         let first = trace.spans.map(\.start).min() ?? 0
         let agents = tree.roots.filter { tree.spans[$0].kind == .agent }.count
+        let machines = trace.machines.count
         let took = trace.state == .live ? now - first : trace.totals.ms ?? trace.last - first
         Button(action: openWhole) {
             VStack(alignment: .leading, spacing: Space.xs) {
@@ -1064,7 +1065,8 @@ private struct TraceCompact: View {
                     Image(systemName: "sparkle").foregroundStyle(Tone.working)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(trace.title).fontWeight(.semibold).lineLimit(1)
-                        Text(["\(agents) agent\(agents == 1 ? "" : "s")", TraceText.duration(took), TraceText.money(trace.totals.cost)]
+                        Text(["\(agents) agent\(agents == 1 ? "" : "s")" + (machines > 1 ? " on \(machines) machines" : ""),
+                              TraceText.duration(took), TraceText.money(trace.totals.cost)]
                             .joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
                     }

@@ -345,6 +345,164 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(a.to, b.to, "a second later the bars that don't run stay put")
     }
 
+    // MARK: every machine (EXT-65)
+
+    /// The real trace split across two machines by agent, the second's clock 30 s later, as Trace sends each.
+    static func split() throws -> (whole: PaneTrace, parts: [PaneTrace.Part]) {
+        var whole = try trace(fixture())
+        whole.thread = "17856"
+        let mine: Set<String> = ["pm-cli", "cairn", "editor"]
+        var a = whole, b = whole
+        a.spans = whole.spans.filter { mine.contains($0.agent ?? "") }
+        b.spans = whole.spans.filter { !mine.contains($0.agent ?? "") }.map { s in
+            var s = s
+            s.start -= 30_000
+            s.end = s.end.map { $0 - 30_000 }
+            return s
+        }
+        b.started = whole.started?.addingTimeInterval(30)
+        a.totals = .init(ms: nil, cost: 30, tokens: 100, llmCalls: 10, toolCalls: 20, errors: 1)
+        b.totals = .init(ms: nil, cost: 39.41, tokens: 200, llmCalls: 5, toolCalls: 7, errors: 2)
+        return (whole, [.init(machine: "mac-m4", block: "tr", trace: a), .init(machine: "nixos", block: "tr", trace: b)])
+    }
+
+    /// Every machine's agents in one waterfall (James, 17979 [18763]): ids prefixed with their machine, times moved onto
+    /// the earliest start, the totals added up again, and each agent's machine in its dim detail.
+    func testEveryMachinesAgentsInOneWaterfall() throws {
+        let (whole, parts) = try Self.split()
+        let merged = try XCTUnwrap(PaneTrace.merged(parts))
+        XCTAssertEqual(merged.spans.count, whole.spans.count)
+        XCTAssertEqual(merged.started, whole.started)
+        let tree = PaneTrace.Tree(merged)
+        XCTAssertEqual(tree.roots.map { merged.spans[$0].id },
+                       ["mac-m4/a:pm-cli", "mac-m4/a:cairn", "mac-m4/a:editor", "nixos/a:search", "nixos/a:routeman",
+                        "nixos/a:secfix-spark", "nixos/a:secfix-libs"])
+        for s in merged.spans {
+            let own = try XCTUnwrap(PaneTrace.origin(s.id))
+            let was = try XCTUnwrap(whole.spans.first { $0.id == own.span })
+            XCTAssertEqual(s.start, was.start, accuracy: 0.5, s.id)
+            XCTAssertEqual(s.parent, was.parent.map { "\(own.machine)/\($0)" })
+        }
+        XCTAssertEqual(merged.totals.cost ?? 0, 69.41, accuracy: 0.001)
+        XCTAssertEqual(merged.totals.tokens, 300)
+        XCTAssertEqual(merged.totals.errors, 3)
+        XCTAssertEqual(merged.machines, ["mac-m4", "nixos"])
+        XCTAssertEqual(tree.groups.count, PaneTrace.Tree(whole).groups.count, "repeats group as before")
+        XCTAssertEqual(TraceText.dim(merged.spans[tree.roots[3]]), "Opus 5.5 · nixos")
+        XCTAssertEqual(TraceText.kind(merged.spans[tree.roots[0]]), "Agent · Opus 5.5 · on mac-m4")
+    }
+
+    /// The same agent on two machines (`a:pm-cli` after a move; patchbay [18773]) is two rows, and each card's `open`
+    /// goes back to its own machine's pane with that pane's own ids (loupe [18774]).
+    func testTheSameAgentOnTwoMachinesOpensOnItsOwn() throws {
+        func part(_ machine: String, _ block: String, at: Double) -> PaneTrace.Part {
+            .init(machine: machine, block: block, trace: PaneTrace(title: "17979", state: .live, started: Date(timeIntervalSince1970: 1_800_000_000),
+                totals: .init(), spans: [
+                    .init(id: "a:pm-cli", kind: .agent, name: "@pm-cli", agent: "pm-cli", start: at, state: .running),
+                    .init(id: "r:1", parent: "a:pm-cli", kind: .run, name: "Run 1", agent: "pm-cli", start: at, state: .running),
+                    .init(id: "t:1", parent: "r:1", kind: .tool, name: "Bash", agent: "pm-cli", start: at + 10, end: at + 20, state: .ok)],
+                thread: "17979"))
+        }
+        let parts = [part("mac-m4", "tr", at: 0), part("nixos", "tr-n", at: 5_000)]
+        let merged = try XCTUnwrap(PaneTrace.merged(parts))
+        let tree = PaneTrace.Tree(merged)
+        XCTAssertEqual(tree.roots.map { merged.spans[$0].id }, ["mac-m4/a:pm-cli", "nixos/a:pm-cli"], "two rows, not one")
+        XCTAssertEqual(tree.children[tree.roots[1]].map { merged.spans[$0].id }, ["nixos/r:1"])
+
+        // the group's two panes, on one link: a card's open goes to the pane of the span's machine, unprefixed
+        final class Sent: PaneLink {
+            var frames: [[String: Any]] = []
+            func send(_ frame: [String: Any]) { frames.append(frame) }
+        }
+        let link = Sent()
+        let lead = PaneSession(PaneOpened(id: "pane_1", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, group: [
+            PaneOpened(id: "pane_1", extension: "trace", machine: "mac-m4", state: "open", format: .blocks),
+            PaneOpened(id: "pane_2", extension: "trace", machine: "nixos", state: "open", format: .blocks)]), link: link)
+        XCTAssertEqual(lead.everyID, ["pane_1", "pane_2"])
+        let withAway = PaneSession(PaneOpened(id: "pane_1", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, group: [
+            PaneOpened(id: "pane_1", extension: "trace", machine: "mac-m4", state: "open", format: .blocks),
+            PaneOpened(extension: "trace", machine: "jamess-macbook-air", state: "away", format: .blocks,
+                       snapshot: .init(format: .blocks, blocks: .array([])))]), link: link)
+        XCTAssertEqual(withAway.members.map(\.machine), ["jamess-macbook-air"], "an away machine is in the group, with its snapshot")
+        XCTAssertEqual(withAway.members.first?.phase, .away(asOf: nil))
+        XCTAssertEqual(withAway.everyID, ["pane_1"], "and has no pane to close")
+        let panes = [lead] + lead.members
+        for span in ["nixos/t:1", "mac-m4/t:1"] {
+            let home = try XCTUnwrap(PaneTrace.home(of: span, in: parts))
+            let pane = try XCTUnwrap(panes.first { $0.machine == home.part.machine })
+            pane.send(.openSpan(block: home.part.block, span: home.span))
+        }
+        let sent = link.frames.map { ($0["id"] as? String ?? "", ($0["event"] as? [String: Any])?["block"] as? String ?? "",
+                                      ($0["event"] as? [String: Any])?["span"] as? String ?? "") }
+        XCTAssertEqual(sent.map { $0.0 }, ["pane_2", "pane_1"])
+        XCTAssertEqual(sent.map { $0.1 }, ["tr-n", "tr"])
+        XCTAssertEqual(sent.map { $0.2 }, ["t:1", "t:1"])
+        XCTAssertNil(PaneTrace.home(of: "t:1", in: parts), "a span that isn't merged has no machine to go to")
+    }
+
+    /// One Live list from every machine: a thread with runs on two machines is one trace, live while either part is,
+    /// and the running ones come first.
+    func testLiveJoinsAThreadAcrossMachines() throws {
+        let (_, parts) = try Self.split()
+        func compact(_ p: PaneTrace.Part, live: Bool, thread: String? = nil, started: Date? = nil) -> PaneTrace.Part {
+            var t = p.trace
+            t.compact = true
+            t.state = live ? .live : .done
+            if let thread { t.thread = thread }
+            if let started { t.started = started }
+            return .init(machine: p.machine, block: "\(p.machine)-\(t.thread ?? "")", trace: t)
+        }
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        let list = PaneTrace.live([compact(parts[0], live: false), compact(parts[1], live: true),
+                                   compact(parts[0], live: false, thread: "999", started: old),
+                                   compact(parts[0], live: true, thread: "500", started: old)])
+        XCTAssertEqual(list.map(\.id), ["thread:17856", "thread:500", "thread:999"], "running ones first, newest first, then the ended")
+        XCTAssertEqual(list[0].trace.state, .live, "live while either machine's part is")
+        XCTAssertEqual(list[0].trace.machines, ["mac-m4", "nixos"])
+        XCTAssertEqual(list[0].trace.spans.count, parts[0].trace.spans.count + parts[1].trace.spans.count)
+        XCTAssertEqual(list[1].trace.machines, ["mac-m4"])
+    }
+
+    /// The hub keeps a group as one pane in its slot: each machine's frames reach its own pane (even one that beats the
+    /// open's answer), and closing the slot closes every machine's pane on core.
+    func testAGroupIsOnePaneInItsSlot() async throws {
+        var sockets: [PaneHubTests.FakeSocket] = []
+        var deleted: [String] = []
+        let early: [String: Any] = ["t": "pane", "id": "pane_2", "seq": 0, "op": "set",
+                                    "blocks": [["type": "empty", "id": "e", "title": "Nothing running"]]]
+        let hub = PaneHub(connect: {
+            let s = PaneHubTests.FakeSocket()
+            sockets.append(s)
+            return s
+        }, open: { r in
+            try? await Task.sleep(for: .milliseconds(20))
+            sockets.last?.push(early)                                    // nixos is quicker than core's answer
+            try? await Task.sleep(for: .milliseconds(20))
+            let each = ["mac-m4", "nixos", "jamess-macbook-air"].enumerated().map { i, m in
+                PaneOpened(id: "pane_\(i + 1)", extension: r.ext, machine: m, state: "opening", format: .blocks)
+            }
+            var first = each[0]
+            first.group = each
+            return first
+        }, close: { deleted.append($0) })
+        let slot = try await hub.open(PaneRequest(ext: "trace", open: "live", target: .object([:])))
+        let lead = try XCTUnwrap(hub.session(slot))
+        XCTAssertEqual(lead.everyID, ["pane_1", "pane_2", "pane_3"])
+        XCTAssertEqual(lead.members.map(\.machine), ["nixos", "jamess-macbook-air"])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(lead.members[0].content, "the frame that beat the answer reached nixos's pane")
+        sockets[0].push(["t": "pane", "id": "pane_3", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "markdown": "air"]]])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(lead.members[1].content)
+        XCTAssertNil(lead.content, "each machine's frames to its own pane")
+        PaneHub.parkFor = .milliseconds(30)
+        defer { PaneHub.parkFor = .seconds(2) }
+        hub.close(slot)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(Set(deleted), ["pane_1", "pane_2", "pane_3"], "every machine's pane closed on core")
+        sockets.forEach { $0.close() }
+    }
+
     // MARK: words
 
     func testWords() {
@@ -447,6 +605,43 @@ final class PaneTraceRenderTests: XCTestCase {
         let list = [PaneBlock(id: "now", type: "waterfall", kind: .waterfall(running)),
                     PaneBlock(id: "earlier", type: "waterfall", kind: .waterfall(ended))]
         try await shoot("live-list", in: dir) { self.pane(PaneBlocksView(blocks: list, enabled: true) { _ in }) }
+
+        // EXT-65: a pane opened on every machine. A thread's waterfall from two machines, and the Live list of three,
+        // the Air with nothing running
+        let (_, parts) = try PaneTraceTests.split()
+        func opened(_ id: String, _ machine: String, _ blocks: [[String: Any]]) throws -> PaneOpened {
+            let value = try XCTUnwrap(PaneJSON.value(blocks))
+            return PaneOpened(id: id, extension: "trace", machine: machine, state: "open", format: .blocks, title: "Trace",
+                              snapshot: .init(format: .blocks, title: "Trace", blocks: value))
+        }
+        func waterfallBlock(_ t: PaneTrace, id: String = "tr", compact: Bool = false) throws -> [String: Any] {
+            var o: [String: Any] = ["type": "waterfall", "id": id, "title": t.title, "state": t.state.rawValue,
+                                    "thread": t.thread ?? "", "compact": compact,
+                                    "totals": ["cost_usd": t.totals.cost ?? 0, "tokens": t.totals.tokens ?? 0]]
+            o["started"] = t.started.map { ISO8601DateFormatter().string(from: $0) }
+            o["spans"] = t.spans.map { s -> [String: Any] in
+                var x: [String: Any] = ["id": s.id, "kind": s.kind.rawValue, "name": s.name, "detail": s.detail,
+                                        "start_ms": s.start, "state": s.state.rawValue]
+                x["parent"] = s.parent
+                x["agent"] = s.agent
+                x["model"] = s.model
+                x["service"] = s.service
+                x["end_ms"] = s.end
+                x["cost_usd"] = s.cost
+                return x
+            }
+            return o
+        }
+        var waterfall = try opened("pane_1", "mac-m4", [waterfallBlock(parts[0].trace)])
+        waterfall.group = [waterfall, try opened("pane_2", "nixos", [waterfallBlock(parts[1].trace)])]
+        try await shoot("group-waterfall", in: dir) {
+            self.pane(PaneView(pane: PaneSession(waterfall, link: nil)).environment(\.paneScrolls, true))
+        }
+        var liveGroup = try opened("pane_3", "mac-m4", [waterfallBlock(parts[0].trace, id: "now", compact: true)])
+        liveGroup.group = [liveGroup, try opened("pane_4", "nixos", [waterfallBlock(parts[1].trace, id: "now", compact: true)]),
+                           try opened("pane_5", "jamess-macbook-air", [["type": "empty", "id": "e", "title": "Nothing running",
+                                                                      "note": "Agents' work on jamess-macbook-air shows here."]])]
+        try await shoot("group-live", in: dir) { self.pane(PaneView(pane: PaneSession(liveGroup, link: nil))) }
     }
 }
 #endif

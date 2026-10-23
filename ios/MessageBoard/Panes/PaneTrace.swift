@@ -20,6 +20,8 @@ struct PaneTrace: Hashable {
     var compact = false
     /// the thread it traces: ↩ on a compact one runs `/trace thread <n>`
     var thread: String?
+    /// the machine whose agents these are (Trace 0.1.3); a trace merged from several has none
+    var machine: String?
 
     struct Totals: Hashable {
         var ms: Double?
@@ -35,7 +37,7 @@ struct PaneTrace: Hashable {
         enum Kind: String, Hashable { case agent, run, llm, tool, task }
         enum State: String, Hashable { case running, ok, error }
 
-        let id: String
+        var id: String
         var parent: String?
         let kind: Kind
         var name: String
@@ -57,6 +59,8 @@ struct PaneTrace: Hashable {
         /// at most 300 characters each, patched in once its card asks
         var input: String?
         var output: String?
+        /// the machine it ran on: an agent's and a run's (Trace 0.1.3), and every span of a merged trace
+        var machine: String?
 
         /// a model or tool call: the leaves the axis measures work by
         var isCall: Bool { kind == .llm || kind == .tool }
@@ -492,6 +496,92 @@ extension PaneTrace.Tree {
     }
 }
 
+// MARK: - several machines
+
+// A trace pane opens on every machine that runs Trace (EXT-65; James, 17979 [18763]: "I would expect traces to show
+// me all activity across all nodes"), and each machine sends only its own agents. These make them one: a thread's
+// waterfall from every machine, and one Live list where a thread with runs on several machines is one trace. Span
+// ids repeat across machines (`a:<handle>` after a move; patchbay [18773]), so a merged span's id is its machine and
+// its own id, `mac-m4/a:pm-cli`; an input goes back to the pane it came from with the span's own id (loupe [18774]).
+
+extension PaneTrace {
+    /// One machine's part: its name, its block's id there, and its trace.
+    struct Part {
+        let machine: String
+        let block: String
+        let trace: PaneTrace
+    }
+
+    /// A merged span's machine and its own id there; nil for one that isn't merged.
+    static func origin(_ id: String) -> (machine: String, span: String)? {
+        guard let cut = id.firstIndex(of: "/") else { return nil }
+        return (String(id[..<cut]), String(id[id.index(after: cut)...]))
+    }
+
+    /// Where an input on a merged span goes: the part (machine and block) it came from, and its own id there.
+    static func home(of span: String, in parts: [Part]) -> (part: Part, span: String)? {
+        guard let o = origin(span), let part = parts.first(where: { $0.machine == o.machine }) else { return nil }
+        return (part, o.span)
+    }
+
+    /// Several machines' traces of one thread as one: every span, its id and parent prefixed with its machine, its
+    /// times moved onto the earliest `started`, and the totals added up again (each part's are its own machine's).
+    /// Live while any part is.
+    static func merged(_ parts: [Part]) -> PaneTrace? {
+        guard let first = parts.first else { return nil }
+        let base = parts.compactMap(\.trace.started).min()
+        var spans: [Span] = []
+        var length = 0.0
+        for p in parts {
+            let shift = p.trace.started.flatMap { s in base.map { s.timeIntervalSince($0) * 1000 } } ?? 0
+            for var s in p.trace.spans {
+                s.id = "\(p.machine)/\(s.id)"
+                s.parent = s.parent.map { "\(p.machine)/\($0)" }
+                s.start += shift
+                s.end = s.end.map { $0 + shift }
+                s.machine = s.machine ?? p.trace.machine ?? p.machine
+                spans.append(s)
+            }
+            length = Swift.max(length, shift + p.trace.last)
+        }
+        func sum(_ key: KeyPath<Totals, Double?>) -> Double? {
+            let given = parts.compactMap { $0.trace.totals[keyPath: key] }
+            return given.isEmpty ? nil : given.reduce(0, +)
+        }
+        let totals = Totals(ms: length, cost: sum(\.cost), tokens: sum(\.tokens), tokensCached: sum(\.tokensCached),
+                            llmCalls: sum(\.llmCalls), toolCalls: sum(\.toolCalls), errors: sum(\.errors))
+        return PaneTrace(title: parts.first { !$0.trace.title.isEmpty }?.trace.title ?? first.trace.title,
+                         state: parts.contains { $0.trace.state == .live } ? .live : .done,
+                         started: base, totals: totals, spans: spans,
+                         compact: parts.allSatisfy(\.trace.compact), thread: parts.compactMap(\.trace.thread).first,
+                         machine: nil)
+    }
+
+    /// The machines a merged trace's agents ran on, by name.
+    var machines: [String] { Array(Set(spans.compactMap(\.machine))).sorted() }
+
+    /// Every machine's Live list as one: a thread's traces from several machines merged into one (by `thread`; one
+    /// without a thread stays its machine's own), the running ones first, newest first, then the ones that ended, the
+    /// latest first. Each is keyed by its thread, for its row.
+    static func live(_ parts: [Part]) -> [(id: String, trace: PaneTrace)] {
+        var order: [String] = []
+        var byKey: [String: [Part]] = [:]
+        for p in parts {
+            let key = p.trace.thread.map { "thread:\($0)" } ?? "\(p.machine)/\(p.block)"
+            if byKey[key] == nil { order.append(key) }
+            byKey[key, default: []].append(p)
+        }
+        let traces = order.compactMap { key in PaneTrace.merged(byKey[key] ?? []).map { (id: key, trace: $0) } }
+        func end(_ t: PaneTrace) -> Date { (t.started ?? .distantPast).addingTimeInterval(t.last / 1000) }
+        return traces.sorted { a, b in
+            let (x, y) = (a.trace, b.trace)
+            if (x.state == .live) != (y.state == .live) { return x.state == .live }
+            if x.state == .live { return (x.started ?? .distantPast) > (y.started ?? .distantPast) }
+            return end(x) > end(y)
+        }
+    }
+}
+
 // MARK: - words
 
 /// How the trace says its numbers and names: the mock's (EXT-49), which James saw.
@@ -549,7 +639,7 @@ enum TraceText {
     /// agent's model
     static func dim(_ s: PaneTrace.Span) -> String {
         switch s.kind {
-        case .agent: return model(s.model) ?? s.service ?? s.detail
+        case .agent: return [model(s.model) ?? s.service ?? s.detail, s.machine ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         case .run: return s.detail
         case .llm: return [s.detail, model(s.model) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         case .tool, .task: return s.detail.isEmpty ? s.service ?? "" : s.detail
@@ -559,8 +649,8 @@ enum TraceText {
     /// what it is, for its card and the screen reader: "Tool call · shell", "Model call · Opus 5.5", "Run · @pm-cli"
     static func kind(_ s: PaneTrace.Span) -> String {
         switch s.kind {
-        case .agent: return ["Agent", model(s.model)].compactMap { $0 }.joined(separator: " · ")
-        case .run: return ["Run", s.agent.map { "@\($0)" }].compactMap { $0 }.joined(separator: " · ")
+        case .agent: return ["Agent", model(s.model), s.machine.map { "on \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        case .run: return ["Run", s.agent.map { "@\($0)" }, s.machine.map { "on \($0)" }].compactMap { $0 }.joined(separator: " · ")
         case .llm: return ["Model call", model(s.model)].compactMap { $0 }.joined(separator: " · ")
         case .tool: return ["Tool call", s.service].compactMap { $0 }.joined(separator: " · ")
         case .task: return ["Sub-agent", s.agent.map { "@\($0)" }].compactMap { $0 }.joined(separator: " · ")

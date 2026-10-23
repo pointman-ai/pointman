@@ -503,12 +503,14 @@ private struct Reading {
                                         cost: try s.may("cost_usd", \.double, "a number"), tokensIn: try s.may("tokens_in", \.double, "a number"),
                                         tokensOut: try s.may("tokens_out", \.double, "a number"),
                                         tokensCached: try s.may("tokens_cached", \.double, "a number"), state: spanState,
-                                        input: try s.may("input", \.string, "a string"), output: try s.may("output", \.string, "a string")))
+                                        input: try s.may("input", \.string, "a string"), output: try s.may("output", \.string, "a string"),
+                                        machine: try s.may("machine", \.string, "a machine's name")))
         }
         return PaneTrace(title: try f.need("title", \.string, "a string"), state: traceState,
                          started: PaneTime.date(try f.may("started", \.string, "an ISO 8601 time")), totals: totals, spans: spans,
                          compact: try f.may("compact", \.bool, "true or false") ?? false,
-                         thread: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"))
+                         thread: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"),
+                         machine: try f.may("machine", \.string, "a machine's name"))
     }
 }
 

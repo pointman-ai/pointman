@@ -11,7 +11,11 @@ import SwiftUI
 @MainActor func traceChecks(model: AppModel, main: NSWindow) async {
     final class Sent: PaneLink {
         var events: [[String: Any]] = []
-        func send(_ frame: [String: Any]) { if let e = frame["event"] as? [String: Any] { events.append(e) } }
+        var frames: [[String: Any]] = []
+        func send(_ frame: [String: Any]) {
+            frames.append(frame)
+            if let e = frame["event"] as? [String: Any] { events.append(e) }
+        }
     }
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../ios/MessageBoardTests/Panes/trace-17856.json").standardizedFileURL
@@ -155,6 +159,56 @@ import SwiftUI
     await keys("shift+h")
     check("trace: ⇧H folds back to the agents", seen()?.rows == agents && seen()?.selected == "a:pm-cli",
           "\(seen()?.rows.count ?? 0) rows, selected \(seen()?.selected ?? "none")")
+
+    // EXT-65: the pane opened on two machines is one waterfall of both machines' agents, and ↩ on the second machine's
+    // span asks that machine's pane, with its own ids
+    if case .object(let o) = block, case .array(let all)? = o["spans"] {
+        let mine: Set<String> = ["pm-cli", "cairn", "editor"]
+        func part(_ keep: Bool, shift: Double, started: String) -> JSONValue {
+            var b = o
+            b["spans"] = .array(all.compactMap { v -> JSONValue? in
+                guard case .object(var s) = v, mine.contains(s["agent"]?.string ?? "") == keep else { return nil }
+                if let t = s["start_ms"]?.double { s["start_ms"] = .number(t - shift) }
+                if let t = s["end_ms"]?.double { s["end_ms"] = .number(t - shift) }
+                return .object(s)
+            })
+            b["started"] = .string(started)
+            return .array([.object(b)])
+        }
+        let each = [("pane_m4", "mac-m4", part(true, shift: 0, started: "2026-10-22T02:18:00Z")),
+                    ("pane_nix", "nixos", part(false, shift: 30_000, started: "2026-10-22T02:18:30Z"))].map { id, m, blocks in
+            PaneOpened(id: id, extension: "trace", machine: m, state: "open", format: .blocks, title: "Trace",
+                       snapshot: .init(format: .blocks, title: "Trace", blocks: blocks))
+        }
+        var first = each[0]
+        first.group = each
+        let groupSent = Sent()
+        let lead = PaneSession(first, link: groupSent)
+        window.contentView = NSHostingView(rootView: PaneView(pane: lead)
+            .environment(model)
+            .environment(\.panelFocused, true)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .lookScheme())
+        await settle(1.5)
+        let g = TraceProbe.seen["group"]
+        check("trace: a pane on two machines is one waterfall of both machines' agents",
+              g?.rows == ["mac-m4/a:pm-cli", "mac-m4/a:cairn", "mac-m4/a:editor", "nixos/a:search", "nixos/a:routeman",
+                          "nixos/a:secfix-spark", "nixos/a:secfix-libs"] && g?.rowsHaveKeys == true,
+              "rows \(g?.rows ?? []), keys \(g?.rowsHaveKeys ?? false)")
+        await shots("group")
+        await press("j", "j", "j", "l", "j", window: window, gap: 0.15)
+        await settle(0.3)
+        let onRun = TraceProbe.seen["group"]?.selected
+        groupSent.frames.removeAll()
+        await press("enter", window: window)
+        await settle(0.3)
+        let asked = groupSent.frames.last
+        let event = asked?["event"] as? [String: Any]
+        check("trace: ↩ on the second machine's span asks that machine's pane, with its own ids",
+              onRun?.hasPrefix("nixos/r:") == true && asked?["id"] as? String == "pane_nix" && event?["kind"] as? String == "open"
+                && event?["block"] as? String == "tr" && (event?["span"] as? String).map { "nixos/" + $0 } == onRun,
+              "on \(onRun ?? "none"), sent to \(asked?["id"] ?? "nothing"): \(event ?? [:])")
+    }
 
     window.orderOut(nil)
     TraceProbe.on = false
