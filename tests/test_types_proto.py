@@ -82,3 +82,35 @@ def test_the_doors_plurals():
     for one, many in (("Post", "Posts"), ("Memory", "Memories"), ("Day", "Days"), ("Process", "Processes"),
                       ("Search", "Searches"), ("Box", "Boxes")):
         assert plural(one) == many and (singular(many) == one or many.endswith("es"))
+
+
+def test_only_the_web_apis_package_has_doors():
+    """A service in another surface's package (pointman.extension.v1's protocol, pointman.node.v1's socket) is no web
+    call, MCP tool or command: the doors serve pointman.v1 only (patchbay, 5918 [19932]); doors.rs too."""
+    from google.protobuf import descriptor_pb2
+
+    from messageboard.typed.doors import descriptors, doors
+
+    fds = descriptors()
+    other = fds.file.add(name="pointman/extension/v1/protocol.proto", package="pointman.extension.v1",
+                         dependency=["pointman/v1/posts_service.proto"])
+    other.service.add(name="HostService").method.add(name="CreatePost", input_type=".pointman.v1.CreatePostRequest",
+                                                          output_type=".pointman.v1.CreatePostResponse")
+    assert isinstance(other, descriptor_pb2.FileDescriptorProto)
+    served = {s["service"] for s in doors(fds)["services"]}
+    assert "PostService" in served and "HostService" not in served
+
+
+def test_core_writes_whole_numbers_as_integers():
+    """Python's protobuf JSON writes a Struct's 5 as 5.0; core's answers write it as 5, the same number to every
+    reader (jsonout.py; the node's writer too: typessocket, 5918 [19954])."""
+    from google.protobuf import struct_pb2
+
+    from messageboard.typed.jsonout import as_json
+
+    s = struct_pb2.Struct()
+    json_format.ParseDict({"count": 5, "share": 2.5, "rows": [[1, 2.0]], "big": 2.0 ** 60}, s)
+    out = as_json(s)
+    assert out["count"] == 5 and isinstance(out["count"], int) and out["share"] == 2.5
+    assert out["rows"] == [[1, 2]] and all(isinstance(n, int) for n in out["rows"][0])
+    assert isinstance(out["big"], float)   # past 2^53 a double is all it can be

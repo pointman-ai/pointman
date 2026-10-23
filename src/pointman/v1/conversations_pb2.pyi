@@ -298,6 +298,26 @@ class ThreadFile(_message.Message):
     timecode: _duration_pb2.Duration
     def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
 
+class GithubWatch(_message.Message):
+    __slots__ = ("id", "thread", "repo", "number", "sha", "asked_by", "created_at", "checked_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    SHA_FIELD_NUMBER: _ClassVar[int]
+    ASKED_BY_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    CHECKED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.GithubWatchId
+    thread: _ids_pb2.ThreadId
+    repo: str
+    number: int
+    sha: str
+    asked_by: _ids_pb2.MemberId
+    created_at: _timestamp_pb2.Timestamp
+    checked_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.GithubWatchId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., sha: _Optional[str] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class PostPin(_message.Message):
     __slots__ = ("post", "thread", "channel", "side", "pinned_at", "author", "excerpt", "missing")
     POST_FIELD_NUMBER: _ClassVar[int]

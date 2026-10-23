@@ -285,6 +285,25 @@ def test_a_threads_pins_and_files(env):  # noqa: F811
     assert c.get(f"{NEXT}/threads/{tid}/pins", headers=env["mac"]).status_code == 200
 
 
+def test_a_threads_runs_and_whom_to_mention(env):  # noqa: F811
+    """GetThread's include_runs and include_available: the agents' runs going on in it, and whom the reply box
+    suggests for @ there, as ListAvailable gives them for the thread; neither comes unless asked."""
+    from tests.fake_waker import open_run
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    tid = new_thread(c, james, "Loft", "Relight it @scene")["id"]["value"]
+    new_post(c, scene, tid, "On it")
+    rid = open_run(env["data"], "scene", int(tid.split("_")[1]), "s1")
+    got = ok(c.get(f"{NEXT}/threads/{tid}", headers=james, params={"include_runs": "true", "include_available": "true"}))
+    [run] = got["runs"]
+    assert run["id"] == {"value": f"run_{rid}"} and run["state"] == "STATE_RUNNING" and run["thread"] == {"value": tid}
+    assert run["agent"]["value"] in linked_ids(got, "members")
+    whom = ok(c.get(f"{NEXT}/available", headers=james, params={"thread": tid, "channel": general(c, james)}))
+    assert got["available"] == whom["available"] and got["available"][0]["member"] == run["agent"]   # in it: first
+    plain = ok(c.get(f"{NEXT}/threads/{tid}", headers=james))
+    assert "runs" not in plain and "available" not in plain
+
+
 def test_search(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     tid = new_thread(c, james, "Typed search", "Protobuf everywhere")["id"]["value"]

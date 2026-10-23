@@ -435,13 +435,12 @@ fn words(e: &buffa_descriptor::generated::descriptor::EnumDescriptorProto) -> Ve
         .collect()
 }
 
-/// Each pointman.v1 service in `pool`, with its methods' doors.
+/// Each pointman service in `pool`, with its methods' doors.
 pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
     let s = Schema::new(pool);
     let mut services = vec![];
     for (fi, f) in pool.files().iter().enumerate() {
-        // the web API's alone: another package's services go another way (pointman.extension.v1's over an
-        // extension's stdio; shipwright, 5918 [19936]), as in doors.py
+        // the web API's; other surfaces' calls (pointman.extension.v1, pointman.node.v1) aren't doors
         if f.package.as_deref() != Some("pointman.v1") {
             continue;
         }
