@@ -209,6 +209,11 @@ fn message(pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &st
     if let Some(prefix) = id_prefix(msg) {
         return Ok(json!({"value": id(&prefix, text)}));
     }
+    // an id with no prefix, keyed by a name (MachineId mac-m4, ExtensionId rota): its text too (typesattn, 5918
+    // [19779])
+    if msg.fields().len() == 1 && msg.fields()[0].name() == "value" {
+        return Ok(json!({"value": text}));
+    }
     match msg.full_name() {
         "pointman.v1.Block" => return block(text),
         "google.protobuf.Timestamp" | "google.protobuf.Duration" => return Ok(json!(text)),
