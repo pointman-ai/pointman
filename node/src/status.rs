@@ -25,10 +25,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::{json, Value};
 use tracing::{debug, info, warn};
 
 use crate::hooks::Report;
+use crate::types::pointman::node::v1::SocketSessionReportAnswer;
 use crate::needlink::{clean, NeedRecord, NeedSet, NeedSink};
 use crate::sessions::State;
 
@@ -308,7 +310,7 @@ impl Status {
     }
 
     /// One hook's report (`session.report` on the socket).
-    pub fn report(&self, r: Report) -> Result<Value, String> {
+    pub fn report(&self, r: Report) -> Result<SocketSessionReportAnswer, String> {
         if r.session_id.is_empty() || r.event.is_empty() {
             return Err("report: an event and a session id".into());
         }
@@ -324,7 +326,7 @@ impl Status {
             (fx, applied)
         };
         self.effects(fx);
-        Ok(json!({"ok": true, "applied": applied}))
+        Ok(SocketSessionReportAnswer { ok: true, applied, ..Default::default() })
     }
 
     fn apply(&self, g: &mut Inner, r: &Report, fx: &mut Effects) -> bool {

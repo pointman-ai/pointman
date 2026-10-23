@@ -17,7 +17,7 @@
 //   is ignored; a state or kind is a string, whose words are listed in its comment but may grow.
 syntax = "proto3";
 
-package pointman.v1;
+package pointman.node.v1;
 
 import "google/protobuf/struct.proto";
 
@@ -68,6 +68,8 @@ message SocketHealthPart {
   optional string why = 9;
   // Whom it is for: null from the node.
   optional string used_for = 10 [json_name = "for"];
+  // An extension's part: what its requirements file wants of it (the version core asked for), when it says.
+  optional string want = 11;
 }
 
 // node.extensions: the status of the extensions moved here, for the node's heartbeat (MB-191).
@@ -420,7 +422,7 @@ message SocketExtWaitRequest {
   string event = 2;
   // For an event it keeps by a field's value.
   optional string key = 3;
-  double since = 4;
+  optional double since = 4;
   // Seconds to wait, 1 to 60 (60 when left out).
   optional double timeout = 5;
 }

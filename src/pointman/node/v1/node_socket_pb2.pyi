@@ -34,7 +34,7 @@ class SocketNodeHealthAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., parts: _Optional[_Iterable[_Union[SocketHealthPart, _Mapping]]] = ...) -> None: ...
 
 class SocketHealthPart(_message.Message):
-    __slots__ = ("id", "kind", "parent", "name", "version", "latest", "state", "needs", "why", "used_for")
+    __slots__ = ("id", "kind", "parent", "name", "version", "latest", "state", "needs", "why", "used_for", "want")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PARENT_FIELD_NUMBER: _ClassVar[int]
@@ -45,6 +45,7 @@ class SocketHealthPart(_message.Message):
     NEEDS_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     USED_FOR_FIELD_NUMBER: _ClassVar[int]
+    WANT_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     parent: str
@@ -55,7 +56,8 @@ class SocketHealthPart(_message.Message):
     needs: _containers.RepeatedScalarFieldContainer[str]
     why: str
     used_for: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., parent: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., latest: _Optional[str] = ..., state: _Optional[str] = ..., needs: _Optional[_Iterable[str]] = ..., why: _Optional[str] = ..., used_for: _Optional[str] = ...) -> None: ...
+    want: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., parent: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., latest: _Optional[str] = ..., state: _Optional[str] = ..., needs: _Optional[_Iterable[str]] = ..., why: _Optional[str] = ..., used_for: _Optional[str] = ..., want: _Optional[str] = ...) -> None: ...
 
 class SocketNodeExtensionsAnswer(_message.Message):
     __slots__ = ("extensions",)
