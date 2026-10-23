@@ -1,0 +1,214 @@
+"""Your own calls from you_service.proto (TYPES-5): outside any workspace (`me/…`), through /next in protobuf's standard
+JSON, each answering what today's /v1 route does and refusing what it refuses: they're a person's (an agent changes
+its own through its tools), and devices and machines are a device's app's."""
+
+import base64
+import io
+
+from tests.test_device_network import pin
+from tests.test_server import make_token
+from tests.test_terminals import core, device_key, pair_from, sign  # noqa: F401  (core: a fixture)
+
+ME = "/next/v1/me"
+
+
+def png() -> str:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (600, 400), (200, 40, 40)).save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def test_who_you_are_and_changing_it(core):  # noqa: F811
+    c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
+    r = c.get(ME, headers=james)
+    assert r.status_code == 200, r.text
+    me, v1 = r.json()["me"], c.get("/v1/me", headers=james).json()
+    assert me["id"] == {"value": v1["id"]} and me["handle"] == "james" and me["kind"] == "KIND_PERSON"
+    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": v1["workspaces"][0]["slug"],
+                                 "name": v1["workspaces"][0]["name"], "role": "ROLE_OWNER"}]
+    assert me["app"]["current"] is True and me["app"]["id"] == {"value": v1["app"]["id"]}
+    # an agent and a node are who they are too, with no app
+    assert c.get(ME, headers=scene).json()["me"]["kind"] == "KIND_AGENT"
+    assert "app" not in c.get(ME, headers=mac).json()["me"]
+
+    # your name and description; the change list is the fields given, and an empty description with the mask clears
+    r = c.patch(ME, headers=james, json={"changes": {"name": "James B", "description": "Runs the board"}})
+    assert r.status_code == 200, r.text
+    assert (r.json()["me"]["name"], r.json()["me"]["description"]) == ("James B", "Runs the board")
+    assert c.get("/v1/me", headers=james).json()["name"] == "James B"
+    r = c.patch(ME, headers=james, json={"changes": {"description": ""}, "updateMask": "description"})
+    assert r.status_code == 200 and not r.json()["me"].get("description")
+    # what isn't yours to change here, a handle that can't be one, and an agent (it has set_name and set_profile)
+    r = c.patch(ME, headers=james, json={"changes": {"kind": "KIND_AGENT"}})
+    assert r.status_code == 422 and "kind" in r.text
+    r = c.patch(ME, headers=james, json={"changes": {"handle": "Not A Handle"}})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
+    r = c.patch(ME, headers=james, json={"changes": {}, "updateMask": "name"})
+    assert r.status_code == 422 and "changes.name" in r.text
+    r = c.patch(ME, headers=james, json={"changes": {"description": "x" * 601}})
+    assert r.status_code == 422 and "changes.description" in r.text
+    r = c.patch(ME, headers=scene, json={"changes": {"name": "Scene 2"}})
+    assert r.status_code == 403 and "people" in r.text
+    assert c.patch(ME, headers=james, json={"name": "the old field"}).status_code == 400
+
+    # your picture, as bytes: kept as /v1 keeps it, and taken away
+    r = c.patch(f"{ME}/avatar", headers=james, json={"changes": {"image": png()}})
+    assert r.status_code == 200, r.text
+    assert r.json()["avatar"]["url"].startswith("/media/")
+    assert c.get(ME, headers=james).json()["me"]["avatarUrl"].startswith("/media/")
+    r = c.patch(f"{ME}/avatar", headers=james, json={"changes": {"image": base64.b64encode(b"not a picture").decode()}})
+    assert r.status_code == 400
+    assert c.patch(f"{ME}/avatar", headers=james, json={"changes": {}}).status_code == 422
+    assert c.delete(f"{ME}/avatar", headers=james).status_code == 200
+    assert "avatarUrl" not in c.get(ME, headers=james).json()["me"]
+    assert c.delete(f"{ME}/avatar", headers=scene).status_code == 403
+
+
+def test_progress_push_and_pairing(core):  # noqa: F811
+    c, james, scene = core["c"], core["james"], core["scene"]
+    r = c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 60})
+    assert r.status_code == 200, r.text
+    v1 = c.get("/v1/me/progress", headers=james, params={"tz": 60}).json()
+    got = r.json()["myProgress"]
+    assert got.get("posts", 0) == v1["posts"] and got.get("daysOnBoard", 0) == v1["days_on_board"]
+    assert c.get(f"{ME}/progress", headers=scene).status_code == 200
+    assert c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 900}).status_code == 422
+
+    # a phone's push token: once or again, the same
+    body = {"pushToken": {"token": "a1b2c3d4e5f6", "deviceName": "James's iPhone", "environment": "ENVIRONMENT_DEVELOPMENT"}}
+    for _ in range(2):
+        r = c.post(f"{ME}/pushTokens", headers=james, json=body)
+        assert r.status_code == 201, r.text
+    assert r.json()["pushToken"]["environment"] == "ENVIRONMENT_DEVELOPMENT" and isinstance(r.json().get("enabled", False), bool)
+    from tests.test_terminals import rows
+
+    assert rows(core, "SELECT environment, device_name FROM push_devices WHERE token = 'a1b2c3d4e5f6'") == [
+        {"environment": "development", "device_name": "James's iPhone"}]
+    r = c.post(f"{ME}/pushTokens", headers=james, json={"pushToken": {"token": "short"}})
+    assert r.status_code == 422 and "push_token.token" in r.text
+    assert c.post(f"{ME}/pushTokens", headers=scene, json=body).status_code == 403
+
+    # a pairing code: a new device trades it for its own app, as on /v1
+    r = c.post(f"{ME}/pairings", headers=james, json={"pairing": {"name": "Spare iPad"}})
+    assert r.status_code == 201, r.text
+    p = r.json()["pairing"]
+    assert p["link"].startswith("pointman://pair?") and p["code"] in p["link"] and p["expiresAt"].endswith("Z")
+    assert c.post("/v1/pair", json={"code": p["code"], "name": "Spare iPad"}).status_code == 200
+    assert c.post(f"{ME}/pairings", headers=james, json={"pairing": {"name": "x" * 65}}).status_code == 422
+    assert c.post(f"{ME}/pairings", headers=scene, json={}).status_code == 403
+
+
+def test_apps_and_a_new_devices_sign_in(core):  # noqa: F811
+    c, james, scene = core["c"], core["james"], core["scene"]
+    spare = pair_from(c, james, "Spare iPad")
+    r = c.get(f"{ME}/apps", headers=james)
+    assert r.status_code == 200, r.text
+    apps = r.json()["apps"]
+    assert [a["id"]["value"] for a in apps] == [a["id"] for a in c.get("/v1/apps", headers=james).json()]
+    mine = next(a for a in apps if a.get("current"))
+    other = next(a for a in apps if a["name"] == "Spare iPad")
+    assert mine["device"] is True and other["createdAt"].endswith("Z")
+    page = c.get(f"{ME}/apps", headers=james, params={"limit": 1}).json()
+    assert len(page["apps"]) == 1 and page["page"]["next"] == "1"
+    # sign one out: its token stops working at once
+    assert c.delete(f"{ME}/apps/{other['id']['value']}", headers=james).status_code == 200
+    assert c.get("/v1/me", headers=spare).status_code == 401
+    assert c.delete(f"{ME}/apps/app_99999", headers=james).status_code == 404
+    assert c.delete(f"{ME}/apps/12", headers=james).status_code == 422
+    assert c.get(f"{ME}/apps", headers=scene).status_code == 403
+
+    # a new device signs in with no token (a code or a grant): typed, but not served until that's reviewed
+    from messageboard.typed.doors import descriptors, doors
+
+    door = next(m for s in doors(descriptors())["services"] for m in s["methods"] if m["method"] == "CreateApp")
+    assert door["callers"] == ["anyone"] and (door["http"], door["path"]) == ("POST", "/v1/me/apps")
+    assert c.post(f"{ME}/apps", json={"pairingCode": "x" * 20}).status_code in (401, 405)
+
+
+def test_devices_join_and_leave(core):  # noqa: F811
+    c, james, studio = core["c"], core["james"], core["mac"]
+    mac_app = pair_from(c, james, "James's Mac")
+    phone_app = pair_from(c, james, "James's iPhone")
+    made = {}
+    for name, kind, headers in (("James's Mac", "KIND_DESKTOP", mac_app), ("James's iPhone", "KIND_MOBILE", phone_app)):
+        k, public = device_key()
+        r = c.post(f"{ME}/devices", headers=headers, json={"device": {"name": name, "key": public, "kind": kind}})
+        assert r.status_code == 201, r.text
+        d = r.json()["device"]
+        assert (d["name"], d["kind"], d["state"], d["current"]) == (name, kind, "STATE_WAITING", True)
+        assert d["fingerprint"] and d["app"]["value"].startswith("app_") and "existed" not in r.json()
+        made[name] = (k, public, d)
+    # the same key again is the same device
+    k, public, mac = made["James's Mac"]
+    again = c.post(f"{ME}/devices", headers=mac_app,
+                   json={"device": {"name": "James's Mac", "key": public, "kind": "KIND_DESKTOP"}})
+    assert again.json()["existed"] is True and again.json()["device"]["id"] == mac["id"]
+
+    # pinned on studio, the Mac lets the phone in, signed; then takes it out
+    pin(c, studio, mac["fingerprint"])
+    listed = {d["name"]: d for d in c.get(f"{ME}/devices", headers=james).json()["devices"]}
+    assert listed["James's Mac"]["state"] == "STATE_ROOT" and listed["James's Mac"]["rootsOn"] == [{"value": "studio"}]
+    _, phone_key, phone = made["James's iPhone"]
+    signed = sign(k, mac["fingerprint"], op="device.join", ws="ws_1", device=phone["fingerprint"], key=phone_key,
+                  name=phone["name"])
+    r = c.post(f"{ME}/devices/{phone['id']['value']}:join", headers=mac_app, json={"signed": signed})
+    assert r.status_code == 200, r.text
+    assert (r.json()["device"]["state"], r.json()["device"]["approvedBy"]) == ("STATE_JOINED", mac["fingerprint"])
+    r = c.post(f"{ME}/devices/{phone['id']['value']}:join", headers=mac_app, json={"signed": signed})
+    assert r.status_code == 409   # joined already (and that signature's nonce is spent)
+    bad = {**sign(k, mac["fingerprint"], op="device.leave", ws="ws_1", device=phone["fingerprint"]), "signature": "AAAA"}
+    assert c.post(f"{ME}/devices/{phone['id']['value']}:leave", headers=mac_app, json={"signed": bad}).status_code in (400, 403)
+    left = sign(k, mac["fingerprint"], op="device.leave", ws="ws_1", device=phone["fingerprint"])
+    r = c.post(f"{ME}/devices/{phone['id']['value']}:leave", headers=mac_app, json={"signed": left})
+    assert r.status_code == 200 and r.json()["device"]["state"] == "STATE_WAITING", r.text
+    assert c.post(f"{ME}/devices/{phone['id']['value']}:join", headers=mac_app, json={}).status_code == 422
+
+    # sharing panes is the one setting that changes
+    r = c.patch(f"{ME}/devices/{phone['id']['value']}", headers=james, json={"changes": {"shares": True}})
+    assert r.status_code == 200 and r.json()["device"]["shares"] is True, r.text
+    r = c.patch(f"{ME}/devices/{phone['id']['value']}", headers=james,
+                json={"changes": {"shares": False}, "updateMask": "shares"})
+    assert r.json()["device"]["shares"] is False
+    r = c.patch(f"{ME}/devices/{phone['id']['value']}", headers=james, json={"changes": {"name": "Renamed"}})
+    assert r.status_code == 422 and "name" in r.text
+    assert c.patch(f"{ME}/devices/dev_99999", headers=james, json={"changes": {"shares": True}}).status_code == 404
+
+    # what a new device can't say; a machine's own key is its node's
+    _, other = device_key()
+    for device, why in (({"name": "Pad", "key": other, "kind": "KIND_MOBILE", "shares": True}, "shares"),
+                        ({"name": "Box", "key": other, "kind": "KIND_MACHINE"}, "kind"),
+                        ({"key": other, "kind": "KIND_MOBILE"}, "name")):
+        r = c.post(f"{ME}/devices", headers=phone_app, json={"device": device})
+        assert r.status_code == 422 and why in r.text, (why, r.text)
+    # only a device's app registers or removes a key; an agent never
+    plain = make_token(core["data"], "olive", "member", "human")
+    assert c.post(f"{ME}/devices", headers=plain, json={"device": {"name": "Olive's", "key": other}}).status_code == 403
+    assert c.get(f"{ME}/devices", headers=core["scene"]).status_code == 403
+    assert c.delete(f"{ME}/devices/{phone['id']['value']}", headers=phone_app).status_code == 200
+    assert phone["id"] not in [d["id"] for d in c.get(f"{ME}/devices", headers=james).json()["devices"]]
+
+
+def test_machines_you_add(core):  # noqa: F811
+    c, james = core["c"], core["james"]
+    r = c.post(f"{ME}/machines", headers=james, json={"myMachine": {"machine": {"value": "Studio_2"}}})
+    assert r.status_code == 201, r.text
+    got = r.json()
+    assert got["myMachine"]["machine"] == {"value": "Studio_2"} and got["token"]
+    assert c.get("/v1/me", headers={"Authorization": f"Bearer {got['token']}"}).status_code == 200   # the node's own
+    listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]
+    assert [m["machine"]["value"] for m in listed] == [m["machine"] for m in c.get("/v1/me/nodes", headers=james).json()]
+    assert listed[0]["app"]["value"].startswith("app_")
+    # a name core takes, and never one it doesn't
+    for name in ("all", "ALL", "has space", "x" * 33):
+        r = c.post(f"{ME}/machines", headers=james, json={"myMachine": {"machine": {"value": name}}})
+        assert r.status_code == 422 and "machine's name" in r.text, (name, r.text)
+    assert c.post(f"{ME}/machines", headers=james, json={"myMachine": {"machine": {"value": "Studio_2"}}}).status_code == 409
+    # a device's app only, a person's only
+    plain = make_token(core["data"], "olive", "member", "human")
+    assert c.post(f"{ME}/machines", headers=plain, json={"myMachine": {"machine": {"value": "olives"}}}).status_code == 403
+    assert c.get(f"{ME}/machines", headers=core["scene"]).status_code == 403
+    assert c.delete(f"{ME}/machines/Studio_2", headers=james).status_code == 200
+    assert c.get("/v1/me", headers={"Authorization": f"Bearer {got['token']}"}).status_code == 401
+    assert c.delete(f"{ME}/machines/Studio_2", headers=james).status_code == 404

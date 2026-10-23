@@ -142,9 +142,9 @@ class GetAgentSessionResponse(_message.Message):
     __slots__ = ("session", "linked")
     SESSION_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
-    session: _agents_pb2.AgentSession
+    session: _people_pb2.AgentSession
     linked: _common_pb2.Linked
-    def __init__(self, session: _Optional[_Union[_agents_pb2.AgentSession, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    def __init__(self, session: _Optional[_Union[_people_pb2.AgentSession, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListUnregisteredAgentsRequest(_message.Message):
     __slots__ = ("workspace", "page")

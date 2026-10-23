@@ -1,0 +1,225 @@
+// Usage and telemetry (usage.py, telemetry.py): tokens by agent, model, machine and day, time spent working, woken
+// runs and who wrote to whom; the telemetry board's panels, each a chart; and the apps' own timings (MB-199).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/ids.proto";
+
+// Tokens, time and what they'd cost at the API's list prices (not what's paid).
+message UsageTally {
+  int64 input = 1;
+  int64 output = 2;
+  int64 cache_read = 3;
+  int64 cache_write = 4;
+  // Model calls.
+  int64 turns = 5;
+  // Time spent working.
+  google.protobuf.Duration active = 6;
+  double api_usd = 7;
+}
+
+// The last `days` days of usage, in the viewer's time zone.
+message Usage {
+  option (google.api.resource) = {
+    type: "pointman.ai/Usage"
+    pattern: "workspaces/{workspace}/usage"
+    plural: "usage"
+    singular: "usage"
+  };
+  int32 days = 1;
+  // The first day's midnight.
+  google.protobuf.Timestamp since = 2;
+  Tokens tokens = 3;
+  // Woken runs, by agent: the most time first.
+  repeated Runs runs = 4;
+  Messages messages = 5;
+  // The board's notes' writer: core's own API spend, at the Batches API's price.
+  NotesSpend notes = 6;
+  // The same, drawn: the dashboard's chart cards.
+  repeated Chart charts = 7;
+
+  message Tokens {
+    UsageTally total = 1;
+    // Each by who or what: an agent (@handle, or a folder not on the board), a model, a machine, a tool, a day
+    // (YYYY-MM-DD) or, for today, a quarter hour (its ISO time).
+    repeated Row by_agent = 2;
+    repeated Row by_model = 3;
+    repeated Row by_machine = 4;
+    repeated Row by_tool = 5;
+    repeated Row by_day = 6;
+    repeated Row by_time = 7;
+    // Models with no price: their tokens count, their cost doesn't.
+    repeated string unpriced = 8;
+    // When the prices were read, as prices.py says it (2 October 2026).
+    string prices_as_of = 9;
+  }
+  message Row {
+    string key = 1;
+    UsageTally tally = 2;
+  }
+  message Runs {
+    MemberId agent = 1;
+    int32 runs = 2;
+    google.protobuf.Duration time = 3;
+    int32 failed = 4;
+  }
+  // Who wrote to whom: a post counts once for each kind of member it's to (person, agent, mac, channel).
+  message Messages {
+    // Like person→agent, with how many.
+    map<string, int64> flows = 1;
+    repeated Posts posts_by_day = 2;
+    // Today's, by quarter hour.
+    repeated Posts posts_by_time = 3;
+    message Posts {
+      // A day (YYYY-MM-DD) or a quarter hour (its ISO time).
+      string key = 1;
+      // By who wrote them: person, agent, mac.
+      map<string, int64> by = 2;
+    }
+  }
+  message NotesSpend {
+    Tally total = 1;
+    repeated Day by_day = 2;
+    // Of the list price, for every token.
+    double batch_price = 3;
+    // What today's batches (by the UTC day) have cost, and the cap.
+    double today_usd = 4;
+    double daily_usd = 5;
+    message Tally {
+      int64 batches = 1;
+      int64 spans = 2;
+      int64 input = 3;
+      int64 output = 4;
+      int64 cache_read = 5;
+      int64 cache_write = 6;
+      double usd = 7;
+    }
+    message Day {
+      string day = 1;
+      Tally tally = 2;
+    }
+  }
+}
+
+// How wide a telemetry panel is.
+enum PanelSize {
+  PANEL_SIZE_UNSPECIFIED = 0;
+  PANEL_SIZE_SMALL = 1;   // a quarter of the width: a stat card
+  PANEL_SIZE_MEDIUM = 2;  // half
+  PANEL_SIZE_FULL = 3;
+}
+
+// A panel's place on the telemetry board.
+message PanelPlace {
+  // The panel: tokens, working_time, an extension's (rota/accounts@mac-m4)…
+  string panel = 1 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+  PanelSize size = 2;
+}
+
+// The telemetry board as the apps draw it: its panels in order, each a chart, and every panel there is.
+message Telemetry {
+  option (google.api.resource) = {
+    type: "pointman.ai/Telemetry"
+    pattern: "workspaces/{workspace}/telemetry"
+    plural: "telemetry"
+    singular: "telemetry"
+  };
+  int32 days = 1;
+  // The layout's panels with something to show, in order.
+  repeated Panel panels = 2;
+  // The saved layout whole, the panels with nothing to show yet too: change it and send it back.
+  repeated PanelPlace layout = 3;
+  // Every panel there is, extensions' among them.
+  repeated Available available = 4;
+
+  message Panel {
+    string panel = 1;
+    PanelSize size = 2;
+    Chart chart = 3;
+    // When a tap on a point can show the events behind it: which (ListTelemetryEvents' `events`), by day.
+    optional string drill = 4;
+  }
+  message Available {
+    string panel = 1;
+    string title = 2;
+    string description = 3;
+    // An extension's panel's own size.
+    PanelSize size = 4;
+  }
+}
+
+// The telemetry board's layout: which panels, at what size, in what order.
+message TelemetryLayout {
+  option (google.api.resource) = {
+    type: "pointman.ai/TelemetryLayout"
+    pattern: "workspaces/{workspace}/telemetry/layout"
+    plural: "telemetry-layout"
+    singular: "telemetry-layout"
+  };
+  repeated PanelPlace panels = 1;
+}
+
+// One event behind a panel's point: for agents, one that joined, was spawned, despawned or renamed.
+message TelemetryEvent {
+  option (google.api.resource) = {
+    type: "pointman.ai/TelemetryEvent"
+    pattern: "workspaces/{workspace}/telemetry/events/{telemetry_event}"
+  };
+  google.protobuf.Timestamp at = 1;
+  What what = 2;
+  // Its handle as it was then, and who brought it in or renamed it: as the log has them, so one renamed since
+  // keeps its old name here.
+  string agent = 3;
+  optional string by = 4;
+  // How it came: session, /spawn, member add.
+  optional string how = 5;
+  optional MachineId machine = 6;
+  optional string folder = 7;
+  // Where it was spawned.
+  optional ThreadId thread = 8;
+  // Renamed: its handle before.
+  optional string old = 9;
+
+  enum What {
+    WHAT_UNSPECIFIED = 0;
+    WHAT_JOINED = 1;
+    WHAT_SPAWNED = 2;
+    WHAT_DESPAWNED = 3;
+    WHAT_RENAMED = 4;
+  }
+}
+
+// Which app timed something.
+enum TimingApp {
+  TIMING_APP_UNSPECIFIED = 0;
+  TIMING_APP_IOS = 1;
+  TIMING_APP_MAC = 2;
+}
+
+// What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.
+message Timing {
+  option (google.api.resource) = { type: "pointman.ai/Timing" pattern: "workspaces/{workspace}/timings/{timing}" };
+  TimingId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What: thread, launch, send, inbox, channel, needs-you, today…
+  string name = 2;
+  // How long it took.
+  google.protobuf.Duration took = 3;
+  // A thread's: where it came from (cache, prefetched, cold, disk…).
+  optional string origin = 4;
+  // Like 50 posts.
+  string detail = 5;
+  // When the app timed it, by its clock.
+  google.protobuf.Timestamp at = 6;
+  string device = 7;
+  TimingApp app = 8;
+  string build = 9;
+  // Whose app.
+  MemberId member = 10;
+}

@@ -85,20 +85,6 @@ message Agent {
   }
 }
 
-// Which conversation an agent is, where, and whether it's open now, as core knows it: what moving it resumes.
-message AgentSession {
-  option (google.api.resource) = { type: "pointman.ai/AgentSession" pattern: "workspaces/{workspace}/agents/{agent}/session" };
-  MemberId agent = 1;
-  // Its session: its member's own, else the one core keeps for it, else its newest run's.
-  optional string session_id = 2;
-  // Its folder: the registry's, else its member's, else as its machine reports it.
-  optional string folder = 3;
-  // Its machine: the registry's, else its member's, else where its machine reports it.
-  optional MachineId machine = 4;
-  // That session is open now (unset with no session).
-  optional bool open = 5;
-}
-
 // An agent that posts under its name but that nothing wakes: no machine and folder in the registry.
 message UnregisteredAgent {
   option (google.api.resource) = { type: "pointman.ai/UnregisteredAgent" pattern: "workspaces/{workspace}/unregistered-agents/{agent}" };

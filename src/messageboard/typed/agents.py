@@ -256,7 +256,7 @@ def MoveAgent(req: svc.MoveAgentRequest, x: Call) -> svc.MoveAgentResponse:
 
 def GetAgentSession(req: svc.GetAgentSessionRequest, x: Call) -> svc.GetAgentSessionResponse:
     s = v1_agents.agent_session(handle_of(x.c, req.agent), w=x.w, p=x.p, c=x.c)
-    out = agents_pb2.AgentSession(agent=member_id(x.c, s.handle))
+    out = people_pb2.AgentSession(agent=member_id(x.c, s.handle))   # (people.proto's, one for every area)
     put(out, "session_id", s.session_id)
     put(out, "folder", s.folder)
     if s.machine:

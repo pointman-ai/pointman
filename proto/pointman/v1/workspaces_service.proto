@@ -1,0 +1,100 @@
+// Workspaces' calls: the ones you're in, core's status, who still calls /api, and the audit. Members' calls, and a
+// member's profile, are in people_service.proto. DRAFT for review.
+//
+//   ListWorkspaces      GET /v1/workspaces
+//   GetWorkspace        GET /v1/workspaces/{workspace}
+//   GetWorkspaceStatus  GET /v1/workspaces/{workspace}/status
+//   ListApiCalls        GET /v1/workspaces/{workspace}/apiCalls
+//   ListAuditEvents     GET /v1/workspaces/{workspace}/auditEvents
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/workspaces.proto";
+
+service WorkspaceService {
+  // The workspaces you're in, each with your role.
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // One workspace you're in, with your role.
+  rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Core's version, where it keeps files and its database, and this workspace's counts: files, versions, open
+  // notes and jobs, and the bytes its files use.
+  rpc GetWorkspaceStatus(GetWorkspaceStatusRequest) returns (GetWorkspaceStatusResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ApiCallService {
+  // Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and
+  // admins.
+  rpc ListApiCalls(ListApiCallsRequest) returns (ListApiCallsResponse);
+}
+
+service AuditEventService {
+  // Who did what, newest first. A workspace's owners and admins.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
+}
+
+message ListWorkspacesRequest {
+  PageRequest page = 1;
+}
+
+message ListWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+  PageInfo page = 2;
+}
+
+message GetWorkspaceRequest {
+  WorkspaceId workspace = 1;
+}
+
+message GetWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+message GetWorkspaceStatusRequest {
+  WorkspaceId workspace = 1;
+}
+
+message GetWorkspaceStatusResponse {
+  WorkspaceStatus workspace_status = 1;
+}
+
+message ListApiCallsRequest {
+  WorkspaceId workspace = 1;
+  // How many days back, today being the first: 1 to 30.
+  optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 30}];
+  PageRequest page = 3;
+}
+
+message ListApiCallsResponse {
+  repeated ApiCall api_calls = 1;
+  PageInfo page = 2;
+}
+
+message ListAuditEventsRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEvent audit_events = 1;
+  // The summaries of who did them.
+  Linked linked = 2;
+  PageInfo page = 3;
+}

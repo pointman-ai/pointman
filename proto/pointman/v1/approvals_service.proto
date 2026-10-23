@@ -1,0 +1,80 @@
+// Approvals: the person's calls (TYPES-5). A node asks with its own token (/v1/node/approvals, not typed here); the
+// person lists, reads, approves (signed by a device) or denies their cards. All four are a person's.
+//
+//   ListApprovals    GET   /v1/workspaces/{workspace}/approvals
+//   GetApproval      GET   /v1/workspaces/{workspace}/approvals/{approval}
+//   ApproveApproval  POST  /v1/workspaces/{workspace}/approvals/{approval}:approve
+//   DenyApproval     POST  /v1/workspaces/{workspace}/approvals/{approval}:deny
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/approvals.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/signed.proto";
+
+service ApprovalService {
+  // Commands on machines asking to act as you, newest first (the last 100).
+  rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // One of your cards, as it is now.
+  rpc GetApproval(GetApprovalRequest) returns (GetApprovalResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Approve it, signed by one of your devices that's in: then its calls run as you, up to its limit, for 2 minutes.
+  // A setup or upgrade card's calls core runs at once, before it answers.
+  rpc ApproveApproval(ApproveApprovalRequest) returns (ApproveApprovalResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Turn it down. No signature: it grants nothing.
+  rpc DenyApproval(DenyApprovalRequest) returns (DenyApprovalResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message ListApprovalsRequest {
+  WorkspaceId workspace = 1;
+  // Only those in this state (pending: those waiting on you).
+  optional Approval.State state = 2 [(buf.validate.field).enum.defined_only = true];
+}
+message ListApprovalsResponse {
+  repeated Approval approvals = 1;
+  Linked linked = 2;
+}
+
+message GetApprovalRequest {
+  WorkspaceId workspace = 1;
+  // The card.
+  ApprovalId approval = 2 [(buf.validate.field).required = true];
+}
+message GetApprovalResponse {
+  Approval approval = 1;
+  Linked linked = 2;
+}
+
+message ApproveApprovalRequest {
+  WorkspaceId workspace = 1;
+  // The card.
+  ApprovalId approval = 2 [(buf.validate.field).required = true];
+  // Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256
+  // the card's.
+  Signed signed = 3 [(buf.validate.field).required = true];
+}
+message ApproveApprovalResponse {
+  Approval approval = 1;
+  Linked linked = 2;
+}
+
+message DenyApprovalRequest {
+  WorkspaceId workspace = 1;
+  // The card.
+  ApprovalId approval = 2 [(buf.validate.field).required = true];
+}
+message DenyApprovalResponse {
+  Approval approval = 1;
+  Linked linked = 2;
+}
