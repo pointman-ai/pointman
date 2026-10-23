@@ -46,14 +46,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
-    ("POST", "/v1/workspaces/{ws}/health/fix"),
     // P4
     ("GET", "/v1/workspaces/{ws}/secrets"),
     ("POST", "/v1/workspaces/{ws}/secrets"),
     ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
-    ("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke"),
-    ("PUT", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
-    ("DELETE", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
     // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
     ("POST", "/v1/workspaces/{ws}/commands/run"),
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
@@ -74,20 +70,13 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/uploads/{id}/complete"),
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
-    ("GET", "/v1/workspaces/{ws}/items"),
     ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("GET", "/v1/workspaces/{ws}/projects.toml"),
     ("PUT", "/v1/workspaces/{ws}/projects.toml"),
-    // MB-537: `projects archive|restore`, the twins of /projects archive|restore
-    ("POST", "/v1/workspaces/{ws}/projects/{key}/archive"),
-    ("POST", "/v1/workspaces/{ws}/projects/{key}/restore"),
-    // FLOW-5: `pointman workflows`
-    ("GET", "/v1/workspaces/{ws}/workflows"),
+    // FLOW-5: `pointman workflows edit`
     ("GET", "/v1/workspaces/{ws}/workflows/{name}/toml"),
     ("PUT", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    ("POST", "/v1/workspaces/{ws}/workflows/{name}/test"),
-    ("GET", "/v1/workspaces/{ws}/workflows/{name}/runs"),
     // MB-379: `core ext remove`, as you
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
@@ -111,15 +100,9 @@ pub const PATHS: &[(&str, &str)] = &[
     // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
     ("POST", "/v1/workspaces/{ws}/permissions"),
     ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
-    ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
-    // #board-eng [7940]: `agents register` as you, and the node's `agents.register` job over its stream
-    ("GET", "/v1/workspaces/{ws}/agents/unregistered"),
-    ("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration"),
+    // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
-    // MB-418: `agents move` asks which conversation the agent is, and where
-    ("GET", "/v1/workspaces/{ws}/agents/{handle}/session"),
-    // #board-eng [9487]: `agents move` from any machine: core asks that machine's node, and the CLI follows the job
-    ("POST", "/v1/workspaces/{ws}/agents/{handle}/move"),
+    // a job core runs on a node (an extension's install, a health check), followed until it's done
     ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
     // thread 10562 [11221]: jobs followed through a card, a look at the open ones each round
     ("GET", "/v1/workspaces/{ws}/jobs"),

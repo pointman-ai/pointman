@@ -336,7 +336,7 @@ pub fn check(k: &Key, v: &Value) -> Result<Value, String> {
         "theme" => match v.as_str().filter(|s| *s == "auto" || themes::is_id(s)) {
             Some("auto") => v.clone(),
             Some(id) if known_theme(id) => v.clone(),
-            Some(id) => return Err(format!("{key}: there's no theme called {id} (`pointman themes list` has them)")),
+            Some(id) => return Err(format!("{key}: there's no theme called {id} (`pointman themes new --help` names the built-in ones, `pointman themes list` yours)")),
             None => return Err(format!("{key} is auto or a theme's id, like \"miami\", not {v}")),
         },
         // in the order given (never sorted), each once
@@ -753,7 +753,7 @@ pub fn render(keys: &[Key], config: &Value) -> String {
     let mut out = format!(
         "# Your Pointman app settings. Core keeps them and every app follows them; this file is a copy kept\n\
          # in step. Uncomment a line to set it, take it out to go back to the default. `pointman config edit`\n\
-         # sends what you change, and so does the node when you save. Every key: pointman config list --docs\n\
+         # sends what you change, and so does the node when you save. Every key is below, with what it does.\n\
          # version {} (core's: leave this line)\n",
         config["version"].as_i64().unwrap_or(0)
     );
@@ -996,7 +996,7 @@ pub fn render_layer(layers: &Layers, on: &str) -> String {
     let mut out = format!(
         "# Your Pointman app settings for {who}, read on top of app.toml (config.md, \"Per device and per\n\
          # group\"). Only the keys set here: take a line out to go back to what's under it. `pointman config\n\
-         # list --on {on}` shows what it ends up with. Every key: pointman config list --docs\n\
+         # get --on {on}` shows what it ends up with. Every key, with what it does: app.toml\n\
          # version {} (core's: leave this line)\n",
         layers.version
     );
@@ -1735,7 +1735,7 @@ pub mod tests {
         assert!(coerce(theme, "miami!").is_err());
         assert_eq!(
             coerce(theme, "nosuch-theme").unwrap_err(),
-            "app.panes.terminal.theme: there's no theme called nosuch-theme (`pointman themes list` has them)"
+            "app.panes.terminal.theme: there's no theme called nosuch-theme (`pointman themes new --help` names the built-in ones, `pointman themes list` yours)"
         );
         let text = render(all(), &json!({"version": 1, "values": {}, "set": []}));
         assert!(text.contains("(0.1 to 1 · default 1.0)"), "{text}");
