@@ -196,7 +196,8 @@ place would change who macOS takes the app to be (its Keychain items, its permis
   A post: ⇧Tab from the reply box (→ from the thread list, ⌥⌘↑ anywhere) selects the newest
   post; ↑↓ or K/J move; R then 1–6 reacts, E edits, ⌫ deletes (yours), Return replies, L and C
   copy its link and text; Esc goes back to typing, ← to the list. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
-  every key; in the reply box, ↑ when it's empty edits your last post and Esc goes back to the
+  every key; on a selected thread ⇧⌘U marks it read, and ⌘↩ / ⌘⌫ mark its Needs-you posts complete or dismiss them, as
+  its right-click menu does (a channel's sidebar row has Mark Channel Read); in the reply box, ↑ when it's empty edits your last post and Esc goes back to the
   list.
 - **Sidebar:** yours to arrange, the same on each of your devices (`app.sidebar.*`). Projects
   and Channels fold, and channels go in groups of your own that fold too; channels in no group
