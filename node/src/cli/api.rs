@@ -60,6 +60,9 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
     ("GET", "/v1/workspaces/{ws}/items"),
+    // MB-625: `tasks move`, the twin of /tasks move
+    ("GET", "/v1/workspaces/{ws}/items/{item}"),
+    ("PATCH", "/v1/workspaces/{ws}/items/{item}"),
     ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("GET", "/v1/workspaces/{ws}/projects.toml"),
