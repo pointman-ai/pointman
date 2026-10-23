@@ -380,17 +380,26 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let dir = Scratch::new("talk");
     setup(&dir);
     // what an earlier run of the node kept: scene and editor woken here; gone, since despawned (no token file, not in
-    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and threads were kept
-    let (scene, editor, gone, scout) = (
+    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and threads were kept;
+    // foreman, a resident session it started whose token is the project's own (neither a file nor wake.toml), not
+    // woken since this node began (EXT-72: shipwright on mac-m4). Kept as not running, so this node doesn't start it.
+    let (scene, editor, gone, scout, foreman) = (
         "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
         "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81",
         "9d2c4a10-1b2c-4d3e-8f40-5a6b7c8d9e0f",
         "c0ffee00-1234-4abc-9def-0123456789ab",
+        "7a3f4116-5b6c-4d7e-8f90-a1b2c3d4e5f6",
     );
-    let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout},
+    let resident = json!({"handle": "foreman", "argv": ["claude", "--resume", foreman], "folder": "/tmp/foreman",
+                          "label": "@foreman", "env": {}, "client": "claude", "model": null, "connectors": [],
+                          "account": null, "running": false});
+    let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout,
+                                                   "foreman": foreman},
+                      "residents": [resident],
                       "latest": {"scene": {"client": "claude", "thread": 1229, "folder": "/tmp/scene"},
                                  "editor": {"client": "codex", "thread": 0},
-                                 "gone": {"client": "claude", "thread": 7}}});
+                                 "gone": {"client": "claude", "thread": 7},
+                                 "foreman": {"client": "claude", "thread": 2141, "folder": "/tmp/foreman"}}});
     std::fs::write(dir.path("wakes.json"), kept.to_string()).unwrap();
     std::fs::create_dir_all(dir.path("xdg/pointman/agents")).unwrap();
     std::fs::write(dir.path("xdg/pointman/agents/scout.token"), "mba_scout\n").unwrap();
@@ -467,6 +476,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
         {"handle": "editor", "client": "codex", "session_id": editor, "thread_id": null, "folder": null},
+        {"handle": "foreman", "client": "claude", "session_id": foreman, "thread_id": 2141, "folder": "/tmp/foreman"},
         {"handle": "scene", "client": "claude", "session_id": scene, "thread_id": 1229, "folder": "/tmp/scene"},
         {"handle": "scout", "client": null, "session_id": scout, "thread_id": null, "folder": null},
     ]});
