@@ -3,7 +3,7 @@
 //
 //   GetMe            GET    /v1/me                        UpdateMe       PATCH  /v1/me
 //   UpdateAvatar     PATCH  /v1/me/avatar                 DeleteAvatar   DELETE /v1/me/avatar
-//   GetProgress      GET    /v1/me/progress               CreatePushToken POST  /v1/me/pushTokens
+//   GetMyProgress    GET    /v1/me/progress               CreatePushToken POST  /v1/me/pushTokens
 //   CreatePairing    POST   /v1/me/pairings               CreateApp      POST   /v1/me/apps (no token)
 //   ListApps         GET    /v1/me/apps                   DeleteApp      DELETE /v1/me/apps/{app}
 //   ListDevices      GET    /v1/me/devices                CreateDevice   POST   /v1/me/devices
@@ -44,7 +44,7 @@ service MeService {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
   // Your days on the board, your streak, decisions answered and posts, for the looks you unlock.
-  rpc GetProgress(GetProgressRequest) returns (GetProgressResponse) {
+  rpc GetMyProgress(GetMyProgressRequest) returns (GetMyProgressResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
@@ -151,13 +151,13 @@ message DeleteAvatarRequest {}
 
 message DeleteAvatarResponse {}
 
-message GetProgressRequest {
+message GetMyProgressRequest {
   // Your time zone, as minutes east of UTC: your streak counts your days.
   int32 utc_offset_minutes = 1 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
 }
 
-message GetProgressResponse {
-  Progress progress = 1;
+message GetMyProgressResponse {
+  MyProgress my_progress = 1;
 }
 
 message CreatePushTokenRequest {

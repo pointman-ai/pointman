@@ -247,6 +247,16 @@ message WorkflowEventId {
   string value = 1 [(buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$"];
 }
 
+// A Needs you record's id: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a node,
+// `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still
+// refuses a `.` or `..` segment, which the pattern can't (typesattn, 5918 [19782]).
+message NeedRecordId {
+  string value = 1 [(buf.validate.field).string = {
+    max_len: 256
+    pattern: "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"
+  }];
+}
+
 // A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
 message ObjectId {
   oneof kind {
@@ -266,14 +276,4 @@ message ObjectId {
     RunId run = 14;
     string url = 30;  // a link outside Pointman
   }
-}
-
-// attention
-// A Needs you record's id: a path its source owns, not core's number (needs.py): `<machine>/…` from a node, `core/…`,
-// `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters.
-message NeedRecordId {
-  string value = 1 [(buf.validate.field).string = {
-    max_len: 256
-    pattern: "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"
-  }];
 }

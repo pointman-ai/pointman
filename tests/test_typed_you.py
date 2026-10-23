@@ -71,7 +71,7 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     r = c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 60})
     assert r.status_code == 200, r.text
     v1 = c.get("/v1/me/progress", headers=james, params={"tz": 60}).json()
-    got = r.json()["progress"]
+    got = r.json()["myProgress"]
     assert got.get("posts", 0) == v1["posts"] and got.get("daysOnBoard", 0) == v1["days_on_board"]
     assert c.get(f"{ME}/progress", headers=scene).status_code == 200
     assert c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 900}).status_code == 422

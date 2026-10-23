@@ -1,56 +1,334 @@
-// Projects and tasks. DRAFT for review.
+// Initiatives, projects, epics and tasks, and what plans them: moves, sprints, milestones, and the files they're
+// written in. Each level is its own resource with the same calls (List, Get, Create, Update, Delete, Transition, Rank,
+// Discuss), over today's one items table (types.md). A project's threads and the posts about a task are filters on
+// ListThreads and ListPosts (conversations). DRAFT for review.
+//
+//   ListTasks       GET    /v1/workspaces/{workspace}/tasks                  list_tasks
+//   GetTask         GET    /v1/workspaces/{workspace}/tasks/{task}           get_task          (an id or a ref)
+//   TransitionTask  POST   /v1/workspaces/{workspace}/tasks/{task}:transition
+//   UndoMove        POST   /v1/workspaces/{workspace}/moves/{move}:undo
+//   GetProjectFile  GET    /v1/workspaces/{workspace}/projects/{project}/file
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
 
-service ProjectService {
-  // Every live project, or the archived ones.
-  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
-  // One project, by id or key (MB).
-  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
-}
-
 service TaskService {
-  // Tasks, best match first: by words, ref, project, owner or state.
+  // Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // One task, by id or ref (MB-12).
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
-  // A new task in a project.
+  // A new task in a project: under the project itself, an epic, or another task.
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
-  // Change a task's fields. Its state changes by a transition, and its project by a move.
+  // Change a task's fields. Its state changes by a transition.
   rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse);
-  // Move a task to another state, with why and on what evidence.
+  // Delete a task for good: owners and admins, through an app. Audited.
+  rpc DeleteTask(DeleteTaskRequest) returns (DeleteTaskResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
   rpc TransitionTask(TransitionTaskRequest) returns (TransitionTaskResponse);
-  // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
-  rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse);
   // Put a task just before or after another, in the one manual order boards and backlogs use.
   rpc RankTask(RankTaskRequest) returns (RankTaskResponse);
+  // A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  rpc DiscussTask(DiscussTaskRequest) returns (DiscussTaskResponse);
+  // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+  rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse);
 }
 
-message ListProjectsRequest {
+service EpicService {
+  // Epics, in the one manual order (or best match first, for words).
+  rpc ListEpics(ListEpicsRequest) returns (ListEpicsResponse);
+  // One epic, by id or ref (MB-40).
+  rpc GetEpic(GetEpicRequest) returns (GetEpicResponse);
+  // A new epic in a project: under the project itself, or another epic.
+  rpc CreateEpic(CreateEpicRequest) returns (CreateEpicResponse);
+  // Change a epic's fields. Its state changes by a transition.
+  rpc UpdateEpic(UpdateEpicRequest) returns (UpdateEpicResponse);
+  // Delete a epic for good: owners and admins, through an app. Audited.
+  rpc DeleteEpic(DeleteEpicRequest) returns (DeleteEpicResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Move a epic to another state, with why: the only way its state changes. Undo it with UndoMove.
+  rpc TransitionEpic(TransitionEpicRequest) returns (TransitionEpicResponse);
+  // Put a epic just before or after another, in the one manual order boards and backlogs use.
+  rpc RankEpic(RankEpicRequest) returns (RankEpicResponse);
+  // A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  rpc DiscussEpic(DiscussEpicRequest) returns (DiscussEpicResponse);
+}
+
+service ProjectService {
+  // Every live project, or the archived ones, with where each one's board comes from.
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // One project, by id or key (MB).
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
+  // A new project, with its key: core's own, or one an extension serves (owners and admins).
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
+  // Change a project's fields. Its state changes by a transition.
+  rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse);
+  // Delete a project for good, or take one an extension serves off the panes (its items stay in
+  // the tracker). Owners and admins, through an app.
+  rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Move a project to another state, with why: the only way its state changes. Undo it with UndoMove.
+  rpc TransitionProject(TransitionProjectRequest) returns (TransitionProjectResponse);
+  // Put a project just before or after another, in the one manual order boards and backlogs use.
+  rpc RankProject(RankProjectRequest) returns (RankProjectResponse);
+  // A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  rpc DiscussProject(DiscussProjectRequest) returns (DiscussProjectResponse);
+  // Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until
+  // it's restored. Any person in the workspace; an agent only one it owns.
+  rpc ArchiveProject(ArchiveProjectRequest) returns (ArchiveProjectResponse);
+  // Bring an archived project back as it was. Who may: as for archiving.
+  rpc RestoreProject(RestoreProjectRequest) returns (RestoreProjectResponse);
+}
+
+service InitiativeService {
+  // Initiatives, in the one manual order (or best match first, for words).
+  rpc ListInitiatives(ListInitiativesRequest) returns (ListInitiativesResponse);
+  // One initiative, by id.
+  rpc GetInitiative(GetInitiativeRequest) returns (GetInitiativeResponse);
+  // A new initiative.
+  rpc CreateInitiative(CreateInitiativeRequest) returns (CreateInitiativeResponse);
+  // Change an initiative's fields. Its state changes by a transition.
+  rpc UpdateInitiative(UpdateInitiativeRequest) returns (UpdateInitiativeResponse);
+  // Delete an initiative for good: owners and admins, through an app. Audited.
+  rpc DeleteInitiative(DeleteInitiativeRequest) returns (DeleteInitiativeResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Move an initiative to another state, with why: the only way its state changes. Undo it with UndoMove.
+  rpc TransitionInitiative(TransitionInitiativeRequest) returns (TransitionInitiativeResponse);
+  // Put an initiative just before or after another, in the one manual order boards and backlogs use.
+  rpc RankInitiative(RankInitiativeRequest) returns (RankInitiativeResponse);
+  // An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  rpc DiscussInitiative(DiscussInitiativeRequest) returns (DiscussInitiativeResponse);
+}
+
+// The evidence log: every move an item has made.
+service MoveService {
+  // Every move an item has made, newest first: who or what moved it, why, on what evidence.
+  rpc ListMoves(ListMovesRequest) returns (ListMovesResponse);
+  // Put the item back where that move took it from, if nothing has moved it since.
+  rpc UndoMove(UndoMoveRequest) returns (UndoMoveResponse);
+}
+
+// Teams' sprints.
+service SprintService {
+  // The workspace's sprints, earliest first.
+  rpc ListSprints(ListSprintsRequest) returns (ListSprintsResponse);
+  // A new sprint for a team.
+  rpc CreateSprint(CreateSprintRequest) returns (CreateSprintResponse);
+}
+
+// Projects' milestones.
+service MilestoneService {
+  // Milestones, by target date.
+  rpc ListMilestones(ListMilestonesRequest) returns (ListMilestonesResponse);
+  // A new milestone in a project.
+  rpc CreateMilestone(CreateMilestoneRequest) returns (CreateMilestoneResponse);
+}
+
+// A project as its file: read it with its revision, and send it back changed. Applied whole or not at all.
+service ProjectFileService {
+  // The project's file as it is now, keeping the comments and order of the last one applied.
+  rpc GetProjectFile(GetProjectFileRequest) returns (GetProjectFileResponse);
+  // Apply a project's file (making the project, if its key is new), in one step. With `revision` (the one you
+  // read), what you changed is merged with what changed on the board since, and an item you took out is dropped;
+  // without it, the file wins and nothing is dropped. A file with mistakes is refused, each with its line.
+  rpc UpdateProjectFile(UpdateProjectFileRequest) returns (UpdateProjectFileResponse);
+}
+
+// The workspace's own file: teams and their sprint cadences, initiatives, and kinds.
+service WorkspaceFileService {
+  // The workspace's file as it is now.
+  rpc GetWorkspaceFile(GetWorkspaceFileRequest) returns (GetWorkspaceFileResponse);
+  // Apply the workspace's file, as a project's is. A kind is refused while items would be left in a state it no
+  // longer has. Owners and admins.
+  rpc UpdateWorkspaceFile(UpdateWorkspaceFileRequest) returns (UpdateWorkspaceFileResponse);
+}
+
+message MoveTaskRequest {
   WorkspaceId workspace = 1;
-  // The archived ones instead.
-  bool archived = 2;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+  // The project to move it to: its id or key (GTM).
+  ProjectRef to = 3 [(buf.validate.field).required = true];
+  // An epic in that project to put it under: its id or ref.
+  optional EpicRef epic = 4;
 }
-message ListProjectsResponse {
-  repeated Project projects = 1;
+
+// What MoveTask answers: the task, with the summaries of what it links.
+message MoveTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
 }
-message GetProjectRequest {
+
+message ArchiveProjectRequest {
   WorkspaceId workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
+
+// What ArchiveProject answers: the project, with the summaries of what it links.
+message ArchiveProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+message RestoreProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+
+// What RestoreProject answers: the project, with the summaries of what it links.
+message RestoreProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+message ListMovesRequest {
+  WorkspaceId workspace = 1;
+  // The item whose moves to list: one of these.
+  oneof item {
+    option (buf.validate.oneof).required = true;
+    // A task: its id or ref (MB-12).
+    TaskRef task = 2;
+    // An epic: its id or ref (MB-40).
+    EpicRef epic = 3;
+    // A project: its id or key (MB).
+    ProjectRef project = 4;
+    // An initiative: its id.
+    InitiativeId initiative = 5;
+  }
+}
+message ListMovesResponse {
+  repeated Move moves = 1;
+  Linked linked = 2;
+}
+
+message UndoMoveRequest {
+  WorkspaceId workspace = 1;
+  // The move to take back.
+  MoveId move = 2 [(buf.validate.field).required = true];
+}
+// What UndoMove answers: the move that put it back, with the summaries of what it links.
+message UndoMoveResponse {
+  Move move = 1;
+  Linked linked = 2;
+}
+
+message ListSprintsRequest {
+  WorkspaceId workspace = 1;
+  // Only this team's.
+  optional string team = 2;
+}
+message ListSprintsResponse {
+  repeated Sprint sprints = 1;
+}
+message CreateSprintRequest {
+  WorkspaceId workspace = 1;
+  // The sprint: its team, name, first and last day.
+  Sprint sprint = 2;
+}
+// What CreateSprint answers: the sprint, with the summaries of what it links.
+message CreateSprintResponse {
+  Sprint sprint = 1;
+  Linked linked = 2;
+}
+
+message ListMilestonesRequest {
+  WorkspaceId workspace = 1;
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 2;
+}
+message ListMilestonesResponse {
+  repeated Milestone milestones = 1;
+  Linked linked = 2;
+}
+message CreateMilestoneRequest {
+  WorkspaceId workspace = 1;
+  // The project it's in: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The milestone: its slug, title, and dates.
+  Milestone milestone = 3;
+}
+// What CreateMilestone answers: the milestone, with the summaries of what it links.
+message CreateMilestoneResponse {
+  Milestone milestone = 1;
+  Linked linked = 2;
+}
+
+message GetProjectFileRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+// What GetProjectFile answers: the file, with the summaries of what it links.
+message GetProjectFileResponse {
+  ProjectFile file = 1;
+  Linked linked = 2;
+}
+message UpdateProjectFileRequest {
+  WorkspaceId workspace = 1;
+  // The project: its key (MB), or its id. A new key makes the project.
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The whole file, TOML.
+  string text = 3 [(buf.validate.field).string.max_len = 1000000];
+  // The revision you read: what you changed is merged with what changed since. Unset: the file wins.
+  optional int32 revision = 4;
+  // Check it: the same answer, nothing saved.
+  bool dry_run = 5;
+}
+// What applying a file answers: the file as applied (new items' refs and states filled in, comments kept), what
+// changed, and new items' refs by slug.
+message UpdateProjectFileResponse {
+  ProjectFile file = 1;
+  Linked linked = 2;
+  repeated FileChange changes = 3;
+  map<string, string> created = 4;  // a new item's ref, by its slug
+  bool saved = 5;                   // false for a dry run
+}
+
+message GetWorkspaceFileRequest {
+  WorkspaceId workspace = 1;
+}
+// What GetWorkspaceFile answers: the file, with the summaries of what it links.
+message GetWorkspaceFileResponse {
+  WorkspaceFile file = 1;
+  Linked linked = 2;
+}
+message UpdateWorkspaceFileRequest {
+  WorkspaceId workspace = 1;
+  // The whole file, TOML.
+  string text = 2 [(buf.validate.field).string.max_len = 1000000];
+  // The revision you read: what you changed is merged with what changed since. Unset: the file wins.
+  optional int32 revision = 3;
+  // Check it: the same answer, nothing saved.
+  bool dry_run = 4;
+}
+// What applying the workspace's file answers, as for a project's.
+message UpdateWorkspaceFileResponse {
+  WorkspaceFile file = 1;
+  Linked linked = 2;
+  repeated FileChange changes = 3;
+  map<string, string> created = 4;  // a new initiative's slug, by its slug
+  bool saved = 5;                   // false for a dry run
+}
+
 message ListTasksRequest {
   WorkspaceId workspace = 1;
-  // Words, a ref or a number.
-  optional string query = 2;
+  // Words, a ref or a number: the best matches first, open ones first, in one page.
+  optional string query = 2 [(buf.validate.field).string.max_len = 200];
   // Only this project's: its id or key (MB).
   optional ProjectRef project = 3;
   // Only tasks this member owns or does: an id or a handle.
@@ -60,10 +338,25 @@ message ListTasksRequest {
   // Closed ones too.
   bool closed = 6;
   PageRequest page = 7;
+  // Only those under this epic: its id or ref.
+  optional EpicRef epic = 8;
+  // Only the subtasks of this task: its id or ref.
+  optional TaskRef parent_task = 9;
+  // Only those planned in this sprint.
+  optional SprintId sprint = 10;
+  // Only those counting toward this milestone.
+  optional MilestoneId milestone = 11;
+  // Only this kind: bug, feature, or one of the workspace's own.
+  optional string kind = 12;
+  // Only open ones that aren't held or blocked.
+  bool ready = 13;
+  // Only those closed (done or dropped) since then.
+  optional google.protobuf.Timestamp closed_since = 14;
 }
 message ListTasksResponse {
-  repeated TaskSummary tasks = 1;
+  repeated Task tasks = 1;
   PageInfo page = 2;
+  Linked linked = 3;
 }
 message GetTaskRequest {
   WorkspaceId workspace = 1;
@@ -77,16 +370,20 @@ message CreateTaskRequest {
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The task: its title and whatever else it starts with.
   Task task = 3;
+  // Its state to start in, when not its kind's first.
+  optional string state = 4;
 }
-// Each field to change, given as itself; the change list is the fields given (AIP-134).
+// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
 message UpdateTaskRequest {
   WorkspaceId workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // Its new values.
   Task changes = 3;
-  // Which of them to change: the fields given.
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
   google.protobuf.FieldMask update_mask = 4;
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing changes.
+  optional int32 revision = 5;
   // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
   repeated string links_add = 10;
   repeated string links_remove = 11;
@@ -101,44 +398,40 @@ message UpdateTaskRequest {
   repeated ItemRef relates_add = 20;
   repeated ItemRef relates_remove = 21;
 }
+message DeleteTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
+}
+message DeleteTaskResponse {}
 message TransitionTaskRequest {
   WorkspaceId workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
-  // The state to move it to: its name, or a category.
+  // The state to move it to: its name (In review), or a category (review).
   string to = 3 [(buf.validate.field).string.min_len = 1];
   // Why, in a line.
-  optional string reason = 4;
+  optional string reason = 4 [(buf.validate.field).string.max_len = 1000];
   // What shows it: a commit, a PR or a post, as a link.
   optional string evidence = 5;
   // When closing: completed, not planned or duplicate.
   optional Outcome outcome = 6;
+  // Closing as a duplicate: the original.
+  optional TaskRef duplicate_of = 7;
 }
-
-message MoveTaskRequest {
-  WorkspaceId workspace = 1;
-  // The task: its id or ref (MB-12).
-  TaskRef task = 2 [(buf.validate.field).required = true];
-  // The project to move it to: its id or key (GTM).
-  ProjectRef to = 3 [(buf.validate.field).required = true];
-  // An epic in that project to put it under: its id or ref.
-  optional EpicRef epic = 4;
-}
-
 message RankTaskRequest {
   WorkspaceId workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
-  // Put it just before this task.
+  // Put it just before this one.
   optional TaskRef before = 3;
   // Or just after this one.
   optional TaskRef after = 4;
 }
-
-// What GetProject answers: the project, with the summaries of what it links.
-message GetProjectResponse {
-  Project project = 1;
-  Linked linked = 2;
+message DiscussTaskRequest {
+  WorkspaceId workspace = 1;
+  // The task: its id or ref (MB-12).
+  TaskRef task = 2 [(buf.validate.field).required = true];
 }
 
 // What GetTask answers: the task, with the summaries of what it links.
@@ -159,20 +452,402 @@ message UpdateTaskResponse {
   Linked linked = 2;
 }
 
-// What TransitionTask answers: the task, with the summaries of what it links.
-message TransitionTaskResponse {
-  Task task = 1;
-  Linked linked = 2;
-}
-
-// What MoveTask answers: the task, with the summaries of what it links.
-message MoveTaskResponse {
-  Task task = 1;
-  Linked linked = 2;
-}
-
 // What RankTask answers: the task, with the summaries of what it links.
 message RankTaskResponse {
   Task task = 1;
   Linked linked = 2;
+}
+
+// What DiscussTask answers: the task, its thread in work.thread, with the summaries of what it links.
+message DiscussTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+}
+
+// What TransitionTask answers: the task, the move it made (UndoMove takes it back), and what they link.
+message TransitionTaskResponse {
+  Task task = 1;
+  Linked linked = 2;
+  Move move = 3;
+}
+
+message ListEpicsRequest {
+  WorkspaceId workspace = 1;
+  // Words, a ref or a number: the best matches first, open ones first, in one page.
+  optional string query = 2 [(buf.validate.field).string.max_len = 200];
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 3;
+  // Only epics this member owns or does: an id or a handle.
+  optional MemberRef member = 4;
+  // Only epics in this category.
+  optional Category category = 5;
+  // Closed ones too.
+  bool closed = 6;
+  PageRequest page = 7;
+  // Only the epics under this one: its id or ref.
+  optional EpicRef parent_epic = 8;
+  // Only those counting toward this milestone.
+  optional MilestoneId milestone = 9;
+}
+message ListEpicsResponse {
+  repeated Epic epics = 1;
+  PageInfo page = 2;
+  Linked linked = 3;
+}
+message GetEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+}
+message CreateEpicRequest {
+  WorkspaceId workspace = 1;
+  // The project it goes in: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The epic: its title and whatever else it starts with.
+  Epic epic = 3;
+  // Its state to start in, when not its kind's first.
+  optional string state = 4;
+}
+// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+message UpdateEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  Epic changes = 3;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 4;
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing changes.
+  optional int32 revision = 5;
+  // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
+  repeated string links_add = 10;
+  repeated string links_remove = 11;
+  repeated string labels_add = 12;
+  repeated string labels_remove = 13;
+  repeated MemberRef doers_add = 14;
+  repeated MemberRef doers_remove = 15;
+  repeated MemberRef reviewers_add = 16;
+  repeated MemberRef reviewers_remove = 17;
+  repeated ItemRef needs_add = 18;
+  repeated ItemRef needs_remove = 19;
+  repeated ItemRef relates_add = 20;
+  repeated ItemRef relates_remove = 21;
+}
+message DeleteEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+}
+message DeleteEpicResponse {}
+message TransitionEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+  // The state to move it to: its name (In review), or a category (review).
+  string to = 3 [(buf.validate.field).string.min_len = 1];
+  // Why, in a line.
+  optional string reason = 4 [(buf.validate.field).string.max_len = 1000];
+  // What shows it: a commit, a PR or a post, as a link.
+  optional string evidence = 5;
+  // When closing: completed, not planned or duplicate.
+  optional Outcome outcome = 6;
+  // Closing as a duplicate: the original.
+  optional EpicRef duplicate_of = 7;
+}
+message RankEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+  // Put it just before this one.
+  optional EpicRef before = 3;
+  // Or just after this one.
+  optional EpicRef after = 4;
+}
+message DiscussEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-40).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+}
+
+// What GetEpic answers: the epic, with the summaries of what it links.
+message GetEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+}
+
+// What CreateEpic answers: the epic, with the summaries of what it links.
+message CreateEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+}
+
+// What UpdateEpic answers: the epic, with the summaries of what it links.
+message UpdateEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+}
+
+// What RankEpic answers: the epic, with the summaries of what it links.
+message RankEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+}
+
+// What DiscussEpic answers: the epic, its thread in work.thread, with the summaries of what it links.
+message DiscussEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+}
+
+// What TransitionEpic answers: the epic, the move it made (UndoMove takes it back), and what they link.
+message TransitionEpicResponse {
+  Epic epic = 1;
+  Linked linked = 2;
+  Move move = 3;
+}
+
+message ListProjectsRequest {
+  WorkspaceId workspace = 1;
+  // The archived ones instead.
+  bool archived = 2;
+}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+  Linked linked = 2;
+}
+message GetProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+message CreateProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its key, title and whatever else it starts with.
+  Project project = 2;
+  // Its state to start in, when not its kind's first.
+  optional string state = 3;
+}
+// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+message UpdateProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  Project changes = 3;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 4;
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing changes.
+  optional int32 revision = 5;
+  // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
+  repeated string links_add = 10;
+  repeated string links_remove = 11;
+  repeated string labels_add = 12;
+  repeated string labels_remove = 13;
+  repeated MemberRef doers_add = 14;
+  repeated MemberRef doers_remove = 15;
+  repeated MemberRef reviewers_add = 16;
+  repeated MemberRef reviewers_remove = 17;
+  repeated ItemRef needs_add = 18;
+  repeated ItemRef needs_remove = 19;
+  repeated ItemRef relates_add = 20;
+  repeated ItemRef relates_remove = 21;
+}
+message DeleteProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+message DeleteProjectResponse {}
+message TransitionProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // The state to move it to: its name (In review), or a category (review).
+  string to = 3 [(buf.validate.field).string.min_len = 1];
+  // Why, in a line.
+  optional string reason = 4 [(buf.validate.field).string.max_len = 1000];
+  // What shows it: a commit, a PR or a post, as a link.
+  optional string evidence = 5;
+  // When closing: completed, not planned or duplicate.
+  optional Outcome outcome = 6;
+  // Closing as a duplicate: the original.
+  optional ProjectRef duplicate_of = 7;
+}
+message RankProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+  // Put it just before this one.
+  optional ProjectRef before = 3;
+  // Or just after this one.
+  optional ProjectRef after = 4;
+}
+message DiscussProjectRequest {
+  WorkspaceId workspace = 1;
+  // The project: its id or key (MB).
+  ProjectRef project = 2 [(buf.validate.field).required = true];
+}
+
+// What GetProject answers: the project, with the summaries of what it links.
+message GetProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What CreateProject answers: the project, with the summaries of what it links.
+message CreateProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What UpdateProject answers: the project, with the summaries of what it links.
+message UpdateProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What RankProject answers: the project, with the summaries of what it links.
+message RankProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What DiscussProject answers: the project, its thread in work.thread, with the summaries of what it links.
+message DiscussProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+}
+
+// What TransitionProject answers: the project, the move it made (UndoMove takes it back), and what they link.
+message TransitionProjectResponse {
+  Project project = 1;
+  Linked linked = 2;
+  Move move = 3;
+}
+
+message ListInitiativesRequest {
+  WorkspaceId workspace = 1;
+  // Words or a number: the best matches first, open ones first, in one page.
+  optional string query = 2 [(buf.validate.field).string.max_len = 200];
+  // Only initiatives this member owns or does: an id or a handle.
+  optional MemberRef member = 3;
+  // Only initiatives in this category.
+  optional Category category = 4;
+  // Closed ones too.
+  bool closed = 5;
+  PageRequest page = 6;
+}
+message ListInitiativesResponse {
+  repeated Initiative initiatives = 1;
+  PageInfo page = 2;
+  Linked linked = 3;
+}
+message GetInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+}
+message CreateInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its title and whatever else it starts with.
+  Initiative initiative = 2;
+  // Its state to start in, when not its kind's first.
+  optional string state = 3;
+}
+// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+message UpdateInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  // Its new values.
+  Initiative changes = 3;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 4;
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing changes.
+  optional int32 revision = 5;
+  // Lists change by adding and taking away, so what others put there stays (cairn, [19467]; items.py's links_add).
+  repeated string links_add = 10;
+  repeated string links_remove = 11;
+  repeated string labels_add = 12;
+  repeated string labels_remove = 13;
+  repeated MemberRef doers_add = 14;
+  repeated MemberRef doers_remove = 15;
+  repeated MemberRef reviewers_add = 16;
+  repeated MemberRef reviewers_remove = 17;
+  repeated ItemRef needs_add = 18;
+  repeated ItemRef needs_remove = 19;
+  repeated ItemRef relates_add = 20;
+  repeated ItemRef relates_remove = 21;
+}
+message DeleteInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+}
+message DeleteInitiativeResponse {}
+message TransitionInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  // The state to move it to: its name (In review), or a category (review).
+  string to = 3 [(buf.validate.field).string.min_len = 1];
+  // Why, in a line.
+  optional string reason = 4 [(buf.validate.field).string.max_len = 1000];
+  // What shows it: a commit, a PR or a post, as a link.
+  optional string evidence = 5;
+  // When closing: completed, not planned or duplicate.
+  optional Outcome outcome = 6;
+  // Closing as a duplicate: the original.
+  optional InitiativeId duplicate_of = 7;
+}
+message RankInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  // Put it just before this one.
+  optional InitiativeId before = 3;
+  // Or just after this one.
+  optional InitiativeId after = 4;
+}
+message DiscussInitiativeRequest {
+  WorkspaceId workspace = 1;
+  // The initiative: its id.
+  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+}
+
+// What GetInitiative answers: the initiative, with the summaries of what it links.
+message GetInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+}
+
+// What CreateInitiative answers: the initiative, with the summaries of what it links.
+message CreateInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+}
+
+// What UpdateInitiative answers: the initiative, with the summaries of what it links.
+message UpdateInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+}
+
+// What RankInitiative answers: the initiative, with the summaries of what it links.
+message RankInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+}
+
+// What DiscussInitiative answers: the initiative, its thread in work.thread, with the summaries of what it links.
+message DiscussInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+}
+
+// What TransitionInitiative answers: the initiative, the move it made (UndoMove takes it back), and what they link.
+message TransitionInitiativeResponse {
+  Initiative initiative = 1;
+  Linked linked = 2;
+  Move move = 3;
 }

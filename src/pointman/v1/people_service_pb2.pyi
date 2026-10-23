@@ -77,15 +77,17 @@ class GetProfileRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class GetProfileResponse(_message.Message):
-    __slots__ = ("profile", "member", "posts", "linked", "page")
+    __slots__ = ("profile", "member", "posts", "activity", "linked", "page")
     PROFILE_FIELD_NUMBER: _ClassVar[int]
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     POSTS_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     profile: _workspaces_pb2.Profile
     member: _people_pb2.Member
     posts: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Post]
+    activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
-    def __init__(self, profile: _Optional[_Union[_workspaces_pb2.Profile, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.Member, _Mapping]] = ..., posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+    def __init__(self, profile: _Optional[_Union[_workspaces_pb2.Profile, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.Member, _Mapping]] = ..., posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...

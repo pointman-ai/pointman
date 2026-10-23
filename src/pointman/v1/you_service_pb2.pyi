@@ -58,17 +58,17 @@ class DeleteAvatarResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
-class GetProgressRequest(_message.Message):
+class GetMyProgressRequest(_message.Message):
     __slots__ = ("utc_offset_minutes",)
     UTC_OFFSET_MINUTES_FIELD_NUMBER: _ClassVar[int]
     utc_offset_minutes: int
     def __init__(self, utc_offset_minutes: _Optional[int] = ...) -> None: ...
 
-class GetProgressResponse(_message.Message):
-    __slots__ = ("progress",)
-    PROGRESS_FIELD_NUMBER: _ClassVar[int]
-    progress: _you_pb2.Progress
-    def __init__(self, progress: _Optional[_Union[_you_pb2.Progress, _Mapping]] = ...) -> None: ...
+class GetMyProgressResponse(_message.Message):
+    __slots__ = ("my_progress",)
+    MY_PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    my_progress: _you_pb2.MyProgress
+    def __init__(self, my_progress: _Optional[_Union[_you_pb2.MyProgress, _Mapping]] = ...) -> None: ...
 
 class CreatePushTokenRequest(_message.Message):
     __slots__ = ("push_token",)

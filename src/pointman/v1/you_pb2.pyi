@@ -76,7 +76,7 @@ class Pairing(_message.Message):
     name: str
     def __init__(self, code: _Optional[str] = ..., link: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
-class Progress(_message.Message):
+class MyProgress(_message.Message):
     __slots__ = ("days_on_board", "days_in_a_row", "decisions_answered", "posts", "invite_url", "joined", "unlock_all")
     DAYS_ON_BOARD_FIELD_NUMBER: _ClassVar[int]
     DAYS_IN_A_ROW_FIELD_NUMBER: _ClassVar[int]

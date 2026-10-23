@@ -90,12 +90,12 @@ message Pairing {
 }
 
 // What you've done, counted for the looks you unlock.
-message Progress {
+message MyProgress {
   option (google.api.resource) = {
-    type: "pointman.ai/Progress"
+    type: "pointman.ai/MyProgress"
     pattern: "me/progress"
-    singular: "progress"
-    plural: "progress"
+    singular: "myProgress"
+    plural: "myProgress"
   };
   // Days with at least one post of yours.
   int32 days_on_board = 1;

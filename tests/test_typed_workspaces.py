@@ -102,6 +102,7 @@ def test_a_profile_and_its_posts(core):  # noqa: F811
     # newest first, as /v1, each a Post; the threads, channels and author they name come once, beside them
     assert ids(got["posts"]) == [p["post"]["id"] for p in v1["posts"]]
     assert [b["text"]["markdown"] for p in got["posts"] for b in p["blocks"]] == ["post 2", "post 1"]
+    assert [a["post"] for a in got["activity"]] == [p["id"] for p in got["posts"]]
     assert got["linked"]["threads"] == [{"id": {"value": t["id"]}, "title": "Profiles", "channel": {"value": general}}]
     assert got["linked"]["channels"] == [{"id": {"value": general}, "kind": "KIND_CHANNEL", "name": "general"}]
     assert [m["handle"] for m in got["linked"]["members"]] == ["scene"]

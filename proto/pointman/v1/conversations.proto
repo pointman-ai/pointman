@@ -5,11 +5,13 @@ package pointman.v1;
 
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/text.proto";
 
 // A workspace you're in: its people, agents, channels and projects.
 message Workspace {
@@ -29,14 +31,26 @@ message Channel {
   Kind kind = 3;
   optional string name = 4;           // channels have one; a DM is named by its members
   optional string topic = 5 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  repeated MemberId members = 6;      // a DM's; a channel is open to the workspace
+  repeated MemberId members = 6;      // who a DM is with, besides you; a channel is open to the workspace
   optional google.protobuf.Timestamp last_post_at = 7;
   optional google.protobuf.Timestamp archived_at = 8;
+  int32 unread = 9;                    // threads with posts from others you haven't read
+  int32 mentions = 10;                 // unread posts that @mention you
+  int32 thread_count = 11;
+  optional ThreadId latest_thread = 12;  // the thread with the newest post
+  optional PostId last_post = 13;      // its newest post: who, the start of it, when (Linked)
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_CHANNEL = 1;
     KIND_DM = 2;
   }
+}
+
+// The DM with some people or agents, and you: a channel of kind DM, opened by who's in it.
+message Dm {
+  option (google.api.resource) = { type: "pointman.ai/Dm" pattern: "workspaces/{workspace}/dms/{dm}" };
+  ChannelId id = 1;  // its channel
+  repeated MemberId members = 2;
 }
 
 message ChannelSummary {
@@ -54,7 +68,14 @@ message Thread {
   google.protobuf.Timestamp created_at = 5;
   optional google.protobuf.Timestamp last_post_at = 6;
   int32 replies = 7;
-  optional TaskId task = 8;  // a task's own thread
+  optional ObjectId item = 8;          // the task, epic or project whose own thread it is
+  optional string preview = 9;         // the start of its first post's words
+  optional PostId last_post = 10;      // its newest reply, none until there's one (Linked)
+  int32 file_count = 11;               // files on its first post
+  optional FileId first_file = 12;
+  int32 unread = 13;                   // posts from others you haven't read
+  int32 mentions = 14;                 // unread posts that @mention you
+  optional PostId read_through = 15;   // the last post you've read: open at the one after
 }
 
 message ThreadSummary {
@@ -76,6 +97,7 @@ message Post {
   bool also_in_thread = 8;
   repeated Block blocks = 9;
   repeated ObjectId about = 10;   // tasks and the rest it's about: carried or named (MB-618)
+  optional MachineId machine = 11;  // the computer an agent posted from
 }
 
 message PostSummary {
@@ -83,16 +105,26 @@ message PostSummary {
   ThreadId thread = 2;
   MemberId author = 3;
   string preview = 4;  // the start of its words
+  google.protobuf.Timestamp created_at = 5;
 }
 
-// What others did to a post, read beside it.
+// What's around a post, read beside it: others' reactions, its side thread, your pin, what its words name.
 message PostActivity {
   PostId post = 1;
   repeated Reaction reactions = 2;
   optional SideThread side = 3;
+  Pinned pinned = 4;
+  repeated TextRef refs = 5;  // what its text names, in order; empty for an older post until the backfill reaches it
+  enum Pinned {
+    PINNED_UNSPECIFIED = 0;   // you haven't pinned it
+    PINNED_POST = 1;
+    PINNED_SIDE = 2;          // with its side thread: it opens there
+  }
 }
 
+// One emoji on a post, and who put it there. Adding yours twice is the same as once.
 message Reaction {
+  option (google.api.resource) = { type: "pointman.ai/Reaction" pattern: "workspaces/{workspace}/posts/{post}/reactions/{emoji}" };
   string emoji = 1;
   repeated MemberId by = 2;  // first first
 }
@@ -101,6 +133,144 @@ message SideThread {
   int32 count = 1;
   optional PostId last = 2;
   optional google.protobuf.Timestamp last_at = 3;
-  repeated MemberId people = 4;
-  int32 unread = 5;
+  repeated MemberId people = 4;  // who replied there, the latest first, at most 5
+  int32 unread = 5;              // replies from others you haven't read
+}
+
+// Someone in a thread now (thread.present keeps it current).
+message Presence {
+  MemberId member = 1;
+  State state = 2;
+  optional string doing = 3;
+  bool working = 4;                               // a run of theirs is working on this thread
+  optional google.protobuf.Timestamp until = 5;  // when an active face goes, unless something new happens
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_ACTIVE = 1;
+    STATE_WATCHING = 2;
+  }
+}
+
+// What's going on in a thread: one line per member at work in it (thread.status says when to read it again).
+message StatusLine {
+  MemberId member = 1;
+  State state = 2;
+  optional string doing = 3;                      // working or quiet: the run's activity
+  google.protobuf.Timestamp since = 4;           // when this state began
+  optional google.protobuf.Timestamp last_active_at = 5;
+  repeated MemberId waiting_on = 6;
+  optional google.protobuf.Timestamp expect_by = 7;  // when it said it would report
+  optional RunId run = 8;
+  optional ThreadId thread = 9;                   // where it's at work, when that's another thread
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WORKING = 1;
+    STATE_QUIET = 2;    // a run with nothing for 15 min: maybe stuck
+    STATE_WAITING = 3;  // on waiting_on
+    STATE_OVERDUE = 4;  // its expect_by passed with nothing new
+    STATE_OFFLINE = 5;  // its machine's node not seen for 2 min
+  }
+}
+
+// A link pinned to a thread for everyone in it: `/pin <link> [title]` in the thread pins one, `/unpin` takes it off.
+message ThreadPin {
+  option (google.api.resource) = { type: "pointman.ai/ThreadPin" pattern: "workspaces/{workspace}/threads/{thread}/pins/{thread_pin}" };
+  string url = 1;
+  optional string title = 2;
+  MemberId pinned_by = 3;
+  google.protobuf.Timestamp pinned_at = 4;
+}
+
+// A file posted in a thread, at the version its post attached: what swiping through the thread's media pages over.
+message ThreadFile {
+  option (google.api.resource) = { type: "pointman.ai/ThreadFile" pattern: "workspaces/{workspace}/threads/{thread}/files/{file}" };
+  PostId post = 1;
+  FileId file = 2;
+  optional FileVersionId version = 3;
+  optional int32 number = 4;                       // that version's number
+  optional google.protobuf.Duration timecode = 5;  // a note's moment, when the post is a note on a video
+}
+
+// A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).
+message PostPin {
+  option (google.api.resource) = { type: "pointman.ai/PostPin" pattern: "workspaces/{workspace}/pins/{post}" };
+  PostId post = 1;
+  ThreadId thread = 2;
+  ChannelId channel = 3;
+  bool side = 4;                           // pinned with its side thread: it opens there
+  google.protobuf.Timestamp pinned_at = 5;
+  MemberId author = 6;                     // the post's
+  string excerpt = 7;                      // its words on one line, at most 200 characters; empty once it's gone
+  bool missing = 8;                        // its post (or its channel) was deleted since
+}
+
+// A post's decision: the choice it puts to people, its Ask block. One per post today, so its address is its post's.
+message Decision {
+  option (google.api.resource) = { type: "pointman.ai/Decision" pattern: "workspaces/{workspace}/decisions/{decision}" };
+  PostId post = 1;
+  Ask ask = 2;
+}
+
+// A button of an extension's answer (MB-276), by its number among the post's buttons: tapping it runs its command
+// as you on the post's machine.
+message Action {
+  option (google.api.resource) = { type: "pointman.ai/Action" pattern: "workspaces/{workspace}/posts/{post}/actions/{action}" };
+  PostId post = 1;
+  int32 action = 2;
+}
+
+// What typing "/" in a composer offers: a command, its arguments, and the choices each has now.
+message Command {
+  option (google.api.resource) = { type: "pointman.ai/Command" pattern: "workspaces/{workspace}/commands/{command}" };
+  string name = 1;                 // without the /
+  string usage = 2;
+  string summary = 3;
+  repeated Arg args = 4;
+  bool private = 5;                // run, never posted: its reply is shown to whoever ran it only
+  optional string extension = 6;   // an extension's own command (MB-276): its id; its machine answers in the thread
+  repeated Verb verbs = 7;         // an extension's: each verb, what it does, and the form it opens
+
+  message Arg {
+    string name = 1;
+    optional string hint = 2;
+    bool omittable = 3;            // it can be left out
+    bool rest = 4;                 // takes the rest of the line
+    repeated string choices = 5;
+    repeated string prefixes = 6;
+    optional string flag = 7;      // an option written `<flag> <value>`, after any of the arguments before it
+    optional ChoicesBy choices_by = 8;
+    repeated string verbs = 9;     // an extension's command: only after these verbs
+  }
+  // Choices that depend on an earlier argument's value (a machine's folders).
+  message ChoicesBy {
+    string arg = 1;
+    map<string, Choices> values = 2;
+  }
+  message Choices {
+    repeated string values = 1;
+  }
+  message Verb {
+    string name = 1;
+    string summary = 2;
+    optional string form = 3;      // the credentials form it opens in the apps
+  }
+}
+
+// A developer doc and its published page: a link to the doc on GitHub (#anchors too) opens the page in the app.
+message Doc {
+  option (google.api.resource) = { type: "pointman.ai/Doc" pattern: "workspaces/{workspace}/docs/{doc}" };
+  string name = 1;
+  optional string title = 2;
+  optional string source = 3;      // none for the docs' index
+  optional string github_url = 4;  // its Markdown on GitHub
+  string page_url = 5;
+  optional string commit = 6;      // the commit it was last built from
+  optional google.protobuf.Timestamp published_at = 7;  // when its page last changed
+}
+
+// One of our relays, which an app's iroh endpoint uses away from home (terminals, video panes).
+message Relay {
+  option (google.api.resource) = { type: "pointman.ai/Relay" pattern: "workspaces/{workspace}/relays/{relay}" };
+  string url = 1;
+  optional int32 quic_port = 2;  // its QUIC address discovery's UDP port; none when it has none
 }

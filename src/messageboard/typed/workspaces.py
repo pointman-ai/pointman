@@ -20,7 +20,9 @@ from pointman.v1 import (
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import people as v1_people
 from ..server.v1.common import ApiError, not_found
-from .posts import post_pb, stamp
+from . import convert
+from .convert import stamp
+from .posts import posts_pb
 from .routes import Call
 
 KINDS = {"human": people_pb2.Member.KIND_PERSON, "agent": people_pb2.Member.KIND_AGENT}
@@ -111,25 +113,6 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     return [member_pb(m, flags.get(m.id, False), parents) for m in rows]
 
 
-def summaries(x: Call, ids: set[str]) -> list[people_pb2.MemberSummary]:
-    """What the pills of these members (mem_7) draw: the workspace's members only, so a stray id never brings in
-    another workspace's name."""
-    if not ids:
-        return []
-    numbers = sorted(int(i.split("_", 1)[1]) for i in ids)
-    marks = ",".join("?" * len(numbers))
-    out = []
-    for r in x.c.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha FROM members m
-                             JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
-                             WHERE m.id IN ({marks}) ORDER BY m.id""", (x.w.id, *numbers)):
-        s = people_pb2.MemberSummary(id=ids_pb2.MemberId(value=f"mem_{r['id']}"), kind=KINDS.get(r["kind"], 0),
-                                     handle=r["handle"], name=r["name"])
-        if r["avatar_sha"]:
-            s.avatar_url = x.ctx.media_url(r["avatar_sha"], "avatar.webp")
-        out.append(s)
-    return out
-
-
 def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:
     """A MemberRef's handle: as given, or its id's."""
     if ref.WhichOneof("kind") == "handle":
@@ -198,7 +181,7 @@ def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
             e.app.value = a.app
         if a.detail:
             json_format.ParseDict(a.detail, e.detail)
-    out.linked.members.extend(summaries(x, set(ids.values())))
+    out.linked.CopyFrom(convert.linked(x, *out.audit_events))
     if got.next:
         out.page.next = got.next
     return out
@@ -217,7 +200,8 @@ def ListMembers(req: people_service_pb2.ListMembersRequest, x: Call) -> people_s
 
 def GetMember(req: people_service_pb2.GetMemberRequest, x: Call) -> people_service_pb2.GetMemberResponse:
     m = v1_people.member_row(x.c, x.ctx, x.w, handle_of(x, req.member))
-    return people_service_pb2.GetMemberResponse(member=members(x, [m])[0], linked=common_pb2.Linked())
+    member = members(x, [m])[0]
+    return people_service_pb2.GetMemberResponse(member=member, linked=convert.linked(x, member))
 
 
 def UpdateMember(req: people_service_pb2.UpdateMemberRequest, x: Call) -> people_service_pb2.UpdateMemberResponse:
@@ -241,32 +225,12 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
         profile.first_post_at.CopyFrom(stamp(s.first_post_at))
     if s.last_post_at:
         profile.last_post_at.CopyFrom(stamp(s.last_post_at))
-    out = people_service_pb2.GetProfileResponse(profile=profile, member=members(x, [got.member])[0])
-    channels: dict[str, conversations_pb2.ChannelSummary] = {}
+    posts, activity = posts_pb(x.c, [item.post for item in got.posts])
+    out = people_service_pb2.GetProfileResponse(profile=profile, member=members(x, [got.member])[0], posts=posts,
+                                                activity=activity)
     for ch in s.channels:
         out.profile.channels.add(channel=ids_pb2.ChannelId(value=ch["id"]), posts=ch["posts"])
-        channels[ch["id"]] = conversations_pb2.ChannelSummary(id=ids_pb2.ChannelId(value=ch["id"]),
-                                                              kind=conversations_pb2.Channel.KIND_CHANNEL, name=ch["name"])
-    threads: dict[str, conversations_pb2.ThreadSummary] = {}
-    authors = set()
-    for item in got.posts:
-        post = post_pb(item.post)
-        out.posts.append(post)
-        authors.add(post.author.value)
-        if item.channel_id and item.channel_id not in channels:
-            summary = conversations_pb2.ChannelSummary(
-                id=ids_pb2.ChannelId(value=item.channel_id),
-                kind=conversations_pb2.Channel.KIND_CHANNEL if item.channel else conversations_pb2.Channel.KIND_DM)
-            if item.channel:
-                summary.name = item.channel
-            channels[item.channel_id] = summary
-        if post.thread.value not in threads:
-            threads[post.thread.value] = conversations_pb2.ThreadSummary(
-                id=post.thread, title=item.thread_title or "",
-                channel=ids_pb2.ChannelId(value=item.channel_id) if item.channel_id else None)
-    out.linked.members.extend(summaries(x, authors))
-    out.linked.channels.extend(channels.values())
-    out.linked.threads.extend(threads.values())
+    out.linked.CopyFrom(convert.linked(x, out.profile, *out.posts))
     if got.next:
         out.page.next = got.next
     return out

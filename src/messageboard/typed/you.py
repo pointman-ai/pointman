@@ -16,7 +16,7 @@ from ..server.v1 import people as v1_people
 from ..server.v1 import terminals as v1_terminals
 from ..server.v1.common import ApiError
 from ..server.v1.models import DeviceSettings, DeviceSigned, MeChanges, NewDevice, NewNode, NewPairing, PushDevice, Signed
-from .posts import stamp
+from .convert import stamp
 from .routes import Call
 from .workspaces import KINDS, given, paged, workspace_pb
 
@@ -118,14 +118,14 @@ def DeleteAvatar(req: you_service_pb2.DeleteAvatarRequest, x: Call) -> you_servi
     return you_service_pb2.DeleteAvatarResponse()
 
 
-def GetProgress(req: you_service_pb2.GetProgressRequest, x: Call) -> you_service_pb2.GetProgressResponse:
+def GetMyProgress(req: you_service_pb2.GetMyProgressRequest, x: Call) -> you_service_pb2.GetMyProgressResponse:
     g = v1_people.my_progress(req.utc_offset_minutes, p=x.p, c=x.c)
-    out = you_pb2.Progress(days_on_board=g.days_on_board, days_in_a_row=g.days_in_a_row,
+    out = you_pb2.MyProgress(days_on_board=g.days_on_board, days_in_a_row=g.days_in_a_row,
                            decisions_answered=g.decisions_answered, posts=g.posts, joined=g.joined,
                            unlock_all=g.unlock_all)
     if g.invite_url:
         out.invite_url = g.invite_url
-    return you_service_pb2.GetProgressResponse(progress=out)
+    return you_service_pb2.GetMyProgressResponse(my_progress=out)
 
 
 ENVIRONMENTS = {you_pb2.PushToken.ENVIRONMENT_UNSPECIFIED: "production",
@@ -238,7 +238,7 @@ def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you
 
 
 IMPLS = {
-    **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GetProgress,
+    **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GetMyProgress,
                                                   CreatePushToken, CreatePairing)},
     **{f"AppService.{fn.__name__}": fn for fn in (ListApps, DeleteApp)},   # CreateApp: no token, not served yet
     **{f"DeviceService.{fn.__name__}": fn for fn in (ListDevices, CreateDevice, UpdateDevice, DeleteDevice, JoinDevice,
