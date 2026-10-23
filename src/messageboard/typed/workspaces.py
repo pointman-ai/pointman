@@ -112,14 +112,16 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
 
 
 def summaries(x: Call, ids: set[str]) -> list[people_pb2.MemberSummary]:
-    """What the pills of these members (mem_7) draw."""
+    """What the pills of these members (mem_7) draw: the workspace's members only, so a stray id never brings in
+    another workspace's name."""
     if not ids:
         return []
     numbers = sorted(int(i.split("_", 1)[1]) for i in ids)
     marks = ",".join("?" * len(numbers))
     out = []
-    for r in x.c.execute(f"SELECT id, handle, name, kind, avatar_sha FROM members WHERE id IN ({marks}) ORDER BY id",
-                         numbers):
+    for r in x.c.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha FROM members m
+                             JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                             WHERE m.id IN ({marks}) ORDER BY m.id""", (x.w.id, *numbers)):
         s = people_pb2.MemberSummary(id=ids_pb2.MemberId(value=f"mem_{r['id']}"), kind=KINDS.get(r["kind"], 0),
                                      handle=r["handle"], name=r["name"])
         if r["avatar_sha"]:

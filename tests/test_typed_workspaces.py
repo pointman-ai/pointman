@@ -140,3 +140,17 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     assert c.get(f"{WS}/auditEvents", headers=james, params={"limit": 0}).status_code == 422
     assert c.get(f"{WS}/auditEvents", headers=editor).status_code == 403
     assert c.get(f"{WS}/auditEvents", headers=scene).status_code == 403
+    # someone no longer in the workspace is named by id, never by a summary of theirs
+    from messageboard.server import audit, db
+
+    olive = make_token(core["data"], "olive", "member", "human")
+    olive_id = c.get("/v1/me", headers=olive).json()["id"]
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        audit.record(cx, int(olive_id[4:]), "test.left", "post_1", workspace_id=1)
+        cx.execute("DELETE FROM workspace_members WHERE member_id = ?", (int(olive_id[4:]),))
+    finally:
+        cx.close()
+    got = c.get(f"{WS}/auditEvents", headers=james, params={"limit": 1}).json()
+    assert got["auditEvents"][0]["by"] == {"value": olive_id}
+    assert [m["handle"] for m in got.get("linked", {}).get("members", [])] == []
