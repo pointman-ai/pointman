@@ -1,5 +1,5 @@
-// What posts and panels are made of (TYPES, docs/dev/types.md; James, thread 5918 [19342]-[19365]). DRAFT for
-// review: today's 28 block kinds (panes.md's blocks v2 plus the parts posts carry) as 24, with the merges noted.
+// What posts and panels are made of (TYPES, docs/dev/types.md; James, thread 5918 [19342]-[19368]). DRAFT for
+// review: 11 families, each with its kinds inside, from today's 28 display and post kinds.
 syntax = "proto3";
 
 package pointman.v1;
@@ -12,40 +12,18 @@ import "pointman/v1/options.proto";
 // through edits, so an agent replaces, inserts, removes or moves one block by its id.
 message Block {
   string id = 1 [(pointman.v1.id) = BLOCK];
-  oneof kind {
-    // words
+  oneof family {
     Text text = 10;
-    // numbers
-    Stat stat = 11;
-    // collections
-    Table table = 12;
-    List list = 13;
-    Timeline timeline = 14;
-    // code
-    Code code = 15;
-    Diff diff = 16;
-    // files and charts
-    Files files = 17;
-    Chart chart = 18;
-    // layout
-    Stack stack = 19;
-    Tabs tabs = 20;
-    // asks and cards (posts)
-    Decision decision = 21;
-    PermissionAsk permission = 22;
-    SecretRequest secret = 23;
-    Question question = 24;
-    Spawn spawn = 25;
-    // input and panes' own views (panels only)
-    Checklist checklist = 26;
-    Actions actions = 27;
-    Form form = 28;
-    Credential credential = 29;
-    Review review = 30;
-    Waterfall waterfall = 31;
-    Traces traces = 32;
-    // nothing yet, or what went wrong
-    Empty empty = 33;
+    Chart chart = 11;
+    List list = 12;
+    Files files = 13;
+    Code code = 14;
+    Layout layout = 15;
+    Ask ask = 16;
+    Spawn spawn = 17;
+    Input input = 18;  // panels only
+    View view = 19;    // panels only
+    Empty empty = 20;
   }
 }
 
@@ -57,95 +35,113 @@ enum Tone {
   TONE_INFO = 4;
 }
 
-// Words. Headings are Markdown's own (#), so today's `heading` block folds in here.
+// ---- Text: words, with Markdown's own headings and the references core finds.
+
 message Text {
   string markdown = 1 [(pointman.v1.text) = TEXT];
 }
 
-// A number. With `max` it's drawn as a bar (today's `meter`); with `of` as a ring (today's `ring`).
-message Stat {
-  string label = 1;
-  string value = 2;
-  optional string delta = 3;
-  Tone tone = 4;
-  optional double max = 5;
-  optional double of = 6;
-  optional string note = 7;
-  optional string link = 8;
-}
+// ---- Chart: every data-centric visual, on one model of rows (chart/v1, charts.py). Today's separate `stat`,
+// `meter`, `ring` and `table` blocks are its stat and table types; a renderer that can't draw a type draws the
+// table from the same rows.
 
-message Table {
-  repeated string columns = 1;
-  repeated Row rows = 2;
-  bool tap = 3;  // panels: a tapped row is sent back
-  message Row {
-    string id = 1;
-    repeated string cells = 2;
+message Chart {
+  Type type = 1;
+  string title = 2 [(pointman.v1.text) = TITLE];
+  optional string description = 3;  // what VoiceOver reads, and what an agent reading the thread sees
+  Data data = 4;
+  Encoding encoding = 5;
+  Palette palette = 6;
+  Options options = 7;
+  repeated string focus = 8;              // the marks the answer is about
+  map<string, Valence> valence = 9;       // mark name to good or bad news
+  repeated google.protobuf.Struct annotations = 10;  // typed with the rest of charts.py in step 2
+
+  enum Type {
+    TYPE_TABLE = 0;  // the fallback every renderer draws
+    TYPE_LINE = 1;
+    TYPE_AREA = 2;
+    TYPE_BAR = 3;
+    TYPE_SCATTER = 4;
+    TYPE_PIE = 5;
+    TYPE_STAT = 6;
+    TYPE_HEATMAP = 7;
+  }
+  message Data {
+    repeated string columns = 1;
+    repeated google.protobuf.ListValue rows = 2;  // cells: text, numbers, times
+  }
+  message Channel {
+    string field = 1;  // a column of data
+    FieldType type = 2;
+    optional string label = 3;
+    optional string format = 4;
+    optional string timezone = 5;
+  }
+  enum FieldType {
+    FIELD_TYPE_NOMINAL = 0;
+    FIELD_TYPE_ORDINAL = 1;
+    FIELD_TYPE_QUANTITATIVE = 2;
+    FIELD_TYPE_TEMPORAL = 3;
+  }
+  message Encoding {
+    optional Channel x = 1;
+    optional Channel y = 2;
+    optional Channel series = 3;
+    optional Channel size = 4;
+    optional Channel label = 5;
+    optional Channel x2 = 6;
+  }
+  enum Palette {
+    PALETTE_CATEGORICAL = 0;
+    PALETTE_SEQUENTIAL = 1;
+    PALETTE_DIVERGING = 2;
+  }
+  enum Valence {
+    VALENCE_POSITIVE = 0;
+    VALENCE_NEGATIVE = 1;
+  }
+  message Options {
+    bool stacked = 1;
+    bool normalized = 2;
+    bool grouped = 3;
+    bool legend = 4;
+    optional string sorted_by = 5;
+    bool descending = 6;
+    optional double max = 7;  // stat: drawn as a bar against it (today's meter)
+    bool ring = 8;            // stat with max: drawn as a ring (today's ring)
   }
 }
 
+// ---- List: items about people, times and links. Today's `timeline` is its timeline style.
+
 message List {
-  repeated Item items = 1;
-  Style style = 2;
-  optional int32 limit = 3;
-  bool tap = 4;
-  bool more = 5;
+  Style style = 1;
+  repeated Item items = 2;
+  optional int32 limit = 3;  // show that many, then "Show all N"
   enum Style {
     STYLE_ROWS = 0;
     STYLE_CARDS = 1;
     STYLE_LINES = 2;
+    STYLE_TIMELINE = 3;
   }
   message Item {
     string id = 1;
     string title = 2;
     optional string subtitle = 3;
-    optional string badge = 4;
-    optional string icon = 5;
-    Tone tone = 6;
+    optional string markdown = 4 [(pointman.v1.text) = TEXT];
+    optional string who = 5 [(pointman.v1.id) = MEMBER];
+    optional google.protobuf.Timestamp at = 6;
     optional string link = 7;
-    optional string avatar = 8 [(pointman.v1.id) = MEMBER];
-    optional google.protobuf.Timestamp at = 9;
+    optional string badge = 8;
+    optional string icon = 9;
+    Tone tone = 10;
   }
 }
 
-message Timeline {
-  repeated Event events = 1;
-  message Event {
-    string id = 1;
-    google.protobuf.Timestamp at = 2;
-    string who = 3 [(pointman.v1.id) = MEMBER];
-    string kind = 4;
-    string markdown = 5 [(pointman.v1.text) = TEXT];
-  }
-}
+// ---- Files: one or more, drawn as a strip; a single image is drawn large (today's `image` block). The File
+// objects live once, on their own: reading a post brings the ones it names beside it.
 
-message Code {
-  string text = 1;
-  optional string language = 2;
-  optional string path = 3;
-  optional int32 first_line = 4;
-  optional LineRange lines = 5;
-}
-
-message LineRange {
-  int32 from = 1;
-  int32 to = 2;
-}
-
-message Diff {
-  repeated FileDiff files = 1;
-  message FileDiff {
-    string path = 1;
-    optional string previous_path = 2;
-    string status = 3;
-    int32 additions = 4;
-    int32 deletions = 5;
-    string patch = 6;
-  }
-}
-
-// One or more files, drawn as a strip; a single image is drawn large (today's `image` block folds in here).
-// The File objects live once, on their own: reading a post brings the ones it names beside it.
 message Files {
   repeated FileRef files = 1;
   message FileRef {
@@ -155,96 +151,115 @@ message Files {
   }
 }
 
-// charts.md's chart/v1, as today; typed in charts.proto in step 2.
-message Chart {
-  google.protobuf.Struct spec = 1;
-}
+// ---- Code: a file's lines, or a diff.
 
-message Stack {
-  repeated Block children = 1;
-  Axis axis = 2;
-  optional int32 gap = 3;
-  enum Axis {
-    AXIS_V = 0;
-    AXIS_H = 1;
+message Code {
+  oneof kind {
+    Source source = 1;
+    Diff diff = 2;
+  }
+  message Source {
+    string text = 1;
+    optional string language = 2;
+    optional string path = 3;
+    optional int32 first_line = 4;
+    optional int32 from_line = 5;  // scrolled to
+    optional int32 to_line = 6;
+  }
+  message Diff {
+    repeated FileDiff files = 1;
+    message FileDiff {
+      string path = 1;
+      optional string previous_path = 2;
+      string status = 3;
+      int32 additions = 4;
+      int32 deletions = 5;
+      string patch = 6;
+    }
   }
 }
 
-message Tabs {
-  repeated Tab tabs = 1;
-  optional string selected = 2;
-  message Tab {
-    string id = 1;
-    string title = 2 [(pointman.v1.text) = TITLE];
-    repeated Block children = 3;
+// ---- Layout: blocks inside a block.
+
+message Layout {
+  oneof kind {
+    Stack stack = 1;
+    Tabs tabs = 2;
+  }
+  message Stack {
+    repeated Block children = 1;
+    bool horizontal = 2;
+  }
+  message Tabs {
+    repeated Tab tabs = 1;
+    message Tab {
+      string id = 1;
+      string title = 2 [(pointman.v1.text) = TITLE];
+      repeated Block children = 3;
+    }
   }
 }
 
-// A choice for people to make, answered with a tap or in words.
-message Decision {
-  repeated string options = 1;
-  optional int32 pick = 2;  // the asker's recommendation, from 1
-  string asker = 3 [(pointman.v1.id) = MEMBER];
-  repeated string decides = 4 [(pointman.v1.id) = MEMBER];
-  State state = 5;
-  optional Answer answer = 6;
+// ---- Ask: something waiting on someone. State, who decides and the answer are written once here. Today a
+// permission ask is a decision plus a permission on the same post.
+
+message Ask {
+  State state = 1;
+  string asker = 2 [(pointman.v1.id) = MEMBER];
+  repeated string decides = 3 [(pointman.v1.id) = MEMBER];  // empty: anyone who can see it
+  optional Answer answer = 4;
+  oneof kind {
+    Choice choice = 10;
+    Permission permission = 11;
+    Secret secret = 12;
+    Question question = 13;
+  }
+
   enum State {
     STATE_OPEN = 0;
     STATE_ANSWERED = 1;
-    STATE_SETTLED = 2;
+    STATE_SETTLED = 2;   // decided in the conversation, not by a tap
+    STATE_DECLINED = 3;
+    STATE_GONE = 4;      // what it asked about moved on without an answer
   }
   message Answer {
     string by = 1 [(pointman.v1.id) = MEMBER];
-    optional int32 choice = 2;
-    string text = 3;
+    optional int32 choice = 2;  // from 1; unset when they wrote their own words
+    optional string text = 3;
     google.protobuf.Timestamp at = 4;
     optional string post = 5 [(pointman.v1.id) = POST];
   }
-}
-
-// A permission rule asked for in a machine's settings; an owner approves it, signed. Today a decision plus a
-// permission on the same post.
-message PermissionAsk {
-  string rule = 1;
-  string list = 2;
-  string machine = 3 [(pointman.v1.id) = MACHINE];
-  string why = 4;
-  string asked_by = 5 [(pointman.v1.id) = MEMBER];
-  State state = 6;
-  optional string decided_by = 7 [(pointman.v1.id) = MEMBER];
-  optional string result = 8;
-  enum State {
-    STATE_OPEN = 0;
-    STATE_APPROVED = 1;
-    STATE_ADDED = 2;
-    STATE_FAILED = 3;
-    STATE_DECLINED = 4;
+  // Options for people to pick from (today's decision).
+  message Choice {
+    repeated string options = 1;
+    optional int32 pick = 2;  // the asker's recommendation, from 1
+  }
+  // A permission rule for a machine's settings, approved signed.
+  message Permission {
+    string rule = 1;
+    string list = 2;
+    string machine = 3 [(pointman.v1.id) = MACHINE];
+    string why = 4;
+    optional string result = 5;  // what the node said: added, or why it couldn't
+  }
+  // A secret an agent needs; it never passes through the post.
+  message Secret {
+    string name = 1;
+    string why = 2;
+  }
+  // A question an agent's session is waiting on.
+  message Question {
+    string text = 1;
+    repeated Option options = 2;
+    message Option {
+      string key = 1;
+      string label = 2;
+    }
   }
 }
 
-// An agent asking for a secret; the apps draw it with Add it. The secret itself never passes through.
-message SecretRequest {
-  string name = 1;
-  string why = 2;
-  string by = 3 [(pointman.v1.id) = MEMBER];
-  bool stored = 4;
-  optional string stored_by = 5 [(pointman.v1.id) = MEMBER];
-}
+// ---- Spawn: an agent's /spawn or /despawn, following its state.
 
-// A question an agent's session is waiting on, with its options.
-message Question {
-  string text = 1;
-  repeated Option options = 2;
-  bool answered = 3;
-  optional string answered_by = 4 [(pointman.v1.id) = MEMBER];
-  optional string answer = 5;
-  message Option {
-    string key = 1;
-    string label = 2;
-  }
-}
-
-// A /spawn or /despawn, following the agent's state.
 message Spawn {
   string agent = 1 [(pointman.v1.id) = MEMBER];
   optional string client = 2;
@@ -261,75 +276,74 @@ message Spawn {
   }
 }
 
-message Checklist {
-  option (pointman.v1.place) = PANEL_ONLY;
-  repeated Item items = 1;
-  bool add = 2;
-  bool reorder = 3;
-  message Item {
-    string id = 1;
-    string text = 2;
-    bool done = 3;
-    optional string link = 4;
-  }
-}
+// ---- Input (panels only): things a person fills in or taps; what they do is sent back to the pane.
 
-message Actions {
+message Input {
   option (pointman.v1.place) = PANEL_ONLY;
-  repeated Button buttons = 1;  // at most 6
-  message Button {
-    string id = 1;
-    string title = 2;
-    Tone tone = 3;
-    optional string confirm = 4;
+  oneof kind {
+    Checklist checklist = 1;
+    Actions actions = 2;
+    Form form = 3;
+    Credential credential = 4;
   }
-}
-
-message Form {
-  option (pointman.v1.place) = PANEL_ONLY;
-  repeated Field fields = 1;
-  string submit = 2;
-  message Field {
-    string id = 1;
-    Kind kind = 2;
-    string label = 3;
-    optional string value = 4;
-    repeated string choices = 5;
-    enum Kind {
-      KIND_TEXT = 0;
-      KIND_SECRET_REF = 1;  // names a vault item; a secret is never a field
-      KIND_SELECT = 2;
-      KIND_TOGGLE = 3;
-      KIND_NUMBER = 4;
+  message Checklist {
+    repeated Item items = 1;
+    bool add = 2;
+    bool reorder = 3;
+    message Item {
+      string id = 1;
+      string text = 2;
+      bool done = 3;
+      optional string link = 4;
     }
   }
+  message Actions {
+    repeated Button buttons = 1;  // at most 6
+    message Button {
+      string id = 1;
+      string title = 2;
+      Tone tone = 3;
+      optional string confirm = 4;
+    }
+  }
+  message Form {
+    repeated Field fields = 1;
+    string submit = 2;
+    message Field {
+      string id = 1;
+      Kind kind = 2;
+      string label = 3;
+      optional string value = 4;
+      repeated string choices = 5;
+      enum Kind {
+        KIND_TEXT = 0;
+        KIND_SECRET_REF = 1;  // names a vault item; a secret is never a field
+        KIND_SELECT = 2;
+        KIND_TOGGLE = 3;
+        KIND_NUMBER = 4;
+      }
+    }
+  }
+  // The extension's credentials form, opened in place; no secret passes through the pane.
+  message Credential {
+    string form = 1;
+    string title = 2;
+    string label = 3;
+  }
 }
 
-// The extension's credentials form, opened in place; no secret passes through the pane.
-message Credential {
+// ---- View (panels only): a pane's own view. Each is typed in its own file in step 6.
+
+message View {
   option (pointman.v1.place) = PANEL_ONLY;
-  string form = 1;
-  string title = 2;
-  string label = 3;
+  oneof kind {
+    google.protobuf.Struct review = 1;     // review.md, EXT-15
+    google.protobuf.Struct waterfall = 2;  // EXT-54
+    google.protobuf.Struct traces = 3;     // EXT-70
+  }
 }
 
-// review.md's review of a diff (EXT-15); typed in review.proto in step 6.
-message Review {
-  option (pointman.v1.place) = PANEL_ONLY;
-  google.protobuf.Struct body = 1;
-}
-
-// Agents' work as timed bars (EXT-54); typed in trace.proto in step 6.
-message Waterfall {
-  option (pointman.v1.place) = PANEL_ONLY;
-  google.protobuf.Struct body = 1;
-}
-
-// The trace navigator's rows (EXT-70); typed in trace.proto in step 6.
-message Traces {
-  option (pointman.v1.place) = PANEL_ONLY;
-  google.protobuf.Struct body = 1;
-}
+// ---- Empty: nothing yet, or what went wrong.
 
 message Empty {
   string title = 1;
