@@ -95,8 +95,8 @@ final class PaneBoardTests: XCTestCase {
         XCTAssertEqual(card.target, "2026-10-10")
         XCTAssertEqual(card.priority, "high")
         XCTAssertEqual(card.rank, "a0V")
-        XCTAssertEqual(card.links, ["https://linear.app/ala/issue/ALA-1893"])
-        XCTAssertEqual(card.project, "ALA")
+        XCTAssertEqual(card.linkStrings, ["https://linear.app/ala/issue/ALA-1893"])
+        XCTAssertEqual(card.projectKey, "ALA")
         XCTAssertNotNil(board.groups)
     }
 
