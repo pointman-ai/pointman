@@ -24,12 +24,12 @@ class GetMeResponse(_message.Message):
     def __init__(self, me: _Optional[_Union[_you_pb2.Me, _Mapping]] = ...) -> None: ...
 
 class UpdateMeRequest(_message.Message):
-    __slots__ = ("me", "update_mask")
-    ME_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("changes", "update_mask")
+    CHANGES_FIELD_NUMBER: _ClassVar[int]
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
-    me: _you_pb2.Me
+    changes: _you_pb2.Me
     update_mask: _field_mask_pb2.FieldMask
-    def __init__(self, me: _Optional[_Union[_you_pb2.Me, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+    def __init__(self, changes: _Optional[_Union[_you_pb2.Me, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
 
 class UpdateMeResponse(_message.Message):
     __slots__ = ("me",)
@@ -38,10 +38,10 @@ class UpdateMeResponse(_message.Message):
     def __init__(self, me: _Optional[_Union[_you_pb2.Me, _Mapping]] = ...) -> None: ...
 
 class UpdateAvatarRequest(_message.Message):
-    __slots__ = ("avatar",)
-    AVATAR_FIELD_NUMBER: _ClassVar[int]
-    avatar: _you_pb2.Avatar
-    def __init__(self, avatar: _Optional[_Union[_you_pb2.Avatar, _Mapping]] = ...) -> None: ...
+    __slots__ = ("changes",)
+    CHANGES_FIELD_NUMBER: _ClassVar[int]
+    changes: _you_pb2.Avatar
+    def __init__(self, changes: _Optional[_Union[_you_pb2.Avatar, _Mapping]] = ...) -> None: ...
 
 class UpdateAvatarResponse(_message.Message):
     __slots__ = ("avatar",)
@@ -94,6 +94,30 @@ class CreatePairingResponse(_message.Message):
     PAIRING_FIELD_NUMBER: _ClassVar[int]
     pairing: _you_pb2.Pairing
     def __init__(self, pairing: _Optional[_Union[_you_pb2.Pairing, _Mapping]] = ...) -> None: ...
+
+class CreateAppRequest(_message.Message):
+    __slots__ = ("app", "pairing_code", "grant", "device_kind")
+    APP_FIELD_NUMBER: _ClassVar[int]
+    PAIRING_CODE_FIELD_NUMBER: _ClassVar[int]
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
+    app: _you_pb2.App
+    pairing_code: str
+    grant: str
+    device_kind: _people_pb2.Device.Kind
+    def __init__(self, app: _Optional[_Union[_you_pb2.App, _Mapping]] = ..., pairing_code: _Optional[str] = ..., grant: _Optional[str] = ..., device_kind: _Optional[_Union[_people_pb2.Device.Kind, str]] = ...) -> None: ...
+
+class CreateAppResponse(_message.Message):
+    __slots__ = ("app", "token", "member", "workspace")
+    APP_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    app: _you_pb2.App
+    token: str
+    member: _people_pb2.MemberSummary
+    workspace: _ids_pb2.WorkspaceId
+    def __init__(self, app: _Optional[_Union[_you_pb2.App, _Mapping]] = ..., token: _Optional[str] = ..., member: _Optional[_Union[_people_pb2.MemberSummary, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
 
 class ListAppsRequest(_message.Message):
     __slots__ = ("page",)

@@ -33,7 +33,7 @@ message Member {
   // An agent's session: where it runs, and whether it's open.
   optional AgentSession session = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Everything the apps unlock is open to them, for testing.
-  bool unlock_all = 14;
+  optional bool unlock_all = 14;
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -90,8 +90,12 @@ message Device {
   DeviceId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   // What it's called: in Settings, and in pane addresses.
   string name = 3 [
+    (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).string = {min_len: 1, max_len: 64}
+    (buf.validate.field) = {
+      string: {max_len: 64}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
   ];
   // An app's (mobile or desktop: the built-in group its settings read), or a machine's own key.
   Kind kind = 4 [(google.api.field_behavior) = IMMUTABLE];
@@ -103,13 +107,17 @@ message Device {
   google.protobuf.Timestamp created_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The P-256 public key: base64 of its 65-byte X9.63 form (04‖X‖Y).
   string key = 9 [
+    (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).string = {min_len: 1, max_len: 200}
+    (buf.validate.field) = {
+      string: {max_len: 200}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
   ];
   // Registered by the app making this request.
   bool current = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // It shares its panes with your other devices that share; off, it keeps its own.
-  bool shares = 11;
+  optional bool shares = 11;
   // The machines that pinned it, by name, as their heartbeats say.
   repeated string roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app sign-in it registered from, so removing it can sign that out too. Unset for a machine's key, and once

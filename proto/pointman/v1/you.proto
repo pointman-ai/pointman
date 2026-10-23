@@ -115,7 +115,14 @@ message Progress {
 message App {
   option (google.api.resource) = { type: "pointman.ai/App" pattern: "me/apps/{app}" };
   AppId id = 1 [(google.api.field_behavior) = IDENTIFIER];
-  string name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it's called, as Settings › Apps shows it.
+  string name = 2 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field) = {
+      string: {max_len: 64}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
   optional google.protobuf.Timestamp created_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp last_used_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app making this request.

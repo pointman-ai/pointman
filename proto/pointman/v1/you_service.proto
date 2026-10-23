@@ -4,7 +4,7 @@
 //   GetMe            GET    /v1/me                        UpdateMe       PATCH  /v1/me
 //   UpdateAvatar     PATCH  /v1/me/avatar                 DeleteAvatar   DELETE /v1/me/avatar
 //   GetProgress      GET    /v1/me/progress               CreatePushToken POST  /v1/me/pushTokens
-//   CreatePairing    POST   /v1/me/pairings
+//   CreatePairing    POST   /v1/me/pairings               CreateApp      POST   /v1/me/apps (no token)
 //   ListApps         GET    /v1/me/apps                   DeleteApp      DELETE /v1/me/apps/{app}
 //   ListDevices      GET    /v1/me/devices                CreateDevice   POST   /v1/me/devices
 //   UpdateDevice     PATCH  /v1/me/devices/{device}       DeleteDevice   DELETE /v1/me/devices/{device}
@@ -59,6 +59,11 @@ service MeService {
 }
 
 service AppService {
+  // A new device signs in, with no token yet: it trades a pairing code from one of your devices, or a sign-in grant
+  // from api.pointman.ai, for its own app's token. Wrong codes and bad grants count against its address.
+  rpc CreateApp(CreateAppRequest) returns (CreateAppResponse) {
+    option (pointman.v1.callers) = CALLER_ANYONE;
+  }
   // The apps signed in as you, most recently used first.
   rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -123,7 +128,7 @@ message GetMeResponse {
 // Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateMeRequest {
   // Your new values.
-  Me me = 1;
+  Me changes = 1;
   // Which of them to change: the fields given.
   google.protobuf.FieldMask update_mask = 2;
 }
@@ -134,7 +139,7 @@ message UpdateMeResponse {
 
 message UpdateAvatarRequest {
   // The new picture.
-  Avatar avatar = 1 [(buf.validate.field).required = true];
+  Avatar changes = 1 [(buf.validate.field).required = true];
 }
 
 message UpdateAvatarResponse {
@@ -172,6 +177,31 @@ message CreatePairingRequest {
 
 message CreatePairingResponse {
   Pairing pairing = 1;
+}
+
+message CreateAppRequest {
+  // The new app: what it's called. A pairing's own name, when it has one, comes first.
+  App app = 1;
+  // What signs it in.
+  oneof credential {
+    option (buf.validate.oneof).required = true;
+    // A pairing code, from one of your devices (CreatePairing): it works once.
+    string pairing_code = 2 [(buf.validate.field).string = {min_len: 8, max_len: 100}];
+    // A sign-in grant, as api.pointman.ai gave it (a JWT): the app is a device's from the start.
+    string grant = 3 [(buf.validate.field).string = {min_len: 1, max_len: 8192}];
+  }
+  // With a grant: the device it's on, mobile (iPhone, iPad) or desktop (the Mac).
+  optional Device.Kind device_kind = 4 [(buf.validate.field).enum = {in: [1, 2]}];
+}
+
+message CreateAppResponse {
+  App app = 1;
+  // The app's own token: keep it in the keychain.
+  string token = 2;
+  // Who it's signed in as.
+  MemberSummary member = 3;
+  // With a grant: the workspace it signed in to.
+  optional WorkspaceId workspace = 4;
 }
 
 message ListAppsRequest {
