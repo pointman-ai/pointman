@@ -146,7 +146,6 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 # the doors' one shorthand (5918 [19472]): plain words where a block goes are a text block
                 "words": field.type_name == ".pointman.v1.Block"}
 
-    PLAIN = (".google.protobuf.Timestamp", ".google.type.Date", ".google.protobuf.Duration")
 
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
@@ -162,7 +161,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
             if OUTPUT_ONLY in behaviors or IDENTIFIER in behaviors:
                 continue
             inner = g.type_name
-            if (g.type == 11 and g.label != 3 and depth == 0 and inner not in PLAIN
+            if (g.type == 11 and g.label != 3 and depth == 0 and not inner.startswith(".google.")   # (a Struct is one value)
                     and not inner.endswith(("Id", "Ref")) and not real_oneof(messages[inner][0])):
                 out += settable(inner, update, depth + 1)
                 continue

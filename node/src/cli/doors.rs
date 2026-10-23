@@ -406,7 +406,7 @@ impl<'a> Schema<'a> {
             if message_typed(g)
                 && !repeated(g)
                 && depth == 0
-                && !PLAIN.contains(&inner)
+                && !inner.starts_with(".google.") // (a Struct is one value)
                 && !inner.ends_with("Id")
                 && !inner.ends_with("Ref")
                 && self.message(inner).is_some_and(|m| !real_oneof(m))
