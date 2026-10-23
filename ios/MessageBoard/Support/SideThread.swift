@@ -493,7 +493,7 @@ struct SideThreadView: View {
                 .padding(.horizontal, Space.l)
             #if os(macOS)
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
-                     mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel),
+                     mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), side: root,
                      sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #else

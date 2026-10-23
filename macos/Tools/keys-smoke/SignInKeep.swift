@@ -9,24 +9,41 @@ import SwiftUI
 // has GitHub's link its page opens in a panel beside the thread. The form must still be there, its label as typed and the
 // sign-in's code field, and core still asked about the one sign-in; Return in the code sends it, and once the value's
 // stored the page's panel closes and the form with it. Esc closes a form, and the next one starts empty.
+// A side thread's reply box has a form of its own (James, [19051]; EXT-68): opened there, the thread's box stays empty; both
+// can be open at once, and each keeps its own across the page opening. A sign-in that waits (EXT-69) shows the code for the
+// page, selectable, with no field to send anything back, and finishes by itself once the page says yes.
 // `KEYS_SMOKE_ONLY=signinkeep` runs just these; with KEYS_SMOKE_SHOTS set, the window before and after the page opens goes
-// there as mac-signin-before and mac-signin-after, by day and by night.
+// there as mac-signin-before and mac-signin-after, a side thread's form and its thread's as mac-signin-side, and a sign-in
+// waiting as mac-signin-waiting, by day and by night.
 
-/// Core for the sign-in checks, over HTTP on a port of its own: you, thread 120 with one post, and GitHub's sign-in sgn_7,
-/// starting, then with GitHub's link and code, storing once a code's sent, then done. Anything else is a 404. Each request
-/// is noted as "METHOD /path", and each code as it was sent.
+/// Core for the sign-in checks, over HTTP on a port of its own: you, thread 120 with one post, and GitHub's sign-ins, sgn_7
+/// on: each starting, then with GitHub's link and code, storing once a code's sent, then done. One started with `waits` set
+/// is waiting instead, the code to enter on the page with it (EXT-69), until `approve` (GitHub says yes): then done. Anything
+/// else is a 404. Each request is noted as "METHOD /path", and each code as it was sent, by sign-in.
 final class SignInCore: @unchecked Sendable {
     static let link = "https://github.com/login/device"
     static let prompt = "Enter WDJB-MJHT at \(link), signed in as the GitHub account to add, then paste WDJB-MJHT here"
     private let listener: NWListener
     private let lock = NSLock()
     private var seen: [String] = []
-    private var sent: [String] = []
+    private var sent: [String: [String]] = [:]
+    private var started = 0
+    private var approved: Set<String> = []
+    /// the next sign-in waits for the page rather than for a code back
+    var waits: Bool {
+        get { lock.withLock { nextWaits } }
+        set { lock.withLock { nextWaits = newValue } }
+    }
+    private var nextWaits = false
+    private var waiting: Set<String> = []
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var requests: [String] { lock.withLock { seen } }
-    var codes: [String] { lock.withLock { sent } }
+    /// the codes sent back, for sgn_7 unless told
+    func codes(_ id: String = "sgn_7") -> [String] { lock.withLock { sent[id] ?? [] } }
     func hits(_ request: String) -> Int { requests.filter { $0 == request }.count }
+    /// GitHub says yes to a waiting sign-in: its next state is done
+    func approve(_ id: String) { _ = lock.withLock { approved.insert(id) } }
 
     private init() throws { listener = try NWListener(using: .tcp, on: .any) }
 
@@ -94,13 +111,24 @@ final class SignInCore: @unchecked Sendable {
                 return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
                               "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
             case ("POST", "\(ws)/extensions/github/sign-in"):
-                return (200, ["id": "sgn_7", "state": "starting"])
-            case ("GET", "\(ws)/sign-ins/sgn_7"):
-                if sent.isEmpty { return (200, ["id": "sgn_7", "state": "code", "url": Self.link, "prompt": Self.prompt]) }
-                return (200, ["id": "sgn_7", "state": "done", "item": "github.work", "version": 1])
-            case ("POST", "\(ws)/sign-ins/sgn_7/code"):
-                sent.append(body?["code"] as? String ?? "")
-                return (200, ["id": "sgn_7", "state": "storing"])
+                let id = "sgn_\(7 + started)"
+                started += 1
+                if nextWaits { waiting.insert(id) }
+                let label = body?["label"] as? String ?? "work"
+                return (200, ["id": id, "state": "starting", "item": "github.\(label)"])
+            case ("GET", _) where path.hasPrefix("\(ws)/sign-ins/sgn_"):
+                let id = String(path.split(separator: "/").last ?? "")
+                if waiting.contains(id) {
+                    if approved.contains(id) { return (200, ["id": id, "state": "done", "item": "github.work", "version": 1]) }
+                    return (200, ["id": id, "state": "waiting", "url": Self.link, "code": "WDJB-MJHT", "waits": true,
+                                  "prompt": "Enter WDJB-MJHT at \(Self.link), signed in as the GitHub account to add."])
+                }
+                if sent[id] == nil { return (200, ["id": id, "state": "code", "url": Self.link, "prompt": Self.prompt]) }
+                return (200, ["id": id, "state": "done", "item": "github.work", "version": 1])
+            case ("POST", _) where path.hasPrefix("\(ws)/sign-ins/sgn_") && path.hasSuffix("/code"):
+                let id = String(path.split(separator: "/").dropLast().last ?? "")
+                sent[id, default: []].append(body?["code"] as? String ?? "")
+                return (200, ["id": id, "state": "storing"])
             case ("GET", "\(ws)/threads/thr_120/posts"):
                 return (200, ["items": [Self.post]])
             case ("GET", "\(ws)/threads/thr_120"):
@@ -133,6 +161,7 @@ final class SignInCore: @unchecked Sendable {
             item: "github.{label}", value: "(gh[pousr]_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,255})",
             placeholder: "github_pat_…", needed: 0, signIn: true)]),
     ])]
+    model.extensions = (try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(#"[{"id": "github", "name": "GitHub", "version": "0.7.0", "settings": {}}]"#.utf8)))
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")
     let thread = decode(ForumThread.self, ["id": 120, "channel_id": 3, "title": "pointman-tuis", "author": james,
@@ -191,7 +220,7 @@ final class SignInCore: @unchecked Sendable {
         let shown = fields().map { "\($0 is NSSecureTextField ? "hidden" : "text") \"\($0 is NSSecureTextField ? String(repeating: "•", count: $0.stringValue.count) : $0.stringValue)\"" }
         return "panels \(nav.panels.tree.leaves.map { $0.content?.kind.rawValue ?? "empty" }), pages \(pages().map { $0.content?.url ?? "-" }), "
             + "fields [\(shown.joined(separator: ", "))], sign-ins started \(core.hits("POST /v1/workspaces/ws_1/extensions/github/sign-in")), "
-            + "asked \(core.hits("GET /v1/workspaces/ws_1/sign-ins/sgn_7")) times, codes \(core.codes), notice \(model.notice ?? "none")"
+            + "asked \(core.hits("GET /v1/workspaces/ws_1/sign-ins/sgn_7")) times, codes \(core.codes()), notice \(model.notice ?? "none")"
     }
     let threadPanel = nav.panels.focused
 
@@ -231,7 +260,7 @@ final class SignInCore: @unchecked Sendable {
         await settle(0.6)
     }
     check("Return in the code sends it once; once it's in the vault the page's panel closes, and the form",
-          core.codes == ["WDJB-MJHT"] && pages().isEmpty && hidden().isEmpty && nav.panels.count == 1
+          core.codes() == ["WDJB-MJHT"] && pages().isEmpty && hidden().isEmpty && nav.panels.count == 1
             && model.notice?.hasPrefix("Signed in: github.work v1") == true, state())
 
     // Esc closes a form; the next one starts afresh, nothing typed in the last one kept
@@ -251,4 +280,104 @@ final class SignInCore: @unchecked Sendable {
     await settle(0.6)
     check("Esc closes the form, and the next one starts empty", closed && hidden().count == 1 && label() == nil, state())
     await press("escape", window: window, gap: 0.6)
+
+    // the rest in a function of its own: fewer awaits in one body for the compiler to copy (1018 [11376])
+    @MainActor func sideAndWaiting() async {
+        let start = "POST /v1/workspaces/ws_1/extensions/github/sign-in"
+        @MainActor func mid(_ v: NSView) -> CGPoint { let r = v.convert(v.bounds, to: nil); return CGPoint(x: r.midX, y: r.midY) }
+        @MainActor func labelField(_ typed: String) -> NSTextField? {
+            fields().first { !($0 is NSSecureTextField) && $0.stringValue == typed }
+        }
+        /// the hidden fields of the form whose label is `typed`: the code (if it's asked) over the value
+        @MainActor func secure(of typed: String) -> [NSTextField] {
+            var up = labelField(typed)?.superview
+            while let v = up {
+                let found = all(v).compactMap { $0 as? NSSecureTextField }.filter { $0.isEditable }
+                if !found.isEmpty { return found.sorted { mid($0).y > mid($1).y } }
+                up = v.superview
+            }
+            return []
+        }
+
+        // a side thread's reply box has its own form (EXT-68): the side thread on the thread's post, inside its panel
+        let ref = SideRef(thread: 120, root: 1200)
+        nav.panels.focus(threadPanel)
+        nav.panels.openSide(ref)                        // this window's panels (SideThreads.open would tell the main window's too)
+        await until(4) { nav.panels.focusedSide == ref }
+        await settle(1.5)
+        let boxes = fields().filter { !($0 is NSSecureTextField) }.sorted { mid($0).x < mid($1).x }
+        let threadEdge = boxes.first.map { $0.convert($0.bounds, to: nil).maxX } ?? 0
+        if boxes.count == 2, let sideBox = boxes.last { window.makeFirstResponder(sideBox) }
+        await settle(0.4)
+        await typeText("/github add ")
+        await until(3) { !hidden().isEmpty }
+        await settle(0.6)
+        await typeText("work")
+        await settle(0.4)
+        check("a form opened in a side thread's reply box is that box's: the thread's box beside it stays empty",
+              boxes.count == 2 && hidden().count == 1 && hidden().allSatisfy { mid($0).x > threadEdge } && labelField("work") != nil,
+              "reply boxes \(boxes.count), " + state())
+
+        // the thread's box opens its own; Return in the side thread's label signs in, and both forms stay as the page opens
+        if let box = fields().filter({ !($0 is NSSecureTextField) && mid($0).x < threadEdge }).min(by: { mid($0).y < mid($1).y }) {
+            window.makeFirstResponder(box)
+        }
+        await settle(0.4)
+        await typeText("/github add ")
+        await until(3) { hidden().count == 2 }
+        await settle(0.6)
+        await typeText("home")
+        await settle(0.4)
+        if let work = labelField("work") { window.makeFirstResponder(work) }
+        await settle(0.4)
+        await press("enter", window: window)
+        await until(8) { !pages().isEmpty }
+        await settle(1.5)
+        check("both open at once, each keeps its own as the side thread's sign-in opens its page: its code field, the thread's form as it was",
+              pages().count == 1 && secure(of: "work").count == 2 && secure(of: "home").count == 1 && core.hits(start) == 2,
+              "side's hidden \(secure(of: "work").count), thread's \(secure(of: "home").count), " + state())
+        await shots("signin-side", window)
+
+        // the side thread's code sent: its page and form close, and the thread's form stays
+        if let code = secure(of: "work").first, secure(of: "work").count == 2 {
+            window.makeFirstResponder(code)
+            await settle(0.4)
+            await typeText("WDJB-MJHT")
+            await press("enter", window: window)
+            await until(8) { pages().isEmpty && labelField("work") == nil }
+            await settle(0.6)
+        }
+        check("Return in the side thread's code sends it; once it's in, its page and form close, and the thread's form stays",
+              core.codes("sgn_8") == ["WDJB-MJHT"] && pages().isEmpty && labelField("work") == nil && secure(of: "home").count == 1,
+              state())
+        if let home = labelField("home") { window.makeFirstResponder(home) }
+        await settle(0.3)
+        await press("escape", window: window, gap: 0.6)
+        nav.panels.closeSide(threadPanel)
+        nav.panels.focus(threadPanel)
+        await settle(1.0)
+
+        // a sign-in that waits (EXT-69): the code for the page, selectable, nothing to send back, and it finishes by itself
+        core.waits = true
+        nav.replyFocus = true
+        await until(3) { replyBox() != nil }
+        await typeText("/github add ")
+        await until(3) { hidden().count == 1 }
+        await settle(0.6)
+        await typeText("work")
+        await press("enter", window: window)
+        await until(8) { !pages().isEmpty }
+        await settle(1.5)
+        let shown = selectableTexts(window.contentView!).contains { $0.stringValue == "WDJB-MJHT" }
+        check("a sign-in that waits shows the code for its page, selectable, and asks for nothing back",
+              pages().count == 1 && shown && hidden().count == 1 && labelField("work") != nil, "code shown \(shown), " + state())
+        await shots("signin-waiting", window)
+        core.approve("sgn_9")
+        await until(8) { pages().isEmpty && hidden().isEmpty }
+        await settle(0.6)
+        check("…and once the page says yes it finishes by itself: its page's panel closes, and the form, nothing sent back",
+              pages().isEmpty && hidden().isEmpty && core.codes("sgn_9").isEmpty && core.hits(start) == 3
+                && model.notice?.hasPrefix("Signed in: github.work") == true, state())
+    }
+    await sideAndWaiting()
 }

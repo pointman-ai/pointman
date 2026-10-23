@@ -2568,6 +2568,14 @@
    },
    "ExtensionSignInOut": {
     "properties": {
+     "code": {
+      "description": "waiting: the code the person enters on the page, to show large with a Copy button",
+      "examples": [
+       "B6A7-33B7"
+      ],
+      "title": "Code",
+      "type": "string"
+     },
      "error": {
       "title": "Error",
       "type": "string"
@@ -2599,7 +2607,7 @@
       "type": "string"
      },
      "state": {
-      "description": "starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed",
+      "description": "starting | code (open `url`, then send the code) | waiting (show `code`, open `url`: it finishes by itself once the page says yes) | open (open `url`; nothing to send) | storing | done | failed",
       "title": "State",
       "type": "string"
      },
@@ -2612,6 +2620,12 @@
       "description": "the version stored, once done",
       "title": "Version",
       "type": "integer"
+     },
+     "waits": {
+      "default": false,
+      "description": "nothing is sent back: the sign-in finishes once the page says yes (EXT-69)",
+      "title": "Waits",
+      "type": "boolean"
      }
     },
     "required": [

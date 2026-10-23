@@ -526,6 +526,8 @@ struct SignInSection: View {
     }
 
     private var labelOK: Bool { !form.form.asksLabel || CredentialForm.validLabel(label) }
+    /// the extension by its own name ("GitHub"), as its manifest has it
+    private var site: String { model.extensions?.first { $0.id == form.ext }?.name ?? form.ext.capitalized }
 
     var body: some View {
         Section {
@@ -550,6 +552,13 @@ struct SignInSection: View {
                 }
                 .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("sign-in-send")
+            case "waiting":                             // the code to enter on the page, and nothing to send back (EXT-69)
+                if let url = now?.url.flatMap(URL.init(string:)) {
+                    Button { openPage(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
+                        .accessibilityIdentifier("sign-in-open")
+                }
+                if let shown = now?.code { SignInCode(code: shown) }
+                Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
             case "storing", "done":
                 Label { Text("\(form.machine) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
@@ -568,6 +577,8 @@ struct SignInSection: View {
                 }
                 if now?.state == "code" {
                     Text(now?.prompt ?? "Sign in on the page that opened, then paste the code it shows.")
+                } else if now?.state == "waiting" {
+                    Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
                 } else if now == nil || now?.state == "failed" {
                     Text("\(form.ext) on \(form.machine) opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included.")
                 }
@@ -631,7 +642,7 @@ struct SignInSection: View {
     private func show(_ s: ExtensionSignIn.State) {
         now = s
         kept?.signIn = s
-        if s.state == "code", let link = s.url, opened != link, let url = URL(string: link) {
+        if s.state == "code" || s.state == "waiting", let link = s.url, opened != link, let url = URL(string: link) {
             opened = link
             kept?.opened = link
             openPage(url)
@@ -651,6 +662,34 @@ struct SignInSection: View {
         SignInPages.opened(url, by: form.ext)
         openURL(url)
     }
+}
+
+/// A sign-in's code to enter on its page (EXT-69; James, thread 17421 [19057]: "the code to enter is very easy to miss - and
+/// also cannot be copied"): large, monospaced and selectable, with Copy.
+struct SignInCode: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(code)
+                .font(.system(.title, design: .monospaced).weight(.semibold))
+                .textSelection(.enabled)
+                .accessibilityIdentifier("sign-in-code-shown")
+            Spacer(minLength: 8)
+            Button {
+                Self.copy(code)
+                copied = true
+            } label: {
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .accessibilityIdentifier("sign-in-copy")
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Kept out of clipboard histories and Handoff, as a revealed secret is (SecretCopy).
+    static func copy(_ code: String) { SecretCopy.copy(code) }
 }
 
 /// The pages sign-ins opened, by link, and the extension each is for: the Mac's page panel showing one is

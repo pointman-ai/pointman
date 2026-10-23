@@ -438,3 +438,94 @@ final class SecretRenderTests: XCTestCase {
         }
     }
 }
+
+/// A sign-in that finishes by itself (EXT-69; James, thread 17421 [19057], [19059]): core's `waiting` state with the code to
+/// enter on the page, shown large with Copy and no field to send anything back; a paste-back sign-in (rota's) keeps its
+/// field. With SIGNIN_RENDER_DIR (TEST_RUNNER_SIGNIN_RENDER_DIR) set, GitHub's form waiting goes there, light and dark.
+@MainActor
+final class SignInWaitingTests: XCTestCase {
+    static let github = ExtensionForm(ext: "github", machine: "mac-m4", form: CredentialForm(
+        id: "account", title: "GitHub account",
+        help: "Sign in, or paste a token: `gh auth token` on a machine signed in as the account, or a fine-grained token from github.com/settings/tokens.",
+        item: "github.{label}", value: "(gh[pousr]_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,255})",
+        placeholder: "github_pat_…", needed: 0, signIn: true))
+    static let waiting = ExtensionSignIn.State(id: "sgn_9", state: "waiting", url: "https://github.com/login/device",
+                                               prompt: "Enter WDJB-MJHT at https://github.com/login/device, signed in as the GitHub account to add.",
+                                               code: "WDJB-MJHT", waits: true)
+
+    /// Core's answers as they come: waiting with its code; a paste-back one has neither.
+    func testCoreSaysItsWaiting() throws {
+        let waiting = try JSONDecoder().decode(ExtensionSignIn.State.self, from: Data(#"{"id": "sgn_9", "state": "waiting", "url": "https://github.com/login/device", "prompt": "Enter WDJB-MJHT at https://github.com/login/device", "code": "WDJB-MJHT", "waits": true, "item": null}"#.utf8))
+        XCTAssertEqual(waiting.state, "waiting")
+        XCTAssertEqual(waiting.code, "WDJB-MJHT")
+        XCTAssertEqual(waiting.waits, true)
+        XCTAssertEqual(waiting.url, "https://github.com/login/device")
+        XCTAssertFalse(waiting.finished, "it's followed until it's done")
+        let pasteBack = try JSONDecoder().decode(ExtensionSignIn.State.self, from: Data(#"{"id": "sgn_3", "state": "code", "url": "https://claude.ai/oauth/authorize", "prompt": "Paste the code the page shows"}"#.utf8))
+        XCTAssertEqual(pasteBack.state, "code")
+        XCTAssertNil(pasteBack.code)
+        XCTAssertNil(pasteBack.waits)
+    }
+
+    func testCopyPutsTheCodeOnThePasteboard() {
+        UIPasteboard.general.string = "before"
+        SignInCode.copy("WDJB-MJHT")
+        XCTAssertEqual(UIPasteboard.general.string, "WDJB-MJHT")
+    }
+
+    /// Drawn: waiting has no field to type in; a paste-back sign-in still has its code field.
+    func testWaitingAsksForNothingBack() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = AppModel()
+        func fields(_ now: ExtensionSignIn.State) async throws -> [UITextField] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.rootViewController = UIHostingController(rootView: Form {
+                SignInSection(form: Self.github, label: "work", now: now) { _ in }
+            }.environment(model))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(1.5))
+            func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+            let found = all(window).compactMap { $0 as? UITextField }
+            window.isHidden = true
+            return found
+        }
+        let waitingFields = try await fields(Self.waiting)
+        XCTAssertTrue(waitingFields.isEmpty, "waiting: nothing to send back, got \(waitingFields.count) field(s)")
+        let pasteBack = try await fields(.init(id: "sgn_3", state: "code", url: "https://claude.ai/oauth/authorize",
+                                                prompt: "Sign in, then paste the code the page shows."))
+        XCTAssertEqual(pasteBack.count, 1, "a paste-back sign-in keeps its code field")
+        XCTAssertEqual(pasteBack.first?.isSecureTextEntry, true)
+    }
+
+    /// GitHub's form waiting for its page, as James sees it on the phone.
+    func testRenderWaiting() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SIGNIN_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SIGNIN_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let model = AppModel()
+        model.extensions = [try JSONDecoder().decode(BoardV1.Extension.self, from: Data(#"{"id": "github", "name": "GitHub", "version": "0.7.0", "settings": {}}"#.utf8))]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            var draft = SecretDraft(form: Self.github)
+            draft.label = "work"
+            let kept = KeptSecretForm(draft)
+            kept.signIn = Self.waiting
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: SecretSheet(draft: draft, kept: kept).environment(model).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2.5))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-signin-waiting-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+}

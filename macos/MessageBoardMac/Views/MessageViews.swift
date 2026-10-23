@@ -740,6 +740,8 @@ struct Composer: View {
     var placeholder: String
     var sending: Bool
     var mentions = MentionContext()
+    /// a side thread's box: the post it hangs off, so its form is its own, not its thread's (EXT-68)
+    var side: Int? = nil
     /// ↑ in an empty box: edit your last post here (Slack)
     var onEditLast: (() -> Void)? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
@@ -747,7 +749,7 @@ struct Composer: View {
     var onSend: () -> Void
     @State private var importing = false
     /// /secrets add NAME, or an extension's `/github add`: the form that stores it instead of a post (Support/Secrets.swift).
-    /// The Navigator keeps it by thread, so it and its sign-in outlive this box (EXT-64); here only without one.
+    /// The Navigator keeps it by box, so it and its sign-in outlive this box (EXT-64); here only without one.
     @State private var ownSecret: SecretDraft?
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
@@ -758,9 +760,10 @@ struct Composer: View {
     @State private var home = WindowHome()
     @FocusState private var focused: Bool
 
+    private var box: Navigator.ReplyBox? { mentions.thread.map { Navigator.ReplyBox(thread: $0, root: side) } }
     private var secret: Binding<SecretDraft?> {
-        guard let nav, let thread = mentions.thread else { return $ownSecret }
-        return nav.secretForm(thread)
+        guard let nav, let box else { return $ownSecret }
+        return nav.secretForm(box)
     }
     private var vimOn: Bool { model.config?.composeVim ?? false }
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
@@ -886,7 +889,7 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
-        .secretCommands($text, draft: secret, thread: mentions.thread, kept: mentions.thread.flatMap { nav?.secretForms[$0] }) { line in
+        .secretCommands($text, draft: secret, thread: mentions.thread, kept: box.flatMap { nav?.secretForms[$0] }) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
