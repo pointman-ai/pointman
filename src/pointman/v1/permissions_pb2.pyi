@@ -54,7 +54,7 @@ class Permission(_message.Message):
     id: _ids_pb2.PermissionId
     rule: str
     list: PermissionList
-    machine: str
+    machine: _ids_pb2.MachineId
     file: str
     why: str
     asked_by: _ids_pb2.MemberId
@@ -62,7 +62,7 @@ class Permission(_message.Message):
     decided_by: _ids_pb2.MemberId
     device: str
     result: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[PermissionList, str]] = ..., machine: _Optional[str] = ..., file: _Optional[str] = ..., why: _Optional[str] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Permission.State, str]] = ..., decided_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., device: _Optional[str] = ..., result: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[PermissionList, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., file: _Optional[str] = ..., why: _Optional[str] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Permission.State, str]] = ..., decided_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., device: _Optional[str] = ..., result: _Optional[str] = ...) -> None: ...
 
 class PermissionRule(_message.Message):
     __slots__ = ("list", "rule")

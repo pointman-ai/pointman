@@ -27,8 +27,8 @@ message Question {
   // The key they chose.
   optional string answer = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp answered_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Where the session is, by its name: a signed answer names it.
-  optional string machine = 9;
+  // Where the session is: a signed answer names it.
+  optional MachineId machine = 9;
   // The session's pane, like w1:p2: a signed answer names it.
   optional string pane = 10;
 
@@ -59,8 +59,7 @@ message Terminal {
     pattern: "workspaces/{workspace}/terminals/{terminal}"
   };
   TerminalId id = 1 [(google.api.field_behavior) = IDENTIFIER];
-  // The machine, by its name.
-  string machine = 2;
+  MachineId machine = 2;
   Kind kind = 3;
   // A session's agent.
   optional MemberId agent = 4;

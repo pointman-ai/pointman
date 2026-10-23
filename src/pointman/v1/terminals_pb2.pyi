@@ -58,9 +58,9 @@ class Question(_message.Message):
     answered_by: _ids_pb2.MemberId
     answer: str
     answered_at: _timestamp_pb2.Timestamp
-    machine: str
+    machine: _ids_pb2.MachineId
     pane: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.QuestionId, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[Question.Kind, str]] = ..., options: _Optional[_Iterable[_Union[Question.Option, _Mapping]]] = ..., state: _Optional[_Union[Question.State, str]] = ..., answered_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., answer: _Optional[str] = ..., answered_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., machine: _Optional[str] = ..., pane: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.QuestionId, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[Question.Kind, str]] = ..., options: _Optional[_Iterable[_Union[Question.Option, _Mapping]]] = ..., state: _Optional[_Union[Question.State, str]] = ..., answered_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., answer: _Optional[str] = ..., answered_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
 
 class Terminal(_message.Message):
     __slots__ = ("id", "machine", "kind", "agent", "folder", "command", "opened_at", "device")
@@ -98,11 +98,11 @@ class Terminal(_message.Message):
     OPENED_AT_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.TerminalId
-    machine: str
+    machine: _ids_pb2.MachineId
     kind: Terminal.Kind
     agent: _ids_pb2.MemberId
     folder: str
     command: str
     opened_at: _timestamp_pb2.Timestamp
     device: Terminal.Device
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[str] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...

@@ -57,10 +57,10 @@ class Secret(_message.Message):
         action: Secret.Use.Action
         version: int
         by: _ids_pb2.MemberId
-        machine: str
+        machine: _ids_pb2.MachineId
         detail: str
         at: _timestamp_pb2.Timestamp
-        def __init__(self, action: _Optional[_Union[Secret.Use.Action, str]] = ..., version: _Optional[int] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[str] = ..., detail: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+        def __init__(self, action: _Optional[_Union[Secret.Use.Action, str]] = ..., version: _Optional[int] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., detail: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
     NAME_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -84,10 +84,10 @@ class Secret(_message.Message):
     expires_at: _timestamp_pb2.Timestamp
     expired: bool
     access: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
-    machines: _containers.RepeatedScalarFieldContainer[str]
+    machines: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
     versions: _containers.RepeatedCompositeFieldContainer[SecretVersion]
     log: _containers.RepeatedCompositeFieldContainer[Secret.Use]
-    def __init__(self, name: _Optional[str] = ..., note: _Optional[str] = ..., kind: _Optional[_Union[Secret.Kind, str]] = ..., keys: _Optional[_Iterable[str]] = ..., created_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., version: _Optional[int] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expired: _Optional[bool] = ..., access: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., machines: _Optional[_Iterable[str]] = ..., versions: _Optional[_Iterable[_Union[SecretVersion, _Mapping]]] = ..., log: _Optional[_Iterable[_Union[Secret.Use, _Mapping]]] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., note: _Optional[str] = ..., kind: _Optional[_Union[Secret.Kind, str]] = ..., keys: _Optional[_Iterable[str]] = ..., created_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., version: _Optional[int] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expired: _Optional[bool] = ..., access: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., versions: _Optional[_Iterable[_Union[SecretVersion, _Mapping]]] = ..., log: _Optional[_Iterable[_Union[Secret.Use, _Mapping]]] = ...) -> None: ...
 
 class SecretVersion(_message.Message):
     __slots__ = ("id", "secret", "version", "stored_by", "machine", "at", "expires_at", "status")
@@ -111,27 +111,27 @@ class SecretVersion(_message.Message):
     secret: str
     version: int
     stored_by: _ids_pb2.MemberId
-    machine: str
+    machine: _ids_pb2.MachineId
     at: _timestamp_pb2.Timestamp
     expires_at: _timestamp_pb2.Timestamp
     status: SecretVersion.Status
-    def __init__(self, id: _Optional[_Union[_ids_pb2.SecretId, _Mapping]] = ..., secret: _Optional[str] = ..., version: _Optional[int] = ..., stored_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.SecretId, _Mapping]] = ..., secret: _Optional[str] = ..., version: _Optional[int] = ..., stored_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ...) -> None: ...
 
 class SealTarget(_message.Message):
     __slots__ = ("machine", "key")
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
-    machine: str
+    machine: _ids_pb2.MachineId
     key: str
-    def __init__(self, machine: _Optional[str] = ..., key: _Optional[str] = ...) -> None: ...
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., key: _Optional[str] = ...) -> None: ...
 
 class Seal(_message.Message):
     __slots__ = ("machine", "sealed")
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     SEALED_FIELD_NUMBER: _ClassVar[int]
-    machine: str
+    machine: _ids_pb2.MachineId
     sealed: str
-    def __init__(self, machine: _Optional[str] = ..., sealed: _Optional[str] = ...) -> None: ...
+    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., sealed: _Optional[str] = ...) -> None: ...
 
 class SignIn(_message.Message):
     __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "secret", "version", "error")

@@ -70,7 +70,7 @@ class CreateTerminalRequest(_message.Message):
     DRIVER_MODE_FIELD_NUMBER: _ClassVar[int]
     PANE_REF_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    machine: str
+    machine: _ids_pb2.MachineId
     kind: _terminals_pb2.Terminal.Kind
     agent: _people_pb2.MemberRef
     folder: str
@@ -84,7 +84,7 @@ class CreateTerminalRequest(_message.Message):
     driver_until: _timestamp_pb2.Timestamp
     driver_mode: _terminals_pb2.Terminal.DriverMode
     pane_ref: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[str] = ..., kind: _Optional[_Union[_terminals_pb2.Terminal.Kind, str]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ..., driver: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., driver_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., driver_mode: _Optional[_Union[_terminals_pb2.Terminal.DriverMode, str]] = ..., pane_ref: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[_terminals_pb2.Terminal.Kind, str]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ..., driver: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., driver_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., driver_mode: _Optional[_Union[_terminals_pb2.Terminal.DriverMode, str]] = ..., pane_ref: _Optional[str] = ...) -> None: ...
 
 class CreateTerminalResponse(_message.Message):
     __slots__ = ("terminal", "linked")

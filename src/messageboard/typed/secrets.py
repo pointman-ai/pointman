@@ -25,7 +25,8 @@ def secrets_pb(c, items) -> tuple[list[secrets_pb2.Secret], common_pb2.Linked]:
     out = []
     for q in items:
         s = Secret(name=q.name, kind=value(Secret.Kind, q.kind), keys=q.keys or [], created_at=stamp(q.created_at),
-                   expired=q.expired, access=[ids[h] for h in q.access if h in ids], machines=q.machines)
+                   expired=q.expired, access=[ids[h] for h in q.access if h in ids],
+                   machines=[ids_pb2.MachineId(value=m) for m in q.machines])
         for name in ("note", "version"):
             if getattr(q, name) is not None:
                 setattr(s, name, getattr(q, name))
@@ -37,9 +38,11 @@ def secrets_pb(c, items) -> tuple[list[secrets_pb2.Secret], common_pb2.Linked]:
             s.versions.append(version_pb(q.name, v, ids))
         for e in q.log:
             use = Secret.Use(action=value(Secret.Use.Action, e.action, "ACTION_"), at=stamp(e.at))
-            for name in ("version", "machine", "detail"):
+            for name in ("version", "detail"):
                 if getattr(e, name) is not None:
                     setattr(use, name, getattr(e, name))
+            if e.machine is not None:
+                use.machine.value = e.machine
             if e.by in ids:
                 use.by.CopyFrom(ids[e.by])
             s.log.append(use)
@@ -51,7 +54,7 @@ def version_pb(item: str, v, ids) -> secrets_pb2.SecretVersion:
     out = SecretVersion(secret=item, version=v.version, status=value(SecretVersion.Status, v.status, "STATUS_"),
                         at=stamp(v.at))
     if v.machine is not None:
-        out.machine = v.machine
+        out.machine.value = v.machine
     if v.expires_at:
         out.expires_at.CopyFrom(stamp(v.expires_at))
     if v.stored_by in ids:
@@ -116,7 +119,7 @@ def RevokeSecret(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
 
 async def RevealSecret(req: secrets_service_pb2.RevealSecretRequest, x: Call):
     got = await v1_sec.reveal_secret(req.secret, SecretReveal(signed=signed(req.signed)), x.request, w=x.w, p=x.p)
-    return secrets_service_pb2.RevealSecretResponse(sealed=got.sealed, machine=got.machine)
+    return secrets_service_pb2.RevealSecretResponse(sealed=got.sealed, machine=ids_pb2.MachineId(value=got.machine))
 
 
 def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: Call):
@@ -130,14 +133,15 @@ def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: 
     if made.version is not None:
         version.version = made.version
     return secrets_service_pb2.CreateSecretVersionResponse(
-        secret_version=version, seal_to=[secrets_pb2.SealTarget(machine=t.machine, key=t.key) for t in made.seal_to])
+        secret_version=version, seal_to=[secrets_pb2.SealTarget(machine=ids_pb2.MachineId(value=t.machine), key=t.key)
+                                          for t in made.seal_to])
 
 
 def SealSecretVersion(req: secrets_service_pb2.SealSecretVersionRequest, x: Call):
     s = vault.get(x.c, decode("secret", req.secret_version.value))
     if s is not None and s["item"] != req.secret:   # the version of another item: as one that isn't there
         raise not_found("secret")
-    body = checked(Seals, seals=[Seal(machine=x_.machine, sealed=x_.sealed) for x_ in req.seals])
+    body = checked(Seals, seals=[Seal(machine=x_.machine.value, sealed=x_.sealed) for x_ in req.seals])
     secret, linked = one(x.c, v1_sec.store_seals(req.secret_version.value, body, w=x.w, p=x.p, c=x.c))
     return secrets_service_pb2.SealSecretVersionResponse(secret=secret, linked=linked)
 

@@ -25,7 +25,7 @@ def test_a_rule_asked_approved_signed_and_declined_through_the_typed_routes(core
     assert perm["id"]["value"].startswith("perm_")
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
     assert {k_: v for k_, v in perm.items() if k_ != "id"} == {
-        "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": "studio", "file": FILE,
+        "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": {"value": "studio"}, "file": FILE,
         "why": "the Mac's key stops asking", "askedBy": asker["id"], "state": "STATE_OPEN"}
     # the same card through today's /v1, and again through /next
     assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']['value']}", headers=scene).json()["rule"] == RULE
@@ -75,7 +75,7 @@ def test_what_a_machine_has_through_the_typed_route(core):  # noqa: F811
         t.join(15)
         r = out["r"]
         assert r.status_code == 200, r.text
-        assert r.json() == {"machine": "studio", "file": FILE, "permissionRules": [
+        assert r.json() == {"machine": {"value": "studio"}, "file": FILE, "permissionRules": [
             {"list": "PERMISSION_LIST_ALLOW", "rule": "Bash(gh pr merge:*)"},
             {"list": "PERMISSION_LIST_AUTO_MODE_ALLOW", "rule": "$defaults"}]}
 
@@ -83,7 +83,7 @@ def test_what_a_machine_has_through_the_typed_route(core):  # noqa: F811
 def test_what_a_typed_permission_request_may_ask_for(core):  # noqa: F811
     for over, field in (({"rule": ""}, "rule"), ({"rule": "x" * 1001}, "rule"), ({"why": ""}, "why"),
                         ({"list": "PERMISSION_LIST_UNSPECIFIED"}, "list"), ({"thread": {"value": "868"}}, "thread"),
-                        ({"machine": "x" * 65}, "machine")):
+                        ({"machine": {"value": "x" * 129}}, "machine")):
         r = ask(core, **over)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (over, r.text)
     assert ask(core, list="permissions.allow").status_code == 400      # /v1's word isn't the enum's

@@ -16,7 +16,7 @@ def test_a_question_answered_through_the_typed_routes(core):  # noqa: F811
         q = r.json()["question"]
         assert q == {"id": {"value": made["id"]}, "kind": "KIND_PERMISSION", "state": "STATE_OPEN",
                      "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)",
-                     "options": OPTIONS, "machine": "studio", "pane": "w1:p2"}
+                     "options": OPTIONS, "machine": {"value": "studio"}, "pane": "w1:p2"}
         url = f"{NEXT}/questions/{made['id']}:answer"
         assert c.post(url, headers=core["scene"], json={"key": "1"}).status_code == 403    # a person's
         assert c.post(url, headers=core["editor"], json={"key": "1"}).status_code == 403   # not an owner
@@ -37,7 +37,7 @@ def test_a_question_answered_through_the_typed_routes(core):  # noqa: F811
 def test_a_terminal_opened_listed_and_closed_through_the_typed_routes(core):  # noqa: F811
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
-    body = {"machine": "studio", "kind": "KIND_SHELL", "folder": "~/Documents", "cols": 80, "rows": 24,
+    body = {"machine": {"value": "studio"}, "kind": "KIND_SHELL", "folder": "~/Documents", "cols": 80, "rows": 24,
             "sealedKey": key}
     assert c.post(f"{NEXT}/terminals", headers=james, json=body).status_code == 409        # no node on the stream
     with stream(c, core["mac"], NODE) as node:
@@ -46,7 +46,7 @@ def test_a_terminal_opened_listed_and_closed_through_the_typed_routes(core):  # 
         r = c.post(f"{NEXT}/terminals", headers=james, json=body)
         assert r.status_code == 201, r.text
         term = r.json()["terminal"]
-        assert term["id"]["value"].startswith("term_") and term["machine"] == "studio" and term["kind"] == "KIND_SHELL"
+        assert term["id"]["value"].startswith("term_") and term["machine"] == {"value": "studio"} and term["kind"] == "KIND_SHELL"
         assert term["folder"] == "~/Documents" and term["openedAt"].endswith("Z") and "agent" not in term
         cmd = next_of(node, "command")
         assert cmd["kind"] == "terminal.open" and cmd["params"]["terminal"] == term["id"]["value"]
@@ -77,9 +77,9 @@ def test_a_terminal_opened_listed_and_closed_through_the_typed_routes(core):  # 
 def test_what_a_typed_terminal_open_refuses(core):  # noqa: F811
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
-    body = {"machine": "studio", "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key}
+    body = {"machine": {"value": "studio"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key}
     for over, field in (({"cols": 0}, "cols"), ({"rows": 1001}, "rows"), ({"kind": "KIND_UNSPECIFIED"}, "kind"),
-                        ({"machine": ""}, "machine"), ({"openId": "short"}, "open_id"), ({"sealedKey": ""}, "sealed_key"),
+                        ({"machine": {"value": ""}}, "machine.value"), ({"openId": "short"}, "open_id"), ({"sealedKey": ""}, "sealed_key"),
                         ({"paneRef": "a b"}, "pane_ref"), ({"folder": "x" * 1025}, "folder")):
         r = c.post(f"{NEXT}/terminals", headers=james, json={**body, **over})
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (over, r.text)

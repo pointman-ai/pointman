@@ -29,8 +29,8 @@ def permission_pb(c, q) -> tuple[permissions_pb2.Permission, common_pb2.Linked]:
     """/v1's Permission as the type's, with the members it names."""
     ids, summaries = members(c, [q.asked_by, q.decided_by])
     out = permissions_pb2.Permission(id=ids_pb2.PermissionId(value=q.id), rule=q.rule, list=LISTS.get(q.list, 0),
-                                     machine=q.machine, file=q.file, why=q.why, asked_by=ids.get(q.asked_by),
-                                     state=value(State, q.state, "STATE_"))
+                                     machine=ids_pb2.MachineId(value=q.machine), file=q.file, why=q.why,
+                                     asked_by=ids.get(q.asked_by), state=value(State, q.state, "STATE_"))
     if q.decided_by in ids:
         out.decided_by.CopyFrom(ids[q.decided_by])
     for name in ("device", "result"):
@@ -41,7 +41,7 @@ def permission_pb(c, q) -> tuple[permissions_pb2.Permission, common_pb2.Linked]:
 
 def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
     body = checked(NewPermission, rule=req.rule, list=NAMES[req.list], why=req.why, thread=req.thread.value,
-                   machine=req.machine if req.HasField("machine") else None)
+                   machine=req.machine.value if req.HasField("machine") else None)
     q = v1_perm.request_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
     return permissions_service_pb2.CreatePermissionResponse(permission=perm, linked=linked)
@@ -65,9 +65,9 @@ def DeclinePermission(req: permissions_service_pb2.DeclinePermissionRequest, x: 
 
 
 async def ListPermissionRules(req: permissions_service_pb2.ListPermissionRulesRequest, x: Call):
-    got = await v1_perm.list_permissions(req.machine, x.request, w=x.w, p=x.p)
+    got = await v1_perm.list_permissions(req.machine.value, x.request, w=x.w, p=x.p)
     return permissions_service_pb2.ListPermissionRulesResponse(
-        machine=got.machine, file=got.file,
+        machine=ids_pb2.MachineId(value=got.machine), file=got.file,
         permission_rules=[permissions_pb2.PermissionRule(list=LISTS[name], rule=rule)
                           for name in LISTS for rule in got.lists.get(name, [])])
 

@@ -101,8 +101,8 @@ class RevealSecretResponse(_message.Message):
     SEALED_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     sealed: str
-    machine: str
-    def __init__(self, sealed: _Optional[str] = ..., machine: _Optional[str] = ...) -> None: ...
+    machine: _ids_pb2.MachineId
+    def __init__(self, sealed: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class CreateSecretVersionRequest(_message.Message):
     __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "thread")

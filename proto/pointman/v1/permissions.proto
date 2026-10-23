@@ -29,8 +29,8 @@ message Permission {
   // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
   string rule = 2;
   PermissionList list = 3;
-  // Whose settings file: the machine's name, like mac-m4.
-  string machine = 4;
+  // Whose settings file.
+  MachineId machine = 4;
   // The file, like ~/.claude/settings.json.
   string file = 5;
   // What it's for, in a line.

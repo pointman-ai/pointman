@@ -47,8 +47,8 @@ message CreatePermissionRequest {
   string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 2000}];
   // The thread the card goes in.
   ThreadId thread = 5 [(buf.validate.field).required = true];
-  // Whose settings: its name. An agent's own machine unless it names one; a person names one.
-  optional string machine = 6 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Whose settings: an agent's own machine unless it names one; a person names one.
+  optional MachineId machine = 6;
 }
 
 message CreatePermissionResponse {
@@ -93,15 +93,14 @@ message DeclinePermissionResponse {
 
 message ListPermissionRulesRequest {
   WorkspaceId workspace = 1;
-  // The machine: its name, like mac-m4.
-  string machine = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The machine.
+  MachineId machine = 2 [(buf.validate.field).required = true];
 }
 
 message ListPermissionRulesResponse {
   // Every rule in the five lists, list by list.
   repeated PermissionRule permission_rules = 1;
-  // The machine, by its name.
-  string machine = 2;
+  MachineId machine = 2;
   // The file they're in, like ~/.claude/settings.json.
   string file = 3;
 }

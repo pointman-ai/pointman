@@ -32,10 +32,12 @@ def test_a_secret_stored_sealed_shared_and_revoked_through_the_typed_routes(env)
     version = made["secretVersion"]
     assert version["id"]["value"].startswith("sec_") and version["secret"] == "GRAFANA_API_KEY"
     assert version["version"] == 1 and version["status"] == "STATUS_READING"
-    assert made["sealTo"] == [{"machine": "nixos", "key": "age1nixos"}, {"machine": "studio", "key": "age1studio"}]
+    assert made["sealTo"] == [{"machine": {"value": "nixos"}, "key": "age1nixos"},
+                              {"machine": {"value": "studio"}, "key": "age1studio"}]
     assert c.post(f"{NEXT}/secrets/X/versions", headers=scene, json={}).status_code == 403    # a person's, in an app
 
-    seals = {"seals": [{"machine": "studio", "sealed": "SEALED-studio"}, {"machine": "nixos", "sealed": "SEALED-nixos"}]}
+    seals = {"seals": [{"machine": {"value": "studio"}, "sealed": "SEALED-studio"},
+                       {"machine": {"value": "nixos"}, "sealed": "SEALED-nixos"}]}
     url = f"{NEXT}/secrets/GRAFANA_API_KEY/versions/{version['id']['value']}:seal"
     assert c.post(url, headers=scene, json=seals).status_code == 403
     assert c.post(f"{NEXT}/secrets/OTHER/versions/{version['id']['value']}:seal", headers=app,
@@ -46,7 +48,7 @@ def test_a_secret_stored_sealed_shared_and_revoked_through_the_typed_routes(env)
     handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
     assert secret["name"] == "GRAFANA_API_KEY" and secret["kind"] == "KIND_VALUE" and secret["version"] == 1
     assert [handles[m["value"]] for m in secret["access"]] == ["james", "scene"]
-    assert secret["machines"] == ["nixos", "studio"] and secret["versions"][0]["status"] == "STATUS_READY"
+    assert secret["machines"] == [{"value": "nixos"}, {"value": "studio"}] and secret["versions"][0]["status"] == "STATUS_READY"
     assert secret["log"][0]["action"] == "ACTION_STORED"
     assert c.post(url, headers=app, json=seals).status_code == 409                 # once
     assert "SEALED" not in json.dumps(secret)                                      # never a sealed copy back
@@ -86,7 +88,7 @@ def test_the_vault_listed_a_page_at_a_time(env):  # noqa: F811
     for name in ("A_KEY", "B_KEY", "C_KEY"):
         made = c.post(f"{NEXT}/secrets/{name}/versions", headers=app, json={}).json()["secretVersion"]
         c.post(f"{NEXT}/secrets/{name}/versions/{made['id']['value']}:seal", headers=app,
-               json={"seals": [{"machine": "studio", "sealed": "S"}]})
+               json={"seals": [{"machine": {"value": "studio"}, "sealed": "S"}]})
     every = [s["name"] for s in c.get(f"{NEXT}/secrets", headers=james).json()["secrets"]]
     first = c.get(f"{NEXT}/secrets", headers=james, params={"limit": 2}).json()
     assert [s["name"] for s in first["secrets"]] == every[:2] and first["page"]["next"] == every[1]
@@ -104,7 +106,7 @@ def test_what_the_typed_vault_routes_refuse(env):  # noqa: F811
                               (f"{NEXT}/secrets/K/versions", {"expiresIn": "0s"}, "expires_in"),
                               (f"{NEXT}/secrets/K/versions", {"expiresIn": f"{366 * 86400}s"}, "expires_in"),
                               (f"{NEXT}/secrets/K/versions/sec_1:seal", {"seals": []}, "seals"),
-                              (f"{NEXT}/secrets/K/versions/sec_1:seal", {"seals": [{"machine": "studio"}]}, "seals")):
+                              (f"{NEXT}/secrets/K/versions/sec_1:seal", {"seals": [{"machine": {"value": "studio"}}]}, "seals")):
         r = c.post(path, headers=app, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
     assert c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"name": "K"}).status_code == 400   # the path names it
@@ -126,7 +128,7 @@ def test_an_item_revealed_to_the_app_through_the_typed_route(vault):  # noqa: F8
                           "body": {"status": "done", "result": {"sealed": "sealed-to-the-app"}}})
         t.join(15)
         r = out["r"]
-        assert r.status_code == 200 and r.json() == {"sealed": "sealed-to-the-app", "machine": "laptop"}, r.text
+        assert r.status_code == 200 and r.json() == {"sealed": "sealed-to-the-app", "machine": {"value": "laptop"}}, r.text
 
 
 def test_a_sign_in_read_and_answered_through_the_typed_routes(env):  # noqa: F811

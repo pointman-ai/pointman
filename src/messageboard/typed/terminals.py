@@ -24,14 +24,16 @@ def question_pb(c, q) -> tuple[terminals_pb2.Question, common_pb2.Linked]:
         out.answered_by.CopyFrom(ids[q.answered_by])
     if q.answered_at:
         out.answered_at.CopyFrom(stamp(q.answered_at))
-    for name in ("answer", "machine", "pane"):
+    for name in ("answer", "pane"):
         if getattr(q, name) is not None:
             setattr(out, name, getattr(q, name))
+    if q.machine is not None:
+        out.machine.value = q.machine
     return out, common_pb2.Linked(members=summaries)
 
 
 def terminal_pb(t, ids) -> terminals_pb2.Terminal:
-    out = Terminal(id=ids_pb2.TerminalId(value=t.id), machine=t.machine, kind=value(Terminal.Kind, t.kind),
+    out = Terminal(id=ids_pb2.TerminalId(value=t.id), machine=ids_pb2.MachineId(value=t.machine), kind=value(Terminal.Kind, t.kind),
                    opened_at=stamp(t.opened_at))
     if t.handle in ids:
         out.agent.CopyFrom(ids[t.handle])
@@ -57,7 +59,7 @@ def AnswerQuestion(req: terminals_service_pb2.AnswerQuestionRequest, x: Call):
 
 def CreateTerminal(req: terminals_service_pb2.CreateTerminalRequest, x: Call):
     one = lambda name: getattr(req, name) if req.HasField(name) else None   # noqa: E731
-    body = checked(NewTerminal, machine=req.machine, kind=word(req.kind, Terminal.Kind),
+    body = checked(NewTerminal, machine=req.machine.value, kind=word(req.kind, Terminal.Kind),
                    handle=handle_of(x.c, req.agent) if req.HasField("agent") else None,
                    folder=one("folder"), command=one("command"), cols=req.cols, rows=req.rows,
                    sealed_key=req.sealed_key, open_id=one("open_id"),
