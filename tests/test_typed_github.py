@@ -45,7 +45,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     assert r.status_code == c.post("/v1/workspaces/ws_1/github/follows", headers=james,
                                    json={"repo": "pointman-ai/elsewhere", "channel": f"ch_{general}"}).status_code != 201
     assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 200
-    assert c.get(f"{NEXT}/github/follows", headers=james).json() == {}
+    assert c.get(f"{NEXT}/github/follows", headers=james).json() == {"linked": {}}
     assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 404
 
     # a link's live state, for its pill

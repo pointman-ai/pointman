@@ -3,11 +3,12 @@ params and result stay free-form until each kind's own message is typed (TYPES-6
 
 from __future__ import annotations
 
-from pointman.v1 import common_pb2, ids_pb2, jobs_pb2, jobs_service_pb2 as svc
+from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.models import JobOut, NewJob
-from .agents import body, enum, member_id, paged, plain, put, stamp, struct, word
+from .agents import body, enum, member_id, paged, plain, put, struct, word
+from .convert import linked, stamp
 from .routes import Call
 
 
@@ -42,25 +43,26 @@ def ListJobs(req: svc.ListJobsRequest, x: Call) -> svc.ListJobsResponse:
                             kind=req.kind if req.HasField("kind") else None,
                             after=req.page.after if req.page.HasField("after") else None, limit=limit,
                             w=x.w, p=x.p, c=x.c)
-    return paged(svc.ListJobsResponse(jobs=[job_pb(x.c, j) for j in got.items], linked=common_pb2.Linked()), got.next)
+    jobs = [job_pb(x.c, j) for j in got.items]
+    return paged(svc.ListJobsResponse(jobs=jobs, linked=linked(x, *jobs)), got.next)
 
 
 def GetJob(req: svc.GetJobRequest, x: Call) -> svc.GetJobResponse:
-    return svc.GetJobResponse(job=job_pb(x.c, v1_jobs.get_job(req.job.value, w=x.w, p=x.p, c=x.c)),
-                              linked=common_pb2.Linked())
+    j = job_pb(x.c, v1_jobs.get_job(req.job.value, w=x.w, p=x.p, c=x.c))
+    return svc.GetJobResponse(job=j, linked=linked(x, j))
 
 
 def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
     b = body(NewJob, kind=req.job.kind, params=plain(req.job.params),
              machine=req.job.machine.value if req.job.HasField("machine") else None)
-    j = v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
-                        w=x.w, p=x.p, c=x.c)
-    return svc.CreateJobResponse(job=job_pb(x.c, j), linked=common_pb2.Linked())
+    j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
+                                    w=x.w, p=x.p, c=x.c))
+    return svc.CreateJobResponse(job=j, linked=linked(x, j))
 
 
 def CancelJob(req: svc.CancelJobRequest, x: Call) -> svc.CancelJobResponse:
-    return svc.CancelJobResponse(job=job_pb(x.c, v1_jobs.cancel_job(req.job.value, x.request, w=x.w, p=x.p, c=x.c)),
-                                 linked=common_pb2.Linked())
+    j = job_pb(x.c, v1_jobs.cancel_job(req.job.value, x.request, w=x.w, p=x.p, c=x.c))
+    return svc.CancelJobResponse(job=j, linked=linked(x, j))
 
 
 IMPLS = {f"JobService.{fn.__name__}": fn for fn in (ListJobs, GetJob, CreateJob, CancelJob)}

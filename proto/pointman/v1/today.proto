@@ -1,0 +1,99 @@
+// Your todos and Today (docs/dev/today.md; James, thread 7945 [7946], [7950]): todos are yours, in no workspace, by day
+// in your time zone; Today is sections of blocks, in your order (app.today.sections), core's built by core and an
+// extension's a pane its node draws.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/ids.proto";
+
+// One of your todos: open until it's ticked. Yours alone, the same on every device of yours.
+message Todo {
+  option (google.api.resource) = { type: "pointman.ai/Todo" pattern: "me/todos/{todo}" };
+  TodoId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What to do, in one line: 1 to 500 characters.
+  string text = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string = {max_len: 500, pattern: "^[^\\r\\n]*$"}
+  ];
+  // What it's about: a messageboard:// link (a thread, post or task) or an https:// one. Empty clears it.
+  optional string link = 3 [(buf.validate.field).string = {
+    max_len: 2000,
+    pattern: "^((messageboard|pointman|https)://\\S+)?$"
+  }];
+  // Its place in your list, lowest first: a move puts it between its new neighbours.
+  double position = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When it was ticked; unset while it's open.
+  optional google.protobuf.Timestamp done_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A day in your todos' history, for the day picker: how many were done that day, and how many were open at its end.
+message TodoDay {
+  option (google.api.resource) = { type: "pointman.ai/TodoDay" pattern: "me/todoDays/{todo_day}" };
+  google.type.Date day = 1 [(google.api.field_behavior) = IDENTIFIER];
+  int32 done = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  int32 open = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Today for you in a workspace: its sections, in your order.
+message Today {
+  option (google.api.resource) = {
+    type: "pointman.ai/Today"
+    pattern: "workspaces/{workspace}/today"
+    singular: "today"
+    plural: "today"
+  };
+  // Today where you are (`tz`).
+  google.type.Date day = 1;
+  // Moves with any change to what Today shows: the newest today.updated you can see, read before the sections were,
+  // so what changes while they're built comes after it. Unset when there's been none.
+  optional EventId version = 2;
+  repeated TodaySection sections = 3;
+}
+
+// One of Today's sections: core's come with their blocks, drawn by Today's own views; an extension's with the pane
+// the app opens for it.
+message TodaySection {
+  option (google.api.resource) = {
+    type: "pointman.ai/TodaySection"
+    pattern: "workspaces/{workspace}/today/sections/{today_section}"
+  };
+  // rings, needs_you, todos, done or pinned (core's), or ext:<extension>/<id>.
+  string id = 1 [
+    (google.api.field_behavior) = IDENTIFIER,
+    (buf.validate.field).string.pattern =
+      "^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$"
+  ];
+  // Its headline; none for the rings.
+  optional string title = 2;
+  // Core's: its blocks, each named (todos, ring.nodes) as its inputs say.
+  repeated Block blocks = 3;
+  // An extension's: the blocks pane the app opens for it.
+  optional TodayPane pane = 4;
+}
+
+// An extension's section: the blocks pane the app opens for it (as it opens any blocks pane), drawn short in Today.
+message TodayPane {
+  ExtensionId extension = 1;
+  // One of its [[panes]] (reviews).
+  string pane = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // What that pane is opened on: the extension's own settings, free-form (its manifest's `target`).
+  google.protobuf.Struct target = 3;
+}
+
+// A section you could put in Today.
+message TodayAvailable {
+  // rings, needs_you, todos, done or pinned, or ext:<extension>/<id>.
+  string id = 1;
+  string title = 2;
+  // The extension it comes from; unset: core's.
+  optional ExtensionId extension = 3;
+}

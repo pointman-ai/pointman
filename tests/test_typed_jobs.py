@@ -19,6 +19,7 @@ def test_a_job_through_the_typed_routes(env):  # noqa: F811
     assert job["id"]["value"].startswith("job_") and job["kind"] == "node_ping" and job["state"] == "STATE_QUEUED"
     assert job["params"] == {"n": 1.0} and job["machine"] == {"value": "studio"}
     assert job["requestedBy"]["value"].startswith("mem_") and job["createdAt"].endswith("Z")
+    assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"], "scene")]
     assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james).json()["kind"] == "node_ping"
     assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=james).json()["job"] == job
     # the same request_id makes the job once

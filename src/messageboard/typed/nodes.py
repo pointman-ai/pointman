@@ -3,11 +3,12 @@ route functions (server/v1/people.py's nodes and machines, server/v1/health.py).
 
 from __future__ import annotations
 
-from pointman.v1 import common_pb2, ids_pb2, nodes_pb2, nodes_service_pb2 as svc
+from pointman.v1 import ids_pb2, nodes_pb2, nodes_service_pb2 as svc
 
 from ..server.v1 import health as v1_health, people as v1_people
 from ..server.v1.models import HealthCheck, HealthFix, MachineDecision
-from .agents import body, enum, member_id, member_ids, page, paged, put, stamp, word
+from .agents import body, enum, member_id, member_ids, page, paged, put, word
+from .convert import linked, stamp
 from .routes import Call
 
 Node = nodes_pb2.Node
@@ -63,7 +64,8 @@ def node_pb(c, n) -> nodes_pb2.Node:
 
 def ListNodes(req: svc.ListNodesRequest, x: Call) -> svc.ListNodesResponse:
     got, nxt = page(v1_people.list_nodes(x.request, w=x.w, c=x.c), req.page, key=lambda n: n.id)
-    return paged(svc.ListNodesResponse(nodes=[node_pb(x.c, n) for n in got], linked=common_pb2.Linked()), nxt)
+    nodes = [node_pb(x.c, n) for n in got]
+    return paged(svc.ListNodesResponse(nodes=nodes, linked=linked(x, *nodes)), nxt)
 
 
 def machine_pb(c, k) -> nodes_pb2.Machine:
@@ -80,13 +82,15 @@ def machine_pb(c, k) -> nodes_pb2.Machine:
 
 def ListMachines(req: svc.ListMachinesRequest, x: Call) -> svc.ListMachinesResponse:
     got, nxt = page(v1_people.list_machines(w=x.w, p=x.p, c=x.c), req.page, key=lambda k: k.machine)
-    return paged(svc.ListMachinesResponse(machines=[machine_pb(x.c, k) for k in got], linked=common_pb2.Linked()), nxt)
+    machines = [machine_pb(x.c, k) for k in got]
+    return paged(svc.ListMachinesResponse(machines=machines, linked=linked(x, *machines)), nxt)
 
 
 def ApproveMachine(req: svc.ApproveMachineRequest, x: Call) -> svc.ApproveMachineResponse:
     k = v1_people.approve_machine(req.machine.value, body(MachineDecision, fingerprint=req.fingerprint),
                                   w=x.w, p=x.p, c=x.c)
-    return svc.ApproveMachineResponse(machine=machine_pb(x.c, k), linked=common_pb2.Linked())
+    m = machine_pb(x.c, k)
+    return svc.ApproveMachineResponse(machine=m, linked=linked(x, m))
 
 
 def RejectMachine(req: svc.RejectMachineRequest, x: Call) -> svc.RejectMachineResponse:
@@ -124,7 +128,8 @@ def ListHealth(req: svc.ListHealthRequest, x: Call) -> svc.ListHealthResponse:
     got = v1_health.health(x.request, machine=req.machine.value if req.HasField("machine") else None, all=req.all,
                            w=x.w, p=x.p, c=x.c)
     got, nxt = page(got, req.page, key=lambda n: n.machine)
-    return paged(svc.ListHealthResponse(health=[health_pb(x.c, n) for n in got], linked=common_pb2.Linked()), nxt)
+    health = [health_pb(x.c, n) for n in got]
+    return paged(svc.ListHealthResponse(health=health, linked=linked(x, *health)), nxt)
 
 
 def FixHealth(req: svc.FixHealthRequest, x: Call) -> svc.FixHealthResponse:

@@ -136,7 +136,11 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     task = got["item"]["item"]["task"]["value"]
     assert got["item"]["how"] == "HOW_MENTIONED" and task.startswith("task_")
     linked = r.json()["linked"]
-    assert [m["handle"] for m in linked["members"]] == ["scene"] and linked["members"][0]["kind"] == "KIND_AGENT"
+    # what it links, once each (convert.linked): the agent, the post that woke it and its author, its thread, its task
+    kinds = {m["handle"]: m["kind"] for m in linked["members"]}
+    assert kinds == {"scene": "KIND_AGENT", "james": "KIND_PERSON"}
+    assert [p["id"] for p in linked["posts"]] == [got["trigger"]]
+    assert [t["title"] for t in linked["threads"]] == ["Work"]
     assert [(t["id"]["value"], t["ref"], t["state"]["category"]) for t in linked["tasks"]] == [(task, "MB-1", "CATEGORY_BACKLOG")]
     assert c.get(f"{NEXT}/runs/run_{run}", headers=scene).json()["run"] == got
     # filters and pages: by agent (an id or a handle), since a time, a page at a time

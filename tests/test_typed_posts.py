@@ -102,7 +102,7 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     # (every area's calls are here too: TYPES-5)
     assert {"/v1/workspaces/{workspace}/posts", "/v1/workspaces/{workspace}/posts/{post}"} <= set(d["paths"])
     assert set(d["paths"]["/v1/workspaces/{workspace}/posts"]) == {"post", "get"}
-    assert set(d["paths"]["/v1/workspaces/{workspace}/posts/{post}"]) == {"get", "delete"}
+    assert set(d["paths"]["/v1/workspaces/{workspace}/posts/{post}"]) == {"get", "patch", "delete"}  # (UpdatePost: TYPES-5)
     schemas = d["components"]["schemas"]
     refs = {m.split("/")[-1] for m in __import__("re").findall(r'"#/components/schemas/(\w+)"', json.dumps(d))}
     assert refs <= set(schemas), refs - set(schemas)

@@ -12,7 +12,8 @@ from ..server.v1 import extensions as v1_ext
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.extensions import ReleaseIn
 from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSignInStart, McpExtensionIn
-from .agents import body, enum, handle_of, member_ids, page, paged, put, stamp, struct
+from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
+from .convert import linked, stamp
 from .routes import Call
 
 E, P = extensions_pb2.Extension, extensions_pb2.Package
@@ -182,14 +183,16 @@ def not_mcp(x: Call, ext: str) -> None:
 
 def ListExtensions(req: svc.ListExtensionsRequest, x: Call) -> svc.ListExtensionsResponse:
     got, nxt = page(v1_ext.list_workspace_extensions(x.request, w=x.w, p=x.p, c=x.c), req.page, key=lambda e: e.id)
-    return paged(svc.ListExtensionsResponse(extensions=[extension_pb(x.c, e) for e in got]), nxt)
+    exts = [extension_pb(x.c, e) for e in got]
+    return paged(svc.ListExtensionsResponse(extensions=exts, linked=linked(x, *exts)), nxt)
 
 
 def CreateExtension(req: svc.CreateExtensionRequest, x: Call) -> svc.CreateExtensionResponse:
     b = body(ReleaseIn, repo=req.repo, tag=req.tag if req.HasField("tag") else None,
              allow_unverified=req.allow_unverified)
     made = v1_ext.add_to_catalogue(b, x.request, w=x.w, p=x.p, c=x.c)
-    return svc.CreateExtensionResponse(extension=extension_pb(x.c, workspace_extension(x, made.id)))
+    ext = extension_pb(x.c, workspace_extension(x, made.id))
+    return svc.CreateExtensionResponse(extension=ext, linked=linked(x, ext))
 
 
 def DeleteExtension(req: svc.DeleteExtensionRequest, x: Call) -> svc.DeleteExtensionResponse:
@@ -260,7 +263,8 @@ def CreateMcpServer(req: svc.CreateMcpServerRequest, x: Call) -> svc.CreateMcpSe
     if is_mcp_server(x, req.name):
         raise ApiError(409, "conflict", f"there's an MCP server {req.name} already: change it with UpdateMcpServer")
     s = req.mcp_server
-    return svc.CreateMcpServerResponse(mcp_server=put_server(x, req.name, mcp_in(req.name, s, nodes_of(s))))
+    made = put_server(x, req.name, mcp_in(req.name, s, nodes_of(s)))
+    return svc.CreateMcpServerResponse(mcp_server=made, linked=linked(x, made))
 
 
 # what an update may change, by the .proto's name, and what goes with each transport
@@ -306,7 +310,8 @@ def UpdateMcpServer(req: svc.UpdateMcpServerRequest, x: Call) -> svc.UpdateMcpSe
             getattr(now, path).extend(getattr(m, path))
         elif not d.has_presence or m.HasField(path):
             setattr(now, path, getattr(m, path))
-    return svc.UpdateMcpServerResponse(mcp_server=put_server(x, name, mcp_in(name, now, nodes_of(now))))
+    got = put_server(x, name, mcp_in(name, now, nodes_of(now)))
+    return svc.UpdateMcpServerResponse(mcp_server=got, linked=linked(x, got))
 
 
 def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpServerResponse:

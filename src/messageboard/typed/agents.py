@@ -1,36 +1,25 @@
 """agents_service.proto's calls in core (TYPES-5): the registry, runs, who's at work and who's available, each over
 today's /v1 route functions (server/v1/agents.py), answered as the .proto's messages. An agent is named by its id or
-handle. The helpers here (times, enums, paging over a whole list, the summaries a response links) serve this area's
-other modules too: jobs, syncs, nodes, github and extensions."""
+handle. The helpers here (enums, paging over a whole list, /v1's request models) serve this area's other modules
+too: jobs, syncs, nodes, github and extensions. What a response links comes from convert.linked, the one rule."""
 
 from __future__ import annotations
 
-from google.protobuf import json_format, struct_pb2, timestamp_pb2
+from google.protobuf import json_format, struct_pb2
 from pydantic import ValidationError
 
-from pointman.v1 import agents_pb2, agents_service_pb2 as svc, common_pb2, ids_pb2, people_pb2, projects_pb2
+from pointman.v1 import agents_pb2, agents_service_pb2 as svc, ids_pb2, people_pb2
 
 from ..server.v1 import agents as v1_agents
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import AgentChanges, AgentMove, AgentRegistration
+from .convert import item_ref, items, linked, members_by_handle, stamp
 from .routes import Call
 
 LIMIT, MOST = 50, 200   # a page of a list /v1 answers whole: how many by default, and at most
 
 
 # ---------------------------------------------------------------- what every module of this area uses
-
-def stamp(at) -> timestamp_pb2.Timestamp | None:
-    """A time as /v1 gives it (ISO 8601, or seconds since 1970) as a Timestamp; None for none."""
-    if at is None or at == "":
-        return None
-    t = timestamp_pb2.Timestamp()
-    if isinstance(at, (int, float)):
-        t.FromNanoseconds(int(at * 1e9))
-    else:
-        t.FromJsonString(at)
-    return t
-
 
 def put(msg, field: str, value) -> None:
     """Set an optional field when /v1 gave it: a scalar, or a message (a Timestamp, an id) copied in."""
@@ -113,11 +102,7 @@ def paged(out, nxt: str | None):
 
 def member_ids(c, handles) -> dict[str, str]:
     """Handles (with or without the @) to their members' ids: mem_7."""
-    names = sorted({h.lstrip("@").lower() for h in handles if h})
-    if not names:
-        return {}
-    rows = c.execute(f"SELECT id, handle FROM members WHERE handle IN ({','.join('?' * len(names))})", names)
-    return {r["handle"]: encode("member", r["id"]) for r in rows}
+    return {h: encode("member", n) for h, n in members_by_handle(c, handles).items()}
 
 
 def member_id(c, handle: str | None) -> ids_pb2.MemberId | None:
@@ -135,62 +120,6 @@ def handle_of(c, ref: people_pb2.MemberRef, what: str = "agent") -> str:
     if row is None:
         raise not_found(what)
     return row["handle"]
-
-
-class Links:
-    """What a response's messages link, gathered as they're made, then its Linked: each once."""
-
-    def __init__(self, c, workspace_id: int):
-        self.c, self.workspace_id = c, workspace_id
-        self.members: dict[str, people_pb2.MemberSummary] = {}
-        self.threads: dict[str, object] = {}
-        self.items: set[int] = set()
-
-    def author(self, a) -> ids_pb2.MemberId:
-        """/v1's AuthorOut: its id, with its summary kept."""
-        if a.id not in self.members:
-            self.members[a.id] = people_pb2.MemberSummary(
-                id=ids_pb2.MemberId(value=a.id), handle=a.handle, name=a.name,
-                kind=people_pb2.Member.KIND_AGENT if a.kind == "agent" else people_pb2.Member.KIND_PERSON)
-        return ids_pb2.MemberId(value=a.id)
-
-    def thread(self, thread: str | None, title: str | None, channel: str | None) -> None:
-        from pointman.v1 import conversations_pb2
-        if thread and title is not None and thread not in self.threads:
-            t = conversations_pb2.ThreadSummary(id=ids_pb2.ThreadId(value=thread), title=title)
-            if channel:
-                t.channel.value = channel
-            self.threads[thread] = t
-
-    def item(self, item_id: str) -> projects_pb2.ItemRef:
-        """A project item (/v1's item_412) as its typed id, by its level; its summary comes in linked."""
-        n = decode("item", item_id)
-        row = self.c.execute("SELECT level FROM items WHERE id = ?", (n,)).fetchone()
-        level = row["level"] if row else "task"
-        self.items.add(n)
-        prefix = {"initiative": "init"}.get(level, level)
-        out = projects_pb2.ItemRef()
-        getattr(out, level).value = f"{prefix}_{n}"
-        return out
-
-    def linked(self) -> common_pb2.Linked:
-        out = common_pb2.Linked(members=list(self.members.values()), threads=list(self.threads.values()))
-        if self.items:
-            ids = sorted(self.items)
-            for r in self.c.execute(f"SELECT id, level, kind, ref, title, state, category FROM items WHERE "
-                                    f"workspace_id = ? AND id IN ({','.join('?' * len(ids))})", [self.workspace_id, *ids]):
-                state = projects_pb2.State(kind=r["kind"], name=r["state"],
-                                           category=enum(projects_pb2.Category, r["category"]))
-                if r["level"] == "task":
-                    out.tasks.append(projects_pb2.TaskSummary(id=ids_pb2.TaskId(value=f"task_{r['id']}"),
-                                                              ref=r["ref"] or "", title=r["title"], state=state))
-                elif r["level"] == "epic":
-                    out.epics.append(projects_pb2.EpicSummary(id=ids_pb2.EpicId(value=f"epic_{r['id']}"),
-                                                              ref=r["ref"] or "", title=r["title"], state=state))
-                elif r["level"] == "project":
-                    out.projects.append(projects_pb2.ProjectSummary(id=ids_pb2.ProjectId(value=f"project_{r['id']}"),
-                                                                    key=r["ref"] or "", title=r["title"]))
-        return out
 
 
 # ---------------------------------------------------------------- the registry
@@ -226,12 +155,13 @@ def agent_pb(c, a) -> agents_pb2.Agent:
 
 def ListAgents(req: svc.ListAgentsRequest, x: Call) -> svc.ListAgentsResponse:
     got, nxt = page(v1_agents.list_agents(w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.handle)
-    return paged(svc.ListAgentsResponse(agents=[agent_pb(x.c, a) for a in got], linked=common_pb2.Linked()), nxt)
+    agents = [agent_pb(x.c, a) for a in got]
+    return paged(svc.ListAgentsResponse(agents=agents, linked=linked(x, *agents)), nxt)
 
 
 def GetAgent(req: svc.GetAgentRequest, x: Call) -> svc.GetAgentResponse:
-    a = v1_agents.get_agent(handle_of(x.c, req.agent), w=x.w, p=x.p, c=x.c)
-    return svc.GetAgentResponse(agent=agent_pb(x.c, a), linked=common_pb2.Linked())
+    a = agent_pb(x.c, v1_agents.get_agent(handle_of(x.c, req.agent), w=x.w, p=x.p, c=x.c))
+    return svc.GetAgentResponse(agent=a, linked=linked(x, a))
 
 
 # the settings an update may change, by the .proto's name: /v1's name for each, and its value from the typed one
@@ -300,8 +230,8 @@ def UpdateAgent(req: svc.UpdateAgentRequest, x: Call) -> svc.UpdateAgentResponse
             have = v1_agents.get_agent(handle, w=x.w, p=x.p, c=x.c).permissions
         gone = set(req.permissions_remove)
         changes["permissions"] = [r for r in dict.fromkeys([*have, *req.permissions_add]) if r not in gone]
-    a = v1_agents.edit_agent(handle, body(AgentChanges, **changes), x.request, w=x.w, p=x.p, c=x.c)
-    return svc.UpdateAgentResponse(agent=agent_pb(x.c, a), linked=common_pb2.Linked())
+    a = agent_pb(x.c, v1_agents.edit_agent(handle, body(AgentChanges, **changes), x.request, w=x.w, p=x.p, c=x.c))
+    return svc.UpdateAgentResponse(agent=a, linked=linked(x, a))
 
 
 def RegisterAgent(req: svc.RegisterAgentRequest, x: Call) -> svc.RegisterAgentResponse:
@@ -310,8 +240,8 @@ def RegisterAgent(req: svc.RegisterAgentRequest, x: Call) -> svc.RegisterAgentRe
              model=req.model if req.HasField("model") else None,
              resident=req.resident if req.HasField("resident") else None,
              session_id=req.session_id if req.HasField("session_id") else None)
-    a = v1_agents.register_agent(handle_of(x.c, req.agent), b, w=x.w, p=x.p, c=x.c)
-    return svc.RegisterAgentResponse(agent=agent_pb(x.c, a), linked=common_pb2.Linked())
+    a = agent_pb(x.c, v1_agents.register_agent(handle_of(x.c, req.agent), b, w=x.w, p=x.p, c=x.c))
+    return svc.RegisterAgentResponse(agent=a, linked=linked(x, a))
 
 
 def MoveAgent(req: svc.MoveAgentRequest, x: Call) -> svc.MoveAgentResponse:
@@ -320,8 +250,8 @@ def MoveAgent(req: svc.MoveAgentRequest, x: Call) -> svc.MoveAgentResponse:
                            "to": req.to_machine.value if req.HasField("to_machine") else None,
                            "folder": req.folder if req.HasField("folder") else None, "dry_run": req.dry_run,
                            "signed": json_format.MessageToDict(req.signed) if req.HasField("signed") else None})
-    j = v1_agents.move_agent(handle_of(x.c, req.agent), b, x.request, w=x.w, p=x.p, c=x.c)
-    return svc.MoveAgentResponse(job=job_pb(x.c, j), linked=common_pb2.Linked())
+    j = job_pb(x.c, v1_agents.move_agent(handle_of(x.c, req.agent), b, x.request, w=x.w, p=x.p, c=x.c))
+    return svc.MoveAgentResponse(job=j, linked=linked(x, j))
 
 
 def GetAgentSession(req: svc.GetAgentSessionRequest, x: Call) -> svc.GetAgentSessionResponse:
@@ -332,7 +262,7 @@ def GetAgentSession(req: svc.GetAgentSessionRequest, x: Call) -> svc.GetAgentSes
     if s.machine:
         out.machine.value = s.machine
     put(out, "open", s.open)
-    return svc.GetAgentSessionResponse(session=out, linked=common_pb2.Linked())
+    return svc.GetAgentSessionResponse(session=out, linked=linked(x, out))
 
 
 def ListUnregisteredAgents(req: svc.ListUnregisteredAgentsRequest, x: Call) -> svc.ListUnregisteredAgentsResponse:
@@ -350,13 +280,18 @@ def ListUnregisteredAgents(req: svc.ListUnregisteredAgentsRequest, x: Call) -> s
 
 # ---------------------------------------------------------------- runs
 
-def run_item(links: Links, it) -> agents_pb2.RunItem:
-    return agents_pb2.RunItem(item=links.item(it.id), how=enum(agents_pb2.RunItem.How, it.how))
+def run_item(c, it) -> agents_pb2.RunItem:
+    """/v1's RunItemOut (item_412) as the item's typed id, by its level; its summary comes in linked."""
+    n = decode("item", it.id)
+    out = agents_pb2.RunItem(how=enum(agents_pb2.RunItem.How, it.how))
+    if (o := items(c, [n]).get(n)) is not None:
+        out.item.CopyFrom(item_ref(o))
+    return out
 
 
-def run_pb(links: Links, r) -> agents_pb2.Run:
+def run_pb(c, r) -> agents_pb2.Run:
     """Today's RunOut as a Run."""
-    out = agents_pb2.Run(id=ids_pb2.RunId(value=r.id), agent=links.author(r.agent),
+    out = agents_pb2.Run(id=ids_pb2.RunId(value=r.id), agent=ids_pb2.MemberId(value=r.agent.id),
                          state=enum(agents_pb2.Run.State, r.status), channel=ids_pb2.ChannelId(value=r.channel),
                          started_at=stamp(r.started_at))
     if r.thread:
@@ -367,7 +302,7 @@ def run_pb(links: Links, r) -> agents_pb2.Run:
     for f in ("activity", "steps", "summary", "error", "cost_usd"):
         put(out, f, getattr(r, f))
     if r.item is not None:
-        out.item.CopyFrom(run_item(links, r.item))
+        out.item.CopyFrom(run_item(c, r.item))
     return out
 
 
@@ -378,21 +313,18 @@ def ListRuns(req: svc.ListRunsRequest, x: Call) -> svc.ListRunsResponse:
                               after=req.page.after if req.page.HasField("after") else None, limit=limit,
                               since=req.since.ToJsonString() if req.HasField("since") else None,
                               w=x.w, p=x.p, c=x.c)
-    links = Links(x.c, x.w.id)
-    runs = [run_pb(links, r) for r in got.items]
-    return paged(svc.ListRunsResponse(runs=runs, linked=links.linked()), got.next)
+    runs = [run_pb(x.c, r) for r in got.items]
+    return paged(svc.ListRunsResponse(runs=runs, linked=linked(x, *runs)), got.next)
 
 
 def GetRun(req: svc.GetRunRequest, x: Call) -> svc.GetRunResponse:
-    links = Links(x.c, x.w.id)
-    run = run_pb(links, v1_agents.get_run(req.run.value, w=x.w, p=x.p, c=x.c))
-    return svc.GetRunResponse(run=run, linked=links.linked())
+    run = run_pb(x.c, v1_agents.get_run(req.run.value, w=x.w, p=x.p, c=x.c))
+    return svc.GetRunResponse(run=run, linked=linked(x, run))
 
 
 def StopRun(req: svc.StopRunRequest, x: Call) -> svc.StopRunResponse:
-    links = Links(x.c, x.w.id)
-    run = run_pb(links, v1_agents.stop_run(req.run.value, w=x.w, p=x.p, c=x.c))
-    return svc.StopRunResponse(run=run, linked=links.linked())
+    run = run_pb(x.c, v1_agents.stop_run(req.run.value, w=x.w, p=x.p, c=x.c))
+    return svc.StopRunResponse(run=run, linked=linked(x, run))
 
 
 def ListRunActivity(req: svc.ListRunActivityRequest, x: Call) -> svc.ListRunActivityResponse:
@@ -405,8 +337,8 @@ def ListRunActivity(req: svc.ListRunActivityRequest, x: Call) -> svc.ListRunActi
 
 # ---------------------------------------------------------------- at work, and available
 
-def at_work_pb(links: Links, a) -> agents_pb2.AtWork:
-    out = agents_pb2.AtWork(agent=links.author(a.agent), how=enum(agents_pb2.AtWork.How, a.how),
+def at_work_pb(c, a) -> agents_pb2.AtWork:
+    out = agents_pb2.AtWork(agent=ids_pb2.MemberId(value=a.agent.id), how=enum(agents_pb2.AtWork.How, a.how),
                             state=enum(agents_pb2.AtWork.State, a.state))
     if a.machine:
         out.machine.value = a.machine
@@ -416,37 +348,34 @@ def at_work_pb(links: Links, a) -> agents_pb2.AtWork:
         out.channel.value = a.channel
     if a.thread:
         out.thread.value = a.thread
-        links.thread(a.thread, a.thread_title, a.channel)
     put(out, "activity", a.activity)
     put(out, "since", stamp(a.since))
     put(out, "active_at", stamp(a.active_at))
     if a.item is not None:
-        out.item.CopyFrom(run_item(links, a.item))
+        out.item.CopyFrom(run_item(c, a.item))
     for r in a.recent:
         out.recent.add(text=r.text, at=stamp(r.at))
     return out
 
 
 def ListAtWork(req: svc.ListAtWorkRequest, x: Call) -> svc.ListAtWorkResponse:
-    links = Links(x.c, x.w.id)
     got, nxt = page(v1_agents.list_at_work(w=x.w, p=x.p, c=x.c), req.page)
-    return paged(svc.ListAtWorkResponse(at_work=[at_work_pb(links, a) for a in got], linked=links.linked()), nxt)
+    rows = [at_work_pb(x.c, a) for a in got]
+    return paged(svc.ListAtWorkResponse(at_work=rows, linked=linked(x, *rows)), nxt)
 
 
 def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
-    links = Links(x.c, x.w.id)
-    a = v1_agents.get_at_work(handle_of(x.c, req.agent, "agent at work"), w=x.w, p=x.p, c=x.c)
-    return svc.GetAtWorkResponse(at_work=at_work_pb(links, a), linked=links.linked())
+    a = at_work_pb(x.c, v1_agents.get_at_work(handle_of(x.c, req.agent, "agent at work"), w=x.w, p=x.p, c=x.c))
+    return svc.GetAtWorkResponse(at_work=a, linked=linked(x, a))
 
 
 def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableResponse:
-    links = Links(x.c, x.w.id)
     got, nxt = page(v1_agents.list_available(thread=req.thread.value if req.HasField("thread") else None,
                                              channel=req.channel.value if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)
     out = svc.ListAvailableResponse()
     for a in got:
-        m = out.available.add(member=links.author(a.member), status=enum(agents_pb2.Available.Status, a.status),
+        m = out.available.add(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                               score=a.score)
         for f in ("registered", "activity", "description"):
             put(m, f, getattr(a, f))
@@ -458,8 +387,7 @@ def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableRe
             m.last_post.channel.value = a.last_post.channel
             m.last_post.thread.value = a.last_post.thread
             put(m.last_post, "at", stamp(a.last_post.at))
-            links.thread(a.last_post.thread, a.last_post.title, a.last_post.channel)
-    out.linked.CopyFrom(links.linked())
+    out.linked.CopyFrom(linked(x, *out.available))
     return paged(out, nxt)
 
 

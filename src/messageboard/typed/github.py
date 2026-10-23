@@ -9,7 +9,8 @@ from pointman.v1 import github_pb2, github_service_pb2 as svc, ids_pb2
 
 from ..server.v1 import github as v1_github
 from ..server.v1.github import AppIn, FollowIn, OpenIssue, RepoRenameIn
-from .agents import body, enum, member_id, page, paged, put, stamp
+from .agents import body, enum, member_id, page, paged, put
+from .convert import linked, stamp
 from .routes import PREFIX, Call
 
 
@@ -44,6 +45,7 @@ def OfferGithubApp(req: svc.OfferGithubAppRequest, x: Call) -> svc.OfferGithubAp
     o = v1_github.offer_app(AtCore(x.request), body(AppIn, **given), w=x.w, p=x.p, c=x.c)
     out = svc.OfferGithubAppResponse(thread=ids_pb2.ThreadId(value="thr_" + o.message.removeprefix("msg_")))
     put(out, "sent_to", member_id(x.c, o.sent_to))
+    out.linked.CopyFrom(linked(x, out))
     return out
 
 
@@ -83,12 +85,14 @@ def follow_pb(f) -> github_pb2.GithubFollow:
 
 def ListGithubFollows(req: svc.ListGithubFollowsRequest, x: Call) -> svc.ListGithubFollowsResponse:
     got, nxt = page(v1_github.list_follows(w=x.w, c=x.c), req.page, key=lambda f: f.id)
-    return paged(svc.ListGithubFollowsResponse(follows=[follow_pb(f) for f in got]), nxt)
+    follows = [follow_pb(f) for f in got]
+    return paged(svc.ListGithubFollowsResponse(follows=follows, linked=linked(x, *follows)), nxt)
 
 
 def CreateGithubFollow(req: svc.CreateGithubFollowRequest, x: Call) -> svc.CreateGithubFollowResponse:
     f = v1_github.add_follow(body(FollowIn, repo=req.follow.repo, channel=req.follow.channel.value), w=x.w, p=x.p, c=x.c)
-    return svc.CreateGithubFollowResponse(follow=follow_pb(f))
+    follow = follow_pb(f)
+    return svc.CreateGithubFollowResponse(follow=follow, linked=linked(x, follow))
 
 
 def DeleteGithubFollow(req: svc.DeleteGithubFollowRequest, x: Call) -> svc.DeleteGithubFollowResponse:
@@ -102,6 +106,7 @@ def ListGithubRepos(req: svc.ListGithubReposRequest, x: Call) -> svc.ListGithubR
     for r in got:
         out.repos.add(repo=r.repo, private=r.private, account=r.account,
                       followed_in=[ids_pb2.ChannelId(value=ch) for ch in r.followed_in])
+    out.linked.CopyFrom(linked(x, *out.repos))
     return paged(out, nxt)
 
 
