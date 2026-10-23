@@ -279,6 +279,33 @@ impl<'a> Schema<'a> {
         self.messages.get(full).map(|m| m.0)
     }
 
+    /// A map field: a list of its entry messages.
+    fn map_entry(&self, f: &FieldDescriptorProto) -> bool {
+        message_typed(f)
+            && self.message(type_name(f)).and_then(|m| m.options.as_option()).and_then(|o| o.map_entry) == Some(true)
+    }
+
+    /// An update's way to take keys off a map of Values (a config's values): `<map>_remove`, each key sent as null,
+    /// which removes it (pm-cli, 5918 [19978]).
+    fn removal(&self, f: &FieldDescriptorProto, at: &[String]) -> Vec<Field> {
+        let values = self.message(type_name(f)).is_some_and(|m| {
+            m.field.iter().any(|v| name(v) == "value" && type_name(v) == ".google.protobuf.Value")
+        });
+        if !self.map_entry(f) || !values {
+            return vec![];
+        }
+        vec![Field {
+            name: format!("{}_remove", name(f)),
+            typ: "list of text".into(),
+            required: false,
+            optional: false,
+            doc: "Take these keys off.".into(),
+            limits: vec![],
+            words: Some(false),
+            at: at.to_vec(),
+        }]
+    }
+
     fn behaviors(&self, f: &FieldDescriptorProto) -> Vec<i32> {
         enum_numbers(f.options.as_option().and_then(|o| option(self.pool, o, "google.api.field_behavior")))
     }
@@ -319,6 +346,9 @@ impl<'a> Schema<'a> {
                     _ => "ref",
                 };
                 format!("{base} id or {name}")
+            } else if self.map_entry(field) {
+                // a map: its entries as people type them
+                "key=value".to_string()
             } else if let Some(base) = short.strip_suffix("Id") {
                 format!("{} id", base.to_lowercase())
             } else {
@@ -416,11 +446,14 @@ impl<'a> Schema<'a> {
                 out.extend(self.settable(inner, update, depth + 1, &here));
                 continue;
             }
-            let mut d = self.field_doc(msg_full, g, here);
+            let mut d = self.field_doc(msg_full, g, here.clone());
             if update {
                 d.required = false;
             }
             out.push(d);
+            if update {
+                out.extend(self.removal(g, &here));
+            }
         }
         out
     }
@@ -569,6 +602,9 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         continue;
                     }
                     docs.push(s.field_doc(&req_full, fl, vec![fname.into()]));
+                    if verb == "Update" {
+                        docs.extend(s.removal(fl, &[fname.into()]));
+                    }
                 }
                 for d in docs.iter_mut().filter(|d| in_path.contains(d.name.as_str())) {
                     d.required = true;
