@@ -83,9 +83,10 @@ message Post {
   channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
   string type; our plugin makes the Python and Swift ones.
 - **People and agents are both members** (James, 5918 [19332]; core's one `members` table): a mention is a
-  `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). `PersonId` and
-  `AgentId` narrow it where only one kind fits, such as who approved something; either converts to a `MemberId`, and
-  the reverse needs a check. Anything at all is a `Ref` (references.md): a kind and an id.
+  `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One id type
+  for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
+  person (who approved something) checks that kind when it's read, as core does today. Anything at all is a `Ref`
+  (references.md): a kind and an id.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
