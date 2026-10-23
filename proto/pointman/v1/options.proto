@@ -1,0 +1,44 @@
+// Pointman's own options (TYPES, docs/dev/types.md). DRAFT for review: not wired to any generator yet.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// The kinds of object an id names; each becomes its own id type in every language.
+enum IdKind {
+  ID_KIND_UNSPECIFIED = 0;
+  POST = 1;
+  THREAD = 2;
+  CHANNEL = 3;
+  ITEM = 4;
+  MEMBER = 5;
+  FILE = 6;
+  FILE_VERSION = 7;
+  BLOCK = 8;
+  RUN = 9;
+  MACHINE = 10;
+}
+
+// Rich text kinds: each has its own limits and parse.
+enum TextKind {
+  TEXT_KIND_UNSPECIFIED = 0;
+  TEXT = 1;   // our Markdown with references, at most 40,000 characters
+  TITLE = 2;  // one line, at most 200 characters
+}
+
+// Where a block may appear.
+enum BlockPlace {
+  BLOCK_PLACE_UNSPECIFIED = 0;  // posts and panels
+  PANEL_ONLY = 1;               // takes input, or is a pane's own view
+}
+
+extend google.protobuf.FieldOptions {
+  IdKind id = 51001;
+  TextKind text = 51002;
+}
+
+extend google.protobuf.MessageOptions {
+  BlockPlace place = 51003;
+  bool strict = 51004;  // refuse unknown fields on the way in (approvals, agent changes, charts, manifests)
+}
