@@ -298,6 +298,13 @@ doc = "Open your inbox in a panel, or go to the one open"
 on = ["mac"]
 
 [[action]]
+id = "go.workflows"
+name = "Go to Workflows"
+keys = ["shift+cmd+e"]
+doc = "The workflows' list in the middle column, with the keys, whether or not the sidebar shows Workflows"
+on = ["mac"]
+
+[[action]]
 id = "go.extensions"
 name = "Go to Extensions"
 keys = ["shift+cmd+x"]
@@ -985,6 +992,151 @@ id = "trace.fold_all"
 name = "Fold to Agents"
 keys = ["shift+h"]
 doc = "Fold everything back to one row for each agent"
+on = ["mac"]
+
+# Workflows (workflows.*, FLOW-4; docs/dev/workflows.md): the list, and a workflow's editor. A trigger, then saved steps
+
+[[action]]
+id = "workflows.next"
+name = "Next Workflow"
+keys = ["j", "down"]
+doc = "The next row; in an event on the editor's Filter, its next field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.previous"
+name = "Previous Workflow"
+keys = ["k", "up"]
+doc = "The row before; in an event, the field before"
+on = ["mac"]
+
+[[action]]
+id = "workflows.first"
+name = "Top of the Workflows"
+keys = ["g>g", "home"]
+doc = "The first row, or an event's first field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.last"
+name = "Bottom of the Workflows"
+keys = ["shift+g", "end"]
+doc = "The last row, or an event's last field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.open"
+name = "Open Workflow"
+keys = ["l", "enter"]
+doc = "Open it in its editor; in an event, add its field to the filter or take it out"
+on = ["mac"]
+
+[[action]]
+id = "workflows.toggle"
+name = "Switch On or Off"
+keys = ["space"]
+doc = "Switch it on, as you (every step shows first), or off; in an event, add its field to the filter or take it out"
+on = ["mac"]
+
+[[action]]
+id = "workflows.new"
+name = "Make a Workflow"
+keys = ["n"]
+doc = "Make one: a trigger, then the steps it runs"
+on = ["mac"]
+
+[[action]]
+id = "workflows.test"
+name = "Test Workflow"
+keys = ["t"]
+doc = "Open it on Test: a dry run of each step, nothing done"
+on = ["mac"]
+
+[[action]]
+id = "workflows.log"
+name = "Workflow's Runs"
+keys = ["r"]
+doc = "Open it on Log: its last 50 runs, each step by step"
+on = ["mac"]
+
+[[action]]
+id = "workflows.delete"
+name = "Delete Workflow…"
+keys = ["d>d"]
+doc = "Delete it, its revisions, events and runs, after asking"
+on = ["mac"]
+
+[[action]]
+id = "workflows.search"
+name = "Search Workflows"
+keys = ["/"]
+doc = "Type to find one by its name or trigger"
+on = ["mac"]
+
+[[action]]
+id = "workflows.save"
+name = "Save Workflow"
+keys = ["cmd+enter"]
+doc = "In the editor: save it as you. On, every step shows first, then it runs as you"
+on = ["mac"]
+
+[[action]]
+id = "workflows.run_test"
+name = "Run a Test"
+keys = ["ctrl+cmd+enter"]
+doc = "In the editor: what each step would do with an event, nothing posted, woken or opened"
+on = ["mac"]
+
+[[action]]
+id = "workflows.next_page"
+name = "Next Page of the Editor"
+keys = ["ctrl+tab"]
+doc = "In the editor: Make, Test, then Log"
+on = ["mac"]
+
+[[action]]
+id = "workflows.add_step"
+name = "Add a Step…"
+keys = ["opt+cmd+a"]
+doc = "In the editor: pick a step to add at the end: post, wake an agent, open a panel, Needs you, ask, wait or stop"
+on = ["mac"]
+
+[[action]]
+id = "workflows.trigger"
+name = "Pick the Trigger…"
+keys = ["opt+cmd+k"]
+doc = "In the editor: what starts it: a webhook, a canary, a schedule or a board event"
+on = ["mac"]
+
+[[action]]
+id = "workflows.as_text"
+name = "Edit the File or the Fields"
+keys = ["opt+cmd+e"]
+doc = "In the editor: the workflow's file as text, which every key can write, or back to the fields"
+on = ["mac"]
+
+[[action]]
+id = "workflows.switch_file"
+name = "On or Off When Saved"
+keys = ["ctrl+cmd+o"]
+doc = "In the editor: whether it's on once you save it (on, it runs as you)"
+on = ["mac"]
+
+# A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
+# focus (FLOW-4)
+
+[[action]]
+id = "instructions.done"
+name = "Done with the Instructions"
+keys = ["cmd+enter"]
+doc = "Take the instructions off the pane, on your other devices too: only new ones show again"
+on = ["mac"]
+
+[[action]]
+id = "instructions.hide"
+name = "Hide the Instructions"
+keys = ["escape"]
+doc = "Put the instructions away on this Mac; Instructions at the pane's top shows them again"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones

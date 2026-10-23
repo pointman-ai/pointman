@@ -144,6 +144,11 @@ extension PanelContent {
 
     /// A thread panel on its main stream: not a side thread's.
     var isMainThread: Bool { kind == .thread && root == nil }
+
+    /// A thread panel on `id`'s main stream, whatever core's layout added to it (who opened it, a workflow's instructions:
+    /// FLOW-4): compared as `.thread(id)`, a panel an agent opened wasn't the thread's, so focusing it put a bare thread in
+    /// its place and its instructions went.
+    func isThread(_ id: Int) -> Bool { isMainThread && thread == id }
 }
 
 // MARK: - views

@@ -5,6 +5,8 @@ import SwiftUI
 /// The iPhone's tabs, and the lists each shows; which are tabs, and their order, are app.sidebar.items' (SidebarLayout.tabs).
 enum Tab: String, Hashable {
     case today, needsYou, extensions, board, inbox, projects, mac
+    /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
+    case workflows
 }
 
 enum Route: Hashable {
@@ -25,16 +27,18 @@ enum Route: Hashable {
 }
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
-/// threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]: openTile).
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects, Workflows or a
+/// channel's threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]:
+/// openTile).
 enum SidebarPick: Hashable {
-    case today, projects, channel(Int)
+    case today, projects, workflows, channel(Int)
 
     /// the iPhone's tab for it: a channel's is the Board
     var tab: Tab {
         switch self {
         case .today: .today
         case .projects: .projects
+        case .workflows: .workflows
         case .channel: .board
         }
     }
@@ -44,6 +48,7 @@ enum SidebarPick: Hashable {
         switch tab {
         case .today: self = .today
         case .projects: self = .projects
+        case .workflows: self = .workflows
         case .needsYou, .inbox, .extensions, .mac, .board: return nil
         }
     }
@@ -62,6 +67,7 @@ extension Tab: Identifiable {
         case .inbox: "Inbox"
         case .projects: "Projects"
         case .mac: "Machines"
+        case .workflows: "Workflows"
         }
     }
 
@@ -74,6 +80,7 @@ extension Tab: Identifiable {
         case .inbox: "tray.fill"
         case .projects: "rectangle.split.3x1.fill"
         case .mac: "desktopcomputer"
+        case .workflows: "arrow.triangle.branch"
         }
     }
 
@@ -87,6 +94,7 @@ extension Tab: Identifiable {
         case .board: self = .board
         case .projects: self = .projects
         case .machines: self = .mac
+        case .workflows: self = .workflows
         case .usage: return nil
         }
     }
@@ -123,7 +131,8 @@ final class AppModel {
 
     var tab: Tab = .today
     var paths: [Tab: [Route]] = AppModel.noPaths
-    static let noPaths: [Tab: [Route]] = [.today: [], .needsYou: [], .extensions: [], .board: [], .inbox: [], .projects: [], .mac: []]
+    static let noPaths: [Tab: [Route]] = [.today: [], .needsYou: [], .extensions: [], .board: [], .inbox: [], .projects: [], .mac: [],
+                                          .workflows: []]
 
     #if os(iOS)
     // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
@@ -155,7 +164,7 @@ final class AppModel {
         case .inbox: inboxUnread
         case .mac: machinesBadge
         case .today: todayWaiting
-        case .extensions, .projects: 0
+        case .extensions, .projects, .workflows: 0
         }
     }
     var detailRoot: Route?

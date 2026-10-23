@@ -280,6 +280,7 @@ struct TabList: View {
         case .inbox: InboxView()
         case .projects: ProjectsView()
         case .mac: MachinesView()
+        case .workflows: WorkflowsPage()
         }
     }
 }

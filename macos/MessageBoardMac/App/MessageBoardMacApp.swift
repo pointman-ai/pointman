@@ -179,6 +179,7 @@ struct BoardCommands: Commands {
             Divider()
             item("Inbox", "go.inbox", act)
             item("Extensions", "go.extensions", act)
+            item("Workflows", "go.workflows", act)
             let channels = model.sidebarChannels                      // ⌘1–9's: the sidebar's order, your groups first
             ForEach(Array(channels.prefix(9).enumerated()), id: \.element.id) { i, c in
                 item(c.title, "go.channel_\(i + 1)", act)

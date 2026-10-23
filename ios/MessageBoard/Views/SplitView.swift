@@ -92,6 +92,7 @@ struct SplitView: View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
+        case .workflows: WorkflowsPage()
         case .channel(let id): CategoryView(channelId: id).id(id)
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
@@ -99,8 +100,8 @@ struct SplitView: View {
 }
 
 /// The iPad's sidebar: your items in your order (app.sidebar.items; James, thread 9921 [12920], [12929]), by default
-/// Today, Needs you, Extensions and the Board (the channels, then the DMs), with their counts. Today, Projects and a
-/// channel are listed in the middle column; Needs you, Inbox, Machines and Extensions open as tiles, or bring forward
+/// Today, Needs you, Extensions and the Board (the channels, then the DMs), with their counts. Today, Projects, Workflows
+/// and a channel are listed in the middle column; Needs you, Inbox, Machines and Extensions open as tiles, or bring forward
 /// the one showing them (James, thread 5179 [12954]).
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
@@ -214,6 +215,7 @@ struct BoardSidebar: View {
         switch pick {
         case .today: .today
         case .projects: .projects
+        case .workflows: .workflows
         case .channel: .board
         }
     }

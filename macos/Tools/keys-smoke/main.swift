@@ -3635,6 +3635,14 @@ Task { @MainActor in
         await traceChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "workflows" {     // just these: KEYS_SMOKE_ONLY=workflows
+        await workflowsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "instructions" {  // just these: KEYS_SMOKE_ONLY=instructions
+        await instructionsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
         await videoChecks()
         await videoSoundChecks()
@@ -5439,6 +5447,8 @@ Task { @MainActor in
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
+        await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
+        await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)

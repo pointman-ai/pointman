@@ -22,6 +22,8 @@ struct SidebarLayout: Equatable {
         case today
         case needsYou = "needs_you"
         case inbox, extensions, board, projects, usage, machines
+        /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
+        case workflows
     }
 
     static let defaultItems: [Item] = [.today, .needsYou, .extensions, .board]

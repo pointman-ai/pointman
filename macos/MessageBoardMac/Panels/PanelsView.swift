@@ -279,6 +279,10 @@ private struct PanelFrame: View {
             if bar == .always || (empty && bar == .hover) { strip }
             PanelBody(panel: panel, focused: focused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // a workflow's instructions on top (FLOW-4), under where a hover bar shows (the strip's 30 points)
+                .paneInstructions(panel, top: bar == .hover ? 30 : 0) { [panels = nav.panels, id = panel.id] in
+                    if let c = panels.tree.panel(id)?.content { panels.set(id, content: c.withoutInstructions) }
+                }
                 .background {
                     if empty { Color.clear.contentShape(Rectangle()).gesture(moveDrag(fromBand: false)) }   // behind its picker
                 }
@@ -899,6 +903,10 @@ private struct PanelStatusLine: View {
     private func hints(all: Bool) -> some View {
         let keys = Keys.shared, panels = nav.panels
         return HStack(spacing: Space.s) {
+            if PaneInstructionsHidden.shared.shown(panels.focusedPanel) != nil {     // the focused panel's instructions (FLOW-4)
+                KeyHint(keys: keys.keys("instructions.done").first?.symbol, what: "done")
+                KeyHint(keys: keys.keys("instructions.hide").first?.symbol, what: "hide instructions")
+            }
             if panels.edited, let c = panels.current {
                 Text("\(panels.layouts[c].name) has changes").foregroundStyle(.secondary)
                 KeyHint(keys: keys.keys("panels.save_layout").first?.symbol, what: "save them")

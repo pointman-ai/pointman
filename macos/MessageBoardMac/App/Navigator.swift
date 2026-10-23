@@ -9,6 +9,8 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case today
     case channel(Int)
+    /// the workspace's workflows (docs/dev/workflows.md, FLOW-4)
+    case workflows
 }
 
 /// The main window's parts that say when they have the keys (Navigator.keysIn).
@@ -83,6 +85,8 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
+    /// counts each time the workflows' list is asked to take the keys (go.workflows)
+    var workflowsFocus = 0
     /// The focused panel's list should take the keys (an Inbox panel's: the inbox, Needs you); it sets it back.
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
@@ -172,7 +176,7 @@ final class Navigator {
            jump.root != inPanel.root {
             panels.focus(panels.focused, side: false)     // from the side half of its thread's panel: the thread's half
         } else if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
-            if let main = panels.tree.leaves.first(where: { $0.content == .thread(jump.thread) }) {
+            if let main = panels.tree.leaves.first(where: { $0.content?.isThread(jump.thread) == true }) {
                 panels.focus(main.id)
             } else {
                 withAnimation(.snappy(duration: 0.2)) { panels.open(.thread(jump.thread), from: panels.focused) }
@@ -246,7 +250,7 @@ final class Navigator {
         showPanels()
         detailPath = []
         withAnimation(.snappy(duration: 0.2)) { panels.show(board: content) }
-        if let thread, !panels.tree.leaves.contains(where: { $0.content == .thread(thread) }) { self.thread = nil }
+        if let thread, !panels.tree.leaves.contains(where: { $0.content?.isThread(thread) == true }) { self.thread = nil }
         Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
     }
 
@@ -260,6 +264,14 @@ final class Navigator {
 
     /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
     /// typing into its search.
+    /// The workflows' list in the middle column, the keys in it (⇧⌘E), whether or not the sidebar shows Workflows.
+    func openWorkflows() {
+        showPanels()
+        search = ""
+        sidebar = .workflows
+        workflowsFocus += 1
+    }
+
     func openExtensions() {
         showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }
