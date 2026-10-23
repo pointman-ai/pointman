@@ -670,35 +670,40 @@ extension BoardV1 {
     // MARK: you
 
     /// Changes your name, handle or description: only what's given.
-    func editMe(_ changes: OldComponents.Schemas.MeChanges) async throws -> Me {
-        switch try await old.editMe(body: .json(changes)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
+    func editMe(name: String? = nil, handle: String? = nil, description: String? = nil) async throws -> Me {
+        let mask = [("name", name), ("handle", handle), ("description", description)].filter { $0.1 != nil }.map(\.0)
+        let body = Components.Schemas.UpdateMeRequest(changes: .init(description: description, handle: handle, name: name),
+                                                      updateMask: mask.joined(separator: ","))
+        switch try await client.updateMe(body: .json(body)) {
+        case .ok(let ok): return Me(try ok.body.json.me ?? .init())
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Your picture, from a photo: core keeps a 512 px square.
-    func setAvatar(_ image: Data) async throws -> Me {
-        switch try await old.setAvatar(body: .image_Ast_(HTTPBody(image))) {
-        case .ok(let ok): return try ok.body.json
+    /// Your picture, from a photo: core keeps a 512 px square. Gives its link.
+    @discardableResult
+    func setAvatar(_ image: Data) async throws -> String? {
+        switch try await client.updateAvatar(body: .json(.init(changes: .init(image: image.base64EncodedString())))) {
+        case .ok(let ok): return try ok.body.json.avatar?.url
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Takes your picture away: your initials show instead.
-    func removeAvatar() async throws -> Me {
-        switch try await old.removeAvatar() {
-        case .ok(let ok): return try ok.body.json
+    func removeAvatar() async throws {
+        switch try await client.deleteAvatar() {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// This phone's APNs token, so core can notify you; gives whether core can send pushes now.
-    func registerPush(_ device: OldComponents.Schemas.PushDevice) async throws -> Bool {
-        switch try await old.registerPush(body: .json(device)) {
-        case .ok(let ok): return try ok.body.json.enabled
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that device token.")
+    /// This phone's APNs token, so core can notify you (`environment`: `production` or `development`); gives whether
+    /// core can send pushes now.
+    func registerPush(token: String, deviceName: String?, environment: String, topic: String?) async throws -> Bool {
+        let push = Components.Schemas.PushToken(deviceName: deviceName, environment: BoardV1.enumValue(environment, "ENVIRONMENT_"),
+                                                token: token, topic: topic)
+        switch try await client.createPushToken(body: .json(.init(pushToken: push))) {
+        case .created(let created): return try created.body.json.enabled ?? false
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import OpenAPIRuntime
 
 // What every typed call shares (TYPES-11, docs/dev/types.md): protobuf's standard JSON as the generated client reads
 // it, turned into what the apps' own models hold (Int ids, kinds as today's words, times as seconds). The adapters
@@ -84,4 +85,45 @@ struct Linked {
     func epic(_ id: Components.Schemas.EpicId?) -> Components.Schemas.EpicSummary? { id?.value.flatMap { epics[$0] } }
     func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
     func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
+}
+
+extension BoardV1 {
+    /// protobuf's standard JSON as the generated types read it, outside the client: an error's typed part (a 409's
+    /// `current`) and a value the apps keep as JSONValue (a setting, an event) going into a generated type.
+    static let protoDecoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            return try ProtoDates().decode(text)
+        }
+        return d
+    }()
+
+    static let protoEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer()
+            try c.encode(try ProtoDates().encode(date))
+        }
+        e.outputFormatting = .sortedKeys
+        return e
+    }()
+
+    /// One of the apps' values (`[String: JSONValue]`, a JSONValue) as the generated type it is on the wire.
+    static func typed<T: Decodable>(_ type: T.Type = T.self, from value: some Encodable) throws -> T {
+        try protoDecoder.decode(T.self, from: protoEncoder.encode(value))
+    }
+
+    /// A generated value as the apps' JSONValue (a Struct's settings, a workflow's event).
+    static func plain(_ value: some Encodable) -> JSONValue? {
+        (try? protoEncoder.encode(value)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+    }
+
+    /// The typed part of an error core answered (`{"error": {code, message, <key>: …}}`): a conflict's `current`.
+    static func conflict<T: Decodable>(_ payload: UndocumentedPayload, _ key: String) async -> T? {
+        guard let body = payload.body, let data = try? await Data(collecting: body, upTo: 4 * 1024 * 1024),
+              let error = (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["error"],
+              case .object(let fields) = error, let part = fields[key] else { return nil }
+        return try? typed(T.self, from: part)
+    }
 }

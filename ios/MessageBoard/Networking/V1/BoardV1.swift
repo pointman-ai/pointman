@@ -11,9 +11,6 @@ import OpenAPIURLSession
 // generated ones change. Shared with the Mac.
 
 struct BoardV1 {
-    typealias Me = OldComponents.Schemas.MeOut
-    typealias App = OldComponents.Schemas.AppOut
-    typealias Workspace = OldComponents.Schemas.WorkspaceOut
     typealias Node = OldComponents.Schemas.NodeOut
     typealias Extension = OldComponents.Schemas.WorkspaceExtensionOut
     typealias Agent = OldComponents.Schemas.AgentOut
@@ -120,27 +117,71 @@ struct BoardV1 {
 
     // MARK: you
 
+    /// You, as GetMe answers (and launch's `me`): your workspaces, each with your role there.
+    struct Me: Equatable {
+        /// `mem_3`
+        let id: String
+        let handle: String
+        let name: String
+        /// `person` or `agent`
+        let kind: String
+        let description: String?
+        let avatarUrl: String?
+        let workspaces: [Workspace]
+
+        /// your role in this app's workspace (its first)
+        var role: String { workspaces.first?.role ?? "member" }
+    }
+
+    /// A workspace you're in, and your role there (`owner`, `admin`, `member`, `guest`). Kept on this device as JSON
+    /// (`workspace()`), with the keys /v1's WorkspaceOut had, so a kept one still reads.
+    struct Workspace: Codable, Equatable {
+        /// `ws_1`
+        let id: String
+        let name: String
+        let role: String
+        let slug: String
+    }
+
+    /// An app signed in as you (Settings › Apps).
+    struct App: Equatable {
+        /// `app_12`
+        let id: String
+        let name: String
+        /// the app asking
+        let current: Bool
+        /// signed in from a device of yours (pairing, or the accounts sign-in), not `pointman`
+        var device = false
+        let lastUsedAt: Double?
+    }
+
     /// Who this app is signed in as, their workspaces, and this app.
     func me() async throws -> Me {
-        switch try await old.me() {
-        case .ok(let ok): return try ok.body.json
+        switch try await client.getMe() {
+        case .ok(let ok): return Me(try ok.body.json.me ?? .init())
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// The apps signed in as you (this one is `current`).
+    /// The apps signed in as you (this one is `current`): every page.
     func apps() async throws -> [App] {
-        switch try await old.listApps() {
-        case .ok(let ok): return try ok.body.json
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
+        var all: [App] = [], after: String?
+        repeat {
+            switch try await client.listApps(query: .init(after: after, limit: "500")) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                all += (page.apps ?? []).map(App.init)
+                after = page.page?.next
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        } while after != nil
+        return all
     }
 
     /// Signs an app out: its token stops working at once.
     func signOut(app id: String) async throws {
-        switch try await old.signOutApp(path: .init(app: id)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an app's id.")
+        switch try await client.deleteApp(path: .init(app: id)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -171,6 +212,7 @@ struct BoardV1 {
     /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
+    // TYPES-11: on /v1 until launch is typed (still a draft in proto/draft, waiting on every area it gathers)
     func launch(in ws: String, since: Date) async throws -> Launch {
         switch try await old.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
                                                                          tz: TimeZone.current.identifier)) {
@@ -506,6 +548,32 @@ struct BoardV1 {
         return f
     }()
     private static let whole = ISO8601DateFormatter()
+}
+
+extension BoardV1.Me {
+    init(_ m: Components.Schemas.Me) {
+        self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
+                  description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
+    }
+
+    /// launch's `me`, /v1's until launch is typed (TYPES-11)
+    init(_ m: OldComponents.Schemas.MeOut) {
+        self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, avatarUrl: m.avatarUrl,
+                  workspaces: m.workspaces.map { .init(id: $0.id, name: $0.name, role: $0.role, slug: $0.slug) })
+    }
+}
+
+extension BoardV1.Workspace {
+    init(_ w: Components.Schemas.Workspace) {
+        self.init(id: w.id?.value ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
+    }
+}
+
+extension BoardV1.App {
+    init(_ a: Components.Schemas.App) {
+        self.init(id: a.id?.value ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
+                  lastUsedAt: BoardV1.seconds(a.lastUsedAt))
+    }
 }
 
 extension BoardV1.Failure {

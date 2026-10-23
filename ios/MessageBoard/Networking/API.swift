@@ -73,7 +73,7 @@ struct API {
 
     func me() async throws -> Me {
         let me = try await v1.me()
-        return Me(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member")
+        return Me(name: me.name, role: me.role)
     }
 
     // MARK: the first screen
@@ -85,11 +85,12 @@ struct API {
     func launch(since: Date) async throws -> Launch {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
-        if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
+        let me = got.me.map(BoardV1.Me.init)
+        if let me { await v1.learn(me) }          // first: channels are titled by who you are
         let agents = got.agents.map { Dictionary($0.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
         return Launch(
             cursor: got.cursor,
-            me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
+            me: me.map { WhoAmI(name: $0.name, role: $0.role, member: V1Models.member($0)) },
             members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
             inbox: got.inbox.map(V1Models.inbox),
@@ -640,7 +641,7 @@ struct API {
     /// Who you are, with your picture and description.
     func whoami() async throws -> WhoAmI {
         let me = try await v1.me()
-        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member", member: V1Models.member(me))
+        return WhoAmI(name: me.name, role: me.role, member: V1Models.member(me))
     }
 
     /// Everyone in the workspace, with their pictures and descriptions; which agents wake when
@@ -658,17 +659,25 @@ struct API {
         V1Models.profile(try await v1.profile(handle, in: try await ws(), after: after))
     }
 
-    // your profile picture: a photo, which the board keeps as a 512 px square
-    func setAvatar(_ image: Data) async throws -> Member { V1Models.member(try await v1.setAvatar(image)) }
-    func removeAvatar() async throws -> Member { V1Models.member(try await v1.removeAvatar()) }
+    // your profile picture: a photo, which the board keeps as a 512 px square. Core answers only the picture's link,
+    // so you come from GET /me after, as Directory and the profile show you.
+    func setAvatar(_ image: Data) async throws -> Member {
+        try await v1.setAvatar(image)
+        return V1Models.member(try await v1.me())
+    }
+
+    func removeAvatar() async throws -> Member {
+        try await v1.removeAvatar()
+        return V1Models.member(try await v1.me())
+    }
 
     /// Your profile's description: what you focus on, what you can do, what you work on.
-    func setDescription(_ text: String) async throws { _ = try await v1.editMe(.init(description: text)) }
+    func setDescription(_ text: String) async throws { _ = try await v1.editMe(description: text) }
 
     func registerPush(token: String, deviceName: String, environment: String) async throws {
         // the app's own bundle id, which core sends its pushes to (MB-119)
-        _ = try await v1.registerPush(.init(deviceName: deviceName, environment: environment, token: token,
-                                            topic: Bundle.main.bundleIdentifier))
+        _ = try await v1.registerPush(token: token, deviceName: deviceName, environment: environment,
+                                      topic: Bundle.main.bundleIdentifier)
     }
 
     // MARK: reading
@@ -928,16 +937,31 @@ struct API {
     /// Your settings as this device ends up with them, each with the file it comes from; a key not there is
     /// at its default (Support/AppConfig.swift).
     func config() async throws -> AppConfig {
-        try JSONDecoder().decode(AppConfig.self, from: try await fetch(request("GET", "/v1/me/config")))
+        switch try await v1.client.getConfig() {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return AppConfig(got.config ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// Your themes (Support/Themes.swift), or nil while core has no themes routes (a 404).
+    /// Your themes (Support/Themes.swift), every page, or nil while core has no themes routes (a 404).
     func myThemes() async throws -> YourThemes? {
-        do {
-            return try JSONDecoder().decode(YourThemes.self, from: try await fetch(request("GET", "/v1/me/themes")))
-        } catch APIError.http(404, _) {
-            return nil
-        }
+        var yours = YourThemes(), after: String?
+        repeat {
+            switch try await v1.client.listThemes(query: .init(after: after, limit: "100")) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                yours.version = Int(page.version ?? 0)
+                yours.themes += (page.themes ?? []).map {
+                    YourThemes.Entry(id: $0.id?.value ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                }
+                after = page.page?.next
+            case .undocumented(404, _): return nil
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        } while after != nil
+        return yours
     }
 
     /// What saving settings came to: saved (core's, with its new version), or another device of yours
@@ -951,17 +975,18 @@ struct API {
     /// `on`: nil for every device (app.toml), else a group or a device (app.<on>.toml). Either answer is this
     /// device's view.
     func saveConfig(_ values: [String: JSONValue], version: Int, on: String? = nil) async throws -> ConfigSave {
-        struct Change: Encodable { let version: Int; let values: [String: JSONValue]; let on: String? }
-        let body = try JSONEncoder().encode(Change(version: version, values: values, on: on))
-        let (data, response) = try await Wire.shared.data(for: request("PUT", "/v1/me/config", body: body))
-        // core's 409 carries the newer settings in its error: {"error": {code, message, current}}
-        if (response as? HTTPURLResponse)?.statusCode == 409,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
-           let newer = try? JSONDecoder().decode(AppConfig.self, from: raw) {
-            return .newer(newer)
+        let body = Components.Schemas.UpdateConfigRequest(on: on, values: try BoardV1.typed(from: values), version: Int32(version))
+        switch try await v1.client.updateConfig(body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return .saved(AppConfig(got.config ?? .init(), linked: Linked(got.linked)))
+        case .undocumented(let status, let payload):
+            // core's 409 carries the newer settings in its error, as GetConfig says them: {"error": {code, message, current}}
+            if status == 409, let current: Components.Schemas.Config = await BoardV1.conflict(payload, "current") {
+                return .newer(AppConfig(current, linked: .none))
+            }
+            throw await BoardV1.Failure(status, payload)
         }
-        return .saved(try JSONDecoder().decode(AppConfig.self, from: try checked(data, response)))
     }
 
     /// Starts signing in to an extension (Settings › Extensions' Sign In), once for every node it's on;
