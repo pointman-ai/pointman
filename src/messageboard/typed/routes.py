@@ -27,10 +27,11 @@ PREFIX = "/next"
 
 @dataclass
 class Call:
-    """What an implementation gets beside its request: the HTTP request, the connection, the workspace and its caller."""
+    """What an implementation gets beside its request: the HTTP request, the connection, the workspace (None for a call
+    outside one, whose request has no `workspace`) and its caller."""
     request: Request
     c: sqlite3.Connection
-    w: Workspace
+    w: Workspace | None
     p: object
 
     @property
@@ -141,7 +142,8 @@ def endpoint(desc, door: dict, fn: Callable):
         except protovalidate.ValidationError as e:
             raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                            more={"violations": violations(e)}) from None
-        w = workspace(req.workspace.value, p=p, c=c)
+        # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field: Call.w is None
+        w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
         out = fn(req, Call(request, c, w, p))
         return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
 

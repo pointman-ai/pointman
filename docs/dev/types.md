@@ -320,6 +320,8 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 1. **Resources first.** What the area's calls act on becomes a resource message with `google.api.resource` and its
    pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type in ids.proto, and field behaviors
    (OUTPUT_ONLY for what core sets, IDENTIFIER for its id). Reuse a resource another file has; never redefine one.
+   A resource outside any workspace (yours: your config, your themes, your devices) has a `me/…` pattern
+   (`me/themes/{theme}`), and its requests have no `workspace` field (typesfiles, 5918 [19696]).
 2. **Calls by convention.** Standard names where they fit (List, Get, Create, Update, Delete: the route follows from
    the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). Each call answers `<Call>Response` with the
    resource and `Linked`. Lists take `PageRequest page` and answer `PageInfo page`.
