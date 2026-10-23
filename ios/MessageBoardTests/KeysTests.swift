@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 161)
+        XCTAssertEqual(keys.actions.count, 162)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -150,6 +150,8 @@ final class KeysTests: XCTestCase {
             // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
             // ⌘⌫ deletes the selected message
             "needs.complete": ["cmd+enter"], "needs.dismiss": ["cmd+delete"],
+            // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
+            "list.mark_read": ["shift+cmd+u"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

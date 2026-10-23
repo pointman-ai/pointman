@@ -342,7 +342,7 @@ extension AppModel {
         try? await api?.markThreadRead(thread, upTo: post)
     }
 
-    private func sideRead(_ root: Int, known: SideInfo? = nil) {
+    func sideRead(_ root: Int, known: SideInfo? = nil) {
         if var s = sides[root] ?? known, s.unread > 0 || sides[root] == nil { s.unread = 0; sides[root] = s }
         if let i = follows?.firstIndex(where: { $0.root.id == root }), follows?[i].unread != 0 { follows?[i].unread = 0 }
     }

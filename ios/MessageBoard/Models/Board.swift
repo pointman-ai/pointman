@@ -811,7 +811,7 @@ struct SideFollow: Hashable, Identifiable {
 struct InboxItem: Codable, Hashable, Identifiable {
     let why: String
     let message: Message
-    let unread: Bool
+    var unread: Bool
     var threadId: Int? = nil
     var threadTitle: String? = nil
     /// core's: whether it notifies you (Banners)

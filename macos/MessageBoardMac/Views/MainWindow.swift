@@ -723,6 +723,7 @@ struct Sidebar: View {
                 if !layout.isFolded(.board) { SidebarSubheading(title: "Direct messages") }
                 ForEach(shownDMs) { c in
                     SidebarChannelRow(channel: c).themedRow(SidebarRow.item(.channel(c.id)), selection: cursor)
+                        .channelReadMenu(c)                               // while it has something unread (MB-623)
                 }
             }
         }
@@ -806,6 +807,10 @@ struct Sidebar: View {
         .draggable(URL(string: "pointman://channel/\(c.id)")!)
         .dropDestination(for: URL.self) { urls, _ in drop(urls, on: row) } isTargeted: { target(row, $0) }
         .contextMenu {
+            if c.unread > 0 || c.mentions > 0 {               // MB-623
+                ChannelReadItem(channel: c)
+                Divider()
+            }
             Button("Rename Channel…") { heading = nil; nav.sidebar = .channel(c.id); startRename() }
             Button("Delete Channel…") { deleting = c }
             Divider()
