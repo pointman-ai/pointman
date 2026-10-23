@@ -186,6 +186,8 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
         async with session(context) as (conn, p, _):
             if kind_of(p) not in allowed:
                 raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
+            if p.token_kind == "read" and door["http"] != "GET":   # a read card's token reads, as /next's caller says
+                raise ToolError("a read-only approval only reads")
             if has_workspace:   # (a call outside one, `me/…`, has none)
                 req.workspace.value = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id))
             try:

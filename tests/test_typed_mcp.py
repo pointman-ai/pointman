@@ -7,6 +7,7 @@ import re
 from messageboard.typed.doors import descriptors, doors, snake
 from messageboard.typed.routes import all_impls, message
 from tests.test_board import env, mcp  # noqa: F401  (a fixture)
+from tests.test_terminals import core  # noqa: F401  (a fixture: a node and James's device, for a read card)
 
 TIMES = ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date")
 
@@ -151,3 +152,16 @@ def test_calls_through_the_tools(env):  # noqa: F811
     # a node's token doesn't post (node_binding.is_node), as through /next
     text, err = call(c, env["mac"], "create_post", thread=thread, blocks=["From the machine"])
     assert err and "people and agents" in text
+
+
+def test_a_read_cards_token_only_reads(core):  # noqa: F811
+    """A read card's token (PT-3) is its person's, for reading: a tool that isn't a GET refuses it, as /next does."""
+    from messageboard.server import approvals
+    from tests.test_approvals import approved_read
+
+    a = approved_read(core)
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
+    text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
+    assert err and "only reads" in text
+    text, err = call(core["c"], token, "list_needs_you")
+    assert not err, text
