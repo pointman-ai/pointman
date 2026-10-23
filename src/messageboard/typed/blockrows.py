@@ -3,10 +3,11 @@ own sequence, so a block keeps its id through edits and moves; a layout's childr
 fallback are rows under it, each with its own id.
 
 A post holds what a /v1 post may: its words (text blocks), its files (files blocks, each one the author can see,
-attached as /v1 attaches them) and the display blocks /v1's post_blocks.check takes, checked by that same check. Its
-body is its words, every text block's that isn't a heading, in order: what search, notifications and agents read
-until the switch. A post made through /v1 has no rows. One with only words and files moves in on its first change
-here; any other is changed through /v1 until the switch moves every post in."""
+attached as /v1 attaches them), the display blocks /v1's post_blocks.check takes, checked by that same check, and a
+decision (an Ask block with a choice, checked as post_message's options are; its row keeps the choice, and the rest
+is the post's decision, read back into it). Its body is its words, every text block's that isn't a heading, in order:
+what search, notifications and agents read until the switch. A post made through /v1 has no rows. One with only words
+and files moves in on its first change here; any other is changed through /v1 until the switch moves every post in."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from google.protobuf import json_format
 
 from pointman.v1 import blocks_pb2, ids_pb2
 
-from ..server import board, post_blocks
+from ..server import board, decisions, post_blocks
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
@@ -28,8 +29,7 @@ from .routes import Call
 
 B = blocks_pb2
 MAX_FILES = 12   # a /v1 post's (PostBody.files)
-NOT_HERE = {"ask": "a question is a decision: DecisionService",
-            "spawn": "a /spawn card is core's: post `/spawn …` as your words"}
+NOT_HERE = {"spawn": "a /spawn card is core's: post `/spawn …` as your words"}
 
 
 def kids(b: blocks_pb2.Block) -> list[tuple[str, object, str]]:
@@ -70,11 +70,30 @@ def words(blocks) -> str:
     return "\n\n".join(w for _, w in word_blocks(blocks))
 
 
+def asked(blocks) -> tuple[list[str], int | None] | None:
+    """A post's decision: its Ask block's options and pick, checked as post_message's are (decisions.check), or None.
+    One a post, and only a choice; the rest of an Ask (its state, who asked and decides, the answer) is core's."""
+    found = [(b, where) for b, where in walk(blocks) if b.WhichOneof("family") == "ask"]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise ApiError(422, "invalid_request", f"{found[1][1]}: a post asks one decision")
+    b, where = found[0]
+    if b.ask.WhichOneof("kind") != "choice":
+        raise ApiError(422, "invalid_request", f"{where}: a decision is an Ask with a choice: 2 to "
+                                               f"{decisions.MAX_OPTIONS} options, and your pick")
+    try:
+        return decisions.check(list(b.ask.choice.options), b.ask.choice.pick if b.ask.choice.HasField("pick") else None)
+    except board.BoardError as e:
+        raise ApiError(422, "invalid_request", f"{where}.ask.choice: {e}") from None
+
+
 def check(x: Call, blocks) -> tuple[str, list[tuple[int, int | None]]]:
     """A post's blocks checked as a /v1 post's are: its words, and its files as attachments (asset, pinned version),
     or a 422 saying where and what's wrong."""
     if not blocks:
         raise ApiError(422, "invalid_request", "blocks: a post is at least one block")
+    asked(blocks)
     shown = [B.Block() for _ in blocks]
     for copy, b in zip(shown, blocks):
         copy.CopyFrom(b)
@@ -89,6 +108,8 @@ def check(x: Call, blocks) -> tuple[str, list[tuple[int, int | None]]]:
         if family == "files":   # attachments, checked below; what today's check sees is a stand-in
             files.extend((f, f"{where}.files.files[{j}]") for j, f in enumerate(b.files.files))
             b.empty.CopyFrom(B.Empty(title="files"))
+        if family == "ask":     # the post's decision, checked by asked(); a stand-in too
+            b.empty.CopyFrom(B.Empty(title="decision"))
         if not b.HasField("name"):   # today's blocks each have an id, unique in the post
             n += 1
             b.name = f"_{n}"
@@ -122,10 +143,13 @@ def check(x: Call, blocks) -> tuple[str, list[tuple[int, int | None]]]:
 
 
 def stored(b: blocks_pb2.Block) -> str:
-    """A block as its row keeps it: protobuf JSON, its id and its children left out."""
+    """A block as its row keeps it: protobuf JSON, its id and its children left out, and of an Ask only its choice
+    (the rest is the post's decision, until the switch)."""
     kept = B.Block()
     kept.CopyFrom(b)
     kept.ClearField("id")
+    if kept.WhichOneof("family") == "ask":
+        kept.ask.CopyFrom(B.Ask(choice=kept.ask.choice))
     for _, children, _ in kids(kept):
         del children[:]
     return json.dumps(json_format.MessageToDict(kept), separators=(",", ":"))
@@ -235,11 +259,16 @@ def change(x: Call, post: str, edit) -> None:
 def save(x: Call, mid: int, blocks, placeholders: set[str] = frozenset()) -> None:
     """A post's blocks, changed, inside change()'s transaction: checked as a new post's are, its words through
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
-    rewritten. The `placeholders` given back are new rows."""
+    rewritten. The `placeholders` given back are new rows. Its decision stays as it was asked: its Ask block can move,
+    not change, come or go."""
     for b, _ in walk(blocks):
         if b.id.value in placeholders:
             b.ClearField("id")
     text, attachments = check(x, blocks)
+    had = (core_db.loads(board.message(x.c, mid)["meta"], {}) or {}).get("decision")
+    if asked(blocks) != ((had["options"], had.get("pick")) if had else None):
+        raise ApiError(422, "invalid_request", "blocks: a post's decision is asked when it's posted, and stays: send its "
+                                               "Ask block back as it is (SettleDecision settles it)")
     board.edit(x.c, mid, x.p.member_id, text, blocks=True)
     board.reattach(x.c, mid, attachments)
     write(x.c, mid, blocks)

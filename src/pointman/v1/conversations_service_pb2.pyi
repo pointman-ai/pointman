@@ -1,4 +1,7 @@
+import datetime
+
 from buf.validate import validate_pb2 as _validate_pb2
+from google.protobuf import duration_pb2 as _duration_pb2
 from pointman.v1 import agents_pb2 as _agents_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import common_pb2 as _common_pb2
@@ -131,20 +134,26 @@ class GetThreadRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., include_posts: _Optional[bool] = ..., include_pins: _Optional[bool] = ..., limit: _Optional[int] = ..., include_runs: _Optional[bool] = ..., include_available: _Optional[bool] = ...) -> None: ...
 
 class CreateThreadRequest(_message.Message):
-    __slots__ = ("workspace", "channel", "title", "blocks", "task", "request_id")
+    __slots__ = ("workspace", "channel", "title", "blocks", "task", "request_id", "needs", "expect", "waiting_on")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_FIELD_NUMBER: _ClassVar[int]
+    EXPECT_FIELD_NUMBER: _ClassVar[int]
+    WAITING_ON_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     channel: _ids_pb2.ChannelId
     title: str
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
     task: _projects_pb2.TaskRef
     request_id: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., request_id: _Optional[str] = ...) -> None: ...
+    needs: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    expect: _duration_pb2.Duration
+    waiting_on: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
 
 class UpdateThreadRequest(_message.Message):
     __slots__ = ("workspace", "thread", "title")

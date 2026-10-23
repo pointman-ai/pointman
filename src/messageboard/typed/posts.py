@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, posts_service_pb2
 
+from ..server import board, decisions, thread_status
+from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError
 from ..server.v1.models import NewPost, PostOut
@@ -69,7 +71,38 @@ def posts_pb(c, qs) -> tuple[list, list]:
     for q, post, a in zip(qs, posts, activity):
         if convert.number(q.id) in rows:
             placed(post, a)
+            if q.decision:   # its Ask block as the decision is now: its row keeps only the choice
+                live = ask_pb(c, q.decision)
+                for b, _ in blockrows.walk(post.blocks):
+                    if b.WhichOneof("family") == "ask":
+                        b.ask.CopyFrom(live)
     return posts, activity
+
+
+ASK = {"open": blocks_pb2.Ask.STATE_OPEN, "answered": blocks_pb2.Ask.STATE_ANSWERED,
+       "settled": blocks_pb2.Ask.STATE_SETTLED}
+
+
+def ask_pb(c, d) -> blocks_pb2.Ask:
+    """/v1's DecisionOut as an Ask block's: its options, state, who asked and decides, and the answer."""
+    by_handle = convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])])
+    out = blocks_pb2.Ask(state=ASK.get(d.status, blocks_pb2.Ask.STATE_UNSPECIFIED),
+                         decides=[ids_pb2.MemberId(value=m) for m in d.for_],
+                         choice=blocks_pb2.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
+    if d.asker.lstrip("@").lower() in by_handle:
+        out.asker.CopyFrom(convert.member(by_handle[d.asker.lstrip("@").lower()]))
+    if d.answer:
+        a = out.answer
+        a.text = d.answer.text
+        if d.answer.at:
+            a.at.CopyFrom(stamp(d.answer.at))
+        if d.answer.by.lower() in by_handle:
+            a.by.CopyFrom(convert.member(by_handle[d.answer.by.lower()]))
+        if d.answer.choice is not None:
+            a.choice = d.answer.choice
+        if d.answer.post:
+            a.post.value = d.answer.post
+    return out
 
 
 def units(s: str) -> int:
@@ -98,17 +131,68 @@ def item_key(task) -> str:
     return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.value.split("_", 1)[1]
 
 
+def handle_of(x: Call, ref, field: str) -> str:
+    """A MemberRef as today's tools take a member: its handle (an id's member's)."""
+    kind = ref.WhichOneof("kind")
+    if kind == "handle":
+        return ref.handle.lstrip("@").lower()
+    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(ref.id.value),)).fetchone() \
+        if kind == "id" else None
+    if row is None:
+        raise ApiError(422, "invalid_request", f"{field}: {ref.id.value} isn't anyone here" if kind
+                       else f"{field}: each is a handle or an id")
+    return row["handle"]
+
+
+def expect_words(d) -> str:
+    """A Duration as post_message's `expect` says it, in whole hours and minutes (1h30m), as thread_status keeps it."""
+    hours, minutes = divmod(d.seconds // 60, 60)
+    return (f"{hours}h" if hours else "") + (f"{minutes}m" if minutes else "")
+
+
+def extras(x: Call, req):
+    """What a post has beyond its words and files, as post_message takes it, checked before it's made: its decision
+    (its Ask block's choice, blockrows.asked), whom it needs (people only), and when you'll report and whom you're
+    waiting on. Returns `then(post id)`, which writes its blocks as rows and these in the post's own transaction."""
+    choice = blockrows.asked(req.blocks)
+    needs = []
+    for ref in req.needs:
+        h = handle_of(x, ref, "needs")
+        m = board.member_by_handle(x.c, h)
+        if m is None or m["kind"] != "human":
+            raise ApiError(422, "invalid_request", f"needs is people (@handles or ids), and @{h} isn't one here")
+        needs.append(m["id"])
+    waiting = [handle_of(x, ref, "waiting_on") for ref in req.waiting_on]
+    expect = expect_words(req.expect) if req.HasField("expect") else None
+
+    def then(mid: int) -> None:
+        if req.blocks:
+            blockrows.write(x.c, mid, req.blocks)
+        if choice is not None:
+            decisions.attach(x.c, mid, *choice)
+        if needs:
+            meta = core_db.loads(board.message(x.c, mid)["meta"], {}) or {}
+            meta["needs"] = sorted(set(needs))
+            x.c.execute("UPDATE messages SET meta = ? WHERE id = ?", (core_db.dumps(meta), mid))
+        try:
+            thread_status.promise(x.c, mid, expect=expect, waiting_on=waiting)
+        except board.BoardError as e:
+            raise ApiError(422, "invalid_request", str(e)) from None
+
+    return then
+
+
 def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_service_pb2.CreatePostResponse:
-    """Its words and files as /v1 posts them (its words run as a command, as on every surface), and its blocks as rows
-    in the same transaction."""
+    """Its words and files as /v1 posts them (its words run as a command, as on every surface), and its blocks as rows,
+    its decision, needs and promise (extras) in the same transaction."""
     text, attachments = blockrows.check(x, req.blocks)
+    then = extras(x, req)
     body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
                    reply_to=req.reply_to.value if req.HasField("reply_to") else None,
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
     q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
-                           x.w, x.p, x.c, x.ctx, attachments=attachments,
-                           then=lambda mid: blockrows.write(x.c, mid, req.blocks))
+                           x.w, x.p, x.c, x.ctx, attachments=attachments, then=then)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
     return posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))

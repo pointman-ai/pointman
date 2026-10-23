@@ -7,6 +7,7 @@ from pointman.v1 import attention_pb2 as _attention_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import people_pb2 as _people_pb2
 from pointman.v1 import projects_pb2 as _projects_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -38,6 +39,26 @@ class ListInboxResponse(_message.Message):
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
     def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.InboxItem, _Mapping]]] = ..., unread: _Optional[int] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+
+class TakeInboxRequest(_message.Message):
+    __slots__ = ("workspace", "limit", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    limit: int
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., limit: _Optional[int] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class TakeInboxResponse(_message.Message):
+    __slots__ = ("items", "unread", "linked")
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    items: _containers.RepeatedCompositeFieldContainer[_attention_pb2.InboxItem]
+    unread: int
+    linked: _common_pb2.Linked
+    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.InboxItem, _Mapping]]] = ..., unread: _Optional[int] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListUnreadMentionsRequest(_message.Message):
     __slots__ = ("workspace", "channel", "thread", "page")
@@ -178,6 +199,54 @@ class DismissNeedRecordRequest(_message.Message):
 class DismissNeedRecordResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class RaiseNeedRecordRequest(_message.Message):
+    __slots__ = ("workspace", "id", "title", "state", "msg", "kind", "people", "link", "label")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    MSG_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PEOPLE_FIELD_NUMBER: _ClassVar[int]
+    LINK_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    id: str
+    title: str
+    state: _attention_pb2.NeedRecord.State
+    msg: str
+    kind: _attention_pb2.NeedRecord.Kind
+    people: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    link: str
+    label: str
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[_attention_pb2.NeedRecord.State, str]] = ..., msg: _Optional[str] = ..., kind: _Optional[_Union[_attention_pb2.NeedRecord.Kind, str]] = ..., people: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., link: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+
+class RaiseNeedRecordResponse(_message.Message):
+    __slots__ = ("need_record", "people", "linked")
+    NEED_RECORD_FIELD_NUMBER: _ClassVar[int]
+    PEOPLE_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    need_record: _attention_pb2.NeedRecord
+    people: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    linked: _common_pb2.Linked
+    def __init__(self, need_record: _Optional[_Union[_attention_pb2.NeedRecord, _Mapping]] = ..., people: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class ClearNeedRecordRequest(_message.Message):
+    __slots__ = ("workspace", "id")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    id: str
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., id: _Optional[str] = ...) -> None: ...
+
+class ClearNeedRecordResponse(_message.Message):
+    __slots__ = ("record", "cleared")
+    RECORD_FIELD_NUMBER: _ClassVar[int]
+    CLEARED_FIELD_NUMBER: _ClassVar[int]
+    record: _ids_pb2.NeedRecordId
+    cleared: bool
+    def __init__(self, record: _Optional[_Union[_ids_pb2.NeedRecordId, _Mapping]] = ..., cleared: _Optional[bool] = ...) -> None: ...
 
 class ListFollowsRequest(_message.Message):
     __slots__ = ("workspace", "unread")

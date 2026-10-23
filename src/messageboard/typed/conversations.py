@@ -4,7 +4,7 @@ function underneath, its answer as the .proto's messages with the summaries of w
 
 from __future__ import annotations
 
-from pointman.v1 import blocks_pb2, conversations_pb2, conversations_service_pb2 as cs, ids_pb2
+from pointman.v1 import conversations_pb2, conversations_service_pb2 as cs, ids_pb2
 from pointman.v1 import posts_service_pb2 as ps
 
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
@@ -15,7 +15,7 @@ from . import blockrows, convert
 from .agents import available_pb, run_pb
 from .v1bits import checked
 from .convert import number, stamp
-from .posts import item_key, posts_pb
+from .posts import ask_pb, extras, item_key, posts_pb
 from .routes import Call
 
 
@@ -152,13 +152,14 @@ def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
 
 
 def CreateThread(req: cs.CreateThreadRequest, x: Call) -> cs.CreateThreadResponse:
-    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), as CreatePost's."""
+    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), and its decision, needs
+    and promise, as CreatePost's (posts.extras)."""
     text, attachments = blockrows.check(x, req.blocks) if req.blocks else ("", [])
     body = checked(NewThread, title=req.title, text=text, files=[f"file_{a}" for a, _ in attachments],
                    item=item_key(req.task) if req.HasField("task") else None)
     thread, linked = thread_out(x, v1_conv.post_thread(
         req.channel.value, body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p, x.c,
-        x.ctx, attachments=attachments, then=(lambda mid: blockrows.write(x.c, mid, req.blocks)) if req.blocks else None))
+        x.ctx, attachments=attachments, then=extras(x, req)))
     return cs.CreateThreadResponse(thread=thread, linked=linked)
 
 
@@ -291,32 +292,6 @@ def CreateReaction(req: ps.CreateReactionRequest, x: Call) -> ps.CreateReactionR
 def DeleteReaction(req: ps.DeleteReactionRequest, x: Call) -> ps.DeleteReactionResponse:
     v1_conv.remove_reaction(req.post.value, req.emoji, w=x.w, p=x.p, c=x.c)
     return ps.DeleteReactionResponse()
-
-
-ASK = {"open": blocks_pb2.Ask.STATE_OPEN, "answered": blocks_pb2.Ask.STATE_ANSWERED,
-       "settled": blocks_pb2.Ask.STATE_SETTLED}
-
-
-def ask_pb(c, d) -> blocks_pb2.Ask:
-    """/v1's DecisionOut as an Ask block's: its options, state, who asked and decides, and the answer."""
-    by_handle = convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])])
-    out = blocks_pb2.Ask(state=ASK.get(d.status, blocks_pb2.Ask.STATE_UNSPECIFIED),
-                         decides=[ids_pb2.MemberId(value=m) for m in d.for_],
-                         choice=blocks_pb2.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
-    if d.asker.lstrip("@").lower() in by_handle:
-        out.asker.CopyFrom(convert.member(by_handle[d.asker.lstrip("@").lower()]))
-    if d.answer:
-        a = out.answer
-        a.text = d.answer.text
-        if d.answer.at:
-            a.at.CopyFrom(stamp(d.answer.at))
-        if d.answer.by.lower() in by_handle:
-            a.by.CopyFrom(convert.member(by_handle[d.answer.by.lower()]))
-        if d.answer.choice is not None:
-            a.choice = d.answer.choice
-        if d.answer.post:
-            a.post.value = d.answer.post
-    return out
 
 
 def AnswerDecision(req: ps.AnswerDecisionRequest, x: Call) -> ps.AnswerDecisionResponse:
