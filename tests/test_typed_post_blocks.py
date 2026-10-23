@@ -126,6 +126,11 @@ def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
     changed = {"id": {"value": tests}, **today({"type": "stat", "id": "tests", "label": "Tests", "value": "1590/0"})}
     got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{tests}", headers=scene, json={"block": changed}))["post"]
     assert got["blocks"][1]["layout"]["stack"]["children"][0]["chart"] == changed["chart"] and tests in ids(got)
+    # a stack sent with no children keeps its own (its axis changes alone)
+    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{stack}", headers=scene,
+                     json={"block": {"id": {"value": stack}, "layout": {"stack": {}}}}))["post"]
+    assert ids(got) == [first, stack, tests, nodes, new_table, added]
+    assert "horizontal" not in got["blocks"][1]["layout"]["stack"]
     got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{added}:move", headers=scene, json={}))["post"]
     assert ids(got) == [added, first, stack, tests, nodes, new_table]   # unset `after`: first among its siblings
     got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{new_table}:move", headers=scene,
@@ -180,13 +185,13 @@ def test_a_v1_post_moves_in_on_its_first_change(env):  # noqa: F811
     f = ok(c.post(f"{V1}/files", headers=james, json={
         "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201)
     q = ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Look", "files": [f["id"]]}), 201)
-    n = int(q["id"].split("_")[1])
+    n = blockrows.PLACEHOLDERS + int(q["id"].split("_")[1]) * 100   # placeholders, above every row's id: no rows yet
     seen = ok(c.get(f"{NEXT}/posts/{q['id']}", headers=james))["post"]
-    assert ids(seen) == [f"block_{n * 100 + 1}", f"block_{n * 100 + 2}"]   # placeholders: no rows yet
+    assert ids(seen) == [f"block_{n + 1}", f"block_{n + 2}"]
     assert seen["blocks"][1]["files"]["files"] == [{"file": {"value": f["id"]}}]
     # its words' block changed by the id GetPost showed: it moves in, its files with it
-    got = ok(c.patch(f"{NEXT}/posts/{q['id']}/blocks/block_{n * 100 + 1}", headers=james,
-                     json={"block": {"id": {"value": f"block_{n * 100 + 1}"}, **words("Look again")}}))["post"]
+    got = ok(c.patch(f"{NEXT}/posts/{q['id']}/blocks/block_{n + 1}", headers=james,
+                     json={"block": {"id": {"value": f"block_{n + 1}"}, **words("Look again")}}))["post"]
     assert sorted(int(i.split("_")[1]) for i in ids(got)) == rows(env, got) and len(rows(env, got)) == 2
     assert got["blocks"][0]["text"]["markdown"] == "Look again" and got["blocks"][1]["files"] == seen["blocks"][1]["files"]
     # one with more than words and files is changed through /v1 until the switch
@@ -210,3 +215,21 @@ def test_what_words_name_is_placed_in_its_block():
                                                     text_pb2.TextRef(start=at, end=at + 5, written="MB-12")])
     placed(post, activity)
     assert [(r.block.value, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]
+
+
+def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F811
+    """Two changes at once can't lose one: each reads the post's blocks inside the write transaction that saves them,
+    and those run one at a time (cairn, 5918 [19877])."""
+    c, scene, james = env["client"], env["scene"], env["james"]
+    post = create(c, scene, thread(c, james), words("Words"))
+    seen = []
+    real = blockrows.current
+
+    def watched(x, post):
+        seen.append(x.c._tx is not None)
+        return real(x, post)
+
+    monkeypatch.setattr(blockrows, "current", watched)
+    ok(c.post(f"{NEXT}/posts/{post['id']['value']}/blocks", headers=scene, json={"block": words("More")}), 201)
+    ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=scene, json={"blocks": [words("Whole")]}))
+    assert seen == [True, True]
