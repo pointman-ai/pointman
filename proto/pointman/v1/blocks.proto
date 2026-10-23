@@ -11,8 +11,9 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 
-// A post or a panel is a list of these. Its id is core's (an extension names its own panel's blocks), kept
-// through edits, so an agent replaces, inserts, removes or moves one block by its id.
+// A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its
+// post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
+// through the pane's own updates, not through these routes, since panels aren't stored in core.
 message Block {
   option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}/blocks/{block}" };
   BlockId id = 1;

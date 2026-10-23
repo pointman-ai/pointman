@@ -8,8 +8,9 @@ each boundary today, with the drift fixes since 1 Oct: [types-inventory.md](type
 
 ## The answer
 
-Every message and every call is written once, in .proto files. Options of ours on each call name its web route, its
-MCP tool and its CLI command. Three tools, agreed with James in 5918 [19311]–[19312]:
+Every message and every call is written once, in .proto files. Each call's web route, MCP tool and CLI command are
+derived from it by convention (see What it looks like); only who may call is annotated. Three tools, agreed with James
+in 5918 [19311]–[19312]:
 
 | Job | Tool |
 |---|---|
@@ -157,8 +158,7 @@ message Task {
   block - especially for agents as it means less token usage for edits"): core gives it when the block is made, and
   it's kept through edits. Position is the block's place in the list, with no field of its own. Edits by id: replace
   X, insert after X (or first), remove X, move X after Y; an agent sends only the block it changes. The MCP tools and
-  the CLI get create_block, update_block, delete_block and move_block beside today's whole-post edit. Panels work the same way, but an extension names its own
-  blocks, since panels aren't stored in core. (This replaces the optional `key` of [19362].)
+  the CLI get create_block, update_block, delete_block and move_block beside today's whole-post edit. Panels differ: an extension names its own panel's blocks, and they change through the pane's own updates, not the Blocks routes, since panels aren't stored in core.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.

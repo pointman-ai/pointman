@@ -98,31 +98,33 @@ message DeletePostRequest {
 
 message DeletePostResponse {}
 
-message BlockAddress {
+message CreateBlockRequest {
   WorkspaceId workspace = 1;
   ThreadId thread = 2;
   PostId post = 3;
+  optional BlockId after = 4;  // unset: first
+  Block block = 5;
 }
 
-message CreateBlockRequest {
-  BlockAddress at = 1;
-  optional BlockId after = 2;  // unset: first
-  Block block = 3;
-}
-
+// The block itself, its id saying which (AIP-134).
 message UpdateBlockRequest {
-  BlockAddress at = 1;
-  BlockId block = 2;
-  Block with = 3;
+  WorkspaceId workspace = 1;
+  ThreadId thread = 2;
+  PostId post = 3;
+  Block block = 4;
 }
 
 message DeleteBlockRequest {
-  BlockAddress at = 1;
-  BlockId block = 2;
+  WorkspaceId workspace = 1;
+  ThreadId thread = 2;
+  PostId post = 3;
+  BlockId block = 4;
 }
 
 message MoveBlockRequest {
-  BlockAddress at = 1;
-  BlockId block = 2;
-  optional BlockId after = 3;  // unset: first
+  WorkspaceId workspace = 1;
+  ThreadId thread = 2;
+  PostId post = 3;
+  BlockId block = 4;
+  optional BlockId after = 5;  // unset: first
 }
