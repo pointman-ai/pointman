@@ -1,0 +1,213 @@
+// Your todos and Today's calls (docs/dev/today.md). Both are a person's, through an app: an agent has neither.
+//
+//   ListTodos           GET    /v1/me/todos?tz=…&day=…                              your todos on a day
+//   CreateTodo          POST   /v1/me/todos
+//   UpdateTodo          PATCH  /v1/me/todos/{todo}                                  its text or link, tick, move
+//   DeleteTodo          DELETE /v1/me/todos/{todo}
+//   ListTodoDays        GET    /v1/me/todoDays?tz=…                                 the history's days
+//   GetToday            GET    /v1/workspaces/{workspace}/today?tz=…
+//   InputTodaySection   POST   /v1/workspaces/{workspace}/today/sections/{today_section}:input
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "google/type/date.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/today.proto";
+
+service TodoService {
+  // Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day: those open
+  // at its end, then those done in it. Each in your order.
+  rpc ListTodos(ListTodosRequest) returns (ListTodosResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // A todo, after the last of yours or after another. Your apps get today.updated.
+  rpc CreateTodo(CreateTodoRequest) returns (CreateTodoResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Change its text or link, tick or untick it, or move it before or after another of yours.
+  rpc UpdateTodo(UpdateTodoRequest) returns (UpdateTodoResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Delete a todo: gone, from history too.
+  rpc DeleteTodo(DeleteTodoRequest) returns (DeleteTodoResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // The days in your todos' history, newest first, for the day picker: how many were done each day and how many
+  // were open at its end. Days with neither are left out.
+  rpc ListTodoDays(ListTodoDaysRequest) returns (ListTodoDaysResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service TodayService {
+  // Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with the pane
+  // the app opens for it.
+  rpc GetToday(GetTodayRequest) returns (GetTodayResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and
+  // delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422
+  // `refused` with why, and the app puts back what it showed.
+  rpc InputTodaySection(InputTodaySectionRequest) returns (InputTodaySectionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message ListTodosRequest {
+  // Your time zone, an IANA one (Europe/London): where the day starts and ends.
+  string tz = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The day; unset, today where you are.
+  optional google.type.Date day = 2;
+}
+
+message ListTodosResponse {
+  google.type.Date day = 1;
+  // Those open at its end (today: every open one, whenever it was made), in your order.
+  repeated Todo open = 2;
+  // Those done in it, in your order.
+  repeated Todo done = 3;
+}
+
+message CreateTodoRequest {
+  // The todo: its text, and a link if it's about something.
+  Todo todo = 1 [(buf.validate.field).required = true];
+  // Put it after this todo of yours; unset, after the last.
+  optional TodoId after = 2;
+}
+
+message CreateTodoResponse {
+  Todo todo = 1;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateTodoRequest {
+  // The todo.
+  TodoId todo = 1 [(buf.validate.field).required = true];
+  // Its new text or link.
+  Todo changes = 2;
+  // Which of them to change: unset, the fields given. A link named here and not given is cleared.
+  google.protobuf.FieldMask update_mask = 3;
+  // Tick it (true) or untick it (false).
+  optional bool done = 4;
+  // Move it just before this todo of yours.
+  optional TodoId before = 5;
+  // Or just after this one.
+  optional TodoId after = 6;
+}
+
+message UpdateTodoResponse {
+  Todo todo = 1;
+}
+
+message DeleteTodoRequest {
+  // The todo.
+  TodoId todo = 1 [(buf.validate.field).required = true];
+}
+
+message DeleteTodoResponse {}
+
+// Newest first, 30 days to a page (at most 366): the next page is the days before the last one given.
+message ListTodoDaysRequest {
+  // Your time zone, an IANA one (Europe/London): where each day starts and ends.
+  string tz = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  PageRequest page = 2;
+}
+
+message ListTodoDaysResponse {
+  repeated TodoDay todo_days = 1;
+  PageInfo page = 2;
+}
+
+message GetTodayRequest {
+  WorkspaceId workspace = 1;
+  // Your time zone, an IANA one (Europe/London): where today starts.
+  string tz = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Just these sections (those a today.updated named), the rest left out; unset, all of yours.
+  repeated string sections = 3 [(buf.validate.field).repeated.items.string.pattern =
+    "^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$"];
+  // Also every section you could add.
+  bool available = 4;
+}
+
+message GetTodayResponse {
+  Today today = 1;
+  // With `available`: every section you could add, core's and your machines' extensions'.
+  repeated TodayAvailable available = 2;
+  Linked linked = 3;  // the members its lists show
+}
+
+message InputTodaySectionRequest {
+  WorkspaceId workspace = 1;
+  // The section: todos, needs_you or pinned.
+  string today_section = 2 [(buf.validate.field).string.pattern =
+    "^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$"];
+  // Your time zone, an IANA one (Europe/London): where today starts.
+  string tz = 3 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The block's name in the section (todos).
+  string block = 4 [(buf.validate.field).string.min_len = 1];
+  // What you did.
+  TodayInput input = 5 [(buf.validate.field).required = true];
+}
+
+// What InputTodaySection answers: the section again, with the summaries of what it links.
+message InputTodaySectionResponse {
+  TodaySection today_section = 1;
+  Linked linked = 2;
+}
+
+// What you did on a section's block, as a blocks pane's inputs (panes.md): one of these.
+message TodayInput {
+  oneof kind {
+    option (buf.validate.oneof).required = true;
+    // Tick a row (todos).
+    Row check = 1;
+    // Untick a row (todos).
+    Row uncheck = 2;
+    // Add a row, at the end or after another (todos).
+    Add add = 3;
+    // Change a row's text (todos).
+    Edit edit = 4;
+    // Move a row just before or after another (todos).
+    Move move = 5;
+    // Take a row away (todos; pinned: unpin it).
+    Row delete = 6;
+    // Swipe a row, or pick its swipe from its menu (needs_you: done; pinned: unpin).
+    Swipe swipe = 7;
+  }
+
+  message Row {
+    // The row's id, as its block gave it (todo_12, post_812).
+    string item = 1 [(buf.validate.field).string.min_len = 1];
+  }
+  message Add {
+    // What it says, in one line.
+    string text = 1 [(buf.validate.field).string.max_len = 500];
+    // The row it goes after; unset, the last.
+    optional string after = 2;
+  }
+  message Edit {
+    // The row's id.
+    string item = 1 [(buf.validate.field).string.min_len = 1];
+    // Its new text, in one line.
+    string text = 2 [(buf.validate.field).string.max_len = 500];
+  }
+  message Move {
+    // The row's id.
+    string item = 1 [(buf.validate.field).string.min_len = 1];
+    // Just before this row.
+    optional string before = 2;
+    // Or just after this one.
+    optional string after = 3;
+  }
+  message Swipe {
+    // The row's id.
+    string item = 1 [(buf.validate.field).string.min_len = 1];
+    // The swipe's id, as the row gave it (done, unpin).
+    string action = 2 [(buf.validate.field).string.min_len = 1];
+  }
+}
