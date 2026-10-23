@@ -340,6 +340,8 @@ struct TaskAsk: Identifiable, Equatable {
     let title: String
     /// asked in a card's sheet (CardSheet, iOS): the sheet shows it, as the window can't over a sheet
     var inSheet = false
+    /// Move to Project…'s project, once picked: its epics show next (MB-627)
+    var project: String? = nil
     var id: String { "\(kind)-\(item)" }
 
     /// "MB-12", else its title
@@ -604,8 +606,9 @@ struct MovePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let ask: TaskAsk
+
     /// the project picked: its epics show next
-    @State var project: String?
+    private var project: String? { ask.project }
 
     /// None's row: straight under the project
     static let none = "none"
@@ -623,7 +626,7 @@ struct MovePicker: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if project == nil { Button("Cancel") { dismiss() } } else { Button("Back") { project = nil } }
+                        if project == nil { Button("Cancel") { dismiss() } } else { Button("Back") { step(to: nil) } }
                     }
                 }
         }
@@ -642,7 +645,7 @@ struct MovePicker: View {
                           pick: { row, _ in
                               dismiss()
                               Task { await model.moveTask(ask.item, to: project, under: row.id == Self.none ? nil : row.id) }
-                          }, back: { self.project = nil })
+                          }, back: { step(to: nil) })
                     .padding(.top, Space.xs)
             }
             .id(project)                                    // a new picker, with the keys
@@ -650,11 +653,16 @@ struct MovePicker: View {
             .task(id: project) { await load(project) }
         } else {
             KeyPicker(title: Self.title(ask), prompt: "Find a project", rows: model.projects.moveProjects(for: ask.item),
-                      pick: { row, _ in project = row.id }, back: { dismiss() })
+                      pick: { row, _ in step(to: row.id) }, back: { dismiss() })
                 .overlay { if model.projects.projects.count < 2 && model.projects.loadedOnce { Text("There's no other project").foregroundStyle(.secondary) } }
                 .accessibilityIdentifier("move-picker")
                 .task { await loadOwn() }
         }
+    }
+
+    /// to the epics of the project picked, or back to the projects (nil)
+    private func step(to project: String?) {
+        if model.taskAsked?.id == ask.id { model.taskAsked?.project = project }
     }
 
     /// "Move MB-12 to…"

@@ -157,6 +157,8 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(ask.kind, .move)
         XCTAssertEqual(MovePicker.title(ask), "Move MB-1 to…")
         XCTAssertEqual(MovePicker.epicTitle(ask, "VOICE"), "Move MB-1 to VOICE, under…")
+        model.taskAsked?.project = "VOICE"                        // its epics next, the same ask
+        XCTAssertEqual(model.taskAsked?.id, ask.id)
     }
 
     /// Its card's activity: "james moved it to VOICE", "MB-1 is now VOICE-7", and no Undo (core moves it back instead).
@@ -179,11 +181,11 @@ final class MoveTaskTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let (model, _) = try await board("render")
-        let ask = TaskAsk(kind: .move, item: "item_1", ref: "MB-1", title: "Ship the relay")
         for (name, project) in [("projects", nil), ("epics", "VOICE")] as [(String, String?)] {
+            let ask = TaskAsk(kind: .move, item: "item_1", ref: "MB-1", title: "Ship the relay", project: project)
             try await shoot("sheet-\(name)", in: dir) {
                 AnyView(MyWorkSheetBackdrop()
-                    .sheet(isPresented: .constant(true)) { MovePicker(ask: ask, project: project).environment(model).lookScheme() }
+                    .sheet(isPresented: .constant(true)) { MovePicker(ask: ask).environment(model).lookScheme() }
                     .environment(model).environment(Self.tiles()).lookScheme())
             }
         }
