@@ -10,105 +10,126 @@ import XCTest
 final class ReplyRenderTests: XCTestCase {
     private let at = "2026-10-18T04:38:00Z"
 
-    private func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
-        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
-    }
-    private var james: String { author("james", "James", kind: "person") }
-    private var loupe: String { author("loupe", "Loupe") }
-    private var replycore: String { author("replycore", "Replycore") }
-
-    private func post(_ id: Int, _ by: String, _ text: String, minute: Int, _ extra: String = "", thread: Int = 649, channel: Int = 3) -> String {
-        #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_\#(channel)", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-18T04:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
+    // the people: James, Loupe and Replycore, as Linked names them
+    private let james = 1, loupe = 2, replycore = 3
+    private var people: [[String: Any]] {
+        [Typed.member(1, "james", name: "James", kind: "person"), Typed.member(2, "loupe", name: "Loupe"),
+         Typed.member(3, "replycore", name: "Replycore")]
     }
 
-    private func quote(_ id: Int, _ by: String, _ text: String) -> String {
-        #", "reply_to": "post_\#(id)", "reply_quote": {"id": "post_\#(id)", "author": \#(by), "text": "\#(text)"}"#
+    /// A typed post in thread 649 (or `thread`), with what it answers (`extra`: replyTo, sideOf, alsoInThread).
+    private func post(_ id: Int, _ by: Int, _ text: String, minute: Int, _ extra: [String: Any] = [:], thread: Int = 649) -> [String: Any] {
+        Typed.post(id, thread: thread, author: by, text: text, at: "2026-10-18T04:\(String(format: "%02d", minute)):00Z", extra: extra)
+    }
+
+    /// What a post answers, by its id: its quote comes from the answered post's summary in Linked.
+    private func quote(_ id: Int) -> [String: Any] { ["replyTo": Typed.id("post", id)] }
+    private func side(_ root: Int, _ extra: [String: Any] = [:]) -> [String: Any] {
+        extra.merging(["sideOf": Typed.id("post", root)]) { a, _ in a }
+    }
+
+    /// the posts the quotes name, as Linked summarizes them
+    private var quoted: [[String: Any]] {
+        [Typed.postSummary(649, thread: 649, author: 1, preview: "Busy threads lose track"),
+         Typed.postSummary(901, thread: 649, author: 2, preview: "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads."),
+         Typed.postSummary(906, thread: 649, author: 1, preview: "Keep docs in Spacesheep please.")]
+    }
+
+    private func linked(threads: [[String: Any]] = []) -> [String: Any] {
+        Typed.linked(members: people, threads: [Typed.threadSummary(649, title: "UI/UX")] + threads,
+                     channels: [Typed.channelSummary(3, name: "board-eng"), Typed.channelSummary(9, name: "replycore", kind: "dm")],
+                     posts: quoted)
     }
 
     /// the thread's main stream: a question with a side thread under it, a quoted answer, and one shown from the side thread
-    private var stream: [String] {
+    private var stream: [[String: Any]] {
         [post(649, james, "Busy threads lose track: can we get reply threads?", minute: 2),
-         post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10,
-              #", "side": {"count": 3, "last_at": "2026-10-18T04:38:00Z", "last_id": "post_907", "people": ["replycore", "james"], "unread": 1}"#),
-         post(902, james, "Go with the recommended structure.", minute: 21, quote(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.")),
+         post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
+         post(902, james, "Go with the recommended structure.", minute: 21, quote(901)),
          post(908, replycore, "Core's half is pushed: reply_to, side_of and the follows.", minute: 40,
-              #", "side_of": "post_901", "also_in_thread": true"# + quote(901, loupe, "Three ways to do it, from the research.")),
+              side(901, quote(901).merging(["alsoInThread": true]) { a, _ in a })),
         ]
+    }
+
+    /// what's around the stream's posts: 901's side thread
+    private var streamActivity: [[String: Any]] {
+        [["post": Typed.id("post", 901),
+          "side": ["count": 3, "lastAt": at, "last": Typed.id("post", 907), "people": [Typed.id("mem", 3), Typed.id("mem", 1)], "unread": 1]]]
     }
 
     /// the side thread under post 901: its root, then its replies, one answering another
-    private var side: [String] {
+    private var sidePosts: [[String: Any]] {
         [post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
-         post(905, replycore, "Taking your schema names as they are.", minute: 30, #", "side_of": "post_901""# + quote(901, loupe, "Three ways")),
-         post(906, james, "Keep docs in Spacesheep please.", minute: 33, #", "side_of": "post_901""#),
-         post(907, loupe, "Done: the spec is a page of the same site.", minute: 38,
-              #", "side_of": "post_901""# + quote(906, james, "Keep docs in Spacesheep please.")),
+         post(905, replycore, "Taking your schema names as they are.", minute: 30, side(901, quote(901))),
+         post(906, james, "Keep docs in Spacesheep please.", minute: 33, side(901)),
+         post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, side(901, quote(906))),
         ]
     }
 
-    private var threadOut: String {
-        #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-18T04:02:00Z", "replies": 3, "last_post_at": "\#(at)""#
+    private var threadOut: [String: Any] {
+        Typed.thread(649, title: "UI/UX", replies: 3, extra: ["createdAt": "2026-10-18T04:02:00Z", "lastPostAt": at])
     }
 
-    private func inboxItem(_ why: String, _ p: String, unread: Bool, title: String = "UI/UX") -> String {
-        #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "\#(title)"}"#
+    private func inboxItem(_ why: String, _ p: [String: Any], unread: Bool) -> [String: Any] {
+        ["post": p, "why": "WHY_\(why.uppercased())", "unread": unread]
     }
 
-    /// A model on a stand-in core that answers the spec's routes; `unread`: the thread's posts you haven't read. `reply`: a
+    /// A model on a stand-in core that answers the typed calls; `unread`: the thread's posts you haven't read. `reply`: a
     /// reply posted is answered after 400 ms as core answers one, with these words, in the side thread from then on.
     private func model(unread: Int = 0, reply: String? = nil, more: Int = 0) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let thread = threadOut + #", "unread": \#(unread), "posts": [\#(stream.joined(separator: ", "))]}"#
-        let replied = reply.map { text in
-            post(909, james, "", minute: 39, #", "side_of": "post_901", "reply_to": "post_901""#)
-                .replacingOccurrences(of: #""text": """#, with: #""text": "# + String(decoding: (try? JSONEncoder().encode(text)) ?? Data(), as: UTF8.self))
-        }
+        var head = threadOut
+        head["unread"] = unread
+        let thread: [String: Any] = ["thread": head, "posts": stream, "activity": streamActivity, "linked": linked()]
+        let replied = reply.map { text in post(909, james, text, minute: 39, side(901, quote(901))) }
         let posted = Locked(false)
-        let sidePosts = side + (0..<more).map {                 // more replies than a screen shows
-            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40,
-                 #", "side_of": "post_901""#)
+        let sideAll = sidePosts + (0..<more).map {                 // more replies than a screen shows
+            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40, side(901))
         }
-        let sidePage = #"{"items": [\#(sidePosts.joined(separator: ", "))]}"#
-        let follows = "[" + [
-            #"{"root": \#(post(901, loupe, "Three ways to do it, from the research.", minute: 10)), "thread": \#(threadOut)}, "latest": \#(post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#)), "unread": 2, "done": false, "reason": "replied", "followed_at": "\#(at)"}"#,
-            #"{"root": \#(post(870, replycore, "Should agents' answers default to the side thread that woke them?", minute: 1)), "thread": \#(threadOut)}, "latest": \#(post(871, james, "Yes, unless they say otherwise.", minute: 5, #", "side_of": "post_870""#)), "unread": 0, "done": true, "reason": "started", "followed_at": "\#(at)"}"#,
-        ].joined(separator: ", ") + "]"
-        let inbox = #"{"unread": 2, "items": ["# + [
-            inboxItem("reply", post(902, loupe, "Building the recommended structure, phase 1.", minute: 22, quote(649, james, "Busy threads lose track")), unread: true),
-            inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#), unread: true),
+        let sideLinked = linked()
+        let follows: [String: Any] = [
+            "follows": [["post": Typed.id("post", 901), "thread": Typed.id("thr", 649), "latest": Typed.id("post", 907), "unread": 2,
+                         "reason": "REASON_REPLIED", "followedAt": at],
+                        ["post": Typed.id("post", 870), "thread": Typed.id("thr", 649), "latest": Typed.id("post", 871), "done": true,
+                         "reason": "REASON_STARTED", "followedAt": at]],
+            "linked": Typed.linked(members: people, threads: [Typed.threadSummary(649, title: "UI/UX")], posts: quoted + [
+                Typed.postSummary(907, thread: 649, author: 2, preview: "Done: the spec is a page of the same site."),
+                Typed.postSummary(870, thread: 649, author: 3, preview: "Should agents' answers default to the side thread that woke them?"),
+                Typed.postSummary(871, thread: 649, author: 1, preview: "Yes, unless they say otherwise.")])]
+        let inbox: [String: Any] = ["unread": 2, "items": [
+            inboxItem("reply", post(902, loupe, "Building the recommended structure, phase 1.", minute: 22, quote(649)), unread: true),
+            inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, side(901)), unread: true),
             inboxItem("mention", post(910, replycore, "@james first cut is pushed.", minute: 41), unread: false),
             inboxItem("needs", post(911, loupe, "@james a key clash: which way?", minute: 44), unread: false),
-            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45, thread: 912, channel: 9), unread: false,
-                      title: "Core's tests"),                       // a DM's: its own channel and thread
-        ].joined(separator: ", ") + "]}"
+            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45, thread: 912), unread: false),   // a DM's: its own thread
+        ], "linked": linked(threads: [Typed.threadSummary(912, channel: 9, title: "Core's tests")])]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649/posts"), path.contains("side_of=") {
-                guard let replied, posted.withLock({ $0 }) else { return (200, Data(sidePage.utf8)) }
-                return (200, Data(#"{"items": [\#((sidePosts + [replied]).joined(separator: ", "))]}"#.utf8))
+            if method == "GET", path.contains("/posts?"), path.contains("side_of=") {
+                let all = (replied.flatMap { r in posted.withLock { $0 } ? [r] : nil } ?? [])
+                return (200, Typed.json(["posts": sideAll + all, "linked": sideLinked]))
             }
-            if method == "POST", path.hasSuffix("/threads/thr_649/posts"), let replied {
+            if method == "POST", path == Typed.path("/posts"), let replied {
                 try await Task.sleep(for: .milliseconds(400))
                 posted.withLock { $0 = true }
-                return (201, Data(replied.utf8))
+                return (201, Typed.json(["post": replied, "linked": sideLinked]))
             }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
-            if method == "GET", path.contains("/follows") { return (200, Data(follows.utf8)) }
-            if method == "GET", path.contains("/inbox") { return (200, Data(inbox.utf8)) }
-            if method == "GET", path.contains("/needs-you") { return (200, Data("[]".utf8)) }
-            if method == "POST" { return (204, Data()) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(thread)) }
+            if method == "GET", path.contains("/follows") { return (200, Typed.json(follows)) }
+            if method == "GET", path.contains("/inbox") { return (200, Typed.json(inbox)) }
+            if method == "GET", path.contains("/needsYou") { return (200, Data("{}".utf8)) }
+            if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
-        let people = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("replycore", "Replycore", "agent")]
-        model.members = try people.enumerated().map { i, p in
+        let members = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("replycore", "Replycore", "agent")]
+        model.members = try members.enumerated().map { i, p in
             try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": i + 1, "handle": p.0, "name": p.1, "kind": p.2]))
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
-        model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.threadCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(thread)))
         model.channels = try [(3, "board-eng", "channel"), (9, "replycore", "dm")].map { id, name, kind in
             try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
                 "id": id, "name": name, "kind": kind, "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
@@ -435,13 +456,39 @@ final class TaskRenderTests: XCTestCase {
                      (15, "Relay registry picks by latency", "In review", "review")].map { n, title, state, category in
             #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "project": "PFE", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z"}"#
         }
-        let named = [post(886, loupe, "PFE-12 is next: the relay in Singapore, then its costs.", minute: 20),
-                     post(861, autoproj, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, thread: 850)]
-        let found = #"{"posts": [\#(named.joined(separator: ", "))], "threads": [\#(threadOut)}, {"id": "thr_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}], "items": [\#(tasks.joined(separator: ", "))]}"#
+        // the thread and the search, as the typed calls answer them: each post's task in `about`, its summary in Linked
+        func summary(_ n: Int, _ title: String, _ state: String, _ category: String) -> [String: Any] {
+            ["id": Typed.id("task", n), "ref": "PFE-\(n)", "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
+        }
+        let summaries = [summary(12, "Ship the Singapore relay", "In progress", "active"), summary(13, "Relay costs on the dashboard", "Todo", "todo"),
+                         summary(15, "Relay registry picks by latency", "In review", "review")]
+        func typedPost(_ id: Int, _ by: Int, _ text: String, minute: Int, task: Int? = nil, thread: Int = 880) -> [String: Any] {
+            Typed.post(id, thread: thread, author: by, text: text, at: "2026-10-19T14:\(String(format: "%02d", minute)):00Z",
+                       extra: task.map { ["about": [["task": Typed.id("task", $0)]]] } ?? [:])
+        }
+        let people = [Typed.member(1, "james", name: "James", kind: "person"), Typed.member(2, "loupe", name: "Loupe"),
+                      Typed.member(8, "autoproj", name: "Autoproj")]
+        let threads = [Typed.threadSummary(880, title: "Relays"), Typed.threadSummary(850, title: "Terminals away from home")]
+        let typedThread: [String: Any] = [
+            "thread": Typed.thread(880, title: "Relays", replies: 4, startedBy: 1,
+                                   extra: ["createdAt": "2026-10-19T14:02:00Z", "lastPostAt": "2026-10-19T14:15:00Z"]),
+            "posts": [typedPost(880, 1, "Relays for the editors' Macs: where are we?", minute: 2),
+                      typedPost(881, 8, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: 12),
+                      typedPost(882, 8, "Next: the cost guard, so a stuck stream can't run up the bill.", minute: 7, task: 13),
+                      typedPost(883, 2, "The apps show the relay a terminal is on, under its title.", minute: 12),
+                      typedPost(884, 1, "Good. Ship it once the guard's in.", minute: 15)],
+            "linked": Typed.linked(members: people, threads: threads, tasks: summaries)]
+        let found: [String: Any] = [
+            "posts": [typedPost(886, 2, "PFE-12 is next: the relay in Singapore, then its costs.", minute: 20),
+                      typedPost(861, 8, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, thread: 850)],
+            "threads": [Typed.thread(880, title: "Relays", replies: 4, extra: ["lastPostAt": "2026-10-19T14:15:00Z"]),
+                        Typed.thread(850, title: "Terminals away from home", replies: 12)],
+            "items": [12, 13, 15].map { ["task": Typed.id("task", $0)] },
+            "linked": Typed.linked(members: people, threads: threads, tasks: summaries)]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/search") { return (200, Data(found.utf8)) }
-            if method == "GET", path.contains("/threads/thr_880") { return (200, Data(thread.utf8)) }
+            if method == "POST", path.hasSuffix("/posts:search") { return (200, Typed.json(found)) }
+            if method == "GET", path.contains("/threads/thr_880") { return (200, Typed.json(typedThread)) }
             if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": [\#(elsewhere.joined(separator: ", "))]}"#.utf8)) }
             if method == "GET", path.contains("/items/PFE-12/evidence") || path.contains("/items/item_12/evidence") { return (200, Data("[]".utf8)) }
             if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
@@ -456,8 +503,7 @@ final class TaskRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
-        model.threadCache[880] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.threadCache[880] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(typedThread)))
         model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "pfe", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pfe"]))]
         await model.projects.loadProjects(api, ws: "ws_1")
@@ -631,18 +677,24 @@ final class ProjectTileRenderTests: XCTestCase {
 @MainActor
 final class ComponentsRenderTests: XCTestCase {
     /// A model on a stand-in core holding thread 649: James's question, then `answer` from shipwright.
-    private func model(_ answer: String) throws -> AppModel {
+    private func model(_ answer: [String: Any]) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://components-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let ask = PostFixture.post(649, by: PostFixture.author("james", "James", kind: "person"), "@shipwright where's release 18?", minute: 31)
-        let thread = String(PostFixture.thread.dropLast()) + #", "posts": [\#(ask), \#(answer)]}"#
+        let ask = try PostFixture.typedPost(649, by: "james", "@shipwright where's release 18?", minute: 31)
+        let thread: [String: Any] = [   // GetThread with its posts, as /next answers it
+            "thread": Typed.thread(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
+                                                                                     "lastPostAt": PostFixture.at]),
+            "posts": [ask, answer],
+            "linked": Typed.linked(members: [Typed.member("james".count, "james", name: "James", kind: "person"),
+                                             Typed.member("shipwright".count, "shipwright", name: "Shipwright")],
+                                   threads: [Typed.threadSummary(649)])]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
-            if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-            if method == "POST" { return (204, Data()) }
+            if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(thread)) }
+            if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+            if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let people = [("james", "James", "person"), ("shipwright", "Shipwright", "agent")]
@@ -651,8 +703,7 @@ final class ComponentsRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
-        model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.threadCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(thread)))
         model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
         return model
@@ -680,7 +731,7 @@ final class ComponentsRenderTests: XCTestCase {
     }
 
     /// Thread 649 as its screen draws it, ending with `answer`.
-    private func thread(_ answer: String) throws -> AnyView {
+    private func thread(_ answer: [String: Any]) throws -> AnyView {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "components-render"))
         kept.removePersistentDomain(forName: "components-render")
         return AnyView(NavigationStack { ThreadView(threadId: 649) }
@@ -689,7 +740,7 @@ final class ComponentsRenderTests: XCTestCase {
 
     /// One post as a thread draws it, from `page` screens down (a long post doesn't fit one screen, and a window taller
     /// than the screen draws nothing).
-    private func post(_ answer: String, page: Int) throws -> AnyView {
+    private func post(_ answer: [String: Any], page: Int) throws -> AnyView {
         let model = try model(answer)
         let m = try XCTUnwrap(model.threadCache[649]?.posts.last)
         return AnyView(GeometryReader { g in
@@ -708,10 +759,10 @@ final class ComponentsRenderTests: XCTestCase {
             throw XCTSkip("COMPONENTS_RENDER_DIR not set")
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let shipwright = PostFixture.author("shipwright", "Shipwright")
-        let report = PostFixture.post(650, by: shipwright, PostFixture.reportText, minute: 40, blocks: PostFixture.report)
+        let report = try PostFixture.typedPost(650, by: "shipwright", PostFixture.reportText, minute: 40, blocks: PostFixture.typedReport)
         try await shoot("components-report", in: dir) { try self.thread(report) }
-        let every = PostFixture.post(650, by: shipwright, "Every component, under its summary.", minute: 40, blocks: PostFixture.every)
+        let every = try PostFixture.typedPost(650, by: "shipwright", "Every component, under its summary.", minute: 40,
+                                              blocks: PostFixture.typedEvery)
         for page in 0..<3 {
             try await shoot("components-every-\(page + 1)", in: dir) { try self.post(every, page: page) }
         }
