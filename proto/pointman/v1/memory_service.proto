@@ -1,0 +1,106 @@
+// Memory's calls (memory.py, thread 7286): your own memories in a workspace, and recall over them and the posts you
+// can see.
+//
+//   ListMemories    GET    /v1/workspaces/{workspace}/memories
+//   CreateMemory    POST   /v1/workspaces/{workspace}/memories
+//   UpdateMemory    PATCH  /v1/workspaces/{workspace}/memories/{memory}
+//   DeleteMemory    DELETE /v1/workspaces/{workspace}/memories/{memory}
+//   RecallMemories  POST   /v1/workspaces/{workspace}/memories:recall
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/memory.proto";
+
+service MemoryService {
+  // Your memories here, the newest first.
+  rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse);
+  // Keep something in your memory: one statement, with the posts it comes from.
+  rpc CreateMemory(CreateMemoryRequest) returns (CreateMemoryResponse);
+  // Change a memory's words, kind or posts.
+  rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
+  // Forget a memory: recall finds it no more.
+  rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+  // Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning
+  // over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:),
+  // and is:<kind> for one kind of memory.
+  rpc RecallMemories(RecallMemoriesRequest) returns (RecallMemoriesResponse);
+}
+
+message ListMemoriesRequest {
+  WorkspaceId workspace = 1;
+  // Only this kind.
+  optional Memory.Kind kind = 2;
+  // At most 200 a page; 50 unless you say.
+  PageRequest page = 3;
+}
+
+message ListMemoriesResponse {
+  repeated Memory memories = 1;
+  Linked linked = 2;  // the threads their posts are in
+  PageInfo page = 3;
+}
+
+message CreateMemoryRequest {
+  WorkspaceId workspace = 1;
+  // One statement that stands alone.
+  string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4000}];
+  // What kind of thing it is: a note unless you say.
+  optional Memory.Kind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // The posts it comes from.
+  repeated PostId posts = 4 [(buf.validate.field).repeated.max_items = 20];
+}
+
+message CreateMemoryResponse {
+  Memory memory = 1;
+  Linked linked = 2;
+}
+
+message UpdateMemoryRequest {
+  WorkspaceId workspace = 1;
+  // The memory.
+  MemoryId memory = 2 [(buf.validate.field).required = true];
+  // Its new words.
+  optional string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 4000}];
+  // Its new kind.
+  optional Memory.Kind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Posts it also comes from: at most 20 in all.
+  repeated PostId posts_add = 5 [(buf.validate.field).repeated.max_items = 20];
+  // Posts it no longer comes from.
+  repeated PostId posts_remove = 6 [(buf.validate.field).repeated.max_items = 20];
+}
+
+message UpdateMemoryResponse {
+  Memory memory = 1;
+  Linked linked = 2;
+}
+
+message DeleteMemoryRequest {
+  WorkspaceId workspace = 1;
+  // The memory.
+  MemoryId memory = 2 [(buf.validate.field).required = true];
+}
+
+message DeleteMemoryResponse {}
+
+message RecallMemoriesRequest {
+  WorkspaceId workspace = 1;
+  // What to look for, with any filters.
+  string query = 2 [(buf.validate.field).string.max_len = 500];
+  // Where to look: all unless you say.
+  optional RecallScope scope = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // How many at most: 10 unless you say.
+  optional int32 limit = 4 [(buf.validate.field).int32 = {gte: 1, lte: 50}];
+}
+
+message RecallMemoriesResponse {
+  // The board's notes to lead with, best first.
+  repeated RecallNote notes = 1;
+  repeated RecallHit hits = 2;
+  // Lanes the search service didn't answer, so this is words alone there.
+  repeated string unanswered = 3;
+  Linked linked = 4;  // the threads and authors they name
+}

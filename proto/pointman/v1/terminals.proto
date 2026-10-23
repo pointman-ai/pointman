@@ -1,0 +1,93 @@
+// Questions and terminals (terminals.py, docs/dev/terminals.md; MB-259): what an agent's session is blocked on, which
+// an owner answers with a tap, and terminals on a machine (an agent's session, or a shell). A terminal's frames go on
+// the stream with its id, never through these calls.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+// What an agent's session is waiting on: its words and its options. Its machine's node types the chosen key into
+// the session's pane.
+message Question {
+  option (google.api.resource) = {
+    type: "pointman.ai/Question"
+    pattern: "workspaces/{workspace}/questions/{question}"
+  };
+  QuestionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What the pane says.
+  string text = 2;
+  Kind kind = 3;
+  repeated Option options = 4;
+  State state = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberId answered_by = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The key they chose.
+  optional string answer = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp answered_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Where the session is: a signed answer names it.
+  optional MachineId machine = 9;
+  // The session's pane, like w1:p2: a signed answer names it.
+  optional string pane = 10;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PERMISSION = 1;  // a tool asking to run
+    KIND_QUESTION = 2;
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPEN = 1;
+    STATE_ANSWERED = 2;
+    STATE_GONE = 3;  // the session moved on without an answer from here
+  }
+  // One of a question's answers.
+  message Option {
+    // What the node types into the pane, like 1.
+    string key = 1;
+    // What it says, like Yes.
+    string label = 2;
+  }
+}
+
+// A terminal open on a machine: its frames go on the stream as `term` and `term_ctl` with this id.
+message Terminal {
+  option (google.api.resource) = {
+    type: "pointman.ai/Terminal"
+    pattern: "workspaces/{workspace}/terminals/{terminal}"
+  };
+  TerminalId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  MachineId machine = 2;
+  Kind kind = 3;
+  // A session's agent.
+  optional MemberId agent = 4;
+  // A shell's folder.
+  optional string folder = 5;
+  // The line a shell runs, when it was opened with one.
+  optional string command = 6;
+  google.protobuf.Timestamp opened_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The device that opened it, the only one holding its key; unset once its app is gone.
+  optional Device device = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_SESSION = 1;  // an agent's session: read-only until the app sends `keys on`
+    KIND_SHELL = 2;
+  }
+  // What an agent let into a shell may do.
+  enum DriverMode {
+    DRIVER_MODE_UNSPECIFIED = 0;
+    DRIVER_MODE_READ = 1;
+    DRIVER_MODE_TYPE = 2;  // type and read
+  }
+  // The device whose app opened a terminal.
+  message Device {
+    // Its device key's id; unset for an app that registered none.
+    optional DeviceId id = 1;
+    string name = 2;
+    // The app making this request: the one that can reattach it.
+    bool current = 3;
+  }
+}
