@@ -19,6 +19,7 @@ pub mod node;
 pub mod nodes; // James, thread 6914 [9855]: `--nodes a,b|all`
 pub mod permissions; // MB-335
 pub mod post;
+pub mod printer; // TYPES-8: what a typed command prints for people
 pub mod profile; // AP2 (MB-400): `agents export`
 pub mod secrets; // P4
 pub mod settings; // MB-366: `pointman config`
@@ -26,7 +27,7 @@ pub mod setup; // P2
 pub mod slash; // thread 7431 [13755]: the slash commands, in the same words
 pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
-pub mod typed; // TYPES-4: `pointman posts …`, read from the .proto files
+pub mod typed; // TYPES-4, TYPES-8: every method's command, read from the .proto files
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal
 pub mod workflows; // FLOW-5: `pointman workflows`

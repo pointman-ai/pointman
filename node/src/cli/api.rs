@@ -13,18 +13,9 @@ use serde_json::{json, Value};
 use ureq::http::{Method, Request};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
-/// Every (method, path) the CLI calls, with `{x}` for a part that varies.
+/// Every (method, path) the CLI calls, with `{x}` for a part that varies, but for the methods' routes from the .proto
+/// files, which their doors give (typed.rs).
 pub const PATHS: &[(&str, &str)] = &[
-    // TYPES-4: posts' routes from posts_service.proto, under /next until the switch (cli/typed.rs; a test there
-    // checks each of its routes is here)
-    ("POST", "/next/v1/workspaces/{ws}/posts"),
-    ("GET", "/next/v1/workspaces/{ws}/posts"),
-    ("GET", "/next/v1/workspaces/{ws}/posts/{post}"),
-    ("PATCH", "/next/v1/workspaces/{ws}/posts/{post}"),
-    ("DELETE", "/next/v1/workspaces/{ws}/posts/{post}"),
-    ("POST", "/next/v1/workspaces/{ws}/posts:search"),
-    ("POST", "/next/v1/workspaces/{ws}/posts/{post}:pin"),
-    ("POST", "/next/v1/workspaces/{ws}/posts/{post}:unpin"),
     ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
@@ -423,14 +414,14 @@ pub fn part(s: &str) -> String {
     query(&[("x", s)])[3..].to_string()
 }
 
-/// True when `PATHS` has this call: the same method, and each part of the path (without its query)
-/// the same or a `{…}`.
+/// True when `PATHS` has this call, or it's a method's route from the .proto files (typed.rs): the same method, and
+/// each part of the path (without its query) the same or a `{…}`.
 fn listed(method: &str, path: &str) -> bool {
-    PATHS.iter().any(|(m, p)| *m == method && matches(p, path))
+    PATHS.iter().any(|(m, p)| *m == method && matches(p, path)) || super::typed::routed(method, path)
 }
 
 /// True when `path` (its query aside) is `pattern`, each `{x}` or `*` in it one segment that isn't empty.
-fn matches(pattern: &str, path: &str) -> bool {
+pub fn matches(pattern: &str, path: &str) -> bool {
     let path = path.split('?').next().unwrap_or("");
     let (want, got): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
     want.len() == got.len()

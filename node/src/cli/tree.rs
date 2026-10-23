@@ -19,7 +19,7 @@ fn shown(cmd: &Command) -> impl Iterator<Item = &Command> {
 fn walk(cmd: &Command, path: &str, out: &mut Vec<Value>) {
     for sub in cmd.get_subcommands().filter(|c| c.get_name() != "help") {
         let p = if path.is_empty() { sub.get_name().to_string() } else { format!("{path} {}", sub.get_name()) };
-        out.push(json!({"path": p, "verbs": verbs(sub), "thread": thread(sub), "hidden": sub.is_hide_set()}));
+        out.push(json!({"path": p, "verbs": verbs(sub), "thread": thread(sub, &p), "hidden": sub.is_hide_set()}));
         walk(sub, &p, out);
     }
 }
@@ -35,10 +35,12 @@ fn verbs(cmd: &Command) -> Vec<String> {
     choices.iter().filter(|v| !v.is_hide_set()).map(|v| v.get_name().to_string()).collect()
 }
 
-/// It takes `--thread`, or each of its verbs does.
-fn thread(cmd: &Command) -> bool {
-    let subs: Vec<&Command> = shown(cmd).collect();
-    cmd.get_arguments().any(|a| a.get_long() == Some("thread")) || (!subs.is_empty() && subs.iter().all(|s| thread(s)))
+/// It takes `--thread`, or each of its own verbs does: a method's (`github get`, typed.rs) is the API's, and runs in
+/// no thread of its own.
+fn thread(cmd: &Command, path: &str) -> bool {
+    let subs: Vec<&Command> = shown(cmd).filter(|s| !super::typed::is_method(path, s.get_name())).collect();
+    cmd.get_arguments().any(|a| a.get_long() == Some("thread"))
+        || (!subs.is_empty() && subs.iter().all(|s| thread(s, &format!("{path} {}", s.get_name()))))
 }
 
 #[cfg(test)]

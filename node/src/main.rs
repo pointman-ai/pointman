@@ -841,11 +841,14 @@ fn main() -> Result<()> {
     }
     // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
-    // TYPES-4: beside clap's own, the commands read from the .proto files (`pointman posts …`, cli/typed.rs), read
-    // only when the first word isn't one of clap's own, so `pointman mcp` and hooks start as fast as before
+    // TYPES-4, TYPES-8: beside clap's own, the commands read from the .proto files (`pointman tasks list`, cli/typed.rs),
+    // read only when the first word isn't clap's alone, so `pointman mcp` and hooks start as fast as before
     let argv = cli::setup::argv(std::env::args_os().collect(), &here)?;
     let own = <Cli as clap::CommandFactory>::command();
-    let mine = argv.get(1).and_then(|w| w.to_str()).is_some_and(|w| own.find_subcommand(w).is_some());
+    let mine = argv
+        .get(1)
+        .and_then(|w| w.to_str())
+        .is_some_and(|w| own.find_subcommand(w).is_some() && !cli::typed::SHARED.contains(&w));
     let mut tree = if mine { own } else { cli::typed::with_commands(own) };
     let matches = tree.try_get_matches_from_mut(argv).unwrap_or_else(|e| e.exit());
     if let Some((door, args)) = cli::typed::matched(&matches) {

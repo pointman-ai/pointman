@@ -392,7 +392,8 @@ impl<'a> Schema<'a> {
     }
 
     /// A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its id),
-    /// and one level into a message it holds (Task's Work), so `--title`, not `--work`.
+    /// and one level into a message it holds (Task's Work), so `--title`, not `--work`; an optional one (a project's
+    /// `source`) stays one input, so its fields can't take its holder's names (typesmcp, 5918 [19925]).
     fn settable(&self, msg_full: &str, update: bool, depth: usize, at: &[String]) -> Vec<Field> {
         let msg = self.messages[msg_full].0;
         let mut out = vec![];
@@ -405,6 +406,7 @@ impl<'a> Schema<'a> {
             let inner = type_name(g);
             if message_typed(g)
                 && !repeated(g)
+                && !g.proto3_optional.unwrap_or(false)
                 && depth == 0
                 && !inner.starts_with(".google.") // (a Struct is one value)
                 && !inner.ends_with("Id")
@@ -473,8 +475,14 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                 // ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
                 // …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
                 let own = snake(&noun);
-                let on_collection =
-                    custom && !fields.contains_key(own.as_str()) && !fields.contains_key(format!("{own}_id").as_str());
+                // (a singleton, its pattern ending in a word of its own, has no collection: me/avatar:generate;
+                // typesasks, 5918 [19929])
+                let singleton =
+                    s.resources.get(&noun).is_some_and(|p| !p.rsplit('/').next().unwrap_or("").starts_with('{'));
+                let on_collection = custom
+                    && !singleton
+                    && !fields.contains_key(own.as_str())
+                    && !fields.contains_key(format!("{own}_id").as_str());
                 let path = s.resources.get(&noun).map(|pattern| {
                     let item = format!("/v1/{pattern}");
                     let collection = item.rsplit_once('/').map_or(item.as_str(), |(c, _)| c).to_string();
@@ -576,7 +584,8 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                     callers = vec![1, 2];
                 }
                 let own = noun.to_lowercase();
-                let mut positional: Vec<String> = if fields.contains_key(own.as_str())
+                // (an input: a workspace is the caller's own, so `workspaces get` takes none; typesmcp, 5918)
+                let mut positional: Vec<String> = if docs.iter().any(|d| d.name == own)
                     && verb != "Create"
                     && verb != "List"
                     && whole.as_deref() != Some(own.as_str())
