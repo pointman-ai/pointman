@@ -34,7 +34,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
@@ -42,6 +41,11 @@ use crate::claude_logs::folder_name as project_dir_name;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::sessions::{self, Sessions};
+use crate::socketwire::{self, Line};
+use crate::types::pointman::node::v1::{
+    SocketAgentMoveCancelAnswer, SocketAgentMoveCheckAnswer, SocketAgentMoveInNodeAnswer, SocketAgentMoveRequest,
+    SocketAgentMoveStatusAnswer, SocketHandleRequest, SocketMoveStep,
+};
 use crate::wakes::{MoveSpec, Waker};
 
 /// The socket ops this module answers.
@@ -68,12 +72,6 @@ fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// A list given as `null` is none, as one left out is: an agent that isn't registered has no settings to give
-/// (James, thread 1018 [9775]: "invalid type: null, expected a sequence").
-fn none_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    Option::<Vec<String>>::deserialize(d).map(Option::unwrap_or_default)
-}
-
 /// Core's records in a move's ask, those that check; each other one is left out, with a warning.
 fn records(ask: &Ask) -> Vec<crate::mcp_records::Record> {
     match crate::mcp_records::parse(ask.mcp_records.as_ref()) {
@@ -91,30 +89,40 @@ fn records(ask: &Ask) -> Vec<crate::mcp_records::Record> {
 }
 
 /// A move as the CLI asks for it: the agent, its conversation, and the registry's settings for it.
-#[derive(Deserialize, Debug, Default, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct Ask {
-    #[serde(default)]
     pub handle: String,
     /// The conversation to move.
-    #[serde(default)]
     pub session_id: Option<String>,
-    #[serde(default)]
     pub model: Option<String>,
-    #[serde(default)]
     pub mcp: Option<String>,
-    #[serde(default, deserialize_with = "none_as_empty")]
     pub mcp_servers: Vec<String>,
     /// The workspace's MCP servers for it on this machine, as core's registry gives them (mcp_records.rs).
-    #[serde(default)]
     pub mcp_records: Option<Value>,
-    #[serde(default, deserialize_with = "none_as_empty")]
     pub permissions: Vec<String>,
     /// A conversation that's never been (core knows none of the agent's): `session_id` is its new id, started
     /// in `folder`.
-    #[serde(default)]
     pub fresh: bool,
-    #[serde(default)]
     pub folder: Option<String>,
+}
+
+impl Ask {
+    /// The socket's line: a left-out text, or an empty one, is none; a `null` list is empty (an agent that isn't
+    /// registered has no settings to give: James, thread 1018 [9775]).
+    fn from_socket(req: SocketAgentMoveRequest) -> Ask {
+        let text = |t: Option<String>| t.filter(|t| !t.is_empty());
+        Ask {
+            handle: req.handle,
+            session_id: req.session_id,
+            model: req.model,
+            mcp: req.mcp,
+            mcp_servers: req.mcp_servers,
+            mcp_records: req.mcp_records.as_option().map(socketwire::list_json),
+            permissions: req.permissions,
+            fresh: req.fresh.unwrap_or(false),
+            folder: text(req.folder),
+        }
+    }
 }
 
 /// A conversation's transcript, `<claude dir>/projects/<project>/<id>.jsonl`: under `folder`'s name first,
@@ -331,9 +339,44 @@ impl Move {
         Move { state: "waiting", steps: Vec::new(), cancel, error: None, new_pane: None }
     }
 
-    fn view(&self, handle: &str) -> Value {
-        json!({"ok": true, "handle": handle, "state": self.state, "new_pane": self.new_pane, "why": self.error,
-               "steps": self.steps.iter().map(|s| json!({"at": s.at, "text": s.text})).collect::<Vec<_>>()})
+    fn view(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
+        SocketAgentMoveStatusAnswer {
+            ok: true,
+            handle: handle.into(),
+            state: self.state.into(),
+            new_pane: self.new_pane.clone(),
+            why: self.error.clone(),
+            steps: self.steps.iter().map(|s| SocketMoveStep { at: s.at, text: s.text.clone(), ..Default::default() }).collect(),
+            ..Default::default()
+        }
+    }
+}
+
+/// A move's status as the socket says it: `new_pane` and `why` are null until there is one, and left out
+/// when there's no move.
+fn status_line(v: &SocketAgentMoveStatusAnswer) -> Line {
+    let nulls: &[&str] = if v.state == "none" { &[] } else { &["new_pane", "why"] };
+    socketwire::answer(v, nulls)
+}
+
+/// What `agent.move.check` found.
+pub enum Checked {
+    /// Its session is open in the node already.
+    InNode(SocketAgentMoveInNodeAnswer),
+    Plan(SocketAgentMoveCheckAnswer),
+}
+
+impl Checked {
+    fn line(&self) -> Line {
+        match self {
+            Checked::InNode(a) => socketwire::answer(a, &[]),
+            Checked::Plan(a) => socketwire::answer(a, &["pid"]),
+        }
+    }
+
+    /// As the socket says it, for a job's result.
+    fn value(&self) -> Value {
+        self.line().to_value()
     }
 }
 
@@ -385,7 +428,7 @@ pub struct Moves {
     moves: Mutex<HashMap<String, Move>>,
 }
 
-type Answer = Result<Value, String>;
+type Answer<T> = Result<T, String>;
 
 impl Moves {
     pub fn new(opts: MovesOptions) -> Arc<Moves> {
@@ -404,40 +447,54 @@ impl Moves {
         })
     }
 
-    /// One socket line whose op is one of [`OPS`].
-    pub async fn answer(self: &Arc<Self>, op: &str, line: &str) -> Answer {
-        let ask: Ask = serde_json::from_str(line).map_err(|e| format!("not a move: {e}"))?;
-        if !sessions::valid_handle(&ask.handle) {
+    /// One socket line whose op is one of [`OPS`]: its answer, in the socket's shape.
+    pub async fn answer(self: &Arc<Self>, op: &str, line: &str) -> Answer<Line> {
+        let bad = |e: String| format!("not a move: {e}");
+        let (handle, ask) = match op {
+            "agent.move.check" | "agent.move" => {
+                let req = socketwire::read::<SocketAgentMoveRequest>(line).map_err(bad)?;
+                let ask = Ask::from_socket(req);
+                (ask.handle.clone(), Some(ask))
+            }
+            _ => (socketwire::read::<SocketHandleRequest>(line).map_err(bad)?.handle, None),
+        };
+        if !sessions::valid_handle(&handle) {
             return Err("handle: the agent's name on the board, lowercase letters, digits, '-' and '_'".into());
         }
-        match op {
-            "agent.move.check" => self.check(&ask).await,
-            "agent.move" => self.start(ask).await,
-            "agent.move.status" => Ok(self.status(&ask.handle)),
-            _ => Ok(self.cancel(&ask.handle)),
+        match (op, ask) {
+            ("agent.move.check", Some(ask)) => Ok(self.check(&ask).await?.line()),
+            ("agent.move", Some(ask)) => Ok(status_line(&self.start(ask).await?)),
+            ("agent.move.status", _) => Ok(status_line(&self.status(&handle))),
+            _ => Ok(socketwire::answer(&self.cancel(&handle), &[])),
         }
     }
 
     /// A move's state and steps, and this node's machine (the CLI's way to tell where it is).
-    fn status(&self, handle: &str) -> Value {
+    fn status(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
         let mut v = match self.moves.lock().unwrap().get(handle) {
             Some(m) => m.view(handle),
-            None => json!({"ok": true, "handle": handle, "state": "none", "steps": []}),
+            None => SocketAgentMoveStatusAnswer {
+                ok: true,
+                handle: handle.into(),
+                state: "none".into(),
+                ..Default::default()
+            },
         };
-        v["machine"] = json!(self.machine);
+        v.machine = self.machine.clone();
         v
     }
 
-    fn cancel(&self, handle: &str) -> Value {
+    fn cancel(&self, handle: &str) -> SocketAgentMoveCancelAnswer {
         let moves = self.moves.lock().unwrap();
-        match moves.get(handle) {
+        let (cancelled, state) = match moves.get(handle) {
             Some(m) if m.state == "waiting" => {
                 m.cancel.store(true, Ordering::SeqCst);
-                json!({"ok": true, "cancelled": true, "state": m.state})
+                (true, m.state)
             }
-            Some(m) => json!({"ok": true, "cancelled": false, "state": m.state}),
-            None => json!({"ok": true, "cancelled": false, "state": "none"}),
-        }
+            Some(m) => (false, m.state),
+            None => (false, "none"),
+        };
+        SocketAgentMoveCancelAnswer { ok: true, cancelled, state: state.into(), ..Default::default() }
     }
 
     fn step(&self, handle: &str, text: String) {
@@ -501,17 +558,22 @@ impl Moves {
 
     /// The pane of the agent's session in the node, if it has one open there.
     async fn in_node(&self, handle: &str) -> Option<String> {
-        let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
-        let status = self.sessions.handle(req).await.ok()?;
-        status["state"].as_str().filter(|s| !matches!(*s, "missing" | "exited"))?;
-        Some(status["pane"].as_str().unwrap_or_default().to_string())
+        let status = self.sessions.session_status(handle).ok()?;
+        Some(status.state.as_str()).filter(|s| !matches!(*s, "missing" | "exited"))?;
+        Some(status.pane.unwrap_or_default())
     }
 
     /// Whether it would move, changing nothing: what's there, and that it can start here. `state` is `in_node`
     /// when the agent's session is open in the node already: nothing to move.
-    async fn check(&self, ask: &Ask) -> Answer {
+    async fn check(&self, ask: &Ask) -> Answer<Checked> {
         if let Some(pane) = self.in_node(&ask.handle).await {
-            return Ok(json!({"ok": true, "machine": self.machine, "state": "in_node", "pane": pane}));
+            return Ok(Checked::InNode(SocketAgentMoveInNodeAnswer {
+                ok: true,
+                machine: self.machine.clone(),
+                state: "in_node".into(),
+                pane,
+                ..Default::default()
+            }));
         }
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
@@ -520,12 +582,21 @@ impl Moves {
             Some(_) => "suspended",
             None => "closed",
         };
-        Ok(json!({"ok": true, "machine": self.machine, "session_id": found.session_id, "folder": plan.folder,
-                  "state": state, "pid": found.suspended, "servers": plan.servers, "left_out": plan.left_out}))
+        Ok(Checked::Plan(SocketAgentMoveCheckAnswer {
+            ok: true,
+            machine: self.machine.clone(),
+            session_id: found.session_id,
+            folder: plan.folder.to_string_lossy().into_owned(),
+            state: state.into(),
+            pid: found.suspended.map(|p| p as i32),
+            servers: plan.servers,
+            left_out: plan.left_out,
+            ..Default::default()
+        }))
     }
 
     /// Checks, then moves it in the background: the answer is its first steps.
-    async fn start(self: &Arc<Self>, ask: Ask) -> Answer {
+    async fn start(self: &Arc<Self>, ask: Ask) -> Answer<SocketAgentMoveStatusAnswer> {
         {
             let moves = self.moves.lock().unwrap();
             if let Some(m) = moves.get(&ask.handle).filter(|m| matches!(m.state, "waiting" | "moving")) {
@@ -540,7 +611,7 @@ impl Moves {
     }
 
     /// [`Moves::start`] for what's been found.
-    async fn start_with(self: &Arc<Self>, ask: Ask, found: Found) -> Answer {
+    async fn start_with(self: &Arc<Self>, ask: Ask, found: Found) -> Answer<SocketAgentMoveStatusAnswer> {
         let spec = Self::spec(&ask, &found);
         let plan = self.waker.plan_move(&spec).await?;
         let handle = ask.handle.clone();
@@ -712,7 +783,7 @@ impl Moves {
             };
         }
         let checked = match self.check(&ask).await {
-            Ok(c) => c,
+            Ok(c) => c.value(),
             Err(e) => return failed(format!("@{handle} not moved: {e}")),
         };
         if checked["state"] == "in_node" {
@@ -773,16 +844,16 @@ impl Moves {
         loop {
             tokio::time::sleep(POLL).await;
             let st = self.status(&handle);
-            match st["state"].as_str() {
-                Some("done") => {
+            match st.state.as_str() {
+                "done" => {
                     guard.armed = false;
                     result["lives"] = json!(true);
-                    result["new_pane"] = st["new_pane"].clone();
+                    result["new_pane"] = json!(st.new_pane);
                     break;
                 }
-                Some("failed" | "cancelled") => {
+                "failed" | "cancelled" => {
                     guard.armed = false;
-                    return not(st["why"].as_str().unwrap_or("it stopped").to_string());
+                    return not(st.why.clone().unwrap_or_else(|| "it stopped".into()));
                 }
                 _ => {}
             }
@@ -935,12 +1006,7 @@ impl Moves {
                 if Instant::now() >= until {
                     return Err("it wasn't idle within 4 hours: nothing was moved".into());
                 }
-                let req = sessions::Request {
-                    op: "session.status".into(),
-                    handle: Some(handle.into()),
-                    ..Default::default()
-                };
-                let state = self.sessions.handle(req).await.ok().and_then(|s| s["state"].as_str().map(str::to_string));
+                let state = self.sessions.session_status(handle).ok().map(|s| s.state);
                 ready = if state.as_deref() == Some("idle") { ready + 1 } else { 0 };
                 tokio::time::sleep(POLL).await;
             }
@@ -1348,11 +1414,13 @@ mod tests {
 
     #[test]
     fn asks_are_read_from_socket_lines() {
-        let a: Ask = serde_json::from_str(
+        let read = |line: &str| {
+            Ask::from_socket(socketwire::read::<SocketAgentMoveRequest>(line).unwrap())
+        };
+        let a = read(
             r#"{"op":"agent.move","handle":"spark-triage","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
                 "mcp":"board","mcp_servers":["linear"],"model":null}"#,
-        )
-        .unwrap();
+        );
         assert_eq!(
             (a.handle.as_str(), a.session_id.as_deref()),
             ("spark-triage", Some("d8a4de48-cc41-44ab-850e-08769572238c"))
@@ -1362,11 +1430,13 @@ mod tests {
             (Some("board"), vec!["linear".into()], None)
         );
         // an agent that isn't registered has no settings: nulls are none, as left-out ones are (1018 [9775])
-        let a: Ask = serde_json::from_str(
+        let a = read(
             r#"{"op":"agent.move","handle":"boardsmith","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
-                "model":null,"mcp":null,"mcp_servers":null,"permissions":null}"#,
-        )
-        .unwrap();
-        assert!(a.mcp.is_none() && a.mcp_servers.is_empty() && a.permissions.is_empty());
+                "model":null,"mcp":null,"mcp_servers":null,"permissions":null,"mcp_records":null}"#,
+        );
+        assert!(a.mcp.is_none() && a.mcp_servers.is_empty() && a.permissions.is_empty() && a.mcp_records.is_none());
+        // the registry's records pass as core gave them
+        let a = read(r#"{"op":"agent.move","handle":"a","mcp_records":[{"name":"linear","n":5}]}"#);
+        assert_eq!(a.mcp_records, Some(json!([{"name": "linear", "n": 5}])));
     }
 }

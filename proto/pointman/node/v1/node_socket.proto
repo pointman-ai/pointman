@@ -1,0 +1,529 @@
+// The node's local socket (docs/dev/types-inventory.md §5; TYPES-10): one JSON line in, one out, on
+// ~/.local/state/message-board/node.sock, only for this user. Sessions' MCP servers reach core through it, and the
+// CLI and a Claude Code session's hooks ask the node itself.
+//
+// This is the contract of today's socket, line for line. Nothing on the wire changes before the switch (TYPES-12):
+//
+// - A request line is `{"id", "op", …the request's fields}`, an answer `{…the answer's fields, "id"}` or, when the
+//   node couldn't, `{"error", "code"?, "id"}` (SocketFailure). `op` and `id` are the line's, so not fields below.
+// - Field names are the .proto names (snake_case), not protobuf JSON's camelCase: node/src/socketwire.rs writes and
+//   reads these messages in the socket's shape until the switch, where the socket takes standard JSON.
+// - An answer writes every field of its message, a field at its default as itself (`false`, `0`, `""`, `[]`); one
+//   that may be left out is `optional`, and left out when unset. A few say `null` when they have nothing: the
+//   comment says which.
+// - Free-form JSON (a Value, Struct or ListValue) travels beside the message, as the socket sends it, so its
+//   numbers and key order are not changed on the way.
+// - Lists stay open: an unknown op is answered `no op "…"` and skipped, never refused as a line; an unknown field
+//   is ignored; a state or kind is a string, whose words are listed in its comment but may grow.
+syntax = "proto3";
+
+package pointman.node.v1;
+
+import "google/protobuf/struct.proto";
+
+// What goes wrong: any op's answer, in place of its own.
+message SocketFailure {
+  // Why, for a person.
+  string error = 1;
+  // A word to act on, when the op has them (`ext.call`: not_found, invalid, timeout, or what the extension's
+  // `failed` said).
+  optional string code = 2;
+}
+
+// An op that takes nothing: node.health, node.extensions, session.list, agent.restart.status.
+message SocketEmptyRequest {}
+
+// An op that names one agent's session: session.stop, session.status, agent.move.status, agent.move.cancel.
+message SocketHandleRequest {
+  // The agent's name on the board: lowercase letters, digits, '-' and '_', starting with a letter (32 at most).
+  string handle = 1;
+}
+
+// ------------------------------------------------------------------ node.*
+
+// node.health (MB-50): this node's parts, which the Python node's report adds to its own.
+message SocketNodeHealthAnswer {
+  bool ok = 1;
+  repeated SocketHealthPart parts = 2;
+}
+
+// One thing the node reports on, and what would fix it.
+message SocketHealthPart {
+  // `node`, `node/sessions`, `extension/<id>`, `extension/<id>/<own>`.
+  string id = 1;
+  // node, extension, …
+  string kind = 2;
+  // The part it belongs to: `node` for the node's own, else null.
+  optional string parent = 3;
+  string name = 4;
+  // Null when it has none.
+  optional string version = 5;
+  // The newest there is: always null from the node.
+  optional string latest = 6;
+  // ok, failing, …
+  string state = 7;
+  // What would fix it: update, auth, restart.
+  repeated string needs = 8;
+  // Null when there's nothing to say.
+  optional string why = 9;
+  // Whom it is for: null from the node.
+  optional string used_for = 10 [json_name = "for"];
+  // An extension's part: what its requirements file wants of it (the version core asked for), when it says.
+  optional string want = 11;
+}
+
+// node.extensions: the status of the extensions moved here, for the node's heartbeat (MB-191).
+message SocketNodeExtensionsAnswer {
+  // Each extension's own status (its id, version, state, error, events, credentials): free-form, as extensions.proto
+  // will have it.
+  google.protobuf.ListValue extensions = 1;
+}
+
+// node.fix: do what node health offers for one part.
+message SocketNodeFixRequest {
+  string part = 1;
+  // restart, update, auth.
+  string action = 2;
+}
+
+message SocketNodeFixAnswer {
+  bool ok = 1;
+  // What to say.
+  string message = 2;
+  // A sign-in's link to open.
+  optional string url = 3;
+  // Already signed in.
+  optional bool signed_in = 4;
+}
+
+// node.gc (`pointman gc`): the garbage collection the node runs every 6 hours, now.
+message SocketNodeGcRequest {
+  // Say what would be collected, and collect nothing.
+  optional bool dry_run = 1;
+}
+
+// A dry run: what it would collect, and nothing collected.
+message SocketNodeGcPlanAnswer {
+  bool ok = 1;
+  // `true`.
+  bool dry_run = 2;
+  // Each thing it found: one of stop, remove, keep or delete is set.
+  repeated SocketGcItem plan = 3;
+  // Whether core said who's despawned.
+  optional bool despawned_known = 4;
+  // `uv cache prune` is what it would run (null when there's no uv here).
+  optional string uv = 5;
+}
+
+// What it collected.
+message SocketNodeGcAnswer {
+  bool ok = 1;
+  // `false`.
+  bool dry_run = 2;
+  // Each thing it found, as a dry run says.
+  repeated SocketGcItem plan = 3;
+  optional bool despawned_known = 4;
+  // Processes stopped, and their size.
+  uint32 stopped = 5;
+  double stopped_mb = 6;
+  // Folders and simulators removed, and their size.
+  uint32 removed = 7;
+  double removed_mb = 8;
+  // By kind: builds, worktrees, simulators, scratch, processes.
+  map<string, SocketGcTotal> kinds = 9;
+  // What `uv cache prune` said (null when there's no uv here).
+  optional string uv = 10;
+}
+
+// One thing garbage collection found.
+message SocketGcItem {
+  // A process it stops: its name.
+  optional string stop = 1;
+  // A folder it removes.
+  optional string remove = 2;
+  // A worktree it keeps.
+  optional string keep = 3;
+  // A simulator it deletes: its name.
+  optional string delete = 4;
+  // The process's.
+  optional int32 pid = 5;
+  // The simulator's.
+  optional string udid = 6;
+  // How big (in a dry run; removing measures it).
+  optional double mb = 7;
+  string why = 8;
+  // builds, worktrees, simulators, scratch, processes.
+  string kind = 9;
+}
+
+message SocketGcTotal {
+  uint32 n = 1;
+  double mb = 2;
+}
+
+// ------------------------------------------------------------------ session.*
+
+// session.list
+message SocketSessionListAnswer {
+  bool ok = 1;
+  repeated SocketSessionSummary sessions = 2;
+}
+
+message SocketSessionSummary {
+  string handle = 1;
+  // Its keeper's id.
+  string pane = 2;
+  // working, idle, blocked, exited, …
+  string state = 3;
+  // When it began (unix seconds).
+  optional double since = 4;
+}
+
+// session.start: a session for an agent, in a terminal of its own.
+message SocketSessionStartRequest {
+  string handle = 1;
+  // An absolute path to a folder that exists.
+  string folder = 2;
+  // The command to run, as a list.
+  repeated string argv = 3;
+  // Added to its environment: names of letters, digits and '_'.
+  map<string, string> env = 4;
+  // What the terminal is called (120 characters at most).
+  optional string label = 5;
+}
+
+message SocketSessionStartAnswer {
+  bool ok = 1;
+  string pane = 2;
+  string state = 3;
+  // It was open already, so nothing new started.
+  optional bool existing = 4;
+  // What it's asking, when it started on a question.
+  optional string question = 5;
+  // Its hooks have reported.
+  optional bool hooked = 6;
+}
+
+// session.status
+message SocketSessionStatusAnswer {
+  bool ok = 1;
+  // Null when it has none.
+  optional string pane = 2;
+  // As session.list's, or `missing`.
+  string state = 3;
+}
+
+// session.prompt: text typed into its prompt.
+message SocketSessionPromptRequest {
+  string handle = 1;
+  string text = 2;
+}
+
+message SocketSessionPromptAnswer {
+  bool ok = 1;
+  string state = 2;
+}
+
+// session.stop
+message SocketSessionStopAnswer {
+  bool ok = 1;
+  // Left out when there was none to stop.
+  optional bool stopped = 2;
+}
+
+// session.report: what a Claude Code session's hook says it's doing (hooks.rs, status.rs).
+message SocketSessionReportRequest {
+  SocketHookReport report = 1;
+}
+
+message SocketSessionReportAnswer {
+  bool ok = 1;
+  // Whether it changed anything: false for a straggler from a session that ended.
+  bool applied = 2;
+}
+
+// What a hook sends the node: what Claude Code said, cut to what the node uses.
+message SocketHookReport {
+  string event = 1;
+  string session_id = 2;
+  // When the hook started, in unix nanoseconds: reports are applied in this order.
+  uint64 seq = 3;
+  optional string cwd = 4;
+  // SessionStart's `source`: startup, resume, clear, compact, fork.
+  optional string source = 5;
+  // SessionEnd's `reason`.
+  optional string reason = 6;
+  // Notification's `notification_type`.
+  optional string notification = 7;
+  // Notification's `message`, Claude Code's own words.
+  optional string message = 8;
+  // StopFailure's `error`: rate_limit, authentication_failed, billing_error, …
+  optional string error = 9;
+  // StopFailure's `error_details`, else the error as Claude Code showed it.
+  optional string error_text = 10;
+  // The tool's name (PermissionRequest, PostToolUse).
+  optional string tool = 11;
+  // A subagent's `agent_id`, when the event is from one.
+  optional string subagent = 12;
+  // The node's own pane the session runs in (`POINTMAN_PANE`).
+  optional string pane = 13;
+  // Claude Code's process.
+  optional uint32 pid = 14;
+}
+
+// ------------------------------------------------------------------ agent.move.*
+
+// agent.move.check, agent.move (MB-418): a move as the CLI asks for it, the agent's conversation and the
+// registry's settings for it.
+message SocketAgentMoveRequest {
+  string handle = 1;
+  // The conversation to move (a UUID).
+  optional string session_id = 2;
+  optional string model = 3;
+  optional string mcp = 4;
+  repeated string mcp_servers = 5;
+  // The workspace's MCP servers for it on this machine, as core's registry gives them: free-form here, checked
+  // record by record (mcp_records.rs).
+  google.protobuf.ListValue mcp_records = 6;
+  repeated string permissions = 7;
+  // A conversation that's never been: `session_id` is its new id, started in `folder`.
+  optional bool fresh = 8;
+  optional string folder = 9;
+}
+
+// agent.move.check, when its session is open in the node already: nothing to move.
+message SocketAgentMoveInNodeAnswer {
+  bool ok = 1;
+  // This node's machine.
+  string machine = 2;
+  // `in_node`.
+  string state = 3;
+  string pane = 4;
+}
+
+// agent.move.check: whether it would move, changing nothing.
+message SocketAgentMoveCheckAnswer {
+  bool ok = 1;
+  string machine = 2;
+  string session_id = 3;
+  string folder = 4;
+  // new, suspended, closed.
+  string state = 5;
+  // The process that has it suspended, else null.
+  optional int32 pid = 6;
+  // The MCP servers it can start with.
+  repeated string servers = 7;
+  // Those core hasn't granted it.
+  repeated string left_out = 8;
+}
+
+// agent.move, agent.move.status: a move's state and steps.
+message SocketAgentMoveStatusAnswer {
+  bool ok = 1;
+  string handle = 2;
+  // none, waiting, moving, done, failed, cancelled.
+  string state = 3;
+  // Where it lives now, once started (null while not).
+  optional string new_pane = 4;
+  // Why it failed (null when it hasn't). Both are left out when `state` is none.
+  optional string why = 5;
+  repeated SocketMoveStep steps = 6;
+  // This node's machine.
+  string machine = 7;
+}
+
+message SocketMoveStep {
+  // Unix seconds.
+  double at = 1;
+  string text = 2;
+}
+
+// agent.move.cancel
+message SocketAgentMoveCancelAnswer {
+  bool ok = 1;
+  bool cancelled = 2;
+  // As agent.move.status's.
+  string state = 3;
+}
+
+// ------------------------------------------------------------------ agent.restart.*
+
+// agent.restart: mark agents' sessions to restart when each is next idle.
+message SocketAgentRestartRequest {
+  // Those named, none for every one.
+  repeated string handles = 1;
+  // Say what would restart, marking nothing.
+  optional bool dry_run = 2;
+  // Only sessions another build of the node started.
+  optional bool outdated = 3;
+}
+
+// agent.restart.cancel: drop those still waiting.
+message SocketAgentRestartCancelRequest {
+  repeated string handles = 1;
+}
+
+message SocketAgentRestartAnswer {
+  bool ok = 1;
+  // This node's build.
+  string build = 2;
+  bool dry_run = 3;
+  repeated SocketRestartPlan sessions = 4;
+}
+
+message SocketRestartPlan {
+  string handle = 1;
+  // Null when it has none.
+  optional string pane = 2;
+  // working, idle, blocked, exited, missing, …
+  string state = 3;
+  // restart, put away, none.
+  string will = 4;
+  // Why, when it won't be restarted as is (null otherwise).
+  optional string why = 5;
+  // This build started it.
+  bool current = 6;
+}
+
+// agent.restart.status
+message SocketAgentRestartStatusAnswer {
+  bool ok = 1;
+  string build = 2;
+  repeated SocketRestartState restarts = 3;
+}
+
+message SocketRestartState {
+  string handle = 1;
+  // waiting, restarting, restarted, put away, closed, failed, cancelled.
+  string state = 2;
+  // While it waits: what it's doing (null otherwise).
+  optional string waiting_on = 3;
+  optional string pane = 4;
+  optional string why = 5;
+  // When it was asked (unix seconds).
+  double asked = 6;
+  // When it ended (null while it hasn't).
+  optional double at = 7;
+}
+
+// agent.restart.cancel
+message SocketAgentRestartCancelAnswer {
+  bool ok = 1;
+  // The agents dropped.
+  repeated string cancelled = 2;
+}
+
+// ------------------------------------------------------------------ ext.*
+
+// ext.call (EXT-23): one of an extension's commands, run as this machine.
+message SocketExtCallRequest {
+  string extension = 1;
+  // The command's kind.
+  string kind = 2;
+  // Its params, checked against the command's schema: free-form here.
+  google.protobuf.Value params = 3;
+}
+
+message SocketExtCallAnswer {
+  bool ok = 1;
+  // What the command's `done` gave: free-form.
+  google.protobuf.Value result = 2;
+}
+
+// ext.wait: the latest of an extension's event once its `data.rev` is above `since`.
+message SocketExtWaitRequest {
+  string extension = 1;
+  string event = 2;
+  // For an event it keeps by a field's value.
+  optional string key = 3;
+  optional double since = 4;
+  // Seconds to wait, 1 to 60 (60 when left out).
+  optional double timeout = 5;
+}
+
+message SocketExtWaitAnswer {
+  bool ok = 1;
+  // The latest of the event, free-form (null when there is none yet).
+  google.protobuf.Value data = 2;
+  // Set when the wait ran out.
+  optional bool timeout = 3;
+}
+
+// ------------------------------------------------------------------ person.*
+
+// person.ask: a command that acts as you asks your device (approvals.rs).
+message SocketPersonAskRequest {
+  // The command as typed.
+  string command = 1;
+  // One line: what it does.
+  string summary = 2;
+  // The routes its calls may take.
+  repeated SocketRoute routes = 3;
+  // How many calls at most.
+  optional int32 limit = 4;
+  // `command` (the default) or `read`.
+  optional string kind = 5;
+  // A read card: how long it reads for, in seconds.
+  optional int32 lasts = 6;
+}
+
+message SocketRoute {
+  string method = 1;
+  string path = 2;
+}
+
+message SocketPersonAskAnswer {
+  // Core's id for the card.
+  string approval = 1;
+  // `approved`: anything else is the error.
+  string state = 2;
+  // Until when its calls run (null for a read card without one).
+  optional string ends_at = 3;
+}
+
+// person.call: one call to core, on the connection whose card was approved.
+message SocketPersonCallRequest {
+  string method = 1;
+  string path = 2;
+  // The call's body, free-form.
+  google.protobuf.Value body = 3;
+}
+
+message SocketPersonCallAnswer {
+  // Core's status.
+  optional int32 status = 1;
+  // Core's answer, free-form.
+  google.protobuf.Value body = 2;
+}
+
+// ------------------------------------------------------------------ the two lines without an op
+
+// A call: a session's MCP server's JSON-RPC to core, the node passing it up the stream as `POST /mcp`.
+message SocketCallRequest {
+  // Echoed in the answer, as sent (the MCP server's own counter).
+  google.protobuf.Value id = 1;
+  // Only `authorization`, `mcp-protocol-version` and `x-mb-*` go on.
+  map<string, string> headers = 2;
+  // The JSON-RPC message, passed on untouched.
+  google.protobuf.Value body = 3;
+}
+
+// What the node answers a call with, and an update.
+message SocketCallAnswer {
+  google.protobuf.Value id = 1;
+  // Core's, or 5xx when the node couldn't get one.
+  uint32 status = 2;
+  // Core's answer, untouched (null when the node got none).
+  google.protobuf.Value body = 3;
+  // Set when the node itself couldn't get an answer from core.
+  optional string error = 4;
+}
+
+// An update: what the node takes changed (`pointman-node update`). Answered as a call is, with the offer now as
+// `body`: `{kinds, extensions, sent}`, whether core was told in `sent`.
+message SocketUpdateRequest {
+  google.protobuf.Value id = 1;
+  // `{kinds?, extensions?}`: a field left out stays as it is, an empty list clears it. It is stream.proto's offer
+  // (the stream's frames are typed there), so free-form here.
+  google.protobuf.Struct update = 2;
+}

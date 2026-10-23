@@ -10,6 +10,11 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+
+use crate::socketwire;
+use crate::types::pointman::node::v1::{
+    SocketPersonAskRequest, SocketPersonCallAnswer, SocketPersonCallRequest, SocketRoute,
+};
 use ureq::http::{Method, Request};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
@@ -186,9 +191,23 @@ impl Core {
             )
         })?;
         conn.set_read_timeout(Some(DECIDE_WAIT))?;
-        let routes: Vec<Value> = card.routes.iter().map(|(m, p)| json!({"method": m, "path": p})).collect();
-        let ask = json!({"id": 0, "op": "person.ask", "command": command, "summary": card.summary,
-                         "routes": routes, "limit": card.limit});
+        let routes = card
+            .routes
+            .iter()
+            .map(|(m, p)| SocketRoute { method: m.to_string(), path: p.to_string(), ..Default::default() })
+            .collect();
+        let ask = socketwire::request(
+            Some("person.ask"),
+            Some(&json!(0)),
+            &SocketPersonAskRequest {
+                command: command.to_string(),
+                summary: card.summary.to_string(),
+                routes,
+                limit: Some(card.limit as i32),
+                ..Default::default()
+            },
+        )
+        .to_value();
         let mut person = Person { conn: BufReader::new(conn), card, n: 0 };
         eprintln!("This acts as you: approve it on your device (waiting up to 10 minutes)");
         let got = person.line(&ask).context("this acts as you: asking this machine's node")?;
@@ -377,10 +396,17 @@ impl Person {
             bail!("{method} {path} isn't on this command's card, so it wasn't asked (a bug in pointman)");
         }
         self.n += 1;
-        let mut line = json!({"id": self.n, "op": "person.call", "method": method, "path": path});
-        if let Some(b) = body {
-            line["body"] = b.clone();
-        }
+        let line = socketwire::request(
+            Some("person.call"),
+            Some(&json!(self.n)),
+            &SocketPersonCallRequest {
+                method: method.to_string(),
+                path: path.to_string(),
+                body: body.map(socketwire::pb_value).into(),
+                ..Default::default()
+            },
+        )
+        .to_value();
         let got = self.line(&line).with_context(|| format!("{method} {path} through this machine's node"))?;
         if let Some(e) = got["error"].as_str() {
             if e.starts_with("expired") || e.starts_with("limit_reached") {
@@ -388,8 +414,10 @@ impl Person {
             }
             bail!("{method} {path}: {e}");
         }
-        let status = got["status"].as_u64().and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
-        Ok((status, if got["body"].is_null() { String::new() } else { got["body"].to_string() }))
+        let said: SocketPersonCallAnswer = socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
+        let status = said.status.and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
+        let body = said.body.as_option().map(socketwire::json_of).filter(|b| !b.is_null());
+        Ok((status, body.map(|b| b.to_string()).unwrap_or_default()))
     }
 }
 

@@ -30,10 +30,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use tracing::{info, warn};
 
 use crate::termkeep::{self, FromKeeper};
+use crate::types::pointman::node::v1::{
+    SocketSessionListAnswer, SocketSessionPromptAnswer, SocketSessionStartAnswer, SocketSessionStartRequest,
+    SocketSessionStatusAnswer, SocketSessionStopAnswer, SocketSessionSummary,
+};
 
 /// How long a session's keeper keeps it with no node (a shell terminal's keeper, 2 minutes): longer than any
 /// update or restart; past it, the waker resumes it when the node's back.
@@ -108,6 +112,32 @@ pub fn valid_handle(h: &str) -> bool {
     matches!(chars.next(), Some('a'..='z'))
         && h.len() <= 32
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// A `session.start` for the agent's session, as the waker asks for it.
+pub fn start_request(
+    handle: &str,
+    folder: &str,
+    argv: Vec<String>,
+    env: &BTreeMap<String, String>,
+    label: &str,
+) -> SocketSessionStartRequest {
+    SocketSessionStartRequest {
+        handle: handle.to_string(),
+        folder: folder.to_string(),
+        argv,
+        env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        label: Some(label.to_string()),
+        ..Default::default()
+    }
+}
+
+/// A handle the ops take, or why not.
+fn check_handle(handle: &str) -> Result<(), String> {
+    if valid_handle(handle) {
+        return Ok(());
+    }
+    Err("handle: lowercase letters, digits, '-' and '_', starting with a letter (at most 32)".into())
 }
 
 /// A session's label: `@handle`.
@@ -228,24 +258,6 @@ pub fn startup_question(screen: &str) -> Option<&'static Question> {
     QUESTIONS.iter().find(|q| {
         q.lines.iter().all(|l| flat.contains(l)) && flat.contains(q.yes) && q.no.iter().any(|n| flat.contains(n))
     })
-}
-
-/// A line on the node's socket with an `op`.
-#[derive(Deserialize, Debug, Default)]
-pub struct Request {
-    pub op: String,
-    #[serde(default)]
-    pub handle: Option<String>,
-    #[serde(default)]
-    pub folder: Option<String>,
-    #[serde(default)]
-    pub argv: Option<Vec<String>>,
-    #[serde(default)]
-    pub env: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub text: Option<String>,
 }
 
 /// What `session.start` needs, checked.
@@ -464,7 +476,7 @@ pub struct Sessions {
     status: OnceLock<Arc<crate::status::Status>>,
 }
 
-type Answer = Result<Value, String>;
+type Answer<T> = Result<T, String>;
 
 impl Sessions {
     pub fn new(opts: Options) -> Arc<Self> {
@@ -579,49 +591,65 @@ impl Sessions {
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
     }
 
-    /// One op from the socket; the answer's fields (without `id`), or why not.
-    pub async fn handle(&self, req: Request) -> Answer {
-        match req.op.as_str() {
-            "session.list" => self.list().await,
-            "session.start" | "session.status" | "session.prompt" | "session.stop" => {
-                let handle = req.handle.clone().unwrap_or_default();
-                if !valid_handle(&handle) {
-                    return Err(
-                        "handle: lowercase letters, digits, '-' and '_', starting with a letter (at most 32)".into()
-                    );
-                }
-                match req.op.as_str() {
-                    "session.start" => {
-                        let launch = check_launch(req)?;
-                        self.start(&handle, launch).await
-                    }
-                    "session.status" => self.status_of(&handle),
-                    "session.prompt" => {
-                        let text = req.text.filter(|t| !t.is_empty()).ok_or("text: what to type")?;
-                        self.prompt(&handle, &text).await
-                    }
-                    _ => self.stop(&handle).await,
-                }
-            }
-            other => Err(format!("no op {other:?}")),
-        }
+    /// `session.list`.
+    pub async fn list_sessions(&self) -> Answer<SocketSessionListAnswer> {
+        self.list().await
     }
 
-    fn status_of(&self, handle: &str) -> Answer {
-        match self.of(handle) {
-            Some(l) => Ok(json!({"ok": true, "pane": l.pane, "state": l.state(self.status()).as_str()})),
-            None => Ok(json!({"ok": true, "pane": null, "state": "missing"})),
-        }
+    /// `session.start`: the agent's session, in a terminal of its own.
+    pub async fn start_session(&self, req: &SocketSessionStartRequest) -> Answer<SocketSessionStartAnswer> {
+        check_handle(&req.handle)?;
+        let launch = check_launch(req)?;
+        self.start(&req.handle, launch).await
     }
 
-    async fn list(&self) -> Answer {
-        let sessions: Vec<Value> = self
+    /// `session.status`.
+    pub fn session_status(&self, handle: &str) -> Answer<SocketSessionStatusAnswer> {
+        check_handle(handle)?;
+        self.status_of(handle)
+    }
+
+    /// `session.prompt`.
+    pub async fn prompt_session(&self, handle: &str, text: &str) -> Answer<SocketSessionPromptAnswer> {
+        check_handle(handle)?;
+        if text.is_empty() {
+            return Err("text: what to type".into());
+        }
+        self.prompt(handle, text).await
+    }
+
+    /// `session.stop`.
+    pub async fn stop_session(&self, handle: &str) -> Answer<SocketSessionStopAnswer> {
+        check_handle(handle)?;
+        self.stop(handle).await
+    }
+
+    fn status_of(&self, handle: &str) -> Answer<SocketSessionStatusAnswer> {
+        Ok(match self.of(handle) {
+            Some(l) => SocketSessionStatusAnswer {
+                ok: true,
+                pane: Some(l.pane.clone()),
+                state: l.state(self.status()).as_str().into(),
+                ..Default::default()
+            },
+            None => SocketSessionStatusAnswer { ok: true, state: "missing".into(), ..Default::default() },
+        })
+    }
+
+    async fn list(&self) -> Answer<SocketSessionListAnswer> {
+        let sessions = self
             .views()
             .await?
             .into_iter()
-            .map(|v| json!({"handle": v.handle, "pane": v.pane, "state": v.state.as_str(), "since": v.since}))
+            .map(|v| SocketSessionSummary {
+                handle: v.handle,
+                pane: v.pane,
+                state: v.state.as_str().into(),
+                since: v.since,
+                ..Default::default()
+            })
             .collect();
-        Ok(json!({"ok": true, "sessions": sessions}))
+        Ok(SocketSessionListAnswer { ok: true, sessions, ..Default::default() })
     }
 
     /// Every session the node has, as it is now, an ended one too until it starts again.
@@ -646,7 +674,7 @@ impl Sessions {
         self.of(handle).is_some_and(|l| l.ended_on_purpose())
     }
 
-    async fn start(&self, handle: &str, launch: Launch) -> Answer {
+    async fn start(&self, handle: &str, launch: Launch) -> Answer<SocketSessionStartAnswer> {
         let lock = self.lock_for(handle);
         let _guard = lock.lock().await;
         let started = Instant::now();
@@ -655,7 +683,13 @@ impl Sessions {
             let state = old.state(self.status());
             if !matches!(state, State::Exited | State::Missing) {
                 info!("session @{handle} is already open in {} ({})", old.pane, state.as_str());
-                return Ok(json!({"ok": true, "pane": old.pane, "state": state.as_str(), "existing": true}));
+                return Ok(SocketSessionStartAnswer {
+                    ok: true,
+                    pane: old.pane.clone(),
+                    state: state.as_str().into(),
+                    existing: Some(true),
+                    ..Default::default()
+                });
             }
             old.hang_up().await;
             self.forget(&old.pane);
@@ -699,14 +733,14 @@ impl Sessions {
             if hooked { ", as its hooks say" } else { "" },
             started.elapsed().as_secs_f64()
         );
-        let mut answer = json!({"ok": true, "pane": pane, "state": state.as_str()});
-        if let Some(q) = question {
-            answer["question"] = json!(q);
-        }
-        if hooked {
-            answer["hooked"] = json!(true);
-        }
-        Ok(answer)
+        Ok(SocketSessionStartAnswer {
+            ok: true,
+            pane,
+            state: state.as_str().into(),
+            question: question.map(str::to_string),
+            hooked: hooked.then_some(true),
+            ..Default::default()
+        })
     }
 
     /// A new keeper for the session (its program started in it), told what it holds, its output read from now on.
@@ -856,7 +890,7 @@ impl Sessions {
         }
     }
 
-    async fn prompt(&self, handle: &str, text: &str) -> Answer {
+    async fn prompt(&self, handle: &str, text: &str) -> Answer<SocketSessionPromptAnswer> {
         let text = &typed_text(text);
         if text.trim().is_empty() {
             return Err("text: what to type".into());
@@ -887,7 +921,7 @@ impl Sessions {
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
         info!("prompt for @{handle} ({} characters) into {}: {}", text.chars().count(), live.pane, state.as_str());
-        Ok(json!({"ok": true, "state": state.as_str()}))
+        Ok(SocketSessionPromptAnswer { ok: true, state: state.as_str().into(), ..Default::default() })
     }
 
     // ------------------------------------------------------------ for terminals, questions and moves
@@ -927,14 +961,16 @@ impl Sessions {
         Some((cols, rows))
     }
 
-    async fn stop(&self, handle: &str) -> Answer {
+    async fn stop(&self, handle: &str) -> Answer<SocketSessionStopAnswer> {
         let lock = self.lock_for(handle);
         let _guard = lock.lock().await;
-        let Some(live) = self.live.lock().unwrap().remove(handle) else { return Ok(json!({"ok": true})) };
+        let Some(live) = self.live.lock().unwrap().remove(handle) else {
+            return Ok(SocketSessionStopAnswer { ok: true, ..Default::default() });
+        };
         let exited = self.put_away(&live).await;
         self.forget(&live.pane);
         info!("session @{handle} stopped ({}{})", live.pane, if exited { "" } else { "; hung up with its keeper" });
-        Ok(json!({"ok": true, "stopped": true}))
+        Ok(SocketSessionStopAnswer { ok: true, stopped: Some(true), ..Default::default() })
     }
 
     /// How many commands the program in the pane runs ([`commands_of`]): while its session is idle, those it
@@ -1009,16 +1045,16 @@ async fn submit(live: &Live, text: &str) -> Result<(), String> {
     live.keys(b"\r").await
 }
 
-fn check_launch(req: Request) -> Result<Launch, String> {
-    let folder = PathBuf::from(req.folder.unwrap_or_default());
+fn check_launch(req: &SocketSessionStartRequest) -> Result<Launch, String> {
+    let folder = PathBuf::from(&req.folder);
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("folder: an absolute path to a folder that exists".into());
     }
-    let argv = req.argv.unwrap_or_default();
+    let argv = req.argv.clone();
     if argv.is_empty() || argv[0].is_empty() {
         return Err("argv: the command to run, as a list".into());
     }
-    let env = req.env.unwrap_or_default();
+    let env: BTreeMap<String, String> = req.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     for k in env.keys() {
         let ok = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -1026,7 +1062,7 @@ fn check_launch(req: Request) -> Result<Launch, String> {
             return Err("env: names of letters, digits and '_'".into());
         }
     }
-    let label = req.label.filter(|l| !l.trim().is_empty()).map(|l| l.chars().take(120).collect());
+    let label = req.label.as_ref().filter(|l| !l.trim().is_empty()).map(|l| l.chars().take(120).collect());
     Ok(Launch { folder, argv, env, label })
 }
 
@@ -1189,25 +1225,25 @@ mod tests {
     #[test]
     fn launches_are_checked() {
         let dir = std::env::temp_dir();
-        let ok = Request {
-            op: "session.start".into(),
-            folder: Some(dir.to_string_lossy().into_owned()),
-            argv: Some(vec!["claude".into(), "hi".into()]),
-            env: Some(BTreeMap::from([("MB_RUN_ID".to_string(), "5".to_string())])),
-            ..Request::default()
+        let folder = dir.to_string_lossy().into_owned();
+        let ok = SocketSessionStartRequest {
+            folder: folder.clone(),
+            argv: vec!["claude".into(), "hi".into()],
+            env: [("MB_RUN_ID".to_string(), "5".to_string())].into_iter().collect(),
+            ..Default::default()
         };
-        assert!(check_launch(ok).is_ok());
-        let relative = Request { folder: Some("x".into()), argv: Some(vec!["a".into()]), ..Request::default() };
-        assert!(check_launch(relative).unwrap_err().starts_with("folder"));
-        let empty = Request { folder: Some(dir.to_string_lossy().into_owned()), ..Request::default() };
-        assert!(check_launch(empty).unwrap_err().starts_with("argv"));
-        let bad_env = Request {
-            folder: Some(dir.to_string_lossy().into_owned()),
-            argv: Some(vec!["a".into()]),
-            env: Some(BTreeMap::from([("A=B".to_string(), "x".to_string())])),
-            ..Request::default()
+        assert!(check_launch(&ok).is_ok());
+        let relative = SocketSessionStartRequest { folder: "x".into(), argv: vec!["a".into()], ..Default::default() };
+        assert!(check_launch(&relative).unwrap_err().starts_with("folder"));
+        let empty = SocketSessionStartRequest { folder: folder.clone(), ..Default::default() };
+        assert!(check_launch(&empty).unwrap_err().starts_with("argv"));
+        let bad_env = SocketSessionStartRequest {
+            folder,
+            argv: vec!["a".into()],
+            env: [("A=B".to_string(), "x".to_string())].into_iter().collect(),
+            ..Default::default()
         };
-        assert!(check_launch(bad_env).unwrap_err().starts_with("env"));
+        assert!(check_launch(&bad_env).unwrap_err().starts_with("env"));
     }
 
     #[test]
