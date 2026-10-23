@@ -78,3 +78,86 @@ enum Typed {
         (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/workspaces/ws_1" + (rest.hasPrefix("/") ? rest : "/" + rest)
     }
 }
+
+// MARK: projects' answers (tasks, epics, projects, moves)
+
+extension Typed {
+    /// An item's state: its kind's name for it, and the category it's in (`CATEGORY_ACTIVE`).
+    static func state(_ name: String, _ category: String, kind: String = "task") -> [String: Any] {
+        ["kind": kind, "name": name, "category": "CATEGORY_\(category.uppercased())"]
+    }
+
+    /// What every level shares: its title, kind and state; `extra` adds or replaces fields (owner, needs, outcome…).
+    static func work(_ title: String, _ state: String, _ category: String, kind: String = "task", revision: Int = 1,
+                     extra: [String: Any] = [:]) -> [String: Any] {
+        var w: [String: Any] = ["title": title, "kind": kind, "state": self.state(state, category, kind: kind),
+                                "revision": revision, "createdAt": at, "updatedAt": at]
+        w.merge(extra) { _, new in new }
+        return w
+    }
+
+    /// A task (`MB-<n>` unless `ref` says) in project `project`; `work` adds to its Work, `extra` to the task.
+    static func task(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo", ref: String? = nil,
+                     project: Int = 1, rank: String = "a", kind: String = "task", revision: Int = 1,
+                     work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
+        var t: [String: Any] = ["id": id("task", n), "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
+                                "work": self.work(title, state, category, kind: kind, revision: revision, extra: work)]
+        t.merge(extra) { _, new in new }
+        return t
+    }
+
+    /// An epic, as a task is.
+    static func epic(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo", ref: String? = nil,
+                     project: Int = 1, rank: String = "a", work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
+        var e: [String: Any] = ["id": id("epic", n), "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
+                                "work": self.work(title, state, category, kind: "epic", extra: work)]
+        e.merge(extra) { _, new in new }
+        return e
+    }
+
+    /// A project, by its key.
+    static func project(_ n: Int, key: String, title: String, _ state: String = "Active", _ category: String = "active",
+                        rank: String = "a", work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
+        var p: [String: Any] = ["id": id("project", n), "key": key, "rank": rank,
+                                "work": self.work(title, state, category, kind: "project", extra: work)]
+        p.merge(extra) { _, new in new }
+        return p
+    }
+
+    /// A task's, an epic's and a project's summaries, as Linked carries them.
+    static func taskSummary(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo",
+                            ref: String? = nil) -> [String: Any] {
+        ["id": id("task", n), "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category)]
+    }
+
+    static func epicSummary(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo",
+                            ref: String? = nil) -> [String: Any] {
+        ["id": id("epic", n), "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category, kind: "epic")]
+    }
+
+    static func projectSummary(_ n: Int, key: String, title: String) -> [String: Any] {
+        ["id": id("project", n), "key": key, "title": title]
+    }
+
+    /// Task `task`'s move from one state to another (name, category), by member `by`; nil: on evidence.
+    static func move(_ n: Int, task: Int, from: (String, String)?, to: (String, String), by: Int? = 1, at: String = at,
+                     extra: [String: Any] = [:]) -> [String: Any] {
+        var m: [String: Any] = ["id": id("move", n), "item": ["task": id("task", task)], "toState": state(to.0, to.1), "at": at]
+        if let from { m["fromState"] = state(from.0, from.1) }
+        if let by { m["by"] = id("mem", by) }
+        m.merge(extra) { _, new in new }
+        return m
+    }
+
+    /// Linked for a projects answer: these members and items' summaries.
+    static func linkedItems(members: [[String: Any]] = [james, loupe], tasks: [[String: Any]] = [],
+                            epics: [[String: Any]] = [], projects: [[String: Any]] = []) -> [String: Any] {
+        var l = linked(members: members, threads: [], channels: [], tasks: tasks)
+        if !epics.isEmpty { l["epics"] = epics }
+        if !projects.isEmpty { l["projects"] = projects }
+        return l
+    }
+
+    /// An answer as text, for stand-ins that answer strings.
+    static func string(_ object: Any) -> String { String(decoding: json(object), as: UTF8.self) }
+}

@@ -6,8 +6,8 @@ import Foundation
 // that's all there is. The views read every field through one accessor here, so they draw the same whichever it is.
 
 /// One field's reference.
-struct ItemRef: Hashable {
-    enum State: String, Hashable { case open, done, missing, noAccess = "no_access" }
+struct ItemRef: Hashable, Codable {
+    enum State: String, Hashable, Codable { case open, done, missing, noAccess = "no_access" }
 
     /// a plain name: a project's key, a sprint's name, a label, an address, an item's key with nothing linked about it.
     /// Nil for one with core's words.
@@ -46,12 +46,13 @@ struct ItemRef: Hashable {
     }
 
     /// An item a typed answer names (a need, what it's under, its original), by its summary in its Linked: its ref and
-    /// title, where it opens, and done once closed. One it has no summary for isn't yours to see, or is gone.
+    /// title, where it opens, and done once closed. One it has no summary for is another workspace's, not yours to see
+    /// (a deleted item's links go with it): only its id. TYPES-11: /v1's Ref said what was written (SEC-4) as well.
     init(item n: Int, ref: String?, title: String?, category: String?, linked: Bool) {
         id = "item_\(n)"
         kind = "item"
         guard linked else {
-            state = .missing
+            state = .noAccess
             return
         }
         let name = ref.flatMap { $0.isEmpty ? nil : $0 }

@@ -11,7 +11,7 @@ extension BoardV1 {
     /// An initiative, project, epic or task, as the boards, cards and charts draw any of them: /next answers each level
     /// as its own type (Task, Epic, Project, Initiative, each with its Work), read into this one. What it names is kept
     /// as ItemRefs (ItemRefs.swift), from the summaries its answer linked.
-    struct Item: Hashable, Sendable {
+    struct Item: Hashable, Sendable, Codable {
         /// `item_412`: the app's key for it at any level (the levels share one number); each call names it at its level
         var id: String
         /// task, epic, project or initiative
@@ -392,14 +392,7 @@ extension BoardV1 {
         switch try await client.listPosts(path: .init(workspace: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
-            let linked = Linked(page.linked)
-            let shown = Dictionary(V1Models.messages(page.posts ?? [], activity: page.activity, linked: linked).map { ($0.id, $0) },
-                                   uniquingKeysWith: { first, _ in first })
-            let entries: [TaskPosts.Entry] = (page.posts ?? []).compactMap { p in
-                guard let id = p.id?.number, let m = shown[id], let thread = p.thread?.number else { return nil }
-                return TaskPosts.Entry(message: m, thread: thread, threadTitle: linked.thread(p.thread)?.title ?? "Thread \(thread)")
-            }
-            return (entries, page.page?.next)
+            return (TaskPosts.entries(page), page.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
