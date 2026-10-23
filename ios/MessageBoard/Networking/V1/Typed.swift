@@ -74,6 +74,14 @@ struct Linked {
         files = byId(l?.files) { $0.id?.value }
     }
 
+    /// Several pages' summaries as one (a list read a page at a time).
+    init(merging pages: [Components.Schemas.Linked]) {
+        func all<T>(_ list: (Components.Schemas.Linked) -> [T]?) -> [T] { pages.flatMap { list($0) ?? [] } }
+        self.init(Components.Schemas.Linked(channels: all(\.channels), epics: all(\.epics), files: all(\.files),
+                                            members: all(\.members), posts: all(\.posts), projects: all(\.projects),
+                                            tasks: all(\.tasks), threads: all(\.threads)))
+    }
+
     static let none = Linked(nil)
 
     func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
