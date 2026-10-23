@@ -64,8 +64,8 @@ language gets it from there, so a function that wants a task's id won't take a p
 
 ```proto
 message Task {
-  string id = 1        [(pointman.id) = ITEM];     // ItemId everywhere, "item_412" on the wire
-  string parent = 2    [(pointman.id) = ITEM];
+  string id = 1        [(pointman.id) = TASK];     // TaskId everywhere, "task_412" on the wire
+  string epic = 2      [(pointman.id) = EPIC];     // EpicId: a task id won't fit
   google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
   repeated string doers = 4 [(pointman.id) = MEMBER];
   Text body = 5;                                 // our Markdown, with its own limits and parse
@@ -74,7 +74,8 @@ message Task {
 
 | Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
 |---|---|---|---|---|
-| id, parent | ItemId | ItemId | ItemID | `"item_412"` |
+| id | TaskId | TaskId | TaskID | `"task_412"` |
+| epic | EpicId | EpicId | EpicID | `"epic_40"` |
 | created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
 | doers | Vec<MemberId> | list[MemberId] | [MemberID] | `["mem_7"]` |
 | body | Text | Text | Text | `"…"` |
