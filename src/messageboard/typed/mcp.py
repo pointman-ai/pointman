@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..server.v1 import common as v1_common
 from .doors import descriptors, doors
+from .jsonout import as_json
 from .routes import Call, message, violations
 
 REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")
@@ -99,7 +100,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
                 out = impl(req, Call(request, conn, w, p))
             except v1_common.ApiError as e:
                 raise ToolError(e.message) from None
-            return json.dumps(json_format.MessageToDict(out), ensure_ascii=False)
+            return json.dumps(as_json(out), ensure_ascii=False)
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]
     for d in inputs:

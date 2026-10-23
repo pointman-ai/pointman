@@ -189,10 +189,14 @@ def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
 # ---------------------------------------------------------------- changing a post's blocks
 
 
+PLACEHOLDERS = 10**15   # above every row's id, which post_blocks' sequence gives (cairn, 5918 [19877])
+
+
 def placeholder(mid: int, k: int) -> ids_pb2.BlockId:
     """A /v1 post's block, read here before the switch moves it into rows: its words are 1, its files 2, and an
-    Empty saying what else it has 99."""
-    return ids_pb2.BlockId(value=f"block_{mid * 100 + k}")
+    Empty saying what else it has 99, counted from PLACEHOLDERS so no row's id is ever one. They go at the switch,
+    and rows keep their short ids."""
+    return ids_pb2.BlockId(value=f"block_{PLACEHOLDERS + mid * 100 + k}")
 
 
 def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block], set[str]]:
@@ -219,18 +223,26 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block], set[str]]:
     return mid, out, {b.id.value for b in out}
 
 
+def change(x: Call, post: str, edit) -> None:
+    """One change to a post of yours: its blocks read, changed by `edit(blocks, placeholders) -> blocks` and saved, in
+    one write transaction. Those run one at a time (db.transaction's writer lock), so two changes at once can't lose
+    either (cairn, 5918 [19877])."""
+    with core_db.transaction(x.c):
+        mid, blocks, placeholders = current(x, post)
+        save(x, mid, edit(blocks, placeholders), placeholders)
+
+
 def save(x: Call, mid: int, blocks, placeholders: set[str] = frozenset()) -> None:
-    """A post's blocks, changed: checked as a new post's are, its words through board.edit (its mentions, references,
-    audit and edited time follow them), its files attached afresh and its rows rewritten, in one transaction. The
-    `placeholders` given back are new rows."""
+    """A post's blocks, changed, inside change()'s transaction: checked as a new post's are, its words through
+    board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
+    rewritten. The `placeholders` given back are new rows."""
     for b, _ in walk(blocks):
         if b.id.value in placeholders:
             b.ClearField("id")
     text, attachments = check(x, blocks)
-    with core_db.transaction(x.c):
-        board.edit(x.c, mid, x.p.member_id, text, blocks=True)
-        board.reattach(x.c, mid, attachments)
-        write(x.c, mid, blocks)
+    board.edit(x.c, mid, x.p.member_id, text, blocks=True)
+    board.reattach(x.c, mid, attachments)
+    write(x.c, mid, blocks)
 
 
 def as_dicts(blocks) -> list[dict]:
@@ -250,6 +262,18 @@ def dict_kids(d: dict) -> list[list]:
     if "custom" in d:
         return [d["custom"].setdefault("fallback", [])]
     return []
+
+
+def kept_children(old: dict, new: dict) -> dict:
+    """A block sent to replace `old`: a layout or custom block sent with no children keeps old's, so changing a
+    stack's axis needn't send its blocks again. Sending children replaces them (with their ids, they keep them)."""
+    if any(dict_kids(new)) or not any(dict_kids(old)):
+        return new
+    if "layout" in new and "stack" in new["layout"] and "stack" in (old.get("layout") or {}):
+        new["layout"]["stack"]["children"] = old["layout"]["stack"]["children"]
+    elif "custom" in new and "custom" in old:
+        new["custom"]["fallback"] = old["custom"]["fallback"]
+    return new
 
 
 def find(tree: list[dict], block: str) -> tuple[list, int] | None:
