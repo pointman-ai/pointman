@@ -48,7 +48,7 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
     assert ids(members) == [m["id"] for m in v1]                      # the same people, the same order: people first
     by = {m["handle"]: m for m in members}
     assert by["james"]["kind"] == "KIND_PERSON" and by["james"]["role"] == "ROLE_OWNER"
-    assert by["scene"]["kind"] == "KIND_AGENT" and "unlockAll" not in by["scene"]   # (false: left out)
+    assert by["scene"]["kind"] == "KIND_AGENT" and by["scene"]["unlockAll"] is False
     # only agents, a page at a time
     agents = c.get(f"{WS}/members", headers=james, params={"kind": "agent"}).json()["members"]
     assert agents and {m["kind"] for m in agents} == {"KIND_AGENT"}
@@ -74,7 +74,7 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
     assert c.get("/v1/me/progress", headers=scene).json()["unlock_all"] is True
     assert c.get(f"{WS}/members/scene", headers=james).json()["member"]["unlockAll"] is True
     r = c.patch(f"{WS}/members/scene", headers=james, json={"changes": {"unlockAll": False}, "updateMask": "unlockAll"})
-    assert r.status_code == 200 and "unlockAll" not in r.json()["member"]
+    assert r.status_code == 200 and r.json()["member"]["unlockAll"] is False
     # only unlock_all changes here; a member's own name is theirs (UpdateMe)
     r = c.patch(f"{WS}/members/scene", headers=james, json={"changes": {"unlockAll": True}, "updateMask": "handle"})
     assert r.status_code == 422 and "handle" in r.text

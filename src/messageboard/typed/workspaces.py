@@ -229,7 +229,7 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     out = people_service_pb2.GetProfileResponse(profile=profile, member=members(x, [got.member])[0])
     channels: dict[str, conversations_pb2.ChannelSummary] = {}
     for ch in s.channels:
-        profile.channels.add(channel=ids_pb2.ChannelId(value=ch["id"]), posts=ch["posts"])
+        out.profile.channels.add(channel=ids_pb2.ChannelId(value=ch["id"]), posts=ch["posts"])
         channels[ch["id"]] = conversations_pb2.ChannelSummary(id=ids_pb2.ChannelId(value=ch["id"]),
                                                               kind=conversations_pb2.Channel.KIND_CHANNEL, name=ch["name"])
     threads: dict[str, conversations_pb2.ThreadSummary] = {}
