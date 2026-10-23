@@ -95,6 +95,9 @@ final class ProjectsModel {
     var lastReplan: ShownReplan?
     /// items deleted here (MB-576), by id and by ref: a card open on one says so, and puts itself away
     private(set) var deleted: Set<String> = []
+    /// refs and ids core said aren't there for you (deleted, or not yours to see), looked up for a task's references
+    /// (MB-610): its card still links them, and says so
+    private(set) var missing: Set<String> = []
     /// the card the Mac's task keys act on (keys.toml's task.*): the focused Project panel's selected card, or a task's
     /// card open on its own in the focused panel
     @ObservationIgnored var keyTask: String?
@@ -187,7 +190,7 @@ final class ProjectsModel {
         it.category = ProjectColumn.done.rawValue
         it.state = ProjectColumn.done.title
         it.outcome = close.outcome
-        if let original = close.original { it.duplicates = [original] }
+        if let original = close.original { it.duplicates = .strings([original]) }
         items[id] = it
         let v1 = BoardV1(api)
         do {
@@ -209,7 +212,7 @@ final class ProjectsModel {
         try await BoardV1(api).deleteItem(id, in: ws)
         let gone = items[id]
         items[id] = nil
-        if let project = gone?.project { boards[project]?.removeAll { $0 == id } }
+        if let project = gone?.projectKey { boards[project]?.removeAll { $0 == id } }
         deleted.formUnion([id] + [gone?.ref].compactMap { $0 })
         if lastMove?.item == id { lastMove = nil }
         if keyTask == id { keyTask = nil }
@@ -226,12 +229,12 @@ final class ProjectsModel {
     }
 
     /// A duplicate's original, by ref (core's `duplicates`: refs, else ids)
-    nonisolated static func original(of item: BoardV1.Item) -> String? { item.duplicates?.first }
+    nonisolated static func original(of item: BoardV1.Item) -> String? { item.duplicateKeys.first }
 
     /// Duplicate of…'s rows (MB-576): the board's other tasks, the open ones first in the board's order, then the
     /// closed; typing finds one by its title or its ref (`123`, `MB-123`).
     func duplicateRows(for id: String) -> [KeyPick] {
-        guard let item = items[id], let key = item.project else { return [] }
+        guard let item = items[id], let key = item.projectKey else { return [] }
         let tasks = (boards[key] ?? []).compactMap { items[$0] }.filter { $0.level == "task" && $0.id != id && $0.ref != nil }
         let open = ProjectColumn.allCases.filter { $0 != .done }.flatMap { c in tasks.filter { $0.category == c.rawValue }.sorted { $0.rank < $1.rank } }
         let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? "") > ($1.closedAt ?? "") }
@@ -251,11 +254,24 @@ final class ProjectsModel {
         items[idOrRef] ?? items.values.first { $0.ref == idOrRef }
     }
 
+    /// The tasks a card refers to that aren't loaded (its Needs and its parent, often on another board), each fetched
+    /// once: what it is and where it stands then shows beside its link, and one core hasn't for you is `missing`.
+    func lookUp(_ refs: [String], api: API, ws: String) async {
+        let v1 = BoardV1(api)
+        for ref in Set(refs) where item(ref) == nil && !missing.contains(ref) {
+            do {
+                took(try await v1.item(ref, in: ws))
+            } catch let failure as BoardV1.Failure where failure.status == 404 || failure.status == 403 {
+                missing.insert(ref)
+            } catch {}                              // offline: it's looked up again next time
+        }
+    }
+
     /// An item changed on the board (an `item.*` event, or a fetch): keep the newest copy.
     func took(_ item: BoardV1.Item) {
         if let known = items[item.id], known.revision > item.revision { return }
         items[item.id] = item
-        if let key = item.project, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
+        if let key = item.projectKey, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
             ids.append(item.id)
             boards[key] = ids
         }
@@ -304,9 +320,10 @@ final class ProjectsModel {
 
 // MARK: closing and deleting a task, from anywhere (MB-576)
 
-/// Duplicate of… or Delete… asked on a task: its picker or its confirm shows while this is set (AppModel.taskAsked).
+/// Duplicate of…, Delete… or Open a Reference… asked on a task: its picker or its confirm shows while this is set
+/// (AppModel.taskAsked).
 struct TaskAsk: Identifiable, Equatable {
-    enum Kind { case duplicate, delete }
+    enum Kind { case duplicate, delete, references }
     let kind: Kind
     /// the task's id
     let item: String
@@ -338,7 +355,7 @@ extension AppModel {
     }
 
     private func onArchivedBoard(_ it: BoardV1.Item) -> Bool {
-        it.project.map { connectedProjects.archivedProject($0) != nil } ?? false
+        it.projectKey.map { connectedProjects.archivedProject($0) != nil } ?? false
     }
 
     /// Close as › Done or Not needed (or a duplicate's pick): the board shows it at once with Undo; core's sentence if
@@ -389,11 +406,15 @@ struct TaskCloseAsks: ViewModifier {
     private var asked: TaskAsk? { model.taskAsked?.inSheet == sheet ? model.taskAsked : nil }
     private var deleting: TaskAsk? { asked?.kind == .delete ? asked : nil }
     private var duplicating: TaskAsk? { asked?.kind == .duplicate ? asked : nil }
+    private var referring: TaskAsk? { asked?.kind == .references ? asked : nil }
 
     func body(content: Content) -> some View {
         content
             .sheet(item: Binding(get: { duplicating }, set: { if $0 == nil, duplicating != nil { model.taskAsked = nil } })) { ask in
                 DuplicatePicker(ask: ask)
+            }
+            .sheet(item: Binding(get: { referring }, set: { if $0 == nil, referring != nil { model.taskAsked = nil } })) { ask in
+                ReferencePicker(ask: ask)       // Open a Reference… (MB-610)
             }
             .alert(deleting.map { "Delete \($0.name)?" } ?? "",
                    isPresented: Binding(get: { deleting != nil }, set: { if !$0, deleting != nil { model.taskAsked = nil } }),
@@ -449,7 +470,7 @@ struct DuplicatePicker: View {
 
     /// the board, when it isn't loaded here yet (a card opened from a link)
     private func loadBoard() async {
-        guard let key = model.projects.items[ask.item]?.project, model.projects.boards[key] == nil, let api = model.api,
+        guard let key = model.projects.items[ask.item]?.projectKey, model.projects.boards[key] == nil, let api = model.api,
               let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         await model.projects.loadBoard(key, api: api, ws: ws)
     }

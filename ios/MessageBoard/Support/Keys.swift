@@ -247,7 +247,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the most keys an action takes
     static let most = 4
     /// the places whose keys only their views take
-    static let places: Set<String> = ["sidebar", "list", "needs", "post", "files", "extensions", "trace", "pinned"]
+    static let places: Set<String> = ["sidebar", "list", "needs", "post", "files", "extensions", "trace", "workflows", "instructions", "voice", "pinned"]
     /// how long a sequence waits for its next press
     static let wait: TimeInterval = 1
 
@@ -324,6 +324,10 @@ struct KeyAction: Identifiable, Equatable {
         case "files": "A File Open Full Size"
         case "extensions": "In the Extensions Manager"
         case "trace": "In a Trace"
+        case "workflows": "In Workflows"
+        case "instructions": "A Pane's Instructions"
+        case "profile": "An Agent's Profile"                // its voice in calls (VOICE-8)
+        case "voice": "In the Voice Picker"
         case "screen": "A Screen Pane"                      // a screen pane's Mac controlled from the app (EXT-60)
         default: group.prefix(1).uppercased() + group.dropFirst()
         }

@@ -186,6 +186,28 @@ struct API {
         return ThreadPage(threads: page.items.compactMap(V1Models.thread), hasMore: page.next != nil, next: page.next)
     }
 
+    /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
+    /// (MB-611). Nil from a core without them yet (a 404), where the badge works them out itself (MentionWalk.unseen).
+    func mentions(in channel: Int, thread: Int? = nil) async throws -> [MentionStop]? {
+        let ws = try await ws()
+        var stops: [MentionStop] = []
+        var after: String?
+        do {
+            for _ in 0..<5 {
+                let page = try await v1.mentions(in: "ch_\(channel)", thread: thread.map { "thr_\($0)" }, ws: ws, after: after)
+                stops += page.items.compactMap { m in
+                    guard let post = BoardV1.number(m.post), let t = BoardV1.number(m.thread) else { return nil }
+                    return MentionStop(thread: t, post: post, order: post)
+                }
+                guard let next = page.next else { break }
+                after = next
+            }
+        } catch let failure as BoardV1.Failure where failure.status == 404 && stops.isEmpty {
+            return nil
+        }
+        return stops
+    }
+
     func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
         let t = try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
                                        files: attachments.map { "file_\($0.0)" })
@@ -677,6 +699,16 @@ struct API {
         try V1Models.message(try await v1.post("post_\(id)", in: try await ws())).orThrow()
     }
 
+    /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the
+    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]). Each is a Ref, `thr_17979`.
+    func projectThreads(_ key: String) async throws -> [Int] {
+        struct Ref: Decodable { let id: String }
+        struct Threads: Decodable { let threads: [Ref] }
+        let key = key.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? key
+        let answer: Threads = try await v1Call(request("GET", "/v1/workspaces/\(try await ws())/projects/\(key)/threads"))
+        return answer.threads.compactMap { Int($0.id.hasPrefix("thr_") ? String($0.id.dropFirst(4)) : $0.id) }
+    }
+
     /// Marks every thread in a channel read.
     func markChannelRead(_ channel: Int) async throws { try await v1.readChannel("ch_\(channel)", in: try await ws()) }
 
@@ -870,10 +902,10 @@ struct API {
     }
 
     /// Runs one of an extension's commands as a job on a machine, and waits (up to `wait`) for what it
-    /// answers: the job's `result`.
-    func runCommand(_ kind: String, machine: String?, wait: Duration = .seconds(30)) async throws -> JSONValue {
+    /// answers: the job's `result`. A failure throws the job's own sentence.
+    func runCommand(_ kind: String, machine: String?, params: [String: Any] = [:], wait: Duration = .seconds(30)) async throws -> JSONValue {
         let ws = try await ws()
-        var b: [String: Any] = ["kind": kind, "params": [String: Any]()]
+        var b: [String: Any] = ["kind": kind, "params": params]
         if let machine { b["machine"] = machine }
         var job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(
             request("POST", "/v1/workspaces/\(ws)/jobs", body: try JSONSerialization.data(withJSONObject: b))))
@@ -889,6 +921,29 @@ struct API {
             try await Task.sleep(for: .milliseconds(500))
             job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(ws)/jobs/\(id)")))
         }
+    }
+
+    // MARK: an agent's voice (Profiles/AgentVoice.swift)
+
+    /// The workspace's agents (not their sessions), with their settings.
+    func agents() async throws -> [BoardV1.Agent] { try await v1.agents(in: try await ws()) }
+
+    /// Changes an agent's voice or its speed (owners and admins): only what `change` has goes, a cleared one as null,
+    /// which the generated client can't send. A 409 says which agent has that voice already.
+    func setVoice(_ handle: String, _ change: VoiceChange, wire: Wire = .shared) async throws -> BoardV1.Agent {
+        let body = try JSONSerialization.data(withJSONObject: change.body)
+        let req = request("PATCH", "/v1/workspaces/\(try await ws())/agents/\(handle)", body: body)
+        return try JSONDecoder().decode(BoardV1.Agent.self, from: try await fetch(req, on: wire))
+    }
+
+    /// A published sound's bytes (a voice sample): its newest version's main file.
+    func audio(asset id: Int, wire: Wire = .shared) async throws -> Data {
+        let file = try V1Models.asset(try await v1.file("file_\(id)", in: try await ws())).orThrow()
+        guard let f = file.latest?.file("main") ?? file.latest?.files.first else {
+            throw CommandFailed(message: "The sample's file has nothing in it.")
+        }
+        let (data, response) = try await wire.data(for: URLRequest(url: media(f)))
+        return try checked(data, response)
     }
 
     /// Your settings as this device ends up with them, each with the file it comes from; a key not there is

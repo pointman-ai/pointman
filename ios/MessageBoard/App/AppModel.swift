@@ -4,7 +4,11 @@ import SwiftUI
 
 /// The iPhone's tabs, and the lists each shows; which are tabs, and their order, are app.sidebar.items' (SidebarLayout.tabs).
 enum Tab: String, Hashable {
-    case today, needsYou, extensions, board, inbox, projects, mac, pinned
+    case today, needsYou, extensions, board, inbox, projects, mac
+    /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
+    case workflows
+    /// your pinned posts and side threads (MB-624)
+    case pinned
 }
 
 enum Route: Hashable {
@@ -21,19 +25,22 @@ enum Route: Hashable {
     case item(String)                        // one item of a project, by id
     case myWork                              // what you own, do and review, in every project
     case roadmap                             // every project's plan: the Gantt view zoomed out (MB-81)
+    case node(String)                        // a node, by name: its machine's page, at it (MB-610; pointman://node/mac-m4)
 }
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
-/// threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]: openTile).
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects, Workflows or a
+/// channel's threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]:
+/// openTile).
 enum SidebarPick: Hashable {
-    case today, projects, channel(Int)
+    case today, projects, workflows, channel(Int)
 
     /// the iPhone's tab for it: a channel's is the Board
     var tab: Tab {
         switch self {
         case .today: .today
         case .projects: .projects
+        case .workflows: .workflows
         case .channel: .board
         }
     }
@@ -43,6 +50,7 @@ enum SidebarPick: Hashable {
         switch tab {
         case .today: self = .today
         case .projects: self = .projects
+        case .workflows: self = .workflows
         case .needsYou, .inbox, .extensions, .mac, .board, .pinned: return nil
         }
     }
@@ -61,6 +69,7 @@ extension Tab: Identifiable {
         case .inbox: "Inbox"
         case .projects: "Projects"
         case .mac: "Machines"
+        case .workflows: "Workflows"
         case .pinned: "Pinned"
         }
     }
@@ -74,6 +83,7 @@ extension Tab: Identifiable {
         case .inbox: "tray.fill"
         case .projects: "rectangle.split.3x1.fill"
         case .mac: "desktopcomputer"
+        case .workflows: "arrow.triangle.branch"
         case .pinned: "pin.fill"
         }
     }
@@ -88,6 +98,7 @@ extension Tab: Identifiable {
         case .board: self = .board
         case .projects: self = .projects
         case .machines: self = .mac
+        case .workflows: self = .workflows
         case .pinned: self = .pinned
         case .usage: return nil
         }
@@ -125,7 +136,8 @@ final class AppModel {
 
     var tab: Tab = .today
     var paths: [Tab: [Route]] = AppModel.noPaths
-    static let noPaths: [Tab: [Route]] = [.today: [], .needsYou: [], .extensions: [], .board: [], .inbox: [], .projects: [], .mac: []]
+    static let noPaths: [Tab: [Route]] = [.today: [], .needsYou: [], .extensions: [], .board: [], .inbox: [], .projects: [], .mac: [],
+                                          .workflows: []]
 
     #if os(iOS)
     // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
@@ -157,7 +169,7 @@ final class AppModel {
         case .inbox: inboxUnread
         case .mac: machinesBadge
         case .today: todayWaiting
-        case .extensions, .projects, .pinned: 0
+        case .extensions, .projects, .workflows, .pinned: 0
         }
     }
     var detailRoot: Route?
@@ -188,6 +200,13 @@ final class AppModel {
     /// Needs-you items marked complete or dismissed here whose call hasn't gone yet, or is on its way (MB-616,
     /// Support/NeedsActions.swift): off every list and the badge at once, back with Undo or if core doesn't take it
     var needsPending: [NeedsPending] = []
+    /// Threads, side threads and channels marked read here whose call hasn't gone yet, or is on its way (MB-623,
+    /// Support/ThreadMenu.swift): read on every list and off the badges at once, back with Undo or if core doesn't take it
+    var readPending: [ReadPending] = []
+    /// when each thread and channel was marked read here and core took it: its rows show read until a post after then
+    /// (core's list may not have it yet)
+    var threadsRead: [Int: Double] = [:]
+    var channelsRead: [Int: Double] = [:]
     /// core answered a record's dismiss as a route it hasn't got (one before release 45): a blocked or failed record
     /// can't be dismissed yet, and its menu says so
     var recordDismissMissing = false
@@ -296,6 +315,8 @@ final class AppModel {
     var notice: String?
     /// each side thread's root's poster, by root, as the side thread loaded it: its name before its thread has loaded
     var sideRoots: [Int: String] = [:]
+    /// the newest agent.updated's agent, as core has it now: an open profile takes it (its voice picked on another device)
+    var agentUpdated: BoardV1.Agent?
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
@@ -722,7 +743,7 @@ final class AppModel {
             async let waiting = try? api.needsYou()
             async let records = Self.liveEventsOff ? (try? await api.needsRecords()) : nil
             async let who = needMe ? (try? await api.whoami())?.member : nil
-            let list = try await chans
+            let list = lessReading(try await chans)
             if list != channels {
                 channels = list
                 Directory.shared.learn(channels: list)
@@ -792,7 +813,7 @@ final class AppModel {
             if who.member != me { me = who.member }
         }
         learn(l.members)
-        if let list = l.channels {
+        if let list = l.channels.map(lessReading) {
             if list != channels {
                 channels = list
                 Directory.shared.learn(channels: list)
@@ -1121,7 +1142,8 @@ final class AppModel {
             if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }
             learn(all)
             if member.id == me?.id { me = member }
-        case "agent.updated":                               // whether it wakes when mentioned
+        case "agent.updated":                               // whether it wakes when mentioned; an open profile's settings
+            if let a = e.agent { agentUpdated = a }
             guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
             let m = members[i]
             guard m.wake != a.wakes else { return true }
@@ -1190,10 +1212,12 @@ final class AppModel {
             if e._type == "thread.read" || e._type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
             guard let c = e.counts else { continue }
             told = true
-            if let ch = BoardV1.number(e.channel), let i = channels.firstIndex(where: { $0.id == ch }),
-               channels[i].unread != c.unread || channels[i].mentions != c.mentions {
-                channels[i].unread = c.unread
-                channels[i].mentions = c.mentions
+            if let ch = BoardV1.number(e.channel), let i = channels.firstIndex(where: { $0.id == ch }) {
+                var now = channels[i]
+                now.unread = c.unread
+                now.mentions = c.mentions
+                now = lessReading(now)                       // core's, less what's being marked read here (MB-623)
+                if now.unread != channels[i].unread || now.mentions != channels[i].mentions { channels[i] = now }
             }
             if inboxUnread != c.inbox {
                 inboxUnread = c.inbox
@@ -1323,22 +1347,28 @@ final class AppModel {
     /// Marks it complete or dismisses it: off every list and the badge at once, with Undo for `needsUndoFor` (`undo`
     /// false: from a banner, where there's no Undo to show), then the call. A post's says which; a done record's is a
     /// seen, any other's a dismiss, each with the version shown. If core doesn't take it, it's back, with core's words.
-    func needs(_ act: NeedsAct, _ target: NeedsTarget, undo: Bool = true) {
-        guard api != nil, canAct(on: target), !needsPending.contains(where: { $0.target == target }) else { return }
-        let pending = NeedsPending(target: target, act: act, board: boardGeneration, undoable: undo)
-        needsPending.append(pending)
+    func needs(_ act: NeedsAct, _ target: NeedsTarget, undo: Bool = true) { needs(act, [target], undo: undo) }
+
+    /// Several at once (a thread's Needs-you posts, from its row's menu, MB-623): one Undo takes them all back, and
+    /// each call goes on its own.
+    func needs(_ act: NeedsAct, _ targets: [NeedsTarget], undo: Bool = true) {
+        let batch = UUID()
+        let fresh = targets.filter { t in canAct(on: t) && !needsPending.contains { $0.target == t } }
+        guard api != nil, !fresh.isEmpty else { return }
+        let list = fresh.map { NeedsPending(target: $0, act: act, board: boardGeneration, undoable: undo, batch: batch) }
+        needsPending += list
         countNeedsYou()
         let wait = needsUndoFor
         Task { [weak self] in
             if undo { try? await Task.sleep(for: wait) }
-            await self?.send(pending)
+            for pending in list { await self?.send(pending) }
         }
     }
 
-    /// Undo, while it's waiting: back where it was, and nothing goes to core.
+    /// Undo, while it's waiting: back where it was, with those done with it, and nothing goes to core.
     func undoNeeds(_ pending: NeedsPending) {
         guard needsPending.contains(where: { $0.id == pending.id && !$0.going }) else { return }   // on its way already
-        needsPending.removeAll { $0.id == pending.id }
+        needsPending.removeAll { $0.batch == pending.batch && !$0.going }
         countNeedsYou()
     }
 
@@ -1421,6 +1451,143 @@ final class AppModel {
     /// A 404 or 405 that isn't core's own answer: the route isn't there (a core before it), not "no such record".
     nonisolated static func noRoute(_ e: BoardV1.Failure) -> Bool { e.status == 405 || (e.status == 404 && e.message == "Not Found") }
 
+    // MARK: Mark as Read (MB-623, Support/ThreadMenu.swift)
+
+    /// Marks it read: its rows read and its badges down at once, with Undo for `needsUndoFor`, then the call. A thread
+    /// is read whole (with the side threads in it you follow), a side thread up to its newest post, a channel every
+    /// thread in it. If core doesn't take it, it's back, with core's words.
+    func markRead(_ target: ReadTarget) {
+        guard api != nil, !readPending.contains(where: { $0.target == target && !$0.going }) else { return }
+        var unread = 0, mentions = 0
+        switch target {
+        case .thread(let id, let ch):
+            if let i = channels.firstIndex(where: { $0.id == ch }) {
+                let t = channelCache[ch]?.first { $0.id == id }
+                unread = min(channels[i].unread, (t?.unread ?? 0) > 0 ? 1 : 0)     // a channel counts threads
+                mentions = min(channels[i].mentions, t?.mentions ?? 0)
+                channels[i].unread -= unread
+                channels[i].mentions -= mentions
+            }
+        case .channel(let ch):
+            if let i = channels.firstIndex(where: { $0.id == ch }) {
+                unread = channels[i].unread
+                mentions = channels[i].mentions
+                channels[i].unread = 0
+                channels[i].mentions = 0
+            }
+        case .side: break                                   // a side thread's replies aren't in its channel's badge
+        }
+        let pending = ReadPending(target: target, unread: unread, mentions: mentions, board: boardGeneration)
+        readPending.append(pending)
+        let wait = needsUndoFor
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            await self?.send(pending)
+        }
+    }
+
+    /// Undo, while it's waiting: unread again, and nothing goes to core.
+    func undoRead(_ pending: ReadPending) {
+        guard readPending.contains(where: { $0.id == pending.id && !$0.going }) else { return }   // on its way already
+        readPending.removeAll { $0.id == pending.id }
+        giveBack(pending)
+    }
+
+    /// Whether a thread's rows show it read: it's being marked read here (it, or its channel), or core took that
+    /// since its last post. `at`: its newest post's time, as the row has it.
+    func readHere(thread: Int, channel: Int?, at: Double) -> Bool {
+        readPending.contains {
+            switch $0.target {
+            case .thread(let id, _): id == thread
+            case .channel(let ch): ch == channel
+            case .side: false
+            }
+        } || (threadsRead[thread] ?? 0) >= at || channel.map { (channelsRead[$0] ?? 0) >= at } == true
+    }
+
+    /// A channel's thread as its row shows it: none unread, no @N, once it's marked read here.
+    func shown(_ t: ForumThread) -> ForumThread {
+        guard t.unread > 0 || t.mentions > 0, readHere(thread: t.id, channel: t.channelId, at: t.lastPostAt) else { return t }
+        var read = t
+        read.unread = 0
+        read.mentions = 0
+        return read
+    }
+
+    /// An inbox row as it shows: no dot once its thread is marked read here.
+    func shown(_ item: InboxItem) -> InboxItem {
+        guard item.unread, readHere(thread: item.threadId ?? item.message.threadId ?? item.message.id,
+                                    channel: item.message.channelId, at: item.message.createdAt) else { return item }
+        var read = item
+        read.unread = false
+        return read
+    }
+
+    /// A followed side thread as its row shows it: none new while it's being marked read here.
+    func shown(_ f: SideFollow) -> SideFollow {
+        guard f.unread > 0, readPending.contains(where: { if case .side(f.root.id, _, _) = $0.target { true } else { false } })
+        else { return f }
+        var read = f
+        read.unread = 0
+        return read
+    }
+
+    /// Core's counts for a channel, less what's being marked read here: an event's or a list's, sent before core had it.
+    func lessReading(_ c: Channel) -> Channel {
+        var out = c
+        for p in readPending {
+            switch p.target {
+            case .channel(c.id): out.unread = 0; out.mentions = 0
+            case .thread(_, c.id): out.unread = max(0, out.unread - p.unread); out.mentions = max(0, out.mentions - p.mentions)
+            default: break
+            }
+        }
+        return out
+    }
+
+    func lessReading(_ list: [Channel]) -> [Channel] { readPending.isEmpty ? list : list.map(lessReading) }
+
+    /// The call, once Undo has run out (unless it was undone, or another board signed in to since). Core took it: it
+    /// stays read until something newer. Anything else: unread again, saying why in core's words.
+    private func send(_ pending: ReadPending) async {
+        guard let api, pending.board == boardGeneration, let i = readPending.firstIndex(where: { $0.id == pending.id })
+        else { return }
+        readPending[i].going = true
+        do {
+            switch pending.target {
+            case .thread(let id, _): try await api.markThreadRead(id)
+            case .side(_, let thread, let through): try await api.markThreadRead(thread, upTo: through)
+            case .channel(let ch): try await api.markChannelRead(ch)
+            }
+            guard pending.board == boardGeneration else { return }
+            let at = pending.at.timeIntervalSince1970
+            switch pending.target {
+            case .thread(let id, _): threadsRead[id] = max(threadsRead[id] ?? 0, at)
+            case .side(let root, _, _): sideRead(root)
+            case .channel(let ch): channelsRead[ch] = max(channelsRead[ch] ?? 0, at); reloadBoardSoon()
+            }
+            readPending.removeAll { $0.id == pending.id }
+        } catch {
+            guard pending.board == boardGeneration, readPending.contains(where: { $0.id == pending.id }) else { return }
+            readPending.removeAll { $0.id == pending.id }
+            giveBack(pending)
+            notice = LoadFailure.line("Couldn't mark it read", error)
+        }
+    }
+
+    /// What it took off its channel's badge, back on it.
+    private func giveBack(_ pending: ReadPending) {
+        guard pending.unread > 0 || pending.mentions > 0 else { return }
+        let ch: Int
+        switch pending.target {
+        case .thread(_, let c), .channel(let c): ch = c
+        case .side: return
+        }
+        guard let i = channels.firstIndex(where: { $0.id == ch }) else { return }
+        channels[i].unread += pending.unread
+        channels[i].mentions += pending.mentions
+    }
+
     /// Another board, or none: its records go with what was asked and seen, and what's on its way from it is
     /// dropped when it comes.
     private func forgetRecords() {
@@ -1429,6 +1596,9 @@ final class AppModel {
         recordsDismissed = [:]
         postsDone = []
         needsPending = []                                // what was waiting for the board before goes nowhere
+        readPending = []
+        threadsRead = [:]
+        channelsRead = [:]
         recordDismissMissing = false
         pins.forget()
         recordsAsked = false
@@ -1760,6 +1930,9 @@ final class AppModel {
         if url.host == "item", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .item(url.lastPathComponent)                      // pointman://item/MB-123 (TaskRefs)
         }
+        if url.host == "node", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
+            return .node(url.lastPathComponent)                      // pointman://node/mac-m4 (MB-611): runs, sessions, records
+        }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
@@ -1776,6 +1949,11 @@ final class AppModel {
         case "message": return .thread(id, focus: id)
         default: return nil
         }
+    }
+
+    /// The machine a node runs on, as Machines has it (a node's name is its machine's until core says otherwise).
+    func machine(ofNode name: String) -> String {
+        nodes?.first { $0.node == name }?.machine ?? name
     }
 
     /// A link to a file (this version, and a moment in it for video/audio).

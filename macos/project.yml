@@ -129,6 +129,9 @@ targets:
       # Needs you's Mark Complete and Dismiss, wherever an item shows (MB-616)
       - path: ../ios/MessageBoard/Support/NeedsActions.swift
         group: Shared
+      # a thread row's Mark as Read, Mark Complete and Dismiss, everywhere one shows (MB-623)
+      - path: ../ios/MessageBoard/Support/ThreadMenu.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Dots.swift
@@ -204,9 +207,25 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Projects.swift
         group: Shared
+      # workflows: a trigger, then saved steps (docs/dev/workflows.md, FLOW-4): the file, its editor's state
+      - path: ../ios/MessageBoard/Support/Workflows.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/WorkflowEditor.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Workflows
+        group: Shared
       - path: ../ios/MessageBoard/Support/ProjectBoard.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectItem.swift
+        group: Shared
+      # every reference opens its object (MB-610): Ref's links and RefLink
+      - path: ../ios/MessageBoard/Support/RefLink.swift
+        group: Shared
+      # a channel's @N opens its mentions (MB-610)
+      - path: ../ios/MessageBoard/Support/Mentions.swift
+        group: Shared
+      # a post's task chips, each task it names (MB-618)
+      - path: ../ios/MessageBoard/Support/PostTasks.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/MachineParts.swift
         group: Shared

@@ -39,7 +39,7 @@ final class TaskCloseTests: XCTestCase {
         await model.closeTask("item_1", as: .duplicate(of: "MB-3"))
         XCTAssertEqual(moves(), [#"POST /v1/workspaces/ws_1/items/item_1/moves {"duplicate_of":"MB-3","outcome":"duplicate","to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
-        XCTAssertEqual(it.duplicates, ["MB-3"])                     // core's copy, read after the move
+        XCTAssertEqual(it.duplicateKeys, ["MB-3"])                     // core's copy, read after the move
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Duplicate of MB-3")
         XCTAssertEqual(ProjectsModel.original(of: it), "MB-3")
         XCTAssertEqual(model.projects.lastMove?.text, "MB-1 closed: duplicate of MB-3")

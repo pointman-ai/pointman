@@ -141,7 +141,7 @@ struct ScheduleRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .multilineTextAlignment(.leading).lineLimit(2)
-                Text([item.ref, item.owner].compactMap { $0 }.joined(separator: " · "))
+                Text([item.ref, item.ownerHandle].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
@@ -159,7 +159,7 @@ struct ScheduleRow: View {
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.title, item.ref, item.owner, words].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([item.title, item.ref, item.ownerHandle, words].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("schedule-row-\(item.ref ?? item.id)")
     }
@@ -246,7 +246,7 @@ struct BurnUpCard: View {
         let projects = model.projects
         let all = (projects.boards[key] ?? []).compactMap { projects.items[$0] }
             .filter { $0.level == "task" && $0.category != "dropped" }
-        var picked = all.filter { $0.sprint == sprint.name }
+        var picked = all.filter { $0.sprintName == sprint.name }
         if picked.isEmpty {
             picked = all.filter { item in
                 guard let due = GanttDay.day(item.target ?? item.deadline) else { return false }

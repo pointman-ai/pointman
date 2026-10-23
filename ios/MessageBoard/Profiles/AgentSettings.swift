@@ -3,7 +3,8 @@ import SwiftUI
 // How an agent runs, on its profile (core's agent registry on API v1, thread 1809 [1865]): the agent
 // profile it was spawned from (MB-403), the machine whose node runs it, its folder, client and model, its
 // tools, whether it's resident, its limits, and where those came from; then the workspace's notes for it
-// (MB-404), which its runs get after its persona. Owners and admins edit them here;
+// (MB-404), which its runs get after its persona, and its voice in calls (VOICE-8, Profiles/VoicePicker.swift). Owners
+// and admins edit them here;
 // the agent's machine still checks every wake against its own allowed folders and clients, so an edit
 // can't make a machine run anything it hasn't allowed. Shared with the Mac.
 
@@ -16,6 +17,8 @@ struct AgentSettingsSection: View {
     @State private var missing = false
     /// the notes' editor, open with its draft
     @State private var notesDraft: NotesDraft?
+    /// the voice picker, open
+    @State private var pickingVoice = false
 
     var body: some View {
         if !missing {
@@ -33,6 +36,7 @@ struct AgentSettingsSection: View {
                 ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
                     LabeledContent(label, value: value)
                 }
+                AgentVoiceRow(agent: agent, canEdit: canEdit) { pickingVoice = true }
                 if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
                     Button {
                         Task { await model.openTerminal(.session(handle, on: machine)) }
@@ -73,6 +77,15 @@ struct AgentSettingsSection: View {
             if let agent { Text(AgentSettings.source(agent)) }
         }
         .task(id: handle) { await load() }
+        .onChange(of: model.agentUpdated) { _, a in if let a, a.handle == handle { agent = a } }
+        .onReceive(NotificationCenter.default.publisher(for: .chooseVoice)) { note in      // the Mac's Choose Voice…
+            if note.object as? String == handle, agent != nil, canEdit { pickingVoice = true }
+        }
+        .sheet(isPresented: $pickingVoice) {
+            if let agent, let api = model.api {
+                VoicePicker(agent: agent, desk: VoiceDesk.make(api, agent), saved: { self.agent = $0 }, close: { pickingVoice = false })
+            }
+        }
     }
 
     /// The workspace's notes for it (AP6, MB-404; patchbay, thread 7431 [13456]): its runs get them after its persona,

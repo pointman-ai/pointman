@@ -107,7 +107,7 @@ struct PaneCardView: View {
             if let ref = item?.ref { Text(ref).font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
             if let kind = item?.kind { KindMark(kind: kind) }
             Spacer()
-            if let url = detail?.url ?? item?.links?.first.flatMap(URL.init(string:)) {
+            if let url = detail?.url ?? item?.linkStrings.first.flatMap(URL.init(string:)) {
                 Button { openURL(url) } label: {
                     Label("Open in \(PaneBoardSource.toolName(board?.project.leadingTool))", systemImage: "arrow.up.right.square")
                 }

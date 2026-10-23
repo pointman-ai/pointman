@@ -77,7 +77,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(l.shows(.board))
         XCTAssertFalse(l.shows(.extensions))
         XCTAssertEqual(Layout.Item.allCases.map(\.rawValue),
-                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "pinned"],
+                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows", "pinned"],
                        "settings/app.toml's values, in its order")
     }
 
@@ -200,8 +200,8 @@ final class TouchSidebarTests: XCTestCase {
         check(["today", "usage", "board"], rows: [[.today], [.board]], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
         check(["usage"], rows: [[.today]], tabs: [.today], "Telemetry alone: nothing left, so Today")
         let every = SidebarLayout.Item.allCases.map(\.rawValue)
-        XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .pinned],
-                       "every one: eight tabs, iOS's More holding those past five")
+        XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .workflows, .pinned],
+                       "every one: nine tabs, iOS's More holding those past five")
     }
 
     func testRowsAndTabsMatch() {

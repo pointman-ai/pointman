@@ -150,7 +150,8 @@ enum ExtensionForms {
 /// and the node turns it into the value and seals it into the vault as the form's item. The app
 /// never has the value.
 enum ExtensionSignIn {
-    /// GET …/sign-ins/{id}: starting, code (open `url`, then send the code), storing, done or failed.
+    /// GET …/sign-ins/{id}: starting, code (open `url`, then send the code), waiting (open `url` and enter `code` there:
+    /// nothing comes back, it finishes by itself; EXT-69), storing, done or failed.
     struct State: Decodable, Equatable {
         let id: String
         let state: String
@@ -159,6 +160,9 @@ enum ExtensionSignIn {
         var item: String? = nil
         var version: Int? = nil
         var error: String? = nil
+        /// what to enter on the page, and that nothing comes back from you (`waiting`)
+        var code: String? = nil
+        var waits: Bool? = nil
 
         var finished: Bool { state == "done" || state == "failed" }
     }

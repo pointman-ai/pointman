@@ -60,7 +60,9 @@ struct QuestionCard: View {
             } else if !q.isOpen {
                 let at = q.answeredAt.map { " · " + Fmt.time(Date(timeIntervalSince1970: $0)) } ?? ""
                 let label = q.chosen.map { "“\($0.label)”" } ?? q.answer.map { "“\($0)”" } ?? "an answer"
-                Label("\(who) chose \(label)\(at)", systemImage: "checkmark.circle.fill")
+                let by = q.answeredBy.flatMap { $0 == model.me?.handle ? nil : $0 }
+                Label { Text(PeopleLinks.linked("\(who) chose \(label)\(at)", [(who, by)])) }
+                    icon: { Image(systemName: "checkmark.circle.fill") }
                     .foregroundStyle(Tone.done)
             } else if canAnswer {
                 Label(q.isPermission ? "Its session asks permission" : "Its session is waiting on you",

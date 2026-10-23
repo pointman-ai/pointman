@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -216,6 +216,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                                                                        if f["kind"] == "item")] if i))
              for r in rows}
     items = projects.linked(c, [i for each in about.values() for i in each])
+    pinned = post_pins.pinned(c, me, ids)
     named: dict[int, refs_.Refs] = {}     # by workspace: a page's posts are almost always in one
     chans = list({r["channel_id"] for r in rows})
     spaces = {r[0]: r[1] for r in c.execute(f"SELECT id, workspace_id FROM channels WHERE id IN ({marks(chans)})",
@@ -253,7 +254,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            if (q := quoted.get(r["id"])) and q["author_id"] in authors else None,
                            side=side_out(sides[r["id"]]) if r["id"] in sides else None,
                            item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None,
-                           items=[PostItemOut(**items[i]) for i in about[r["id"]] if i in items]))
+                           items=[PostItemOut(**items[i]) for i in about[r["id"]] if i in items],
+                           pinned=pinned.get(r["id"])))
     return out
 
 

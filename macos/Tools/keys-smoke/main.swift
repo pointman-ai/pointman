@@ -3597,6 +3597,10 @@ Task { @MainActor in
         await cardClickChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refposts" {      // just these: KEYS_SMOKE_ONLY=refposts
+        await refPostsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "finder" {        // just these: KEYS_SMOKE_ONLY=finder
         await finderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3625,6 +3629,10 @@ Task { @MainActor in
         await needsMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "threadmenu" {    // just these: KEYS_SMOKE_ONLY=threadmenu
+        await threadMenuChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "pinned" {        // just these: KEYS_SMOKE_ONLY=pinned
         await pinnedChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3633,8 +3641,32 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refcards" {      // just these: KEYS_SMOKE_ONLY=refcards
+        await refCardsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracefocus" {    // just these: KEYS_SMOKE_ONLY=tracefocus
+        await traceFocusChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "trace" {         // just these: KEYS_SMOKE_ONLY=trace
         await traceChecks(model: model, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "workflows" {     // just these: KEYS_SMOKE_ONLY=workflows
+        await workflowsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "instructions" {  // just these: KEYS_SMOKE_ONLY=instructions
+        await instructionsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "voice" {         // just these: KEYS_SMOKE_ONLY=voice
+        await voiceChecks(model: model, nav: nav, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracenav" {      // just these: KEYS_SMOKE_ONLY=tracenav
+        await traceNavChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -5437,13 +5469,21 @@ Task { @MainActor in
         await finderChecks(model: model, nav: nav, window: window)          // Show in Finder (Finder.swift)
         await archiveChecks(model: model, nav: nav, window: window)         // archiving a board by keys (Archive.swift)
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
+        await refCardsChecks(model: model, nav: nav, window: window)        // a task's references by keys (RefCards.swift, MB-610)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
+        await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
+        await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
+        await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
+        await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
+        await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
+        await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
+        await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
         await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme

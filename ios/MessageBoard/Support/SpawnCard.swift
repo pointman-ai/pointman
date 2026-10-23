@@ -103,8 +103,13 @@ struct SpawnCard: View {
     /// The handle and the state keep their room; what it runs, then who did it, give way first.
     private var line: some View {
         HStack(spacing: 6) {
-            Avatar(member: member, size: 18).opacity(despawned ? 0.5 : 1)
-            Text("@\(info.handle)").fontWeight(.semibold).lineLimit(1).layoutPriority(3)
+            RefLink(Ref.member(info.handle)) {      // the agent, and who spawned it: their profiles (MB-610)
+                HStack(spacing: 6) {
+                    Avatar(member: member, size: 18).opacity(despawned ? 0.5 : 1)
+                    Text("@\(info.handle)").fontWeight(.semibold).lineLimit(1)
+                }
+            }
+            .layoutPriority(3)
             if let what {
                 dot
                 Text(what).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
@@ -113,7 +118,7 @@ struct SpawnCard: View {
             (Text(Image(systemName: state.icon)) + Text(" " + state.text))
                 .foregroundStyle(state.color).lineLimit(1).layoutPriority(3)
             if let by = info.by {
-                Text("by @\(by)").foregroundStyle(.tertiary).lineLimit(1)
+                RefLink(Ref.member(by)) { Text("by @\(by)").foregroundStyle(.tertiary).lineLimit(1) }
             }
             Spacer(minLength: 0)
             if let date {

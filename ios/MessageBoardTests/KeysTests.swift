@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 169)
+        XCTAssertEqual(keys.actions.count, 204)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,8 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
-                        "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace", "Panels", "App"])
+                        "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
+                        "In Workflows", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -133,6 +134,8 @@ final class KeysTests: XCTestCase {
             "trace.next": ["j", "down"], "trace.previous": ["k", "up"], "trace.first": ["g>g", "home"], "trace.last": ["shift+g", "end"],
             "trace.fold": ["h", "left"], "trace.unfold": ["l", "right"], "trace.card": ["enter"], "trace.close": ["escape"],
             "trace.fit": ["z"], "trace.filter": ["/"], "trace.fold_all": ["shift+h"],
+            // the trace navigator (EXT-70, thread 17979 [19172]): ⌥↩ the picked trace in a panel of its own
+            "trace.pop_out": ["opt+enter"],
             // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder
@@ -145,11 +148,35 @@ final class KeysTests: XCTestCase {
             // ⌥⌘⌫ as Finder's Delete Immediately (⌥⌘D is the Dock's)
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
+            // workflows (FLOW-4, MB-596's mock): ⇧⌘E goes there; the list's keys as the extensions manager's, Space on or off,
+            // N makes one, T and R open its Test and Log; the editor's ⌘↩ saves, ⌃⌘↩ tests (⌘T is a fixture's below, ⌃⌘R the screen's), ⌃⇥
+            // the next page, and ⌥⌘A, ⌥⌘K, ⌥⌘E and ⌃⌘O for what a click does there (a step, the trigger, the file, on)
+            "go.workflows": ["shift+cmd+e"],
+            "workflows.next": ["j", "down"], "workflows.previous": ["k", "up"], "workflows.first": ["g>g", "home"],
+            "workflows.last": ["shift+g", "end"], "workflows.open": ["l", "enter"], "workflows.toggle": ["space"],
+            "workflows.new": ["n"], "workflows.test": ["t"], "workflows.log": ["r"], "workflows.delete": ["d>d"],
+            "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+enter"],
+            "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
+            "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
+            // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
+            "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
+            // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
+            "task.references": ["opt+cmd+l"],
             // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
             // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
             // ⌘⌫ deletes the selected message
             "needs.complete": ["cmd+enter"], "needs.dismiss": ["cmd+delete"],
+            // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
+            // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
+            "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
+            // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
+            // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
+            "profile.choose_voice": ["opt+cmd+v"],
+            "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
+            "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
+            // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
+            "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
             // its side thread; and Pinned's own list keys, as the other lists', ⌫ or ⇧P unpinning
             "post.pin": ["shift+p"], "post.pin_side": ["opt+shift+p"],

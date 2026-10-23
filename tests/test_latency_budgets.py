@@ -12,10 +12,11 @@ from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
 # the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
 # the one query of agents out of usage, unheard.limits: thread 11406; needs-you, with asks: 27 for its posts'
-# references, MB-613: one statement reads a page's, one per kind resolves them, however many posts).
+# references, MB-613: one statement reads a page's, one per kind resolves them, however many posts; then 28, and the
+# thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many).
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 14,
-           "needs-you, with asks": 27,
-           "thread page": 30}
+           "needs-you, with asks": 28,
+           "thread page": 31}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:

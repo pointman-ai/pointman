@@ -195,6 +195,7 @@ struct BoardSplitView: View {
                     // as panels (James, threads 5179 [12954], 2141 [15646], [16126])
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
+                    case .workflows: MacWorkflows()
                     case .today, nil:
                         TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
                     }
@@ -240,7 +241,7 @@ struct BoardSplitView: View {
     private var middleList: Bool {
         guard nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return true }
         if case .channel? = nav.sidebar { return true }
-        return false
+        return nav.sidebar == .workflows
     }
 
     /// The keys for the window's parts (MacActions posts them, keys.toml's): the sidebar shown or hidden,
@@ -534,7 +535,7 @@ struct RouteView: View {
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .project, .roadmap, .folder, .requests, .myWork: Color.clear   // not pushed here (boards are panels): the sky alone
+        case .channel, .project, .roadmap, .folder, .requests, .myWork, .node: Color.clear   // not pushed here (boards are panels): the sky alone
         }
     }
 }
@@ -558,6 +559,7 @@ struct Sidebar: View {
     @Environment(AppModel.self) var model
     @Environment(Navigator.self) var nav
     @Environment(\.appearsActive) private var inFront
+    @Environment(\.openURL) var openURL
     @FocusState private var focused: Bool
     /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
     /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
@@ -666,6 +668,9 @@ struct Sidebar: View {
                 if model.todayWaiting > 0 { CountBadge(text: "\(model.todayWaiting)", tone: Tone.needsYou, label: "\(model.todayWaiting) waiting on you") }
             }
             .themedRow(SidebarRow.item(.today), selection: cursor)
+        case .workflows:                              // its list in the middle column (FLOW-4)
+            HStack { Label("Workflows", systemImage: "arrow.triangle.branch") }
+                .themedRow(SidebarRow.item(.workflows), selection: cursor)
         case .needsYou:
             panelRow(.list(.needsYou)) {          // red: it's waiting on you
                 Label(PanelList.needsYou.title, systemImage: PanelList.needsYou.symbol)
@@ -727,6 +732,7 @@ struct Sidebar: View {
                 if !layout.isFolded(.board) { SidebarSubheading(title: "Direct messages") }
                 ForEach(shownDMs) { c in
                     SidebarChannelRow(channel: c).themedRow(SidebarRow.item(.channel(c.id)), selection: cursor)
+                        .channelReadMenu(c)                               // while it has something unread (MB-623)
                 }
             }
         }
@@ -810,6 +816,10 @@ struct Sidebar: View {
         .draggable(URL(string: "pointman://channel/\(c.id)")!)
         .dropDestination(for: URL.self) { urls, _ in drop(urls, on: row) } isTargeted: { target(row, $0) }
         .contextMenu {
+            if c.unread > 0 || c.mentions > 0 {               // MB-623
+                ChannelReadItem(channel: c)
+                Divider()
+            }
             Button("Rename Channel…") { heading = nil; nav.sidebar = .channel(c.id); startRename() }
             Button("Delete Channel…") { deleting = c }
             Divider()
@@ -865,6 +875,7 @@ extension Sidebar {
         case "sidebar.open":
             if let heading { if isFolded(heading) { toggle(heading) } } else if let pointed { openPanel(pointed) } else { open() }
         case "sidebar.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
+        case "sidebar.mention": mentionKey()
         case "sidebar.fold": foldKey()
         case "sidebar.new_group": newGroup(with: selectedChannel?.id)
         case "sidebar.rename": startRename()
@@ -891,6 +902,12 @@ extension Sidebar {
     }
 
     private func open() { NotificationCenter.default.post(name: .keyAction, object: "focus.threads") }
+
+    /// @ on a channel's row: its next mention of you that you haven't seen, as its @N opens it (MB-610).
+    private func mentionKey() {
+        guard heading == nil, pointed == nil, case .channel(let id)? = nav.sidebar else { return }
+        Task { if let url = await model.nextMention(in: id) { openURL(url) } }
+    }
 }
 
 struct SidebarChannelRow: View {
@@ -909,7 +926,7 @@ struct SidebarChannelRow: View {
                 .fontWeight(channel.unread > 0 ? .semibold : .regular)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            CountBadge(unread: channel.unread, mentions: channel.mentions)
+            ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
         }
         .help(channel.topic ?? channel.title)
     }

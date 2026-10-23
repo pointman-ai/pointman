@@ -259,6 +259,10 @@ private struct StackedPane: View {
                                  open: { tiles.open($0, beside: panel.id) },
                                  drop: { _ in })
                 })
+                // a workflow's instructions on top (FLOW-4), under the pane's bar
+                .paneInstructions(panel) { [tiles, id = panel.id] in
+                    if let c = tiles.tree.panel(id)?.content { tiles.set(id, content: c.withoutInstructions) }
+                }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
         .background { SkyBackground().ignoresSafeArea() }

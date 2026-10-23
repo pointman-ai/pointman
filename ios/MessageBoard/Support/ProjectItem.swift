@@ -9,9 +9,13 @@ import SwiftUI
 struct ProjectItemView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    /// the sheet it's in, if it's in one (CardSheet, iOS): its asks show over it
+    @Environment(\.closeCardSheet) private var closeCardSheet
     let id: String
     @State private var moves: [BoardV1.Move] = []
     @State private var failed: String?
+    /// core hasn't it for you (deleted elsewhere, or not yours to see): a link to it still opens here, and says so
+    @State private var notThere = false
     /// the first comment, before the item has a thread
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
@@ -51,11 +55,13 @@ struct ProjectItemView: View {
             if model.projects.deleted.contains(key) {
                 deletedNote
             } else if let item {
-                if let n = Self.number(item.thread) {
+                if let n = Self.number(item.threadKey) {
                     ThreadView(threadId: n, lead: AnyView(card(item)), events: events, title: item.ref ?? item.title)
                 } else {
                     noThreadYet(item)
                 }
+            } else if notThere {
+                notThereNote
             } else if let failed {
                 LoadFailedView(failure: LoadFailure(message: failed, offline: false)) { await load() }
                     .background { SkyBackground() }
@@ -102,6 +108,19 @@ struct ProjectItemView: View {
         .accessibilityIdentifier("task-deleted")
     }
 
+    /// A link to a task core hasn't for you (MB-610): it opens, and says why there's nothing to show.
+    private var notThereNote: some View {
+        VStack(spacing: Space.s) {
+            Image(systemName: "questionmark.circle").font(.title2).foregroundStyle(.secondary)
+            Text("\(id.hasPrefix("item_") ? "This task" : id) isn't there").font(.headline)
+            Text("It was deleted, or isn't yours to see").font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { SkyBackground() }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("task-not-there")
+    }
+
     // MARK: the card
 
     /// What it is, above its comments.
@@ -111,9 +130,9 @@ struct ProjectItemView: View {
             words(item)
             fields(item)
             if let rules = item.doneWhen, !rules.isEmpty { doneWhen(item, rules) }
-            if let needs = item.needs, !needs.isEmpty { section("Needs") { list(needs) } }
-            if !(item.links ?? []).isEmpty || Self.canOpenIssue(item) {
-                section("Links and PRs") { linkList(item.links ?? [], openIssue: Self.canOpenIssue(item)) }
+            if !item.needRefs.isEmpty { section("Needs") { list(item.needRefs) } }
+            if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
+                section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
             if (item.postCount ?? 0) > 0 {               // posts about it in other threads (MB-526)
                 #if os(macOS)
@@ -171,10 +190,10 @@ struct ProjectItemView: View {
     private func more(_ item: BoardV1.Item) -> some View {
         Menu {
             TaskCloseItems(item: item)
-            if let ref = item.ref {
-                Divider()
-                Button("Copy \(ref)") { copy(ref) }
-            }
+            Divider()
+            Button("Open a Reference…") { model.askReferences(item.id, inSheet: closeCardSheet != nil) }   // ⌥⌘L on the Mac
+                .disabled(model.references(of: item.id).isEmpty)
+            if let ref = item.ref { Button("Copy \(ref)") { copy(ref) } }
         } label: {
             Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
                 .frame(width: 36, height: 36)
@@ -212,15 +231,15 @@ struct ProjectItemView: View {
 
     private func fields(_ item: BoardV1.Item) -> some View {
         VStack(spacing: 0) {
-            if let owner = item.owner { row("Owner") { person(owner) } }
-            if let doers = item.doers, !doers.isEmpty { row("Doing it") { HStack { ForEach(doers, id: \.self) { person($0) } } } }
-            if let reviewers = item.reviewers, !reviewers.isEmpty { row("Reviewers") { HStack { ForEach(reviewers, id: \.self) { person($0) } } } }
-            if let parent = item.parent, let up = model.projects.items[parent] { row("Under") { Text(up.title).lineLimit(1) } }
-            if let sprint = item.sprint { row("Sprint") { Text(sprint) } }
-            if let milestone = item.milestone { row("Milestone") { Text(milestone) } }
+            if let owner = item.ownerRef { row("Owner") { person(owner) } }
+            if !item.doerRefs.isEmpty { row("Doing it") { HStack { ForEach(item.doerRefs, id: \.self) { person($0) } } } }
+            if !item.reviewerRefs.isEmpty { row("Reviewers") { HStack { ForEach(item.reviewerRefs, id: \.self) { person($0) } } } }
+            if let parent = item.parentRef { row("Under") { under(parent) } }
+            if let sprint = item.sprintName { row("Sprint") { Text(sprint) } }
+            if let milestone = item.milestoneName { row("Milestone") { Text(milestone) } }
             if let priority = item.priority { row("Priority") { Text(priority.capitalized) } }
             if let target = item.deadline ?? item.target { row(item.deadline == nil ? "Target" : "Deadline") { Text(target) } }
-            if let labels = item.labels, !labels.isEmpty { row("Labels") { Text(labels.joined(separator: ", ")).lineLimit(2) } }
+            if !item.labelNames.isEmpty { row("Labels") { Text(item.labelNames.joined(separator: ", ")).lineLimit(2) } }
         }
         .card()
     }
@@ -264,11 +283,60 @@ struct ProjectItemView: View {
         .overlay(alignment: .bottom) { Divider().padding(.leading, Space.m) }
     }
 
-    private func person(_ handle: String) -> some View {
-        HStack(spacing: 6) {
-            Avatar(member: model.members.first { $0.handle == handle }, size: 22)
-            Text(handle)
+    /// someone on it: their face and handle, opening their profile (MB-610); an agent that's gone, or someone who's left,
+    /// drawn closed
+    private func person(_ ref: ItemRef) -> some View {
+        let p = TaskReferences.person("", ref)
+        let handle = String(p.name.dropFirst())
+        return RefLink(p.url ?? Ref.member(handle)) {
+            HStack(spacing: 6) {
+                Avatar(member: model.members.first { $0.handle == handle }, size: 22)
+                Text(handle).foregroundStyle(p.closed ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.new))
+            }
+            .contentShape(Rectangle())
         }
+        #if os(macOS)
+        .help("Open \(handle)'s profile")
+        #endif
+        .accessibilityLabel(handle)
+        .accessibilityHint("Opens their profile")
+    }
+
+    /// a task a field names, as it stands (TaskReferences.task): core's word for it, else what's loaded or known gone
+    private func refer(_ role: String, _ ref: ItemRef) -> TaskReference {
+        TaskReferences.task(role, ref, find: { [projects = model.projects] in projects.item($0) }, missing: model.projects.missing)
+    }
+
+    /// a reference's row, opening it where it has an address (one that's not yours to see in another workspace has none)
+    @ViewBuilder private func opens(_ ref: TaskReference, @ViewBuilder _ label: () -> some View) -> some View {
+        if let url = ref.url {
+            RefLink(url) { label() }
+        } else {
+            label()
+        }
+    }
+
+    /// What it's under: the parent's ref and title, opening its card; looked up when it isn't loaded, and still a link
+    /// when core hasn't it for you, saying so.
+    private func under(_ parent: ItemRef) -> some View {
+        let up = refer("Under", parent)
+        let named = up.standing != .unknown && up.name != parent.id     // a ref to show, not a bare item_ id
+        return opens(up) {
+            HStack(spacing: 6) {
+                if let column = up.column { ColumnDot(column: column, size: 9) }
+                if named { Text(up.name).monospacedDigit().foregroundStyle(.secondary) }
+                Text(up.title ?? up.note ?? "Its parent")
+                    .foregroundStyle(up.closed ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.new))
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .help(up.url == nil ? "Not yours to see" : "Open \(named ? up.name : "the task it's under")")
+        #endif
+        .accessibilityLabel("Under \([named ? up.name : nil, up.title ?? up.note].compactMap { $0 }.joined(separator: ", "))")
+        .accessibilityHint(up.url == nil ? "" : "Opens it")
+        .accessibilityIdentifier("task-under")
     }
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -280,25 +348,43 @@ struct ProjectItemView: View {
         }
     }
 
-    private func list(_ refs: [String]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(refs, id: \.self) { ref in
-                let other = model.projects.items.values.first { $0.ref == ref || $0.id == ref }
-                HStack(spacing: Space.s) {
-                    if let other, let column = ProjectColumn(rawValue: other.category) { ColumnDot(column: column) }
-                    Text(ref).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
-                    Text(other?.title ?? "").font(.subheadline).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if let other { Text(other.state).font(.caption).foregroundStyle(.secondary) }
+    /// What it needs, each opening its card (MB-610): its state beside it; one that's done looks closed, and one core
+    /// hasn't for you, or that isn't yours to see, says so.
+    private func list(_ refs: [ItemRef]) -> some View {
+        let needs = refs.map { refer("Needs", $0) }
+        return VStack(spacing: 0) {
+            ForEach(Array(needs.enumerated()), id: \.offset) { i, need in
+                opens(need) {
+                    HStack(spacing: Space.s) {
+                        if let column = need.column { ColumnDot(column: column) }
+                        else { Image(systemName: need.closed ? "questionmark.circle" : "circle.dashed").foregroundStyle(.tertiary) }
+                        Text(need.name).font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(need.url == nil || need.standing == .missing ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.new))
+                        Text(need.title ?? (need.standing == .missing || need.standing == .noAccess ? need.note ?? "" : ""))
+                            .font(.subheadline).foregroundStyle(need.title == nil || need.standing == .done ? .secondary : .primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if let words = need.stateWords { Text(words).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .padding(.horizontal, Space.m).frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, Space.m).frame(minHeight: 40)
+                .hoverTarget()
+                #if os(macOS)
+                .help(need.url == nil ? "Not yours to see" : "Open \(need.name)")
+                #endif
+                .accessibilityLabel([need.name, need.title, need.stateWords ?? (need.title == nil ? need.note : nil)].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHint(need.url == nil ? "" : "Opens it")
+                .accessibilityIdentifier("task-needs-\(need.name)")
+                .overlay(alignment: .bottom) { if i < needs.count - 1 { Divider().padding(.leading, Space.m) } }
             }
         }
         .card()
     }
 
-    private func linkList(_ links: [String], openIssue: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func linkList(_ refs: [ItemRef], openIssue: Bool) -> some View {
+        let links = refs.compactMap(TaskReferences.link)
+        return VStack(alignment: .leading, spacing: 0) {
             if openIssue {                           // gone once an issue is linked
                 Button { openOnGitHub() } label: {
                     HStack(spacing: Space.s) {
@@ -319,11 +405,13 @@ struct ProjectItemView: View {
                 .hoverTarget()
                 .accessibilityIdentifier("open-on-github")
             }
-            ForEach(links, id: \.self) { link in
-                Button { if let url = URL(string: link) { openURL(url) } } label: {
+            ForEach(links) { ref in
+                let link = ref.url?.absoluteString ?? ""
+                Button { if let url = ref.url { openURL(url) } } label: {
                     HStack(spacing: Space.s) {
                         Image(systemName: link.contains("/pull/") ? "arrow.triangle.pull" : link.contains("/issues/") ? "smallcircle.filled.circle" : "link").foregroundStyle(.secondary)
-                        Text(Self.short(link)).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                        Text(ref.name).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(ref.closed ? .secondary : .primary)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, Space.m).frame(minHeight: 40)
@@ -387,8 +475,8 @@ struct ProjectItemView: View {
                 .frame(width: 26, height: 26).background(.quaternary.opacity(0.5), in: Circle())
                 .frame(width: Self.avatar)
             VStack(alignment: .leading, spacing: 1) {
-                Self.headline(m).font(.subheadline).strikethrough(m.undoneAt != nil)
-                Text(Self.why(m, undoneBy: undoneBy)).font(.caption).foregroundStyle(.secondary)
+                Self.headline(m, linked: true).font(.subheadline).strikethrough(m.undoneAt != nil)
+                Text(MessageText.attributed(Self.why(m, undoneBy: undoneBy))).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if latest, m.undoneAt == nil {
@@ -440,10 +528,14 @@ struct ProjectItemView: View {
         return "arrow.right"
     }
 
-    /// "pm moved it to In review", "Moved to Done on evidence"
-    static func headline(_ m: BoardV1.Move) -> Text {
+    /// "pm moved it to In review", "Moved to Done on evidence"; `linked`, who moved it opens their profile (MB-610)
+    static func headline(_ m: BoardV1.Move, linked: Bool = false) -> Text {
         let to = Text(m.toState).fontWeight(.semibold)
-        if let by = m.by { return Text("\(Text(by).fontWeight(.semibold)) moved it to \(to)") }
+        if let by = m.by {
+            var name = AttributedString(by)
+            if linked { name.link = Ref.member(by) }
+            return Text("\(Text(name).fontWeight(.semibold)) moved it to \(to)")
+        }
         return Text("Moved to \(to) on evidence")
     }
 
@@ -485,10 +577,16 @@ struct ProjectItemView: View {
             let v1 = BoardV1(api)
             async let got = v1.item(id, in: ws)
             async let log = v1.moves(of: id, in: ws)
-            model.projects.took(try await got)
+            let it = try await got
+            model.projects.took(it)
             let fresh = try await log
             if fresh != moves { moves = fresh }
             failed = nil
+            notThere = false
+            let strings = (it.needRefs + [it.parentRef].compactMap { $0 }).compactMap(\.string)   // a Ref says where it stands itself
+            await model.projects.lookUp(strings, api: api, ws: ws)
+        } catch let failure as BoardV1.Failure where (failure.status == 404 || failure.status == 403) && item == nil {
+            notThere = true
         } catch {
             if item == nil { failed = LoadFailure(error).message }
         }
@@ -507,7 +605,7 @@ struct ProjectItemView: View {
 
     /// Only a task gets its own issue, and only one: the button goes once an issue is linked.
     static func canOpenIssue(_ item: BoardV1.Item) -> Bool {
-        item.level == "task" && !(item.links ?? []).contains { $0.contains("github.com/") && $0.contains("/issues/") }
+        item.level == "task" && !item.linkStrings.contains { $0.contains("github.com/") && $0.contains("/issues/") }
     }
 
     /// Makes the task's issue, then opens it. Core says why when it can't (the App isn't installed,
@@ -692,7 +790,14 @@ struct TaskPostsSection: View {
     private func row(_ e: TaskPosts.Entry) -> some View {
         Button { open(e) } label: {
             HStack(alignment: .top, spacing: Space.s) {
-                Avatar(member: e.message.author, size: 22)
+                if let handle = e.message.author?.handle {        // their profile (MB-610)
+                    RefLink(Ref.member(handle)) { Avatar(member: e.message.author, size: 22) }
+                        #if os(macOS)
+                        .help("Open \(handle)'s profile")
+                        #endif
+                } else {
+                    Avatar(member: e.message.author, size: 22)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(e.message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -777,6 +882,235 @@ struct TaskPostsSection: View {
         return .handled
     }
     #endif
+}
+
+// MARK: what it refers to (MB-610)
+
+/// One thing a task refers to, as its card links it and the Mac's picker lists it (James, thread 2141 [18715]): a task it
+/// needs, the one it's under, the original it duplicates, a task its words name, its people, its links. Each has the
+/// link that opens it, and where it stands: a task that's done or not there still opens, and says so. Core's Refs
+/// (MB-611) say where it stands themselves; from the old strings it's looked up.
+struct TaskReference: Identifiable, Equatable {
+    enum Kind: Equatable { case task, person, link }
+    /// where it stands: open, closed (done, ended), not there (deleted), not yours to see, or not known yet (a string
+    /// not looked up)
+    enum Standing: Equatable { case open, done, missing, noAccess, unknown }
+
+    /// "Needs", "Under", "Duplicate of", "In its words", "Owner", "Doing it", "Reviewer", "Link"
+    let role: String
+    let kind: Kind
+    /// "MB-12", "@shipwright", "pointman #42"; for one that's not yours to see, only what was written
+    let name: String
+    /// the task's title or a person's name; never for one that's not yours to see
+    var title: String? = nil
+    /// the task's state's words ("Todo", "Done")
+    var stateWords: String? = nil
+    /// where it opens; nil when there's nowhere (not yours to see, in another workspace)
+    let url: URL?
+    var standing: Standing = .open
+    /// its column's dot, when it's a task whose category is known
+    var column: ProjectColumn? = nil
+    var id: String { "\(role) \(url?.absoluteString ?? name)" }
+
+    /// what it says beside its name: "Live clients · Todo", "Not found: deleted, or not yours to see"
+    var note: String? {
+        switch standing {
+        case .open, .done: [title, stateWords].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
+        case .missing: Self.notFound
+        case .noAccess: "Not yours to see"
+        case .unknown: nil
+        }
+    }
+
+    /// done, gone or not yours: drawn closed, not in the accent
+    var closed: Bool { standing == .done || standing == .missing || standing == .noAccess }
+
+    static let notFound = "Not found: deleted, or not yours to see"
+
+    var symbol: String {
+        switch kind {
+        case .task:
+            switch standing {
+            case .done: "checkmark.circle"
+            case .missing, .noAccess: "questionmark.circle"
+            default: "circle.dashed"
+            }
+        case .person: "person.crop.circle"
+        case .link: url?.absoluteString.contains("/pull/") == true ? "arrow.triangle.pull" : "link"
+        }
+    }
+}
+
+enum TaskReferences {
+    /// Everything `item` refers to, in its card's order: Needs, Under, Duplicate of, the tasks its words name, its
+    /// people, then its links. `find` gives a loaded task by ref or id, `missing` the ones core hasn't for you, and
+    /// `name` a member's name by handle.
+    static func of(_ item: BoardV1.Item, find: (String) -> BoardV1.Item? = { _ in nil }, missing: Set<String> = [],
+                   name: (String) -> String? = { _ in nil }, keys: Set<String> = TaskRefs.keys) -> [TaskReference] {
+        var out: [TaskReference] = []
+        func add(_ role: String, _ ref: ItemRef) {
+            let t = task(role, ref, find: find, missing: missing)
+            guard (ref.string ?? ref.id) != item.id, t.name != item.ref,
+                  !out.contains(where: { $0.kind == .task && $0.name == t.name }) else { return }
+            out.append(t)
+        }
+        for ref in item.needRefs { add("Needs", ref) }
+        if let parent = item.parentRef { add("Under", parent) }
+        for ref in item.duplicateRefs.prefix(1) { add("Duplicate of", ref) }
+        for ref in TaskRefs.refs(in: item.body ?? "", keys: keys) { add("In its words", ItemRef(ref)) }
+        var people: [(String, ItemRef)] = item.ownerRef.map { [("Owner", $0)] } ?? []
+        people += item.doerRefs.map { ("Doing it", $0) } + item.reviewerRefs.map { ("Reviewer", $0) }
+        for (role, ref) in people {
+            let p = person(role, ref, name: name)
+            if !out.contains(where: { $0.kind == .person && $0.name == p.name }) { out.append(p) }
+        }
+        out += item.linkRefs.compactMap(link)
+        return out
+    }
+
+    /// A task a field names, as it stands: core's word for it when it came as a Ref, else what's loaded or known gone.
+    static func task(_ role: String, _ ref: ItemRef, find: (String) -> BoardV1.Item? = { _ in nil },
+                     missing: Set<String> = []) -> TaskReference {
+        let other = find(ref.string ?? ref.id) ?? ref.name.flatMap(find)
+        if let state = ref.state {                      // core's Ref: its words, its address
+            if state == .noAccess {                     // only what was written, never its title
+                return TaskReference(role: role, kind: .task, name: ref.label ?? ref.name ?? ref.id, url: ref.url,
+                                     standing: .noAccess)
+            }
+            let name = other?.ref ?? ref.name ?? ref.label ?? ref.id
+            let title = other?.title ?? ref.label.map { Self.title($0, after: name) }
+            let standing: TaskReference.Standing = state == .done ? .done : state == .missing ? .missing : .open
+            let column = other.flatMap { ProjectColumn(rawValue: $0.category) } ?? (state == .done ? .done : nil)
+            return TaskReference(role: role, kind: .task, name: name, title: standing == .missing ? nil : title,
+                                 stateWords: other?.state ?? (state == .done ? ProjectColumn.done.title : nil),
+                                 url: ref.url ?? Ref.item(name), standing: standing, column: column)
+        }
+        let key = ref.key
+        let standing: TaskReference.Standing = other.map { ProjectsModel.closed($0.category) ? .done : .open }
+            ?? (missing.contains(key) ? .missing : .unknown)
+        let name = other?.ref ?? key
+        return TaskReference(role: role, kind: .task, name: name, title: other?.title, stateWords: other?.state,
+                             url: Ref.item(name), standing: standing, column: other.flatMap { ProjectColumn(rawValue: $0.category) })
+    }
+
+    /// Someone on it: their handle, their name, their profile; one whose agent has gone (done) or who's left (missing)
+    /// still opens.
+    static func person(_ role: String, _ ref: ItemRef, name: (String) -> String? = { _ in nil }) -> TaskReference {
+        let handle = ref.key.hasPrefix("@") ? String(ref.key.dropFirst()) : ref.key
+        let standing: TaskReference.Standing = switch ref.state {
+        case .done?: .done
+        case .missing?: .missing
+        case .noAccess?: .noAccess
+        default: .open
+        }
+        return TaskReference(role: role, kind: .person, name: "@\(handle)", title: name(handle),
+                             url: ref.url ?? Ref.member(handle), standing: standing)
+    }
+
+    /// A link it has (a PR, a thread, a file, a page), by its address; core's label when it came as a Ref.
+    static func link(_ ref: ItemRef) -> TaskReference? {
+        guard let url = ref.url ?? URL(string: ref.key), url.scheme != nil else { return nil }
+        let standing: TaskReference.Standing = ref.state == .missing ? .missing : ref.state == .noAccess ? .noAccess : .open
+        return TaskReference(role: "Link", kind: .link, name: ref.label ?? ProjectItemView.short(url.absoluteString), url: url,
+                             standing: standing)
+    }
+
+    /// "VOICE-1 · Voice calls" after "VOICE-1" → "Voice calls"; a label that doesn't start with it, as it is
+    static func title(_ label: String, after name: String) -> String {
+        guard label.hasPrefix(name) else { return label }
+        let rest = label.dropFirst(name.count).drop { $0 == " " || $0 == "·" }
+        return rest.isEmpty ? label : String(rest)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+extension AppModel {
+    /// What `id` refers to, as the board has it now.
+    func references(of id: String) -> [TaskReference] {
+        guard let item = projects.item(id) else { return [] }
+        return TaskReferences.of(item, find: { [projects] in projects.item($0) }, missing: projects.missing,
+                                 name: { handle in members.first { $0.handle == handle }?.name },
+                                 keys: Set(projects.projects.compactMap(\.ref)).union(TaskRefs.keys))
+    }
+
+    /// Open a Reference…: the task's references in a picker (the Mac's ⌥⌘L, a card's ⋯).
+    func askReferences(_ id: String, inSheet: Bool = false) {
+        guard let it = projects.item(id) else { return }
+        taskAsked = TaskAsk(kind: .references, item: it.id, ref: it.ref, title: it.title, inSheet: inSheet)
+    }
+}
+
+/// Open a Reference…: what a task refers to, by keyboard (KeyPicker): type to find one by its name, title or role,
+/// Return opens it as its link opens, Esc backs out. A task that's done or not there still opens, and says so.
+struct ReferencePicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    #if os(iOS)
+    /// asked over a card's sheet (CardSheet): it goes too, so what's opened isn't behind it
+    @Environment(\.closeCardSheet) private var closeCardSheet
+    #endif
+    let ask: TaskAsk
+
+    private var refs: [TaskReference] { model.references(of: ask.item) }
+
+    var body: some View {
+        #if os(macOS)
+        picker
+            .padding(Space.xl)
+            .frame(width: 460)
+        #else
+        NavigationStack {
+            picker
+                .padding(.horizontal, Space.l)
+                .navigationTitle("References")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        #endif
+    }
+
+    private var picker: some View {
+        KeyPicker(title: Self.title(ask), prompt: "Find a reference", rows: refs.map(Self.row),
+                  pick: { row, _ in
+                      guard let ref = refs.first(where: { $0.id == row.id }), let url = ref.url else { return }
+                      dismiss()
+                      open(url)
+                  }, back: { dismiss() })
+            .overlay { if refs.isEmpty { Text("It doesn't refer to anything yet").foregroundStyle(.secondary) } }
+            .accessibilityIdentifier("reference-picker")
+    }
+
+    /// As a link to it opens. On iOS the picker's sheet hangs off the window's root, outside RootView's openURL, so the
+    /// board's own links go to the app's routes from here.
+    private func open(_ url: URL) {
+        #if os(iOS)
+        guard let route = AppModel.route(for: url) else { return openURL(url) }
+        closeCardSheet?()
+        model.openLink(route)
+        #else
+        openURL(url)
+        #endif
+    }
+
+    /// "MB-12 refers to…"
+    static func title(_ ask: TaskAsk) -> String { "\(ask.name) refers to…" }
+
+    /// A reference's row: its name and what it is, its role beside it ("Needs · not found").
+    static func row(_ ref: TaskReference) -> KeyPick {
+        let said = ref.kind == .link || ref.standing == .missing || ref.standing == .noAccess
+        let title = [ref.name, said ? nil : ref.note].compactMap { $0 }.joined(separator: " · ")
+        let detail = switch ref.standing {
+        case .missing: "\(ref.role) · not found"
+        case .noAccess: "\(ref.role) · not yours to see"
+        default: ref.role
+        }
+        return KeyPick(id: ref.id, title: title, detail: detail, mark: .symbol(ref.symbol), also: ref.role,
+                       unavailable: ref.url == nil ? "\(ref.role) · not yours to see" : nil)
+    }
 }
 
 private extension View {

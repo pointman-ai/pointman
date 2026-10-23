@@ -180,6 +180,13 @@ enum TaskRefs {
         }
         return out
     }
+
+    /// The task refs a text links, in order, each once ("Needs MB-12, then MB-14" → MB-12, MB-14).
+    static func refs(in text: String, keys: Set<String> = TaskRefs.keys) -> [String] {
+        var seen = Set<String>()
+        return linkify(text, keys: keys).matches(of: /\]\(pointman:\/\/item\/([A-Z][A-Z0-9]*-\d+)\)/)
+            .map { String($0.1) }.filter { seen.insert($0).inserted }
+    }
 }
 
 /// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
@@ -215,6 +222,8 @@ enum BoardLinks {
             return channel(id) ?? "channel \(id)"
         case .profile(let handle):
             return "@\(handle)"
+        case .node(let name):
+            return name
         default:
             return nil
         }

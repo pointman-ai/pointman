@@ -86,12 +86,12 @@ struct MessageText: View {
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys,
-                           channel: (Int) -> String? = BoardLinks.channelName) -> AttributedString {
+                           channel: (Int) -> String? = BoardLinks.channelName,
+                           person: (String) -> Bool = MentionLinks.known) -> AttributedString {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
-                                                 with: "**@$1**", options: .regularExpression)
+        let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)
@@ -137,6 +137,8 @@ enum TextMemo {
         let context: Context
         let threads: [Int: BoardLinks.Place?]
         let channels: [Int: String?]
+        /// the @names it asked whether the app knows (a link to their profile, or bold words)
+        let people: [String: Bool]
         let text: AttributedString
         /// it links to GitHub or an extension's service (PillText draws it)
         let pills: Bool
@@ -149,18 +151,21 @@ enum TextMemo {
     static func attributed(_ text: String, _ context: Context,
                            thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
         if let m = made[text], m.context == context, m.threads.allSatisfy({ thread($0.key) == $0.value }),
-           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }) {
+           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
+           m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
         }
         var threads: [Int: BoardLinks.Place?] = [:]
         var channels: [Int: String?] = [:]
+        var people: [String: Bool] = [:]
         let out = MessageText.attributed(text, titles: context.titles, me: context.me,
                                          thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
                                          here: context.here, links: context.links, tasks: context.tasks,
-                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name })
+                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name },
+                                         person: { h in let known = MentionLinks.known(h); people[h] = known; return known })
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, threads: threads, channels: channels, text: out, pills: pills)
+        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills)
         return (out, pills)
     }
 
@@ -220,8 +225,8 @@ struct MessageRow: View {
     /// the post's code blocks, which take sideways drags themselves
     @State private var codeFrames: [CGRect] = []
 
-    /// the task chip it shows (MB-526): none on a deleted post
-    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+    /// the task chips it shows (MB-526, MB-618): none on a deleted post
+    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
 
     /// Name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the largest text sizes the
     /// time goes under the name: side by side in a narrow column (an iPad's tiles), each broke mid-word (iobugs, thread 7376)
@@ -250,17 +255,17 @@ struct MessageRow: View {
             }
             VStack(alignment: .leading, spacing: Space.xs) {
                 if let pin { PinMark(kind: pin) }
-                if showHeader, let chip {
-                    // its task beside the name and time where they fit, else under them: squeezed, the time broke
+                if showHeader, !chips.isEmpty {
+                    // its tasks beside the name and time where they fit, else under them: squeezed, the time broke
                     // a letter to a line
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
-                        VStack(alignment: .leading, spacing: Space.xs) { header; TaskChip(task: chip) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
+                        VStack(alignment: .leading, spacing: Space.xs) { header; PostTaskChips(tasks: chips) }
                     }
                 } else if showHeader {
                     header
-                } else if let chip {
-                    TaskChip(task: chip)                       // under the one before it, by the same person
+                } else if !chips.isEmpty {
+                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -394,8 +399,12 @@ struct MessageRow: View {
                 }
             } label: { Label(on ? "Unfollow side thread" : "Follow side thread", systemImage: on ? "bell.slash" : "bell") }
         }
-        if let task = message.task, let link = task.link, !message.deleted {
-            Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
+        if !message.deleted {
+            ForEach(message.tasks, id: \.id) { task in
+                if let link = task.link {
+                    Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
+                }
+            }
         }
         if inThread {                                   // Pin, Unpin, Pin with side thread (MB-624)
             PinMenuItems(message: message, sideRoot: sideRoot)

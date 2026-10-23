@@ -163,7 +163,7 @@ struct GanttChart: View {
     private var sprints: [BoardV1.Sprint] {
         guard let key = scope.project else { return [] }
         let team = projects.projects.first { $0.ref == key }?.team
-        let named = Set((projects.boards[key] ?? []).compactMap { projects.items[$0]?.sprint })
+        let named = Set((projects.boards[key] ?? []).compactMap { projects.items[$0]?.sprintName })
         return projects.sprints.filter { s in (team != nil && s.team == team) || (team == nil && named.contains(s.name)) }
     }
 
@@ -1138,9 +1138,13 @@ struct GanttNameRow: View, Equatable {
                         Text(row.title).font(row.kind == .epic ? .subheadline.weight(.semibold) : .subheadline)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if let owner = row.item?.owner {             // only on the row hovered or picked, its room kept
-                            Avatar(member: model.members.first { $0.handle == owner }, size: 18)
+                        if let owner = row.item?.ownerHandle {             // only on the row hovered or picked, its room kept
+                            RefLink(Ref.member(owner)) { Avatar(member: model.members.first { $0.handle == owner }, size: 18) }
+                                #if os(macOS)
+                                .help("Open \(owner)'s profile")
+                                #endif
                                 .opacity(focus.row == row.id ? 1 : 0)
+                                .allowsHitTesting(focus.row == row.id)  // opens their profile once it shows (MB-610)
                         }
                     } else {
                         Spacer(minLength: 0)

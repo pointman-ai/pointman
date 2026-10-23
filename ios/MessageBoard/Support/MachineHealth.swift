@@ -73,7 +73,7 @@ enum MachineHealth {
                                       title: n == 1 ? "\(last.name)'s run failed" : "\(n) agent runs failed today",
                                       detail: "\(n == 1 ? "" : "\(last.name): ")\(last.error ?? "it stopped") · \(Fmt.ago(last.finishedAt ?? last.startedAt))",
                                       at: last.finishedAt ?? last.startedAt,
-                                      route: last.threadId.map { .thread($0, focus: nil) }))
+                                      route: last.threadId.map { .thread($0, focus: last.triggerMessageId) }))     // at the post that started it (MB-610)
         }
         let waiting = keys.filter { $0.status != "approved" }
         if !waiting.isEmpty {

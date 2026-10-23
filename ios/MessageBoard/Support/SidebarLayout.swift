@@ -21,7 +21,11 @@ struct SidebarLayout: Equatable {
     enum Item: String, CaseIterable {
         case today
         case needsYou = "needs_you"
-        case inbox, extensions, board, projects, usage, machines, pinned
+        case inbox, extensions, board, projects, usage, machines
+        /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
+        case workflows
+        /// your pinned posts and side threads (MB-624, Support/PostPins.swift)
+        case pinned
     }
 
     /// Pinned before Board (MB-624: James asked for a Pinned panel, so it's there without a trip to Settings)

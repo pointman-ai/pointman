@@ -1,0 +1,404 @@
+import SwiftUI
+import XCTest
+@testable import MessageBoard
+
+/// What a post, the sidebar and the lists name opens it (MB-610; James, thread 2141 [18715]: "every reference item (in
+/// general everywhere) should be clickable to open that referenced object"): a channel's @N opens its mentions of you,
+/// the first you haven't seen and then each next one ([18716]), and each new link goes where its object is.
+@MainActor
+final class RefPostsTests: XCTestCase {
+    private func thread(_ id: Int, mentions: Int, readThrough: Int?, channel: Int = 3) -> ForumThread {
+        ForumThread(id: id, channelId: channel, title: "Thread \(id)", author: nil, createdAt: 1, kind: "message", lastPostId: nil,
+                    lastPostAt: 1, replyCount: 0, unread: mentions, mentions: mentions, preview: "", lastPost: nil, attachments: [],
+                    attachmentCount: 0, sync: nil, readThrough: readThrough)
+    }
+
+    private func mention(_ id: Int, thread: Int, channel: Int = 3, of who: [String] = ["james"]) -> InboxItem {
+        let m = Message(id: id, channelId: channel, threadId: thread == id ? nil : thread, author: nil, body: "@james look",
+                        kind: "message", meta: [:], createdAt: 1, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil,
+                        attachments: [], attachmentCount: 0, reactions: [], mentions: who)
+        return InboxItem(why: "mention", message: m, unread: false, threadId: thread)
+    }
+
+    // MARK: the posts behind a channel's @N
+
+    /// core counts the posts that mention you past where you've read their thread to: those, oldest first, from the
+    /// inbox; not the ones you'd read, nor another channel's, nor ones that mention someone else
+    func testUnseenAreTheMentionsPastWhereYouveRead() {
+        let threads = [thread(100, mentions: 2, readThrough: 120), thread(200, mentions: 1, readThrough: nil),
+                       thread(300, mentions: 0, readThrough: 310), thread(400, mentions: 1, readThrough: 1, channel: 4)]
+        let inbox = [mention(130, thread: 100), mention(110, thread: 100), mention(125, thread: 100),     // 110 read
+                     mention(200, thread: 200),                                                           // its first post
+                     mention(305, thread: 300), mention(410, thread: 400, channel: 4),
+                     mention(140, thread: 100, of: ["loupe"])]
+        let stops = MentionWalk.unseen(in: 3, threads: threads, inbox: inbox, me: "James")
+        XCTAssertEqual(stops.map(\.post), [125, 130, 200])
+        XCTAssertEqual(stops.first?.url.absoluteString, "pointman://thread/100?post=125")
+        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://thread/200?post=200")
+    }
+
+    /// as many as core counts, the newest of them; a thread whose mentions aren't in the inbox's page opens itself, at
+    /// the first post you haven't read, in its place
+    func testAThreadWithoutItsPostsOpensAtWhereYouStopped() {
+        let threads = [thread(100, mentions: 1, readThrough: 99), thread(150, mentions: 2, readThrough: 160)]
+        let stops = MentionWalk.unseen(in: 3, threads: threads, inbox: [mention(101, thread: 100), mention(120, thread: 100)],
+                                       me: "james")
+        XCTAssertEqual(stops.map(\.post), [120, nil])
+        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://thread/150")
+    }
+
+    /// the first click opens the oldest; each one after the next, the walk keeping those its open marked read; all
+    /// opened, it starts over from what's unseen then; none, nothing
+    func testEachClickOpensTheNext() {
+        let a = MentionStop(thread: 100, post: 125, order: 125), b = MentionStop(thread: 100, post: 130, order: 130)
+        let c = MentionStop(thread: 200, post: 200, order: 200)
+        var walk = MentionWalk()
+        let t0 = Date(timeIntervalSince1970: 1_792_000_000)
+        XCTAssertEqual(walk.next(fresh: [a, b, c], now: t0), a)
+        // opening thread 100 marked it read: core no longer counts 130, but it's next
+        XCTAssertEqual(walk.next(fresh: [c], now: t0 + 5), b)
+        // a new mention while walking falls in its place
+        let d = MentionStop(thread: 100, post: 500, order: 500)
+        XCTAssertEqual(walk.next(fresh: [c, d], now: t0 + 10), c)
+        XCTAssertEqual(walk.next(fresh: [d], now: t0 + 15), d)
+        XCTAssertEqual(walk.next(fresh: [d], now: t0 + 20), d, "all opened: from the first unseen again")
+        XCTAssertNil(walk.next(fresh: [], now: t0 + 25))
+        XCTAssertEqual(walk, MentionWalk())
+    }
+
+    /// a walk left alone for a quarter of an hour starts over
+    func testAWalkLeftAloneStartsOver() {
+        let a = MentionStop(thread: 100, post: 125, order: 125), b = MentionStop(thread: 100, post: 130, order: 130)
+        var walk = MentionWalk()
+        let t0 = Date(timeIntervalSince1970: 1_792_000_000)
+        XCTAssertEqual(walk.next(fresh: [a, b], now: t0), a)
+        XCTAssertEqual(walk.next(fresh: [a, b], now: t0 + MentionWalk.lasts + 1), a)
+    }
+
+    /// from a core without the list (before MB-611), the badge and the Mac's @ key ask core for the channel's threads and
+    /// your inbox, and open the first mention you haven't seen, then the next; with none left, they say so
+    func testTheBadgeOpensTheFirstMentionThenTheNext() async throws {
+        let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let asked = Locked<[String]>([])
+        let read = Locked(false)
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.contains("/channels/ch_4/threads") { return (200, Data(#"{"items": []}"#.utf8)) }
+            if path.contains("/channels/ch_3/threads") {
+                let first = read.withLock { $0 } ? #""mentions": 0, "read_through": "post_131""# : #""mentions": 2, "read_through": "post_120""#
+                return (200, Data(#"{"items": [{"id": "thr_100", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 40, \#(first)}, {"id": "thr_200", "channel": "ch_3", "title": "Ship", "created_at": "2026-10-23T02:00:00Z", "replies": 0, "mentions": 1}]}"#.utf8))
+            }
+            if path.contains("/inbox") {
+                let posts = [(200, 200), (130, 100), (125, 100), (110, 100)].map { id, thread in
+                    #"{"why": "mention", "unread": false, "post": {"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": {"id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "@james look", "created_at": "2026-10-23T03:00:00Z", "mentions": ["james"]}}"#
+                }
+                return (200, Data(#"{"items": [\#(posts.joined(separator: ", "))], "unread": 0}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 2, "last_read": 0, "mentions": 3, "title": "board-eng"]))]
+
+        let first = await model.nextMention(in: 3)
+        XCTAssertEqual(first?.absoluteString, "pointman://thread/100?post=125")
+        XCTAssertTrue(Set(asked.withLock { $0 }).isSuperset(of: ["GET /v1/workspaces/ws_1/channels/ch_3/threads",
+                                                               "GET /v1/workspaces/ws_1/inbox"]), "\(asked.withLock { $0 })")
+        read.withLock { $0 = true }               // opening it read thread 100 to its end: core counts only 200 now
+        let second = await model.nextMention(in: 3)
+        XCTAssertEqual(second?.absoluteString, "pointman://thread/100?post=130", "the next, though core no longer counts it")
+        let third = await model.nextMention(in: 3)
+        XCTAssertEqual(third?.absoluteString, "pointman://thread/200?post=200")
+        XCTAssertEqual(AppModel.route(for: try XCTUnwrap(second)), .thread(100, focus: 130))
+        XCTAssertNil(model.notice)
+        // a thread row's @N: the thread's own, from its own walk
+        let inThread = await model.nextMention(in: 3, thread: 200)
+        XCTAssertEqual(inThread?.absoluteString, "pointman://thread/200?post=200")
+
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 4, "name": "pm-cli", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pm-cli"]))]
+        let none = await model.nextMention(in: 4)
+        XCTAssertNil(none)
+        XCTAssertEqual(model.notice, "No mentions of you left in #pm-cli")
+    }
+
+    /// with core's list of them (MB-611), the badge opens those, in core's order, and asks for nothing else
+    func testTheBadgeOpensCoresMentions() async throws {
+        let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let asked = Locked<[String]>([])
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            asked.withLock { $0.append("\(method) \(path)") }
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
+                let items = [#"{"post": "post_1601", "thread": "thr_160", "side_of": null}"#,
+                             #"{"post": "post_1700", "thread": "thr_170", "side_of": "post_1650"}"#]
+                    .filter { !path.contains("thread=thr_170") || $0.contains("thr_170") }
+                return (200, Data(#"{"items": [\#(items.joined(separator: ", "))], "next": null}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
+        let first = await model.nextMention(in: 3), second = await model.nextMention(in: 3)
+        XCTAssertEqual(first?.absoluteString, "pointman://thread/160?post=1601")
+        XCTAssertEqual(second?.absoluteString, "pointman://thread/170?post=1700", "a side thread's post, which its link finds there")
+        let calls = asked.withLock { $0 }.filter { !$0.hasSuffix("/me") }
+        XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_3/mentions") }, "\(calls)")
+        let inThread = await model.nextMention(in: 3, thread: 170)
+        XCTAssertEqual(inThread?.absoluteString, "pointman://thread/170?post=1700")
+        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("thread=thr_170") })
+        XCTAssertNil(model.notice)
+    }
+
+    // MARK: each new link's URL
+
+    /// "@shipwright" in a post: bold, and their profile; not an email's "@", a link's, or one in a word
+    func testAnAtNameInAPostOpensTheirProfile() {
+        XCTAssertEqual(MentionLinks.linkify("@shipwright can you look? cc @Loupe", known: { _ in true }),
+                       "[**@shipwright**](pointman://member/shipwright) can you look? cc [**@Loupe**](pointman://member/loupe)")
+        XCTAssertEqual(MentionLinks.linkify("mail james@example.com or see https://x.com/@james", known: { _ in true }),
+                       "mail james@example.com or see https://x.com/@james")
+        // someone the app doesn't know (the @N badge, @here): bold words, as before
+        XCTAssertEqual(MentionLinks.linkify("the sidebar's @N, cc @loupe", known: { $0 == "loupe" }),
+                       "the sidebar's **@N**, cc [**@loupe**](pointman://member/loupe)")
+        XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://thread/40) and `@james` as typed", known: { _ in true }),
+                       "in [see **@james**'s question](pointman://thread/40) and `@james` as typed")
+        let text = MessageText.attributed("@loupe the relay is up", me: "james", person: { $0 == "loupe" })
+        let linked = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(linked.first?.0, "@loupe")
+        XCTAssertEqual(linked.first?.1, "pointman://member/loupe")
+        XCTAssertEqual(AppModel.route(for: Ref.member("loupe")), .profile("loupe"))
+    }
+
+    /// a thread's status line: the agent's name, and each one it's waiting for, open their profiles (core sends their
+    /// handles with the names)
+    func testAStatusLinesPeopleOpenTheirProfiles() throws {
+        let out = try JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data("""
+            {"member": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "state": "waiting",
+             "since": "2026-10-23T03:00:00Z", "waiting_on": [{"id": "mem_7", "handle": "refcards", "name": "Ref Cards", "kind": "agent"},
+             {"id": "mem_8", "handle": "refposts", "name": "Ref Posts", "kind": "agent"}]}
+            """.utf8))
+        let line = try XCTUnwrap(V1Models.statusLine(out))
+        XCTAssertEqual(line.waitingOn, ["Ref Cards", "Ref Posts"])
+        XCTAssertEqual(line.waitingOnHandles, ["refcards", "refposts"])
+        let text = line.linked(now: line.since + 60)
+        let links = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(links.map { $0.0 }, ["Loupe", "Ref Cards", "Ref Posts"])
+        XCTAssertEqual(links.map { $0.1 }, ["pointman://member/loupe", "pointman://member/refcards", "pointman://member/refposts"])
+    }
+
+    /// a card's line: each person named in it opens their profile, you and those without a handle staying words
+    func testACardsPeopleOpenTheirProfiles() {
+        let text = PeopleLinks.linked("Ruby chose 2 · 06:28, after you", [("Ruby", "ruby"), ("you", nil)])
+        let links = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(links.map { $0.0 }, ["Ruby"])
+        XCTAssertEqual(links.map { $0.1 }, ["pointman://member/ruby"])
+    }
+
+    /// a node's link (MB-611's pointman://node/<name>) opens its machine's page, and reads as its name in a post
+    func testANodesLinkOpensItsMachine() {
+        let url = URL(string: "pointman://node/mac-m4")!
+        XCTAssertEqual(AppModel.route(for: url), .node("mac-m4"))
+        XCTAssertEqual(BoardLinks.label(url.absoluteString), "mac-m4")
+        let model = AppModel()
+        XCTAssertEqual(model.machine(ofNode: "mac-m4"), "mac-m4")
+    }
+
+    /// a Needs you record's node and agent as core names them (MB-611), else as its id says
+    func testARecordsNodeAndAgentAreCores() throws {
+        func record(_ json: String) throws -> NeedRecord? {
+            V1Models.needRecord(try JSONDecoder().decode(BoardV1.NeedRecord.self, from: Data(json.utf8)))
+        }
+        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z", "node": "nixos", "agent": "irohnix"}"#))
+        XCTAssertEqual(named.machine, "nixos")
+        XCTAssertEqual(named.agent, "irohnix")
+        let older = try XCTUnwrap(record(#"{"id": "mac-m4/sessions/refposts/1", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z"}"#))
+        XCTAssertEqual(older.machine, "mac-m4")
+        XCTAssertEqual(older.agent, "refposts")
+    }
+
+    /// an agent at work opens the thread it's in at the post that started it; one in no thread, its profile
+    func testAnAgentAtWorkOpensWhereItIs() {
+        func run(thread: Int?, trigger: Int?) -> AgentRun {
+            AgentRun(id: 1, handle: "Shipwright", name: "Shipwright", channelId: 3, threadId: thread, triggerMessageId: trigger,
+                     status: "running", sessionId: nil, startedAt: 1, finishedAt: nil, costUsd: nil, error: nil, summary: nil,
+                     activity: "Running the tests", steps: 3)
+        }
+        XCTAssertEqual(WorkingNowSheet.route(run(thread: 649, trigger: 18722)), .thread(649, focus: 18722))
+        XCTAssertEqual(WorkingNowSheet.route(run(thread: nil, trigger: nil)), .profile("shipwright"))
+    }
+
+    /// a search hit in a side thread opens beside its thread at the post, not its thread's main stream
+    func testASearchHitInASideThreadOpensThere() {
+        func post(_ id: Int, side: Int?) -> Message {
+            var m = Message(id: id, channelId: 3, threadId: 649, author: nil, body: "relay", kind: "message", meta: [:], createdAt: 1,
+                            editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+                            reactions: [], mentions: [])
+            m.sideOf = side
+            return m
+        }
+        let side = SearchHit(thread: 649, title: "UI/UX", channelId: 3, post: post(18731, side: 18722), matches: 1)
+        XCTAssertEqual(side.jump, PostJump(thread: 649, post: 18731, root: 18722))
+        XCTAssertEqual(SearchHit(thread: 649, title: "UI/UX", channelId: 3, post: post(18715, side: nil), matches: 1).jump,
+                       PostJump(thread: 649, post: 18715))
+        XCTAssertNil(SearchHit(thread: 649, title: "UI/UX", channelId: 3, post: nil, matches: 1).jump)
+    }
+
+    // MARK: a post's tasks (MB-618)
+
+    /// a post as core sends it: `item` its task_id's, `items` every task it's about; `items: nil` as a core before MB-618
+    private func post(item: Int?, items: [Int]?) throws -> Message {
+        func task(_ n: Int) -> String {
+            #"{"id": "item_\#(n)", "ref": "MB-\#(n)", "title": "Task \#(n)", "state": "\#(n == 612 ? "Done" : "In progress")", "category": "\#(n == 612 ? "done" : "active")"}"#
+        }
+        let fields = [item.map { #""item": \#(task($0))"# }, items.map { #""items": [\#($0.map(task).joined(separator: ", "))]"# }]
+            .compactMap { $0 }.joined(separator: ", ")
+        let json = #"{"id": "post_19164", "thread": "thr_2141", "channel": "ch_3", "author": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "MB-611 and MB-612", "created_at": "2026-10-23T02:30:00Z"\#(fields.isEmpty ? "" : ", " + fields)}"#
+        return try XCTUnwrap(V1Models.message(JSONDecoder().decode(BoardV1.Post.self, from: Data(json.utf8))))
+    }
+
+    /// three tasks: a chip each, in core's order (its task_id's, then those its text names), none behind "+N"
+    func testThreeTasksAreThreeChips() throws {
+        let m = try post(item: 610, items: [610, 611, 612])
+        let chips = PostTask.chips(on: m, threadTask: nil)
+        XCTAssertEqual(chips.map(\.ref), ["MB-610", "MB-611", "MB-612"])
+        let split = PostTaskChips.split(chips)
+        XCTAssertEqual(split.shown.map(\.ref), ["MB-610", "MB-611", "MB-612"])
+        XCTAssertTrue(split.more.isEmpty)
+        XCTAssertEqual(split.shown.map(\.isDone), [false, false, true], "a done one is drawn dimmed")
+        XCTAssertEqual(split.shown.compactMap(\.link).map(\.absoluteString),
+                       ["pointman://item/MB-610", "pointman://item/MB-611", "pointman://item/MB-612"])
+    }
+
+    /// five: four chips at most and "+1"; on a line that holds three, "+2" with the last two; never none
+    func testFiveTasksAreAtMostFourChipsAndTheRestMore() throws {
+        let chips = PostTask.chips(on: try post(item: nil, items: [611, 612, 613, 614, 615]), threadTask: nil)
+        let wide = PostTaskChips.split(chips)
+        XCTAssertEqual(wide.shown.map(\.ref), ["MB-611", "MB-612", "MB-613", "MB-614"])
+        XCTAssertEqual(wide.more.map(\.ref), ["MB-615"])
+        let narrow = PostTaskChips.split(chips, fitting: 3)
+        XCTAssertEqual(narrow.shown.map(\.ref), ["MB-611", "MB-612", "MB-613"])
+        XCTAssertEqual(narrow.more.map(\.ref), ["MB-614", "MB-615"])
+        XCTAssertEqual(PostTaskChips.split(chips, fitting: 0).shown.map(\.ref), ["MB-611"], "one chip, however narrow")
+        XCTAssertEqual(PostTaskChip.fullWords(chips[1]), "MB-612 · Done · Task 612", "the state in words, for its help and the popover")
+    }
+
+    /// none: no chips
+    func testATaskFreePostHasNoChips() throws {
+        let m = try post(item: nil, items: [])
+        XCTAssertTrue(m.tasks.isEmpty)
+        XCTAssertTrue(PostTask.chips(on: m, threadTask: nil).isEmpty)
+    }
+
+    /// from a core before MB-618 (no `items`), its one `item`, as before; a reply in its own task's thread leaves it off
+    func testAnOlderCoresPostShowsItsItem() throws {
+        let m = try post(item: 610, items: nil)
+        XCTAssertNil(m.items)
+        XCTAssertEqual(PostTask.chips(on: m, threadTask: nil).map(\.ref), ["MB-610"])
+        XCTAssertTrue(PostTask.chips(on: m, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
+        let named = try post(item: 610, items: [610, 611])
+        XCTAssertEqual(PostTask.chips(on: named, threadTask: "item_610").map(\.ref), ["MB-611"], "its thread's task off, the named one on")
+    }
+
+    // MARK: renders
+
+    /// Needs you on the iPhone (its rows open their posts; a record's agent its profile) and a thread's posts (the poster
+    /// opens their profile, the chip its task, the quote the post it answers, an @name its profile), light and dark, as the
+    /// simulator draws them. PNGs in REFPOSTS_RENDER_DIR (TEST_RUNNER_REFPOSTS_RENDER_DIR), else tmp.
+    func testRenderNeedsYouAndAPost() async throws {
+        let dir = ProcessInfo.processInfo.environment["REFPOSTS_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let now = Date().timeIntervalSince1970
+        let model = AppModel()
+        func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") throws -> Member {
+            try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": id, "handle": handle, "name": name, "kind": kind]))
+        }
+        let james = try member(9, "james", "James", kind: "human"), loupe = try member(6, "loupe", "Loupe")
+        let shipwright = try member(3, "shipwright", "Shipwright")
+        model.me = james
+        model.members = [james, loupe, shipwright]
+        Directory.shared.learn(members: model.members)
+        func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
+            Message(id: id, channelId: 3, threadId: 2141, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+                    reactions: [], mentions: [])
+        }
+        let ask = message(18722, by: loupe, "@james the sidebar's @N now opens your mentions: can you look before I ship it?", ago: 900)
+        let needs = [NeedsYouItem(kind: "question", message: ask, thread: ThreadRef(id: 2141, title: "Projects UI design"),
+                                  channel: ChannelBrief(id: 3, name: "mb-projects", kind: "channel"))]
+        let record = NeedRecord(id: "mac-m4/sessions/refposts/1", state: "blocked", kind: "permission", app: "claude-code",
+                                title: "Run xcodebuild", msg: "refposts asks to run the iOS tests under the heavy lock.",
+                                version: 1, updatedAt: now - 300)
+        var reply = message(18725, by: james, "Looking now. Does @refcards's picker open from a sheet too?", ago: 600)
+        reply.replyTo = 18722
+        reply.replyQuote = ReplyQuote(id: 18722, handle: "loupe", name: "Loupe", text: ask.body)
+        var chip = message(18731, by: shipwright, "MB-611's shape is in: each count says which posts it counts.", ago: 120)
+        chip.task = PostTask(id: "item_611", ref: "MB-611", title: "Every reference carries its object", state: "In progress",
+                             category: "active")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shoot<V: View>(_ name: String, _ view: V) async throws {
+            for scheme in [ColorScheme.light, .dark] {
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                window.rootViewController = UIHostingController(rootView: view.environment(model))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(1))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let url = dir.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+        try await shoot("refposts-needs-you", NavigationStack {
+            List {
+                Section("Needs you") {
+                    ForEach(needs) { NeedsYouRow(item: $0) }
+                    NeedsRecordRow(record: record) { _ in }
+                }
+            }
+            .navigationTitle("Inbox")
+        })
+        try await shoot("refposts-post", NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    MessageRow(message: ask, inThread: true)
+                    MessageRow(message: reply, inThread: true, quote: reply.replyQuote)
+                    MessageRow(message: chip, inThread: true)
+                    ThreadStatusLines(lines: [StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: now - 1800,
+                                                         waitingOn: ["Ref Cards", "Ref Posts"], waitingOnHandles: ["refcards", "refposts"])])
+                }
+            }
+            .navigationTitle("Projects UI design")
+            .navigationBarTitleDisplayMode(.inline)
+        })
+        // a post naming two tasks (MB-618), one of them done, and one naming five: as many as the line holds, then "+N"
+        var two = message(19164, by: loupe, "MB-618's apps half: the chips for MB-611 and MB-612, as core's items list them.", ago: 300)
+        two.items = [PostTask(id: "item_618", ref: "MB-618", title: "A post is about every task it names", state: "In progress", category: "active"),
+                     PostTask(id: "item_611", ref: "MB-611", title: "Every reference carries its object", state: "In review", category: "review"),
+                     PostTask(id: "item_612", ref: "MB-612", title: "Node stalls on a Documents prompt", state: "Done", category: "done")]
+        var five = message(19166, by: shipwright, "Released with MB-611, MB-612, MB-615, MB-616 and MB-617.", ago: 60)
+        five.items = [611, 612, 615, 616, 617].map {
+            PostTask(id: "item_\($0)", ref: "MB-\($0)", title: "Task \($0)", state: "In progress", category: "active")
+        }
+        try await shoot("refposts-tasks", NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    MessageRow(message: two, inThread: true)
+                    MessageRow(message: five, inThread: true)
+                }
+            }
+            .navigationTitle("Projects UI design")
+            .navigationBarTitleDisplayMode(.inline)
+        })
+    }
+}

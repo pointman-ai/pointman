@@ -8,6 +8,10 @@ struct PanePanel: View {
     @Environment(AppModel.self) private var model
     let panel: Panel
     @State private var problem: String?
+    @Environment(\.panelFocused) private var panelFocused
+    /// a board pane's cards are asked to take the keys as its panel gets the focus (MB-619): they ask nothing of a
+    /// trace or a page, which take the keys themselves
+    @State private var boardKeys = false
 
     private var session: PaneSession? { model.paneHub?.session(panel.id) }
 
@@ -37,6 +41,8 @@ struct PanePanel: View {
                 MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .environment(\.boardKeys, $boardKeys)
+        .onChange(of: panelFocused, initial: true) { _, now in boardKeys = now }
         .task(id: panel.content?.pane) { await open() }
     }
 

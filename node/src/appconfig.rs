@@ -592,7 +592,7 @@ pub fn checked(edits: &Map<String, Value>, layers: &Layers, on: Option<&str>) ->
 /// Where an action's keys are taken, if only in one place: the thread list, a selected post, the sidebar, a
 /// file open full size (core's keybindings.place).
 pub fn key_place(action_id: &str) -> Option<&str> {
-    const PLACES: [&str; 8] = ["list", "needs", "post", "sidebar", "files", "extensions", "trace", "pinned"];
+    const PLACES: [&str; 11] = ["list", "needs", "post", "sidebar", "files", "extensions", "trace", "workflows", "instructions", "voice", "pinned"];
     let first = action_id.split('.').next().unwrap_or_default();
     PLACES.contains(&first).then_some(first)
 }
@@ -1791,7 +1791,7 @@ pub mod tests {
         assert_eq!(items.default, json!(["today", "needs_you", "extensions", "pinned", "board"]));
         assert_eq!(coerce(items, "board, today,board").unwrap(), json!(["board", "today"]));
         assert_eq!(coerce(items, "channels").unwrap_err(),
-                   "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, pinned");
+                   "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, workflows, pinned");
 
         let groups = key("app.sidebar.groups");
         let typed = r#"[{"name": " Work ", "folded": true, "channels": [3, 5]}, {"name": "Later", "channels": []}]"#;

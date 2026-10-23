@@ -310,7 +310,7 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.thread(m.threadId ?? m.id)) {
+                NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         Avatar(member: m.author, size: 26)
                         VStack(alignment: .leading, spacing: 3) {
@@ -599,10 +599,12 @@ struct NoteRow: View {
                 HStack(spacing: 8) {
                     Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption).foregroundStyle(.secondary)
                     if let mid = note.messageId {
-                        NavigationLink(value: Route.thread(mid)) {
+                        // the note's post, where it is: its id isn't its thread's (it opened another thread, or none;
+                        // MB-610, as the iPhone's since iobugs, thread 7376)
+                        RefLink(Ref.post(mid, thread: mid)) {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption.weight(.medium))
                         }
-                        .buttonStyle(.plain).clickable().foregroundStyle(.tint)
+                        .foregroundStyle(.tint)
                     }
                 }
             }

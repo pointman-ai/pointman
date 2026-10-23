@@ -188,6 +188,11 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
     comes; a record stays off until a newer version, as with seen. Nothing goes to a board signed in to since.
   - **A core before release 45** answers a dismiss with no such route: the record's back, the app says the board can't
     dismiss blocked or failed ones yet, and their menus say so from then on. Posts and done records still go.
+  - **A thread's row** (MB-623; James, thread 649 [19295]): in a channel's thread list, the Inbox, the side threads you
+    follow and search results, its menu has Mark Complete and Dismiss while the thread holds posts in your Needs you,
+    acting on all of them at once with one Undo ("Dismissed 2"); an inbox row's are its own post's. Mark as Read is
+    there too while it's unread (its @N and its channel's badge go at once, with the same Undo), then Copy Link. On the
+    Mac's selected row, ⌘↩ and ⌘⌫ do the two, and ⇧⌘U (`list.mark_read`) marks it read (`Support/ThreadMenu.swift`).
 - **When it's asked for:** `GET …/needs-you/records` once the events have their cursor (at launch, after a sign-in),
   after a gap in the events, after a seen core didn't take, and on pull to refresh or ⌘R. Otherwise each
   `needs_you.changed` brings the list: no timer.

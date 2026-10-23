@@ -21,6 +21,8 @@ enum NeedsAct: String, CaseIterable, Sendable {
     var short: String { self == .complete ? "Complete" : "Dismiss" }
     /// the toast's
     var said: String { self == .complete ? "Marked complete" : "Dismissed" }
+    /// the toast's for `n` at once (a thread's, MB-623)
+    func said(_ n: Int) -> String { n == 1 ? said : self == .complete ? "Marked \(n) complete" : "Dismissed \(n)" }
     var symbol: String { self == .complete ? "checkmark.circle" : "xmark.circle" }
     /// its key's action in keys.toml
     var key: String { self == .complete ? "needs.complete" : "needs.dismiss" }
@@ -76,6 +78,10 @@ struct NeedsPending: Identifiable, Equatable {
     let undoable: Bool
     /// on its way to core: too late to undo
     var going = false
+    /// the acts done together (a thread's Needs-you posts from its row's menu, MB-623): one Undo takes them all back
+    var batch = UUID()
+    /// when it was done: the toast shows the newest
+    let at = Date()
 }
 
 /// Both acts, for a context menu (right-click, a long press). A blocked or failed record says it can't be dismissed
@@ -92,13 +98,6 @@ struct NeedsMenuItems: View {
         } else {
             Button {} label: { Label("Can't Be Dismissed Yet", systemImage: "clock") }.disabled(true)
         }
-    }
-}
-
-extension View {
-    /// Both in its context menu when it's in your Needs you (a row of the Inbox's, `AppModel.needsItem`); else none.
-    @ViewBuilder func needsMenu(_ target: NeedsTarget?) -> some View {
-        if let target { contextMenu { NeedsMenuItems(target: target) } } else { self }
     }
 }
 
@@ -126,16 +125,26 @@ extension View {
 #endif
 
 /// "Dismissed · Undo" while the newest act waits to go: at the foot of the Mac's window and of the iPhone's and
-/// iPad's screens, where ArrangedToast is. It goes when the call does.
+/// iPad's screens, where ArrangedToast is. It goes when the call does. A thread's Needs-you posts done together are
+/// one ("Dismissed 3"), and so is a Mark as Read (MB-623): Undo takes back the newest.
 struct NeedsUndoToast: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let waiting = model.needsPending.filter { $0.undoable && !$0.going }
-        if let last = waiting.last {
-            MoveToast(text: waiting.count > 1 ? "\(last.act.said) · \(waiting.count) waiting" : last.act.said,
+        let batches = Dictionary(grouping: waiting, by: \.batch)
+        let reads = model.readPending.filter { !$0.going }
+        let count = batches.count + reads.count
+        if let last = waiting.last, reads.last.map({ $0.at <= last.at }) ?? true {
+            let said = last.act.said(batches[last.batch]?.count ?? 1)
+            MoveToast(text: count > 1 ? "\(said) · \(count) waiting" : said,
                       tone: Tone.new, action: ("Undo", { withAnimation(.snappy) { model.undoNeeds(last) } })) {}
-                .id(last.id)
+                .id(last.batch)
+                .accessibilityIdentifier("needs-undo")
+        } else if let read = reads.last {
+            MoveToast(text: count > 1 ? "\(read.said) · \(count) waiting" : read.said,
+                      tone: Tone.new, action: ("Undo", { withAnimation(.snappy) { model.undoRead(read) } })) {}
+                .id(read.id)
                 .accessibilityIdentifier("needs-undo")
         }
     }

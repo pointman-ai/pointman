@@ -16,6 +16,8 @@ struct StatusLine: Codable, Hashable, Identifiable {
     var lastActiveAt: Double? = nil
     /// the names of whoever it's waiting for
     var waitingOn: [String] = []
+    /// and their handles, in the same order: each name in its line opens their profile (MB-610)
+    var waitingOnHandles: [String]? = nil
     /// when it said it would report
     var expectBy: Double? = nil
     var run: Int? = nil
@@ -50,6 +52,22 @@ struct StatusLine: Codable, Hashable, Identifiable {
 
     /// "Gantt, waiting for Loupe since 06:28", for VoiceOver and the Mac's tooltip
     var label: String { "\(name), \(words())" }
+
+    /// Its line as drawn: the agent's name and those it's waiting for each a link to their profile (MB-610), in its
+    /// own weight; the rest as `words`.
+    func linked(now: Double, more: String = "") -> AttributedString {
+        var name = AttributedString(self.name)
+        name.inlinePresentationIntent = .stronglyEmphasized
+        name.link = Ref.member(handle)
+        var rest = AttributedString(" " + words(now: now) + more)
+        rest.foregroundColor = Color.secondary
+        for (who, handle) in zip(waitingOn, waitingOnHandles ?? []) {
+            guard let r = rest.range(of: who) else { continue }
+            rest[r].link = Ref.member(handle)
+            rest[r].foregroundColor = Tone.new          // as a post's links
+        }
+        return name + rest
+    }
 
     /// "25 min", "1 h 5 min", "under a minute"
     static func span(_ seconds: Double) -> String {
@@ -100,9 +118,8 @@ struct ThreadStatusLines: View {
         let elsewhere = line.thread.map { $0 != here } ?? false
         let tappable = elsewhere || line.run != nil
         return HStack(spacing: 8) {
-            Avatar(member: model.members.first { $0.handle == line.handle }, size: 20)
-            (Text(line.name).fontWeight(.semibold) + Text(" " + line.words(now: now) + (elsewhere ? ", in another thread" : ""))
-                .foregroundStyle(.secondary))
+            RefLink(Ref.member(line.handle)) { Avatar(member: model.members.first { $0.handle == line.handle }, size: 20) }
+            Text(line.linked(now: now, more: elsewhere ? ", in another thread" : ""))
                 .font(.caption)
                 .lineLimit(2)
             Spacer(minLength: 0)
