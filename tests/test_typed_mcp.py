@@ -42,9 +42,12 @@ def field_at(method: str, at: list[str]):
     return f
 
 
-def json_type(f) -> dict:
-    """What a tool's input schema says of a field, from its .proto type alone."""
+def json_type(d: dict, f) -> dict:
+    """What a tool's input schema says of a door's input, from its field's .proto type alone."""
     m = f.message_type
+    if m is not None and m.GetOptions().map_entry:   # a map: its entries, or (`_remove`) the keys to take off
+        return ({"type": "array", "items": {"type": "string"}} if d["name"] == f"{f.name}_remove"
+                else {"type": "object", "additionalProperties": True})
     if m is None:
         if f.enum_type is not None:
             prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", f.enum_type.name).upper() + "_"
@@ -102,7 +105,7 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
         assert set(schema.get("required", [])) == {d["name"] for d in m["fields"] if d["required"]}, name
         for d in m["fields"]:
             p = props[d["name"]]
-            assert plain(p) == json_type(field_at(m["method"], d["at"])), (name, d["name"], p)
+            assert plain(p) == json_type(d, field_at(m["method"], d["at"])), (name, d["name"], p)
             assert p["description"].startswith(d["doc"]), (name, d["name"])
             assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
 
