@@ -144,7 +144,7 @@ private struct ThreadMenuTransport: ClientTransport {
     await settle(0.4)
     check("a row with an @N and Needs-you posts: Mark as Read, Mark Complete, Dismiss, then Copy Link",
           bugMenu?.items.map { $0.title } == ["Mark as Read", "Mark Complete", "Dismiss", "—", "Copy Link"]
-          && bugMenu?.items.allSatisfy { $0.enabled } == true,
+          && bugMenu?.items.allSatisfy { $0.enabled || $0.title == "—" } == true,            // a separator is never enabled
           "items \(bugMenu?.items.map { "\($0.title)\($0.enabled ? "" : " (off)")" } ?? []), drawn \(bugMenu?.image != nil)")
     var readMenu: OpenedMenu?
     if let t = table { readMenu = await rightClick(t, row: 0, window: window) }
