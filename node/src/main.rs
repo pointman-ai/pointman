@@ -65,6 +65,7 @@ mod sessions;
 mod settings_doc;
 mod signed;
 mod socket;
+mod socketwire; // TYPES-10: the socket's lines as the generated messages
 mod spawns;
 mod status;
 mod stream;
