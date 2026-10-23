@@ -3,6 +3,8 @@ kind of event its own payload in Event's oneof, holding what changed as step 2's
 they link. Each test makes the real change and reads its event back."""
 
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_permissions import ask as ask_permission
+from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
 
 NEXT = "/next/v1/workspaces/ws_1"
 
@@ -91,3 +93,218 @@ def test_posts_and_threads(env):  # noqa: F811
     # caught up: nothing new, and the cursor holds
     again = since(c, james, page["next"])
     assert since(c, james, again["next"]).get("events", []) == [] and since(c, james, again["next"])["next"] == again["next"]
+
+
+def test_side_threads_follows_and_pins(env):  # noqa: F811
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    thr = new_thread(c, james, "Loft", "Too blue?")["id"]["value"]
+    q = new_post(c, scene, thr, "warmer?")["id"]["value"]
+    start, theirs = cursor(c, james), cursor(c, editor)
+    new_post(c, james, thr, "yes", replyTo={"value": q}, side=True)
+    mine = since(c, james, start)
+    side = of(mine, "sideUpdated")[0]
+    assert side["thread"]["value"] == thr and side["sideUpdated"]["root"]["value"] == q
+    assert side["sideUpdated"]["side"]["count"] == 1 and "unread" not in side["sideUpdated"]["side"]   # (his own)
+    assert {"value": f"mem_{member_id(env, 'james')}"} in side["sideUpdated"]["side"]["people"]
+    followed = of(mine, "followUpdated")[0]["followUpdated"]
+    assert followed["root"]["value"] == q and followed["follow"]["reason"] == "REASON_REPLIED"
+    assert followed["follow"]["post"]["value"] == q and q in linked_ids(mine, "posts")
+    others = since(c, editor, theirs)
+    assert of(others, "sideUpdated")[0]["sideUpdated"]["side"]["unread"] == 1
+    assert not of(others, "followUpdated")                         # james's follow is his alone
+    # unfollowed: the follow goes
+    after = mine["next"]
+    ok(c.delete(f"{NEXT}/follows/{q}", headers=james))
+    gone = of(since(c, james, after), "followUpdated")[-1]["followUpdated"]
+    assert gone["root"]["value"] == q and "follow" not in gone
+    # pinned, then unpinned: the pinner's alone, the pin as it is when read
+    after = since(c, james, after)["next"]
+    ok(c.post(f"{NEXT}/posts/{q}:pin", headers=james, json={"side": True}))
+    pinned = of(since(c, james, after), "pinAdded")[-1]
+    assert pinned["thread"]["value"] == thr and pinned["pinAdded"]["post"]["value"] == q
+    assert pinned["pinAdded"]["pin"]["side"] is True and pinned["pinAdded"]["pin"]["excerpt"] == "warmer?"
+    ok(c.post(f"{NEXT}/posts/{q}:unpin", headers=james, json={}))
+    page = since(c, james, after)
+    assert of(page, "pinRemoved")[-1]["pinRemoved"]["post"]["value"] == q
+    assert "pin" not in of(page, "pinAdded")[-1]["pinAdded"]           # unpinned since
+    assert not of(since(c, editor, theirs), "pinAdded")
+
+
+def member_id(env, handle: str) -> int:
+    from messageboard.server import db
+
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def sql(env, statement: str, args=()):
+    from messageboard.server import db
+
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return conn.execute(statement, args)
+    finally:
+        conn.close()
+
+
+def test_who_is_in_a_thread_and_what_is_going_on(env):  # noqa: F811
+    from messageboard.server import board, db, thread_status
+
+    c, james = env["client"], env["james"]
+    thr = new_thread(c, james, "Loft", "@scene relight the loft")["id"]["value"]
+    root = int(thr[4:])
+    start = cursor(c, james)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        board.in_thread(conn, scene, root, "reading")
+        run = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
+                              started_at, activity, activity_at) VALUES (?, (SELECT channel_id FROM messages
+                              WHERE id = ?), ?, ?, 'running', ?, 'running UI tests', ?) RETURNING id""",
+                           (scene, root, root, root, db.now(), db.now())).fetchone()[0]
+        assert thread_status.refresh(conn) == 1          # the clock says the thread's status changed
+    finally:
+        conn.close()
+    page = since(c, james, start)
+    here = of(page, "threadPresent")[-1]
+    assert here["thread"]["value"] == thr
+    [who] = here["threadPresent"]["present"]
+    # who's there as it is when read: scene's run is working on it now
+    assert who["member"] == {"value": f"mem_{scene}"} and who["doing"] == "running UI tests" and who["working"] is True
+    assert who["state"] in ("STATE_ACTIVE", "STATE_WATCHING")
+    status = of(page, "threadStatus")[-1]
+    assert status["thread"]["value"] == thr
+    [line] = status["threadStatus"]["status"]
+    assert line["member"] == {"value": f"mem_{scene}"} and line["state"] == "STATE_WORKING"
+    assert line["doing"] == "running UI tests" and line["run"] == {"value": f"run_{run}"}
+    assert "scene" in {m["handle"] for m in page["linked"]["members"]}
+
+
+def test_channels_made_renamed_deleted_and_restored(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    start = cursor(c, scene)
+    ch = ok(c.post(f"{NEXT}/channels", headers=james, json={"name": "loft", "topic": "Lighting"}), 201)["channel"]
+    cid = ch["id"]["value"]
+    ok(c.patch(f"{NEXT}/channels/{cid}", headers=james, json={"name": "loft-two"}))
+    page = since(c, scene, start)
+    made = of(page, "channelUpdated")
+    assert made and all(e["channel"]["value"] == cid for e in made)
+    assert made[-1]["channelUpdated"]["channel"]["name"] == "loft-two" and made[-1]["channelUpdated"]["channel"][
+        "kind"] == "KIND_CHANNEL"
+    ok(c.delete(f"{NEXT}/channels/{cid}", headers=james))
+    later = since(c, scene, page["next"])
+    gone = of(later, "channelDeleted")
+    assert gone and gone[-1]["channel"]["value"] == cid and gone[-1]["channelDeleted"] == {}
+    ok(c.post(f"{NEXT}/channels/{cid}:restore", headers=james, json={}))
+    back = of(since(c, scene, later["next"]), "channelRestored")
+    assert back and back[-1]["channelRestored"]["channel"]["id"]["value"] == cid
+    assert back[-1]["channelRestored"]["channel"]["name"] == "loft-two"
+    # a DM's reach only its members
+    editor = env["editor"]
+    theirs = cursor(c, editor)
+    ok(c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"handle": "@james"}]}))
+    assert of(since(c, james, later["next"]), "channelUpdated")
+    assert not of(since(c, editor, theirs), "channelUpdated")
+
+
+def test_members_joining_and_changing(env):  # noqa: F811
+    import time
+
+    from tests.test_server import make_token
+
+    c, james, editor = env["client"], env["james"], env["editor"]
+    start = cursor(c, editor)
+    make_token(env["data"], "olive", "member", "human")
+    page = since(c, editor, start)
+    [joined] = of(page, "memberCreated")
+    olive = joined["memberCreated"]["member"]
+    assert olive["handle"] == "olive" and olive["kind"] == "KIND_PERSON" and joined["memberCreated"]["id"] == olive["id"]
+    assert ok(c.patch("/v1/me", json={"name": "James B", "description": "Makes things"}, headers=james))
+    changed = of(since(c, editor, page["next"]), "memberUpdated")
+    assert changed and {e["memberUpdated"]["member"]["handle"] for e in changed} == {"james"}
+    assert changed[-1]["memberUpdated"]["member"]["name"] == "James B"
+    # an agent taken away: still its event, with its id and no member (the list leaves it out)
+    after = since(c, editor, page["next"])["next"]
+    sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
+    [away] = of(since(c, editor, after), "memberUpdated")
+    assert away["memberUpdated"] == {"id": {"value": f"mem_{member_id(env, 'scene')}"}}
+
+
+def test_question_and_permission_cards(core):  # noqa: F811
+    c, james, editor = core["c"], core["james"], core["editor"]
+    start = cursor(c, james)
+    made = ask_question(core).json()
+    r = c.patch(f"/v1/node/questions/{made['id']}", headers=core["mac"], json={"state": "gone"})
+    assert r.status_code == 200, r.text
+    page = since(c, james, start)
+    [q] = of(page, "questionUpdated")
+    assert q["thread"]["value"] == core["thread"]
+    assert q["questionUpdated"]["post"]["id"]["value"] == made["post"]
+    assert q["questionUpdated"]["question"]["id"] == {"value": made["id"]}
+    assert q["questionUpdated"]["question"]["state"] == "STATE_GONE"
+    assert q["questionUpdated"]["question"]["kind"] == "KIND_PERMISSION"
+    # a permission card declined: its post, and the request as it is now
+    perm = ask_permission(core).json()
+    r = c.post(f"/v1/workspaces/ws_1/permissions/{perm['id']}/decline", headers=james)
+    assert r.status_code == 200, r.text
+    later = since(c, james, page["next"])
+    [p] = of(later, "permissionUpdated")
+    assert p["thread"]["value"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["value"].startswith("mem_")
+    got = p["permissionUpdated"]["permission"]
+    assert got["id"] == {"value": perm["id"]} and got["rule"] == perm["rule"] and got["machine"] == {"value": "studio"}
+    assert got["state"] == "STATE_DECLINED" and got["decidedBy"]["value"].startswith("mem_")
+    assert "james" in {m["handle"] for m in later["linked"]["members"]}
+    # a card in a channel: everyone there hears it
+    assert of(since(c, editor, start), "questionUpdated")
+
+
+def test_following_on_skipping_and_waiting(env):  # noqa: F811
+    import threading
+    import time
+
+    from messageboard.server import db
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = new_thread(c, james, "Loft", "Too blue?")["id"]["value"]
+    start = cursor(c, james)
+    sql(env, "INSERT INTO events (at, workspace_id, kind, subject) VALUES (?, 1, 'work.updated', ?)",
+        (time.time(), member_id(env, "scene")))
+    new_post(c, scene, thr, "warmer")
+    every = since(c, james, start)
+    assert [k for e in every["events"] for k in e if k.endswith(("Updated", "Created"))][:2] == ["workUpdated",
+                                                                                                   "postCreated"]
+    # kinds an app never wants, by their payload's name: left out, the cursor past them; a name core doesn't know is
+    # passed over
+    some = since(c, james, start, skip=["work_updated", "no_such_kind"])
+    assert not of(some, "workUpdated") and of(some, "postCreated") and some["next"] == every["next"]
+    # a kind the .proto has no payload for (one core adds later) is left out too, and the cursor moves past it
+    sql(env, "INSERT INTO events (at, workspace_id, kind, subject) VALUES (?, 1, 'future.thing', 1)", (time.time(),))
+    later = since(c, james, every["next"])
+    assert later.get("events", []) == [] and later["next"] != every["next"]
+    # paging: at most `limit`, the next page after the last
+    two = since(c, james, start, limit=1)
+    assert len(two["events"]) == 1 and two["next"] == two["events"][0]["id"]
+    # a long poll answers as soon as something happens; batch kinds gather, a post comes at once
+    timer = threading.Timer(0.5, lambda: new_post(c, scene, thr, "live"))
+    timer.start()
+    began = time.monotonic()
+    live = since(c, james, later["next"], wait="10s", batch=["thread_status"], batchWait="20s")
+    timer.join()
+    assert of(live, "postCreated")[0]["postCreated"]["post"]["blocks"][0]["text"]["markdown"] == "live"
+    assert time.monotonic() - began < 5
+    # what it refuses: a bad cursor, a wait past 55 seconds, a limit past 500; and a node doesn't follow events here
+    assert c.get(f"{NEXT}/events", params={"after": "post_1"}, headers=james).status_code == 422
+    assert c.get(f"{NEXT}/events", params={"wait": "56s"}, headers=james).status_code == 422
+    assert c.get(f"{NEXT}/events", params={"limit": 501}, headers=james).status_code == 422
+    assert c.get(f"{NEXT}/events", headers=env["mac"]).status_code == 403
+    # far behind, or past what the log keeps: a gap, so the app reloads, then follows on from `next`
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        db.prune_events(conn, days=0)
+    finally:
+        conn.close()
+    gone = since(c, james, start)
+    assert gone["gap"] is True and gone.get("events", []) == [] and gone["next"] == live["next"]
