@@ -483,7 +483,7 @@ extension BoardV1 {
     /// A file's notes, every page, their authors in `linked`.
     func notes(on file: String, in ws: String) async throws -> (notes: [Components.Schemas.Note], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
-        let notes = try await every { after in
+        let notes = try await every { (after: String?) -> ([Components.Schemas.Note], String?) in
             switch try await client.listNotes(path: .init(workspace: ws), query: .init(file: file, after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json
@@ -557,7 +557,7 @@ extension BoardV1 {
     /// What's synced, into threads you can see (every page), their threads and who made them in `linked`.
     func syncs(in ws: String) async throws -> (syncs: [Components.Schemas.Sync], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
-        let syncs = try await every { after in
+        let syncs = try await every { (after: String?) -> ([Components.Schemas.Sync], String?) in
             switch try await client.listSyncs(path: .init(workspace: ws), query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json

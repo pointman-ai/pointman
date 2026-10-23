@@ -142,7 +142,7 @@ struct BoardV1 {
 
     /// The apps signed in as you (this one is `current`): every page.
     func apps() async throws -> [App] {
-        try await every { after in
+        try await every { (after: String?) -> ([App], String?) in
             switch try await client.listApps(query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json
@@ -501,7 +501,7 @@ struct BoardV1 {
 
     /// The GitHub accounts and organisations connected to the workspace through the App.
     func gitHubInstallations(in ws: String) async throws -> [GitHubInstallation] {
-        try await every { after in
+        try await every { (after: String?) -> ([GitHubInstallation], String?) in
             switch try await client.listGithubInstallations(path: .init(workspace: ws), query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json
@@ -524,7 +524,7 @@ struct BoardV1 {
 
     /// The repos the workspace's installations cover, and the channels following each.
     func gitHubRepos(in ws: String) async throws -> [GitHubRepo] {
-        try await every { after in
+        try await every { (after: String?) -> ([GitHubRepo], String?) in
             switch try await client.listGithubRepos(path: .init(workspace: ws), query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json
@@ -539,7 +539,7 @@ struct BoardV1 {
 
     /// Which channel follows which repo, with the follow's id to stop it by.
     func gitHubFollows(in ws: String) async throws -> [GitHubFollow] {
-        try await every { after in
+        try await every { (after: String?) -> ([GitHubFollow], String?) in
             switch try await client.listGithubFollows(path: .init(workspace: ws), query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json

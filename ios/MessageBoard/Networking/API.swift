@@ -515,7 +515,7 @@ struct API {
             bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
             received = u?.received.flatMap { Int($0) } ?? 0
             partSize = u?.partSize.flatMap { Int($0) }
-            parts = u?.parts?.map { (Int($0.number ?? 0), $0.url ?? "") }
+            parts = u?.parts?.map { (number: Int($0.number ?? 0), url: $0.url ?? "") }
         }
 
         /// what a piece of bytes sent through core comes back with: that route takes bytes, so it stays /v1's (TYPES-11)
@@ -525,7 +525,7 @@ struct API {
             bucket = u.via == "bucket"
             received = u.received
             partSize = u.partSize
-            parts = u.parts?.map { ($0.number, $0.url) }
+            parts = u.parts?.map { (number: $0.number, url: $0.url) }
         }
     }
 
@@ -838,7 +838,7 @@ struct API {
         let c = r.context
         let context = Components.Schemas.PaneContext(agent: c.agent.map { .init(handle: $0) }, file: c.file.map { .init($0) }, item: c.item,
                                                      post: c.post.map { .init($0) }, thread: c.thread.map { .init($0) })
-        let body = Components.Schemas.CreatePaneRequest(context: context, extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
+        let body = Components.Schemas.CreatePaneRequest(context: context, _extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
                                                         open: r.open,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },
