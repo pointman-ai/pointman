@@ -633,7 +633,9 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                     .map(|c| match c {
                         1 => "people",
                         2 => "agents",
-                        _ => "nodes",
+                        3 => "nodes",
+                        4 => "anyone",
+                        _ => "unknown",
                     })
                     .map(str::to_string)
                     .collect();
