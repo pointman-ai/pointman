@@ -60,7 +60,8 @@ in the default). Its blocks:
 
 ```
 pinned: list, id "pinned", style "rows", the newest 10:
-  {id: "post_812", title: its excerpt ("Deleted post" once it's gone), subtitle: "<thread> · <channel>",
+  {id: "post_812", title: its excerpt ("Deleted post" once it's gone, "A post with no text" for files alone),
+   subtitle: "<thread> · <channel>",
    avatar: its author, at: pinned_at, icon: "pin.fill", swipe: [{id: "unpin", title: "Unpin", tone: "bad"}],
    link: "pointman://thread/40?post=812", or "…&side=1" for a side pin (its side thread)}
 then text, id "pinned.all": "[All pinned](pointman://pinned)", which opens the Pinned panel
@@ -74,5 +75,5 @@ or, with none: empty, id "pinned", "Nothing pinned yet."
 
 ## The Pinned panel
 
-The apps' own: an inbox pane with `list: "pinned"` (panes.py's `LISTS`), opened from the sidebar (More on the
-iPhone) or `pointman://pinned`, listing `GET …/pins`.
+The apps' own: an inbox pane with `list: "pinned"` (panes.py's `LISTS`), listing `GET …/pins`. It's in the default
+sidebar, before Board (`app.sidebar.items`; loupe, [19421]), so a tab on the iPhone, and `pointman://pinned` opens it.

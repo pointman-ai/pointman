@@ -34,25 +34,22 @@ def unpin(conn, member_id: int, post_id: int, workspace_id: int) -> bool:
                         (member_id, post_id, workspace_id)).fetchone() is not None
 
 
-SEEN = """FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
+SEEN = """SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
+                 COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
+          FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
           WHERE p.member_id = ? AND p.workspace_id = ? AND ch.workspace_id = p.workspace_id
             AND (ch.kind = 'channel' OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = p.member_id))"""
 
 
 def mine(conn, member_id: int, workspace_id: int, limit: int, before: int | None = None) -> list:
     """Your pins here that you can see, newest first (a deleted post's and a deleted channel's too)."""
-    return conn.execute(f"""SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
-                                   COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
-                            {SEEN} AND (CAST(? AS BIGINT) IS NULL OR p.id < ?)
-                            ORDER BY p.id DESC LIMIT ?""",
+    return conn.execute(f"{SEEN} AND (CAST(? AS BIGINT) IS NULL OR p.id < ?) ORDER BY p.id DESC LIMIT ?",
                         (member_id, workspace_id, before, before, limit)).fetchall()
 
 
 def one(conn, member_id: int, workspace_id: int, post_id: int):
-    rows = conn.execute(f"""SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
-                                   COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
-                            {SEEN} AND p.post_id = ?""", (member_id, workspace_id, post_id)).fetchall()
-    return rows[0] if rows else None
+    """Your pin of this post, if you can see it."""
+    return conn.execute(f"{SEEN} AND p.post_id = ?", (member_id, workspace_id, post_id)).fetchone()
 
 
 def pinned(conn, member_id: int, post_ids: list[int]) -> dict[int, str]:

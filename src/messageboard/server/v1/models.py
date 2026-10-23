@@ -2489,8 +2489,8 @@ class TodayPane(BaseModel):
 class TodaySection(BaseModel):
     """One of Today's sections (docs/dev/today.md): core's come with their `blocks` (blocks v2, docs/dev/panes.md,
     with today.md's additions); an extension's with `pane`."""
-    id: str = Field(examples=["todos", "ext:github/reviews"], description="rings | needs_you | todos | done, or "
-                                                                           "ext:<extension>/<id>")
+    id: str = Field(examples=["todos", "ext:github/reviews"], description="rings | needs_you | todos | done | "
+                                                                           "pinned, or ext:<extension>/<id>")
     title: str | None = Field(None, description="its headline (none for the rings)")
     blocks: list[dict[str, Any]] | None = None
     pane: TodayPane | None = None

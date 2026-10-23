@@ -320,7 +320,8 @@ def pinned(d: Day) -> list[dict]:
                  "note": "Pin a post from its menu to keep it here."}]
     items = []
     for row, pin in zip(rows, post_pins.out(d.c, d.w.id, d.p.member_id, rows)):
-        item = {"id": encode("post", row["post_id"]), "title": pin["excerpt"] or "Deleted post",
+        title = pin["excerpt"] or ("Deleted post" if post_pins.gone(row) else "A post with no text")
+        item = {"id": encode("post", row["post_id"]), "title": title,
                 "subtitle": f"{pin['thread']['label']} · {pin['channel']['label']}", "icon": "pin.fill",
                 "at": iso(row["pinned_at"]), "link": post_pins.link(row), "swipe": UNPIN_SWIPE}
         if pin["author"]["state"] != "missing":
