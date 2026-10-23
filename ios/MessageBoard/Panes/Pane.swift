@@ -49,13 +49,16 @@ enum PaneInput: Hashable {
     case swipe(block: String, item: String, action: String)
     /// a `waterfall` span's card opened: the extension patches in its `input` and `output` (docs/dev/panes.md)
     case openSpan(block: String, span: String)
+    /// a `traces` list scrolled to its end: the traces that ended before `before` (ISO 8601), sent to every machine's
+    /// pane (EXT-70, patchbay 17979 [19179])
+    case more(block: String, before: String)
 
     /// the block that sent it (nil for a board's gestures, which name an item)
     var block: String? {
         switch self {
         case .tap(let b, _), .submit(let b, _), .select(let b, _), .scrollEnd(let b): return b
         case .check(let b, _, _), .add(let b, _, _), .editText(let b, _, _), .reorder(let b, _, _, _), .delete(let b, _),
-             .swipe(let b, _, _), .openSpan(let b, _): return b
+             .swipe(let b, _, _), .openSpan(let b, _), .more(let b, _): return b
         case .move, .rank, .open, .edit, .create, .comment: return nil
         }
     }
@@ -94,6 +97,7 @@ enum PaneInput: Hashable {
         case .swipe(let b, let i, let action):
             return .object(["kind": .string("swipe"), "block": .string(b), "item": .string(i), "action": .string(action)])
         case .openSpan(let b, let span): return .object(["kind": .string("open"), "block": .string(b), "span": .string(span)])
+        case .more(let b, let before): return .object(["kind": .string("more"), "block": .string(b), "before": .string(before)])
         }
     }
 }

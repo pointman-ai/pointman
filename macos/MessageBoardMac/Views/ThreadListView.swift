@@ -28,15 +28,11 @@ struct ThreadListView: View {
                 ChannelHeader(channel: channel)
             }
             ForEach(threads) { t in
+                let t = model.shown(t)                        // marked read here: at once (MB-623)
                 ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
                     .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
-                    .contextMenu {
-                        Button("Copy Link") {
-                            Pasteboard.copy(PostActions.thread(t.id))
-                            model.notice = "Copied the thread's link"
-                        }
-                    }
+                    .threadMenu(ThreadMenuRow(t))             // Mark as Read, Mark Complete, Dismiss, Copy Link
             }
             if hasMore {
                 MarkLoader().controlSize(.small).frame(maxWidth: .infinity).task { await loadMore() }
@@ -45,7 +41,10 @@ struct ThreadListView: View {
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
-        .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: nav.thread != nil, move: move) }   // ↑↓ are the list's own
+        .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
+            let row = threads.first { $0.id == nav.thread }.map { ThreadMenuRow(model.shown($0)) }
+            return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, model: model)
+        }
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
             guard back else { return }
             nav.listFocus = false
@@ -147,12 +146,8 @@ struct ThreadListView: View {
         }
     }
 
-    private func markAllRead() async {
-        guard let api = model.api else { return }
-        try? await api.markChannelRead(channelId)
-        await load()
-        await model.refreshBoard()
-    }
+    /// Every thread in it read at once, with Undo, as its sidebar row's Mark Channel Read (MB-623).
+    private func markAllRead() async { model.markRead(.channel(channelId)) }
 
     /// J / K, gg / G (and ⌃⌥↓ / ⌃⌥↑ from anywhere): the next thread down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
@@ -204,9 +199,17 @@ enum ListKeys {
     /// thread's (a Needs you record, an approval), so Return does this (its button) and → has no posts to go into;
     /// `deny`: the selected row is an approval, which ⌫ denies. Held down, only J/K go on.
     /// `followed`: the inbox's switch between what's for you and the side threads you follow.
+    /// `row`: the selected row is a thread's, whose ⌘↩ and ⌘⌫ (needs.*) mark its Needs-you posts complete or dismiss
+    /// them, and ⇧⌘U (list.mark_read) marks it read, as its menu does (MB-623).
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
                       done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
-                      followed: (() -> Void)? = nil) -> KeyPress.Result {
+                      followed: (() -> Void)? = nil, row: ThreadMenuRow? = nil, model: AppModel? = nil) -> KeyPress.Result {
+        if let row, let model, case .act(let id) = Keys.shared.pressed(in: "needs"), let act = NeedsAct(key: id) {
+            let needs = model.needsItems(row)
+            guard !needs.isEmpty else { return .ignored }
+            if press.phase == .down { model.needs(act, needs) }
+            return .handled
+        }
         let outcome = Keys.shared.pressed(in: "list")
         guard case .act(let id) = outcome else { return outcome.unacted }
         if press.phase == .repeat, id != "list.next", id != "list.previous" { return .handled }
@@ -221,6 +224,9 @@ enum ListKeys {
         case "list.done" where picked && done != nil: done?()
         case "list.deny" where picked && deny != nil: deny?()
         case "list.followed" where followed != nil: followed?()
+        case "list.mark_read" where row != nil:
+            guard let row, row.unread, let read = row.read else { return .ignored }
+            if press.phase == .down { model?.markRead(read) }
         case "list.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
         case "list.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
         default: return .ignored
@@ -292,7 +298,7 @@ struct ThreadRow: View {
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)
-                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                    ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -348,18 +354,21 @@ struct InboxListView: View {
         })) {
             if followed {
                 ForEach(follows) { f in
+                    let f = model.shown(f)                    // marked read here: at once (MB-623)
                     FollowRow(follow: f)
                         .themedRow(f.id, selection: selection)
                         .itemProvider { PanelDrag.thread(f.thread.id) }
+                        .threadMenu(ThreadMenuRow(f))
                 }
             } else {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
                     ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
                 }
                 ForEach(items) { item in
+                    let item = model.shown(item)              // marked read here: at once (MB-623)
                     InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                         .themedRow(item.id, selection: selection, again: { open(item) })
-                        .needsMenu(model.needsItem(post: item.message.id))   // one in your Needs you (MB-616)
+                        .threadMenu(ThreadMenuRow(item))      // its thread read; if it's in your Needs you, its acts (MB-616)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                         .itemProvider { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
                 }
@@ -370,7 +379,7 @@ struct InboxListView: View {
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) {
             ListKeys.press($0, nav, picked: selection != nil, move: move, done: followed ? { done() } : nil,
-                           followed: { switchList() })
+                           followed: { switchList() }, row: selectedRow, model: model)
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
             guard now else { return }
@@ -439,6 +448,12 @@ struct InboxListView: View {
 
     private var unreadFollows: Int { follows.filter { $0.unread > 0 }.count }
 
+    /// the selected row's thread, for its keys (MB-623)
+    private var selectedRow: ThreadMenuRow? {
+        if followed { return follows.first { $0.id == selection }.map { ThreadMenuRow(model.shown($0)) } }
+        return items.first { $0.id == selection }.map { ThreadMenuRow(model.shown($0)) }
+    }
+
     /// What's for you, or the side threads you follow.
     private func switchList() {
         selection = nil
@@ -493,6 +508,14 @@ struct MachinesListView: View {
     @Environment(Navigator.self) private var nav
 
     var body: some View {
+        ScrollViewReader { proxy in list.onChange(of: nav.machineShown, initial: true) { _, node in
+            guard let node else { return }                  // a link to a node: its machine (MB-610)
+            withAnimation { proxy.scrollTo("machine-\(model.machine(ofNode: node))", anchor: .top) }
+            nav.machineShown = nil
+        } }
+    }
+
+    private var list: some View {
         List {
             Section(model.machineProblems.isEmpty ? "Status" : "Needs attention") {
                 if model.machineProblems.isEmpty {
@@ -538,6 +561,7 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .id("machine-\(m.machine)")
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }
@@ -921,6 +945,7 @@ struct SearchResultsView: View {
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
                         ForEach(hits, id: \.self) { hit in
                             row(.thread(hit)) { SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me) }
+                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit)))   // MB-623
                         }
                     }
                 }
@@ -948,7 +973,8 @@ struct SearchResultsView: View {
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) {          // ↑↓ are the list's own; Return opens the picked row
-            ListKeys.press($0, nav, picked: picked != nil, move: move, act: { if let picked { open(picked) } })
+            ListKeys.press($0, nav, picked: picked != nil, move: move, act: { if let picked { open(picked) } },
+                           row: pickedRow, model: model)
         }
         // ⌥⌘2, ↓ in the search field, Esc in a reply box; not one left from before the results showed (Esc in a reply box
         // with Today in the middle), which took the keys from the field at the first letter typed
@@ -998,6 +1024,12 @@ struct SearchResultsView: View {
     }
 
     private var asked: String { query.trimmingCharacters(in: .whitespaces) }
+
+    /// the picked row's thread, for its keys (MB-623)
+    private var pickedRow: ThreadMenuRow? {
+        guard case .thread(let hit)? = picked else { return nil }
+        return ThreadMenuRow(hit, known: model.known(hit))
+    }
 
     /// every row, in the order they're drawn: tasks, threads, files
     private var rows: [Row] {
@@ -1070,7 +1102,7 @@ struct SearchResultsView: View {
             nav.open(task.route)
         case .thread(let hit):
             model.engagements.note(.thread(hit.thread), .search, query: shownFor)
-            nav.show(thread: hit.thread, focus: hit.focus)
+            if let jump = hit.jump { nav.go(jump) } else { nav.show(thread: hit.thread) }
         case .file(let id):
             nav.detailPath.append(.asset(id))
         }

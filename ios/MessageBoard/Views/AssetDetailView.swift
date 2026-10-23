@@ -305,7 +305,7 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.thread(m.threadId ?? m.id)) {
+                NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         Avatar(member: m.author, size: 28)
                         VStack(alignment: .leading, spacing: 3) {

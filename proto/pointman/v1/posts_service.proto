@@ -1,0 +1,130 @@
+// Posts' calls. The schema is the only place (James, 5918 [19442]): the web route, the MCP tool and the CLI command
+// are derived from each method's name and kind and its resource's address, and their inputs, flags and help from the
+// request's fields and comments. DRAFT for review: the shape every service follows.
+//
+//   CreatePost  POST   /v1/workspaces/{workspace}/posts                         create_post   (thread in the body)
+//   ListPosts   GET    /v1/workspaces/{workspace}/posts?thread=…                list_posts
+//   GetPost     GET    /v1/workspaces/{workspace}/posts/{post}                  get_post
+//   DeletePost  DELETE /v1/workspaces/{workspace}/posts/{post}                  delete_post
+//
+// Blocks are a resource inside a post (James, [19446]): create, update, delete, and :move.
+// Post paths are flat, since a post's id is unique (cairn, [19459]).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/projects.proto";
+
+service PostService {
+  // Post in a thread: the answer first, then the blocks.
+  rpc CreatePost(CreatePostRequest) returns (PostResponse);
+
+  // A thread's posts, newest last, with what they link.
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+
+  // One post, with what it links.
+  rpc GetPost(GetPostRequest) returns (PostResponse);
+
+  // Delete a post. Only a person: an agent edits its own posts instead.
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+
+}
+
+// One block of a post: an agent sends only the block it changes.
+service BlockService {
+  // Insert a block, after another or first.
+  rpc CreateBlock(CreateBlockRequest) returns (PostResponse);
+  // Replace a block's content.
+  rpc UpdateBlock(UpdateBlockRequest) returns (PostResponse);
+  // Remove a block.
+  rpc DeleteBlock(DeleteBlockRequest) returns (PostResponse);
+  // Move a block after another, or first.
+  rpc MoveBlock(MoveBlockRequest) returns (PostResponse);
+}
+
+message CreatePostRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // What it says, in order, at least one block: its words are a text block, then tables, charts, a decision…
+  repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
+  // The post it answers, in the same thread.
+  optional PostId reply_to = 4;
+  // The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
+  optional TaskRef task = 5;
+}
+
+message ListPostsRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+
+message ListPostsResponse {
+  repeated Post posts = 1;
+  repeated PostActivity activity = 2;  // reactions and side threads, beside the posts
+  Linked linked = 3;                   // the summaries of everything they link, once each
+  PageInfo page = 4;
+}
+
+message GetPostRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2;
+}
+
+message PostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+message DeletePostRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2;
+}
+
+message DeletePostResponse {}
+
+message CreateBlockRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 3;
+  optional BlockId after = 4;  // unset: first
+  Block block = 5;
+}
+
+// The block itself, its id saying which (AIP-134).
+message UpdateBlockRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 3;
+  // The block.
+  Block block = 4;
+}
+
+message DeleteBlockRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 3;
+  // The block.
+  BlockId block = 4;
+}
+
+message MoveBlockRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 3;
+  // The block.
+  BlockId block = 4;
+  optional BlockId after = 5;  // unset: first
+}

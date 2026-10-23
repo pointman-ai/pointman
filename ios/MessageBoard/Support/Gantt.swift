@@ -357,17 +357,17 @@ enum GanttRows {
         let tasks = all.filter { $0.level == "task" }
         var rows: [GanttRow] = [], later: [GanttRow] = []
         func aim(_ it: BoardV1.Item) -> String? {
-            (it.milestone ?? it.parent.flatMap { byID[$0]?.milestone }).flatMap { milestones[$0] }
+            (it.milestoneName ?? it.parentKey.flatMap { byID[$0]?.milestoneName }).flatMap { milestones[$0] }
         }
         func taskRow(_ t: BoardV1.Item) -> GanttRow {
             let bar = bar(t, projects, today)
             return GanttRow(id: t.id, kind: .task, title: t.title, ref: t.ref, item: t, bar: bar,
                             mark: t.scheduled ? bar.mark(today: today) : nil, lane: key,
-                            needs: (t.needs ?? []).compactMap { refs[$0] ?? (projects.items[$0] != nil ? $0 : nil) },
+                            needs: t.needKeys.compactMap { refs[$0] ?? (projects.items[$0] != nil ? $0 : nil) },
                             milestone: aim(t), words: GanttWords.status(bar, today: today).0)
         }
         for epic in all where epic.level == "epic" {
-            let under = tasks.filter { $0.parent == epic.id }.map(taskRow)
+            let under = tasks.filter { $0.parentKey == epic.id }.map(taskRow)
             let dated = under.filter { $0.mark != nil }
             let bar = bar(epic, projects, today, children: dated.compactMap(\.bar))
             var row = GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: bar, lane: key,
@@ -382,7 +382,7 @@ enum GanttRows {
             later += under.filter { $0.mark == nil }
         }
         let epics = Set(all.filter { $0.level == "epic" }.map(\.id))
-        for row in tasks.filter({ !epics.contains($0.parent ?? "") }).map(taskRow) {
+        for row in tasks.filter({ !epics.contains($0.parentKey ?? "") }).map(taskRow) {
             if row.mark != nil { rows.append(row) } else { later.append(row) }
         }
         if !later.isEmpty {
@@ -398,7 +398,7 @@ enum GanttRows {
     /// tasks, are left out.
     static func roadmap(_ projects: ProjectsModel, unfolded: Set<String>, today: Date) -> [GanttRow] {
         var rows: [GanttRow] = []
-        let groups = Dictionary(grouping: projects.projects.filter { $0.category != "done" }) { $0.parent ?? "" }
+        let groups = Dictionary(grouping: projects.projects.filter { $0.category != "done" }) { $0.parentKey ?? "" }
         var order = projects.initiatives.map(\.id).filter { groups[$0] != nil }
         if groups[""] != nil { order.append("") }
         let rest = groups.keys.filter { !order.contains($0) }.sorted()
@@ -412,12 +412,12 @@ enum GanttRows {
                 let milestones = Dictionary(projects.milestones.filter { $0.project == key }.map { ($0.slug, $0.id) },
                                             uniquingKeysWith: { a, _ in a })
                 let epicRows: [GanttRow] = items.filter { $0.level == "epic" }.compactMap { epic in
-                    let bars = items.filter { $0.level == "task" && $0.parent == epic.id && $0.scheduled }.map { bar($0, projects, today) }
+                    let bars = items.filter { $0.level == "task" && $0.parentKey == epic.id && $0.scheduled }.map { bar($0, projects, today) }
                     guard epic.scheduled || !bars.isEmpty else { return nil }
                     let b = bar(epic, projects, today, children: bars)
                     return GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: b,
                                     mark: .summary(of: b, own: epic.scheduled, over: bars.map { $0.mark(today: today) }, share: epic.doneShare),
-                                    lane: key, milestone: epic.milestone.flatMap { milestones[$0] }, words: GanttWords.status(b, today: today).0)
+                                    lane: key, milestone: epic.milestoneName.flatMap { milestones[$0] }, words: GanttWords.status(b, today: today).0)
                 }
                 let projectBar = bar(p, projects, today, children: epicRows.compactMap(\.bar))
                 let open = unfolded.contains(key)
@@ -439,7 +439,7 @@ enum GanttRows {
 
     /// An item's bar, with its sprint's first day as the plan's stand-in start.
     static func bar(_ item: BoardV1.Item, _ projects: ProjectsModel, _ today: Date, children: [GanttBar] = []) -> GanttBar {
-        let sprint = item.sprint.flatMap { name in
+        let sprint = item.sprintName.flatMap { name in
             projects.sprints.first { $0.name == name && ($0.team == item.team || item.team == nil) }
                 ?? projects.sprints.first { $0.name == name }
         }

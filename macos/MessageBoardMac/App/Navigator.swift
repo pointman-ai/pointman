@@ -9,6 +9,8 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case today
     case channel(Int)
+    /// the workspace's workflows (docs/dev/workflows.md, FLOW-4)
+    case workflows
 }
 
 /// The main window's parts that say when they have the keys (Navigator.keysIn).
@@ -40,19 +42,28 @@ final class Navigator {
     var pages: [Int: OpenPage] = [:]
     /// The open thread's page fills the window; its bar brings the thread back.
     var pageFull = false
-    /// Each thread's reply-box form while it's open (`/github add`, `/secrets add`), with what's typed in it and its sign-in:
-    /// here, not in the box, since a sign-in's page re-places the thread's panel and the box is made again (James, thread
-    /// 17421 [18748]; EXT-64). In memory only, never saved. Storing, Cancel or Esc closes the form and forgets it.
-    private(set) var secretForms: [Int: KeptSecretForm] = [:]
+    /// Each reply box's form while it's open (`/github add`, `/secrets add`), with what's typed in it and its sign-in: here,
+    /// not in the box, since a sign-in's page re-places the thread's panel and the box is made again (James, thread 17421
+    /// [18748]; EXT-64). By box, so a side thread's form isn't its thread's too (James, [19051]; EXT-68). In memory only,
+    /// never saved. Storing, Cancel or Esc closes the form and forgets it.
+    private(set) var secretForms: [ReplyBox: KeptSecretForm] = [:]
 
-    /// The reply box's form in `thread`, as its binding: another form keeps nothing of the last one.
-    func secretForm(_ thread: Int) -> Binding<SecretDraft?> {
-        Binding { self.secretForms[thread]?.draft } set: { new in
-            if let new, let kept = self.secretForms[thread], kept.draft.id == new.id { kept.draft = new }
-            else { self.secretForms[thread] = new.map(KeptSecretForm.init) }
+    /// A reply box: a thread's, or the one of its side thread on the post `root`.
+    struct ReplyBox: Hashable {
+        let thread: Int
+        var root: Int? = nil
+    }
+
+    /// The form in a reply box, as its binding: another form keeps nothing of the last one.
+    func secretForm(_ box: ReplyBox) -> Binding<SecretDraft?> {
+        Binding { self.secretForms[box]?.draft } set: { new in
+            if let new, let kept = self.secretForms[box], kept.draft.id == new.id { kept.draft = new }
+            else { self.secretForms[box] = new.map(KeptSecretForm.init) }
         }
     }
     var search = ""
+    /// a node a link asked for (pointman://node/<name>): the Machines panel scrolls to its machine, then lets it go
+    var machineShown: String?
     /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
     let panels = Panels()
     /// the tiles kept as your layout in core (Panels/LayoutSync.swift), made once the model's there
@@ -74,6 +85,8 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
+    /// counts each time the workflows' list is asked to take the keys (go.workflows)
+    var workflowsFocus = 0
     /// The focused panel's list should take the keys (an Inbox panel's: the inbox, Needs you); it sets it back.
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
@@ -130,6 +143,9 @@ final class Navigator {
             detailPath.append(route)                    // over the thread (a task ref in a post)
         case .myWork:
             break
+        case .node(let name):                           // the Machines panel, at its machine (MB-610)
+            machineShown = name
+            withAnimation(.snappy(duration: 0.2)) { panels.openList(.machines) }
         case .folder, .requests:
             break
         }
@@ -160,7 +176,7 @@ final class Navigator {
            jump.root != inPanel.root {
             panels.focus(panels.focused, side: false)     // from the side half of its thread's panel: the thread's half
         } else if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
-            if let main = panels.tree.leaves.first(where: { $0.content == .thread(jump.thread) }) {
+            if let main = panels.tree.leaves.first(where: { $0.content?.isThread(jump.thread) == true }) {
                 panels.focus(main.id)
             } else {
                 withAnimation(.snappy(duration: 0.2)) { panels.open(.thread(jump.thread), from: panels.focused) }
@@ -234,7 +250,7 @@ final class Navigator {
         showPanels()
         detailPath = []
         withAnimation(.snappy(duration: 0.2)) { panels.show(board: content) }
-        if let thread, !panels.tree.leaves.contains(where: { $0.content == .thread(thread) }) { self.thread = nil }
+        if let thread, !panels.tree.leaves.contains(where: { $0.content?.isThread(thread) == true }) { self.thread = nil }
         Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
     }
 
@@ -248,6 +264,14 @@ final class Navigator {
 
     /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
     /// typing into its search.
+    /// The workflows' list in the middle column, the keys in it (⇧⌘E), whether or not the sidebar shows Workflows.
+    func openWorkflows() {
+        showPanels()
+        search = ""
+        sidebar = .workflows
+        workflowsFocus += 1
+    }
+
     func openExtensions() {
         showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }

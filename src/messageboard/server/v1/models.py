@@ -344,6 +344,9 @@ class PostOut(BaseModel):
                                                      "each its text names, in the order written (MB-618). Each "
                                                      "lists it in its posts. An app that knows this shows these "
                                                      "and leaves `item` for older ones")
+    pinned: Literal["post", "side"] | None = Field(None, description="whether you pinned it (docs/dev/pins.md, MB-624): "
+                                                                     "post, or side with its side thread; null: not "
+                                                                     "pinned (or an older core)")
 
 
 class LastPostOut(BaseModel):
@@ -908,7 +911,9 @@ class EventOut(BaseModel):
                                   "`approval`) | side.updated (a side thread's count or newest reply changed: `root`, "
                                   "`side`) | follow.updated (yours: a side thread you follow, read, marked done, or "
                                   "followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who "
-                                  "controls one of your panes now, or that nobody does: `pane_control`)")
+                                  "controls one of your panes now, or that nobody does: `pane_control`) | pin.added "
+                                  "(yours: a post pinned, or its side changed: `pin`, `post_id`) | pin.removed (yours: "
+                                  "unpinned: `post_id`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -964,6 +969,8 @@ class EventOut(BaseModel):
     pane_control: "PaneControl | None" = Field(None, description="pane.controlled (yours): who controls one of your "
                                                                  "panes now, or that nobody does (`until` null). A "
                                                                  "Mac app on `machine` shows it's being controlled")
+    pin: "PostPinOut | None" = Field(None, description="pin.added (yours): the pin as GET …/pins lists it now (null: "
+                                                       "unpinned since, a pin.removed follows)")
 
 
 class PaneControlBy(BaseModel):
@@ -1371,6 +1378,22 @@ class PinOut(BaseModel):
     title: str | None = None
     pinned_by: str = Field(description="handle")
     pinned_at: str
+
+
+class NewPostPin(BaseModel):
+    side: bool = Field(False, description="pin it with its side thread: it opens there")
+
+
+class PostPinOut(BaseModel):
+    """A post you pinned (docs/dev/pins.md, MB-624): yours alone, like a bookmark, one per post. Not a thread's pinned
+    link (PinOut). One whose post was deleted since stays, its `post` a missing Ref and its excerpt empty."""
+    post: "Ref"
+    thread: "Ref"
+    channel: "Ref"
+    side: bool = Field(description="pinned with its side thread: it opens there")
+    pinned_at: str
+    author: "Ref"
+    excerpt: str = Field(description="the post's text on one line, at most 200 characters; empty once it's deleted")
 
 
 class NoteOut(BaseModel):
@@ -2472,8 +2495,8 @@ class TodayPane(BaseModel):
 class TodaySection(BaseModel):
     """One of Today's sections (docs/dev/today.md): core's come with their `blocks` (blocks v2, docs/dev/panes.md,
     with today.md's additions); an extension's with `pane`."""
-    id: str = Field(examples=["todos", "ext:github/reviews"], description="rings | needs_you | todos | done, or "
-                                                                           "ext:<extension>/<id>")
+    id: str = Field(examples=["todos", "ext:github/reviews"], description="rings | needs_you | todos | done | "
+                                                                           "pinned, or ext:<extension>/<id>")
     title: str | None = Field(None, description="its headline (none for the rings)")
     blocks: list[dict[str, Any]] | None = None
     pane: TodayPane | None = None
@@ -2521,6 +2544,7 @@ class TodayUpdated(BaseModel):
     version: int = Field(description="Today's version now (this event's own number)")
 
 
+PostPinOut.model_rebuild()
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

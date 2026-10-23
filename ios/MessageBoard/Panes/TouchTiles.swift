@@ -134,12 +134,12 @@ final class TouchTiles: TileTree {
     /// (its tile may have closed since); from its own side thread's tile (its root's line, a link to a post in the
     /// thread) the thread's tile, or a new one beside.
     func show(jump: PostJump) {
-        if let inPanel = focusedSide, focusedPanel?.content == .thread(jump.thread), jump.root != inPanel.root {
+        if let inPanel = focusedSide, focusedPanel?.content?.isThread(jump.thread) == true, jump.root != inPanel.root {
             focus(focused, side: false)            // from the side half of its thread's tile: the thread's half
             return
         }
         if let side = focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
-            if let main = tree.leaves.first(where: { $0.content == .thread(jump.thread) }) { focus(main.id) }
+            if let main = tree.leaves.first(where: { $0.content?.isThread(jump.thread) == true }) { focus(main.id) }
             else { open(.thread(jump.thread), from: focused) }
             return
         }
@@ -148,7 +148,7 @@ final class TouchTiles: TileTree {
 
     func show(thread id: Int) {
         if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's tile
-        if let there = tree.leaves.first(where: { $0.content == .thread(id) }) {
+        if let there = tree.leaves.first(where: { $0.content?.isThread(id) == true }) {
             focus(there.id)
             return
         }
@@ -214,7 +214,7 @@ final class TouchTiles: TileTree {
     /// pane of its own as before, the stack up on it.
     func openSide(_ ref: SideRef) {
         let content = PanelContent.side(ref.thread, root: ref.root)
-        let main = focusedPanel?.content == .thread(ref.thread) ? focusedPanel : tree.leaves.first { $0.content == .thread(ref.thread) }
+        let main = focusedPanel?.content?.isThread(ref.thread) == true ? focusedPanel : tree.leaves.first { $0.content?.isThread(ref.thread) == true }
         if stacked {
             openPanel(ref)
             stackShown = true
@@ -255,7 +255,7 @@ final class TouchTiles: TileTree {
             if there.content != content { set(there.id, content: content) }
             focus(there.id)
         } else {
-            open(content, from: id ?? tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
+            open(content, from: id ?? tree.leaves.first { $0.content?.isThread(ref.thread) == true }?.id)
         }
     }
 
@@ -549,7 +549,7 @@ extension TouchTiles {
             case .inbox: self?.openList(.inbox)
             case .mac: self?.openList(.machines)
             case .extensions: self?.openExtensions(nil)
-            case .today, .board, .projects: break
+            case .today, .board, .projects, .workflows: break
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])

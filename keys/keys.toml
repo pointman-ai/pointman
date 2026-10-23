@@ -260,6 +260,15 @@ keys = ["opt+cmd+delete"]
 doc = "Delete the selected task for good, with its moves, evidence and links, after asking. For the workspace's owners and admins"
 on = ["mac"]
 
+# What a task refers to (MB-610; James, thread 2141 [18715]: every reference opens its object)
+
+[[action]]
+id = "task.references"
+name = "Open a Reference…"
+keys = ["opt+cmd+l"]
+doc = "Pick one of the selected task's references (what it needs, what it's under, its people, its links) and open it"
+on = ["mac"]
+
 # Go
 
 [[action]]
@@ -295,6 +304,13 @@ id = "go.inbox"
 name = "Inbox"
 keys = ["shift+cmd+i"]
 doc = "Open your inbox in a panel, or go to the one open"
+on = ["mac"]
+
+[[action]]
+id = "go.workflows"
+name = "Go to Workflows"
+keys = ["shift+cmd+e"]
+doc = "The workflows' list in the middle column, with the keys, whether or not the sidebar shows Workflows"
 on = ["mac"]
 
 [[action]]
@@ -476,6 +492,13 @@ keys = ["/"]
 doc = "Search the board"
 on = ["mac"]
 
+[[action]]
+id = "sidebar.mention"
+name = "Next Mention of You"
+keys = ["shift+2"]
+doc = "Open the next mention of you that you haven't seen in the selected channel, at its post, as its @ badge does (@ on a US keyboard)"
+on = ["mac"]
+
 # Arranging the sidebar (James, thread 649 [11146]): folds and groups are yours, renames and deletes everyone's
 
 [[action]]
@@ -593,6 +616,13 @@ doc = "In Needs you: mark the selected one done, or dismiss a done record or a d
 on = ["mac"]
 
 [[action]]
+id = "list.mark_read"
+name = "Mark as Read"
+keys = ["shift+cmd+u"]
+doc = "Mark the selected thread read, its @mentions too, as Mail's Mark as Read is ⇧⌘U. It goes at once, with Undo for 5 seconds"
+on = ["mac"]
+
+[[action]]
 id = "list.followed"
 name = "Followed"
 keys = ["f"]
@@ -620,20 +650,21 @@ keys = ["shift+/"]
 doc = "Show every key and what it does"
 on = ["mac"]
 
-# In Needs you (needs.*), on the selected row: a decision, an agent's question or a record (MB-616)
+# In Needs you (needs.*), on the selected row: a decision, an agent's question or a record (MB-616); and on a selected
+# thread in a thread list, its Needs-you posts of yours, all of them (MB-623)
 
 [[action]]
 id = "needs.complete"
 name = "Mark Complete"
 keys = ["cmd+enter"]
-doc = "In Needs you: mark the selected one complete, as you've dealt with it. It goes at once, with Undo for 5 seconds"
+doc = "In Needs you: mark the selected one complete, as you've dealt with it; on a thread, all of yours in it. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]
 id = "needs.dismiss"
 name = "Dismiss"
 keys = ["cmd+delete"]
-doc = "In Needs you: take the selected one off without acting. It goes at once, with Undo for 5 seconds"
+doc = "In Needs you: take the selected one off without acting; on a thread, all of yours in it. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 # On a selected post (post.*)
@@ -727,6 +758,20 @@ id = "post.task"
 name = "Open Its Task"
 keys = ["t"]
 doc = "Open the selected post's task card, when it's about one (its chip says which)"
+on = ["mac"]
+
+[[action]]
+id = "post.author"
+name = "Open Its Author"
+keys = ["p"]
+doc = "Open the profile of whoever posted the selected post, as a click on their name or face does"
+on = ["mac"]
+
+[[action]]
+id = "post.replied_to"
+name = "Go to What It Answers"
+keys = ["u"]
+doc = "Go to the post the selected post replies to, as a click on its quote does"
 on = ["mac"]
 
 [[action]]
@@ -935,14 +980,14 @@ on = ["mac"]
 id = "trace.card"
 name = "Open Its Card"
 keys = ["enter"]
-doc = "A span's card: how long, when, its cost, input and output. On a Live trace, the whole trace"
+doc = "A span's card: how long, when, its cost, input and output. In the trace navigator, the trace on the right"
 on = ["mac"]
 
 [[action]]
 id = "trace.close"
 name = "Close the Card"
 keys = ["escape"]
-doc = "Close the card, then clear the filter"
+doc = "Close the card, then clear the filter. In the trace navigator, the trace on the right, then the search"
 on = ["mac"]
 
 [[action]]
@@ -964,6 +1009,218 @@ id = "trace.fold_all"
 name = "Fold to Agents"
 keys = ["shift+h"]
 doc = "Fold everything back to one row for each agent"
+on = ["mac"]
+
+# Workflows (workflows.*, FLOW-4; docs/dev/workflows.md): the list, and a workflow's editor. A trigger, then saved steps
+
+[[action]]
+id = "workflows.next"
+name = "Next Workflow"
+keys = ["j", "down"]
+doc = "The next row; in an event on the editor's Filter, its next field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.previous"
+name = "Previous Workflow"
+keys = ["k", "up"]
+doc = "The row before; in an event, the field before"
+on = ["mac"]
+
+[[action]]
+id = "workflows.first"
+name = "Top of the Workflows"
+keys = ["g>g", "home"]
+doc = "The first row, or an event's first field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.last"
+name = "Bottom of the Workflows"
+keys = ["shift+g", "end"]
+doc = "The last row, or an event's last field"
+on = ["mac"]
+
+[[action]]
+id = "workflows.open"
+name = "Open Workflow"
+keys = ["l", "enter"]
+doc = "Open it in its editor; in an event, add its field to the filter or take it out"
+on = ["mac"]
+
+[[action]]
+id = "workflows.toggle"
+name = "Switch On or Off"
+keys = ["space"]
+doc = "Switch it on, as you (every step shows first), or off; in an event, add its field to the filter or take it out"
+on = ["mac"]
+
+[[action]]
+id = "workflows.new"
+name = "Make a Workflow"
+keys = ["n"]
+doc = "Make one: a trigger, then the steps it runs"
+on = ["mac"]
+
+[[action]]
+id = "workflows.test"
+name = "Test Workflow"
+keys = ["t"]
+doc = "Open it on Test: a dry run of each step, nothing done"
+on = ["mac"]
+
+[[action]]
+id = "workflows.log"
+name = "Workflow's Runs"
+keys = ["r"]
+doc = "Open it on Log: its last 50 runs, each step by step"
+on = ["mac"]
+
+[[action]]
+id = "workflows.delete"
+name = "Delete Workflow…"
+keys = ["d>d"]
+doc = "Delete it, its revisions, events and runs, after asking"
+on = ["mac"]
+
+[[action]]
+id = "workflows.search"
+name = "Search Workflows"
+keys = ["/"]
+doc = "Type to find one by its name or trigger"
+on = ["mac"]
+
+[[action]]
+id = "workflows.save"
+name = "Save Workflow"
+keys = ["cmd+enter"]
+doc = "In the editor: save it as you. On, every step shows first, then it runs as you"
+on = ["mac"]
+
+[[action]]
+id = "workflows.run_test"
+name = "Run a Test"
+keys = ["ctrl+cmd+enter"]
+doc = "In the editor: what each step would do with an event, nothing posted, woken or opened"
+on = ["mac"]
+
+[[action]]
+id = "workflows.next_page"
+name = "Next Page of the Editor"
+keys = ["ctrl+tab"]
+doc = "In the editor: Make, Test, then Log"
+on = ["mac"]
+
+[[action]]
+id = "workflows.add_step"
+name = "Add a Step…"
+keys = ["opt+cmd+a"]
+doc = "In the editor: pick a step to add at the end: post, wake an agent, open a panel, Needs you, ask, wait or stop"
+on = ["mac"]
+
+[[action]]
+id = "workflows.trigger"
+name = "Pick the Trigger…"
+keys = ["opt+cmd+k"]
+doc = "In the editor: what starts it: a webhook, a canary, a schedule or a board event"
+on = ["mac"]
+
+[[action]]
+id = "workflows.as_text"
+name = "Edit the File or the Fields"
+keys = ["opt+cmd+e"]
+doc = "In the editor: the workflow's file as text, which every key can write, or back to the fields"
+on = ["mac"]
+
+[[action]]
+id = "workflows.switch_file"
+name = "On or Off When Saved"
+keys = ["ctrl+cmd+o"]
+doc = "In the editor: whether it's on once you save it (on, it runs as you)"
+on = ["mac"]
+
+# A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
+# focus (FLOW-4)
+
+[[action]]
+id = "instructions.done"
+name = "Done with the Instructions"
+keys = ["cmd+enter"]
+doc = "Take the instructions off the pane, on your other devices too: only new ones show again"
+on = ["mac"]
+
+[[action]]
+id = "instructions.hide"
+name = "Hide the Instructions"
+keys = ["escape"]
+doc = "Put the instructions away on this Mac; Instructions at the pane's top shows them again"
+on = ["mac"]
+
+# An agent's profile (profile.*): its voice in calls (VOICE-8)
+
+[[action]]
+id = "profile.choose_voice"
+name = "Choose Voice…"
+keys = ["opt+cmd+v"]
+doc = "Open the voice picker of the agent whose profile is shown (owners and admins)"
+on = ["mac"]
+
+# The voice picker (voice.*): an agent's voice in calls, from the Voice row on its profile or Choose Voice… (VOICE-8)
+
+[[action]]
+id = "voice.next"
+name = "Next Voice"
+keys = ["j", "down"]
+doc = "The next voice in the list"
+on = ["mac"]
+
+[[action]]
+id = "voice.previous"
+name = "Previous Voice"
+keys = ["k", "up"]
+doc = "The voice before"
+on = ["mac"]
+
+[[action]]
+id = "voice.play"
+name = "Play a Sample"
+keys = ["space"]
+doc = "Hear the voice say hello at the speed set, or stop it"
+on = ["mac"]
+
+[[action]]
+id = "voice.pick"
+name = "Pick the Voice"
+keys = ["enter"]
+doc = "Give the agent the voice, at the speed set, and close the picker"
+on = ["mac"]
+
+[[action]]
+id = "voice.slower"
+name = "Slower"
+keys = ["opt+left"]
+doc = "Speak a step slower, down to 0.5×"
+on = ["mac"]
+
+[[action]]
+id = "voice.faster"
+name = "Faster"
+keys = ["opt+right"]
+doc = "Speak a step faster, up to 2×"
+on = ["mac"]
+
+[[action]]
+id = "voice.close"
+name = "Close the Picker"
+keys = ["escape"]
+doc = "Close it without picking"
+on = ["mac"]
+
+[[action]]
+id = "trace.pop_out"
+name = "Open in a Panel"
+keys = ["opt+enter"]
+doc = "In the trace navigator, the trace in a panel of its own (EXT-70)"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones

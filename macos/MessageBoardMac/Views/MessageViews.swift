@@ -96,8 +96,7 @@ struct MessageText: View {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
-                                                 with: "**@$1**", options: .regularExpression)
+        let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
@@ -156,8 +155,8 @@ struct MessageRow: View {
 
     private var mine: Bool { message.author?.id == model.me?.id }
 
-    /// the task chip it shows (MB-526): none on a deleted post
-    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+    /// the task chips it shows (MB-526, MB-618): none on a deleted post
+    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
 
     /// Name and time; the ✦ on the face says agent, and the machine is in the tooltip.
     private var header: some View {
@@ -171,11 +170,11 @@ struct MessageRow: View {
         }
     }
 
-    /// The poster's avatar or name, opening their profile beside the thread.
+    /// The poster's avatar or name, opening their profile beside the thread, as every link to them does (MB-610): in a
+    /// window of its own too, where there's no navigator.
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
-        if let handle = message.author?.handle, let nav {
-            Button { nav.detailPath.append(.profile(handle)) } label: { label() }
-                .buttonStyle(.plain).clickable()
+        if let handle = message.author?.handle {
+            RefLink(Ref.member(handle)) { label() }
                 .help(message.machine.map { "@\(handle)'s profile · posted from \($0)" } ?? "@\(handle)'s profile")
         } else {
             label()
@@ -192,16 +191,16 @@ struct MessageRow: View {
                     .opacity(hovering ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 5) {
-                if showHeader, let chip {
-                    // its task beside the name and time where they fit (a narrow panel: under them)
+                if showHeader, !chips.isEmpty {
+                    // its tasks beside the name and time where they fit (a narrow panel: under them)
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
-                        VStack(alignment: .leading, spacing: 5) { header; TaskChip(task: chip) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
+                        VStack(alignment: .leading, spacing: 5) { header; PostTaskChips(tasks: chips) }
                     }
                 } else if showHeader {
                     header
-                } else if let chip {
-                    TaskChip(task: chip)                       // under the one before it, by the same person
+                } else if !chips.isEmpty {
+                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -321,10 +320,12 @@ struct MessageRow: View {
         }
     }
 
-    /// Its task's card (MB-526), as its chip opens it (post.task in keys.toml: T on the selected post).
+    /// Its tasks' cards (MB-526, MB-618), as its chips open them (post.task in keys.toml: T on the selected post, its first).
     @ViewBuilder private var openTask: some View {
-        if let task = message.task, let link = task.link, !message.deleted {
-            Button("Open \(task.ref ?? "Its Task")") { openURL(link) }
+        if !message.deleted {
+            ForEach(message.tasks, id: \.id) { task in
+                if let link = task.link { Button("Open \(task.ref ?? "Its Task")") { openURL(link) } }
+            }
         }
     }
 
@@ -740,6 +741,8 @@ struct Composer: View {
     var placeholder: String
     var sending: Bool
     var mentions = MentionContext()
+    /// a side thread's box: the post it hangs off, so its form is its own, not its thread's (EXT-68)
+    var side: Int? = nil
     /// ↑ in an empty box: edit your last post here (Slack)
     var onEditLast: (() -> Void)? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
@@ -747,7 +750,7 @@ struct Composer: View {
     var onSend: () -> Void
     @State private var importing = false
     /// /secrets add NAME, or an extension's `/github add`: the form that stores it instead of a post (Support/Secrets.swift).
-    /// The Navigator keeps it by thread, so it and its sign-in outlive this box (EXT-64); here only without one.
+    /// The Navigator keeps it by box, so it and its sign-in outlive this box (EXT-64); here only without one.
     @State private var ownSecret: SecretDraft?
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
@@ -758,9 +761,10 @@ struct Composer: View {
     @State private var home = WindowHome()
     @FocusState private var focused: Bool
 
+    private var box: Navigator.ReplyBox? { mentions.thread.map { Navigator.ReplyBox(thread: $0, root: side) } }
     private var secret: Binding<SecretDraft?> {
-        guard let nav, let thread = mentions.thread else { return $ownSecret }
-        return nav.secretForm(thread)
+        guard let nav, let box else { return $ownSecret }
+        return nav.secretForm(box)
     }
     private var vimOn: Bool { model.config?.composeVim ?? false }
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
@@ -886,7 +890,7 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
-        .secretCommands($text, draft: secret, thread: mentions.thread, kept: mentions.thread.flatMap { nav?.secretForms[$0] }) { line in
+        .secretCommands($text, draft: secret, thread: mentions.thread, kept: box.flatMap { nav?.secretForms[$0] }) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()

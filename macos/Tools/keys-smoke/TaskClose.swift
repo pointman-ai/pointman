@@ -179,7 +179,7 @@ private struct TaskCloseTransport: ClientTransport {
     await settle(0.8)
     check("typing 12 and Return closes it as a duplicate of PFE-12: duplicate_of sent, \"Duplicate of PFE-12\" on its card",
           changes().last == #"POST /v1/workspaces/ws_1/items/item_14/moves {"duplicate_of":"PFE-12","outcome":"duplicate","to":"done"}"#
-          && card(14)?.duplicates == ["PFE-12"] && card(14).flatMap(ProjectsModel.outcome) == "Duplicate of PFE-12"
+          && card(14)?.duplicateKeys == ["PFE-12"] && card(14).flatMap(ProjectsModel.outcome) == "Duplicate of PFE-12"
           && window.attachedSheet == nil, said())
     await shoot("duplicate")
 

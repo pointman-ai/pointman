@@ -111,6 +111,7 @@ enum PanelKeys {
         let keys = Keys.shared
         let waiting = keys.waiting(in: "window")
         let flags = event.modifierFlags
+        if !waiting, instructions(event, act.nav) { return true }
         if !waiting, flags.isDisjoint(with: [.command, .option, .control]), pickNumber(event, panels.focused) { return true }
         // what you type goes on unasked, unless it's a sequence's next press or an F key
         if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
@@ -145,6 +146,30 @@ enum PanelKeys {
             guard panel(at: NSPoint(x: r.midX, y: r.midY), in: event.window) == focused else { return false }
         }
         return picker.pick(n)
+    }
+
+    /// The focused panel's instructions (FLOW-4; keys.toml's instructions.*): Esc puts them away and ⌘↩ is Done, while
+    /// that panel has the keys (not the sidebar or the list). Typing there, in a reply box or a terminal, Esc stays
+    /// theirs; ⌘↩ never types, so it's Done there too, but never from a field in another panel.
+    private static func instructions(_ event: NSEvent, _ nav: Navigator) -> Bool {
+        let panels = nav.panels, hidden = PaneInstructionsHidden.shared
+        guard nav.keysIn == nil, let panel = panels.focusedPanel, let shown = hidden.shown(panel),
+              let stroke = KeyStroke(event: event) else { return false }
+        let responder = event.window?.firstResponder
+        if Navigator.typing {
+            guard stroke.modifiers.contains(.cmd), let view = responder as? NSView else { return false }
+            let r = view.convert(view.bounds, to: nil)
+            guard self.panel(at: NSPoint(x: r.midX, y: r.midY), in: event.window) == panel.id else { return false }
+        }
+        switch Keys.shared.feed(stroke, scope: "instructions") {
+        case .act("instructions.done"):
+            withAnimation(.snappy(duration: 0.2)) { panels.set(panel.id, content: panel.content?.withoutInstructions) }
+        case .act("instructions.hide"):
+            withAnimation(.snappy(duration: 0.2)) { hidden.hide(panel.id, shown) }
+        case .hold: return true
+        case .act, .pass: return false
+        }
+        return true
     }
 
     private static func isFunctionKey(_ code: UInt16) -> Bool {

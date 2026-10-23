@@ -24,12 +24,12 @@ struct BoardView: View {
                     LoadingRow()
                 }
                 ForEach(channels) { c in
-                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
+                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }.channelReadMenu(c)   // MB-623
                 }
             }
             Section {
                 ForEach(dms) { c in
-                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
+                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }.channelReadMenu(c)   // MB-623
                 }
                 Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
             } header: {
@@ -117,6 +117,7 @@ struct BoardSearchView: View {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
                                 .listRowBackground(Color.clear)
+                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit)))   // MB-623
                             }
                         } header: {
                             Text(hits.count == 1 ? "1 thread" : "\(hits.count) threads")
@@ -231,7 +232,7 @@ struct ChannelRow: View {
                     Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer(minLength: 0)
-                    CountBadge(unread: channel.unread, mentions: channel.mentions)
+                    ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
                 }
             }
         }
@@ -271,9 +272,11 @@ struct CategoryView: View {
                     .listRowBackground(Color.clear)
             }
             ForEach(threads) { t in
+                let t = model.shown(t)                            // marked read here: at once (MB-623)
                 RouteLink(route: .thread(t.id), from: .list) { ThreadRow(thread: t) }
                     .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
                                        : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
+                    .threadMenu(ThreadMenuRow(t))                 // Mark as Read, Mark Complete, Dismiss, Copy Link
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
@@ -362,12 +365,8 @@ struct CategoryView: View {
         }
     }
 
-    private func markAllRead() async {
-        guard let api = model.api else { return }
-        try? await api.markChannelRead(channelId)
-        await load()
-        await model.refreshBoard()
-    }
+    /// Every thread in it read at once, with Undo, as its row's long press on the board (MB-623).
+    private func markAllRead() async { model.markRead(.channel(channelId)) }
 }
 
 struct ThreadRow: View {
@@ -415,13 +414,13 @@ struct ThreadRow: View {
                     if typeSize.isAccessibilitySize {         // the largest sizes: whole pieces, wrapping
                         FlowRow(spacing: 10) {
                             counts
-                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
                         }
                     } else {
                         HStack(spacing: 10) {
                             counts
                             Spacer(minLength: 0)
-                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
                         }
                     }
                 }
@@ -1526,9 +1525,11 @@ struct InboxView: View {
     /// The side threads you follow: unread first; a swipe says you're done with one until something new comes.
     @ViewBuilder private var followedRows: some View {
         ForEach(model.follows ?? []) { f in
+            let f = model.shown(f)                                // marked read here: at once (MB-623)
             Button { open(SideRef(thread: f.thread.id, root: f.root.id), focus: f.root.id) } label: { FollowRow(follow: f) }
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
+                .threadMenu(ThreadMenuRow(f))
                 .swipeActions(edge: .trailing) {
                     if !f.done || f.unread > 0 {
                         Button {
@@ -1579,10 +1580,11 @@ struct InboxView: View {
         }
         Section {
             ForEach(items) { item in
+                let item = model.shown(item)                      // marked read here: at once (MB-623)
                 Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                     .buttonStyle(.plain)
                     .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                    .needsMenu(model.needsItem(post: item.message.id))      // one in your Needs you (MB-616)
+                    .threadMenu(ThreadMenuRow(item))      // its thread read; if it's in your Needs you, its acts (MB-616)
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         } header: {

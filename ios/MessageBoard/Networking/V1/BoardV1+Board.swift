@@ -91,6 +91,19 @@ extension BoardV1 {
         }
     }
 
+    /// Your unread posts that @mention you in a channel (or one of its threads), oldest first: the ones its `mentions`
+    /// counts (MB-611), a page at a time.
+    func mentions(in ch: String, thread: String? = nil, ws: String, after: String? = nil,
+                  limit: Int = 200) async throws -> (items: [Components.Schemas.MentionOut], next: String?) {
+        switch try await client.channelMentions(path: .init(ch: ch, ws: ws), query: .init(thread: thread, after: after, limit: limit)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (page.items, page.next)
+        case .unprocessableContent: throw Failure.invalid("Core couldn't read the cursor.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// Starts a thread with its first post. `key` makes a retry safe: core answers it once.
     func newThread(in ch: String, ws: String, title: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> Thread {
         switch try await client.newThread(path: .init(ch: ch, ws: ws), headers: .init(idempotencyKey: key),

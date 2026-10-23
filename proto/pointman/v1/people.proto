@@ -1,0 +1,81 @@
+// People and agents: both members (James, 5918 [19334]). DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/resource.proto";
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+message Member {
+  option (google.api.resource) = { type: "pointman.ai/Member" pattern: "workspaces/{workspace}/members/{member}" };
+  MemberId id = 1;
+  Kind kind = 2;
+  string handle = 3;   // without the @
+  string name = 4;
+  optional string description = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  Role role = 6;
+  optional FileId avatar = 7;
+  optional MachineId machine = 8;  // an agent's
+  bool online = 9;
+  optional google.protobuf.Timestamp last_seen_at = 10;
+  optional google.protobuf.Timestamp despawned_at = 11;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PERSON = 1;
+    KIND_AGENT = 2;
+  }
+  enum Role {
+    ROLE_UNSPECIFIED = 0;
+    ROLE_MEMBER = 1;
+    ROLE_OWNER = 2;
+    ROLE_ADMIN = 3;
+    ROLE_GUEST = 4;
+  }
+}
+
+// A member the way people name them: an id, or a handle.
+message MemberRef {
+  oneof kind {
+    MemberId id = 1;
+    string handle = 2 [(buf.validate.field).string.pattern = "^@?[a-z0-9][a-z0-9_-]{0,63}$"];
+  }
+}
+
+// What a mention or an author pill draws.
+message MemberSummary {
+  MemberId id = 1;
+  Member.Kind kind = 2;
+  string handle = 3;
+  string name = 4;
+  optional FileId avatar = 5;
+}
+
+// A person's device, trusted once per network.
+message Device {
+  DeviceId id = 1;
+  MemberId owner = 2;
+  string name = 3;
+  Kind kind = 4;
+  string fingerprint = 5;
+  State state = 6;
+  optional MemberId approved_by = 7;
+  google.protobuf.Timestamp created_at = 8;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PHONE = 1;
+    KIND_TABLET = 2;
+    KIND_MAC = 3;
+    KIND_OTHER = 4;
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_PENDING = 1;
+    STATE_TRUSTED = 2;
+    STATE_REVOKED = 3;
+  }
+}

@@ -1,0 +1,50 @@
+// Files and their versions. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/files.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/projects.proto";
+
+service FileService {
+  // A project's files, newest first.
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  // One file, with its versions and where to fetch each.
+  rpc GetFile(GetFileRequest) returns (File);
+  // Start a file's upload: where to send its bytes. It becomes a version once they're in.
+  rpc CreateFile(CreateFileRequest) returns (CreateFileResponse);
+}
+
+message ListFilesRequest {
+  WorkspaceId workspace = 1;
+  // Only this project's: its id or key (MB).
+  optional ProjectRef project = 2;
+  PageRequest page = 3;
+}
+message ListFilesResponse {
+  repeated File files = 1;
+  PageInfo page = 2;
+}
+message GetFileRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+}
+message CreateFileRequest {
+  WorkspaceId workspace = 1;
+  // Its name, with its extension.
+  string name = 2 [(buf.validate.field).string.min_len = 1];
+  // Its size in bytes.
+  int64 size = 3;
+  // Its type, like video/mp4.
+  string mime = 4;
+  // The project it belongs to: its id or key (MB).
+  optional ProjectRef project = 5;
+}
+message CreateFileResponse {
+  FileId file = 1;
+  string upload_url = 2;  // PUT the bytes here, signed for an hour
+}

@@ -453,6 +453,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
     func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output
+    /// Channel Mentions
+    ///
+    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
+    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
+    func channelMentions(_ input: Operations.ChannelMentions.Input) async throws -> Operations.ChannelMentions.Output
     /// Read Channel
     ///
     /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
@@ -1697,6 +1705,96 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/usage`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/usage/get(getUsage)`.
     func getUsage(_ input: Operations.GetUsage.Input) async throws -> Operations.GetUsage.Output
+    /// List Workflows
+    ///
+    /// The workspace's workflows, by name: whether each is on, its trigger, its last run.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/get(listWorkflows)`.
+    func listWorkflows(_ input: Operations.ListWorkflows.Input) async throws -> Operations.ListWorkflows.Output
+    /// Workflow Schema
+    ///
+    /// What a workflow can say, as data: each trigger and step, their fields, and the fields each step gives to the
+    /// steps after it (the editor's `{{ }}` picker reads it).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/schema`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/schema/get(workflowSchema)`.
+    func workflowSchema(_ input: Operations.WorkflowSchema.Input) async throws -> Operations.WorkflowSchema.Output
+    /// Delete Workflow
+    ///
+    /// Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/workflows/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/delete(deleteWorkflow)`.
+    func deleteWorkflow(_ input: Operations.DeleteWorkflow.Input) async throws -> Operations.DeleteWorkflow.Output
+    /// Ask On
+    ///
+    /// Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step
+    /// would do. Their "Switch it on" switches that revision on, as them; an agent can't answer it. The file must say
+    /// `on = true`.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/ask-on`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/ask-on/post(askOn)`.
+    func askOn(_ input: Operations.AskOn.Input) async throws -> Operations.AskOn.Output
+    /// Workflow Events
+    ///
+    /// What its trigger saw lately (the last 50, a week), newest first, matched or not, and the run each started.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/events/get(workflowEvents)`.
+    func workflowEvents(_ input: Operations.WorkflowEvents.Input) async throws -> Operations.WorkflowEvents.Output
+    /// Workflow Runs
+    ///
+    /// Its runs, newest first, each with where it is and its log.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/runs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/runs/get(workflowRuns)`.
+    func workflowRuns(_ input: Operations.WorkflowRuns.Input) async throws -> Operations.WorkflowRuns.Output
+    /// New Workflow Secret
+    ///
+    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
+    /// stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
+    /// up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/secret`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/secret/post(newWorkflowSecret)`.
+    func newWorkflowSecret(_ input: Operations.NewWorkflowSecret.Input) async throws -> Operations.NewWorkflowSecret.Output
+    /// Put Sender Key
+    ///
+    /// The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_…`, most HMAC
+    /// senders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown
+    /// again; `key: null` takes it away. A member's to do.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/sender-key`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/sender-key/put(putSenderKey)`.
+    func putSenderKey(_ input: Operations.PutSenderKey.Input) async throws -> Operations.PutSenderKey.Output
+    /// Test Workflow
+    ///
+    /// A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
+    /// none of it. `text` tests an unsaved file instead of the saved one.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/test`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/test/post(testWorkflow)`.
+    func testWorkflow(_ input: Operations.TestWorkflow.Input) async throws -> Operations.TestWorkflow.Output
+    /// Get Workflow File
+    ///
+    /// A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the
+    /// editor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match
+    /// with your edit.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/get(getWorkflowFile)`.
+    func getWorkflowFile(_ input: Operations.GetWorkflowFile.Input) async throws -> Operations.GetWorkflowFile.Output
+    /// Put Workflow File
+    ///
+    /// Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
+    /// is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
+    /// it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
+    /// switches nothing: one that's on keeps running the revision a person saved, and that person is told.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/put(putWorkflowFile)`.
+    func putWorkflowFile(_ input: Operations.PutWorkflowFile.Input) async throws -> Operations.PutWorkflowFile.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -2544,6 +2642,24 @@ extension APIProtocol {
     ) async throws -> Operations.DeleteChannel.Output {
         try await deleteChannel(Operations.DeleteChannel.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Channel Mentions
+    ///
+    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
+    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
+    internal func channelMentions(
+        path: Operations.ChannelMentions.Input.Path,
+        query: Operations.ChannelMentions.Input.Query = .init(),
+        headers: Operations.ChannelMentions.Input.Headers = .init()
+    ) async throws -> Operations.ChannelMentions.Output {
+        try await channelMentions(Operations.ChannelMentions.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -5211,6 +5327,198 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// List Workflows
+    ///
+    /// The workspace's workflows, by name: whether each is on, its trigger, its last run.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/get(listWorkflows)`.
+    internal func listWorkflows(
+        path: Operations.ListWorkflows.Input.Path,
+        headers: Operations.ListWorkflows.Input.Headers = .init()
+    ) async throws -> Operations.ListWorkflows.Output {
+        try await listWorkflows(Operations.ListWorkflows.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Workflow Schema
+    ///
+    /// What a workflow can say, as data: each trigger and step, their fields, and the fields each step gives to the
+    /// steps after it (the editor's `{{ }}` picker reads it).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/schema`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/schema/get(workflowSchema)`.
+    internal func workflowSchema(
+        path: Operations.WorkflowSchema.Input.Path,
+        headers: Operations.WorkflowSchema.Input.Headers = .init()
+    ) async throws -> Operations.WorkflowSchema.Output {
+        try await workflowSchema(Operations.WorkflowSchema.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Delete Workflow
+    ///
+    /// Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/workflows/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/delete(deleteWorkflow)`.
+    internal func deleteWorkflow(
+        path: Operations.DeleteWorkflow.Input.Path,
+        headers: Operations.DeleteWorkflow.Input.Headers = .init()
+    ) async throws -> Operations.DeleteWorkflow.Output {
+        try await deleteWorkflow(Operations.DeleteWorkflow.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Ask On
+    ///
+    /// Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step
+    /// would do. Their "Switch it on" switches that revision on, as them; an agent can't answer it. The file must say
+    /// `on = true`.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/ask-on`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/ask-on/post(askOn)`.
+    internal func askOn(
+        path: Operations.AskOn.Input.Path,
+        headers: Operations.AskOn.Input.Headers = .init(),
+        body: Operations.AskOn.Input.Body
+    ) async throws -> Operations.AskOn.Output {
+        try await askOn(Operations.AskOn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Workflow Events
+    ///
+    /// What its trigger saw lately (the last 50, a week), newest first, matched or not, and the run each started.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/events/get(workflowEvents)`.
+    internal func workflowEvents(
+        path: Operations.WorkflowEvents.Input.Path,
+        headers: Operations.WorkflowEvents.Input.Headers = .init()
+    ) async throws -> Operations.WorkflowEvents.Output {
+        try await workflowEvents(Operations.WorkflowEvents.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Workflow Runs
+    ///
+    /// Its runs, newest first, each with where it is and its log.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/runs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/runs/get(workflowRuns)`.
+    internal func workflowRuns(
+        path: Operations.WorkflowRuns.Input.Path,
+        query: Operations.WorkflowRuns.Input.Query = .init(),
+        headers: Operations.WorkflowRuns.Input.Headers = .init()
+    ) async throws -> Operations.WorkflowRuns.Output {
+        try await workflowRuns(Operations.WorkflowRuns.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Workflow Secret
+    ///
+    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
+    /// stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
+    /// up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/secret`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/secret/post(newWorkflowSecret)`.
+    internal func newWorkflowSecret(
+        path: Operations.NewWorkflowSecret.Input.Path,
+        headers: Operations.NewWorkflowSecret.Input.Headers = .init()
+    ) async throws -> Operations.NewWorkflowSecret.Output {
+        try await newWorkflowSecret(Operations.NewWorkflowSecret.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Put Sender Key
+    ///
+    /// The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_…`, most HMAC
+    /// senders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown
+    /// again; `key: null` takes it away. A member's to do.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/sender-key`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/sender-key/put(putSenderKey)`.
+    internal func putSenderKey(
+        path: Operations.PutSenderKey.Input.Path,
+        headers: Operations.PutSenderKey.Input.Headers = .init(),
+        body: Operations.PutSenderKey.Input.Body
+    ) async throws -> Operations.PutSenderKey.Output {
+        try await putSenderKey(Operations.PutSenderKey.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Test Workflow
+    ///
+    /// A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
+    /// none of it. `text` tests an unsaved file instead of the saved one.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/test`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/test/post(testWorkflow)`.
+    internal func testWorkflow(
+        path: Operations.TestWorkflow.Input.Path,
+        headers: Operations.TestWorkflow.Input.Headers = .init(),
+        body: Operations.TestWorkflow.Input.Body
+    ) async throws -> Operations.TestWorkflow.Output {
+        try await testWorkflow(Operations.TestWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Workflow File
+    ///
+    /// A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the
+    /// editor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match
+    /// with your edit.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/get(getWorkflowFile)`.
+    internal func getWorkflowFile(
+        path: Operations.GetWorkflowFile.Input.Path,
+        query: Operations.GetWorkflowFile.Input.Query = .init(),
+        headers: Operations.GetWorkflowFile.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkflowFile.Output {
+        try await getWorkflowFile(Operations.GetWorkflowFile.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Put Workflow File
+    ///
+    /// Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
+    /// is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
+    /// it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
+    /// switches nothing: one that's on keeps running the revision a person saved, and that person is told.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/put(putWorkflowFile)`.
+    internal func putWorkflowFile(
+        path: Operations.PutWorkflowFile.Input.Path,
+        query: Operations.PutWorkflowFile.Input.Query = .init(),
+        headers: Operations.PutWorkflowFile.Input.Headers = .init(),
+        body: Operations.PutWorkflowFile.Input.Body
+    ) async throws -> Operations.PutWorkflowFile.Output {
+        try await putWorkflowFile(Operations.PutWorkflowFile.Input(
+            path: path,
+            query: query,
+            headers: headers,
+            body: body
         ))
     }
 }

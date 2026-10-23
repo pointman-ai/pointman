@@ -36,7 +36,7 @@ COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}     
 MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
 PROJECTS = ("project.updated", "project.archived", "project.restored")
-TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8}     # a today.updated's subject (v1/today.py)
+TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8, "pinned": 16}   # a today.updated's subject
 
 
 def cursor_of(value: str | None) -> int | None:
@@ -142,9 +142,17 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     if wanted := [i for i in {r["subject"] for r in rows if r["kind"] == "follow.updated"}]:
         found = [f for i in wanted for f in replies.follows(c, member_id, root_id=i)]
         followed = {decode("post", o.root.id): o for o in follows_out(c, ctx, member_id, found)}
+    pins = {}           # each pin.added's pin as it is now (yours only: member_id), by workspace and post
+    for ws in {r["workspace_id"] for r in rows if r["kind"] == "pin.added"}:
+        from .. import post_pins
+        from .pins import post_pins_out
+
+        found = [x for i in {r["subject"] for r in rows if r["kind"] == "pin.added" and r["workspace_id"] == ws}
+                 if (x := post_pins.one(c, member_id, ws, i)) is not None]
+        pins |= {(ws, x["post_id"]): o for x, o in zip(found, post_pins_out(c, ws, member_id, found))}
     roots = {}
-    for r in rows:      # deleted posts' threads, which their post no longer gives
-        if r["kind"] == "post.deleted":
+    for r in rows:      # deleted posts' threads, which their post no longer gives; and pins' posts'
+        if r["kind"] in ("post.deleted", "pin.added", "pin.removed"):
             roots[r["subject"]] = c.execute("SELECT COALESCE(thread_id, id) FROM messages WHERE id = ?",
                                             (r["subject"],)).fetchone()
     # the reader's badges after anything that changes them, once per channel and once for the inbox
@@ -218,7 +226,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             thread = decode("thread", run.thread) if run and run.thread else None
         elif post is not None:
             thread = int(post.thread[4:])
-        elif r["kind"] == "post.deleted" and roots.get(r["subject"]):
+        elif r["kind"] in ("post.deleted", "pin.added", "pin.removed") and roots.get(r["subject"]):
             thread = roots[r["subject"]][0]
         elif r["subject"] in side_rows and r["kind"] in ("side.updated", "follow.updated"):
             thread = side_rows[r["subject"]]["thread_id"] or r["subject"]
@@ -272,7 +280,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             else None,
                             follow=followed.get(r["subject"]) if r["kind"] == "follow.updated" else None,
                             pane_control=PaneControl(**controls[r["subject"]])
-                            if r["kind"] == "pane.controlled" and controls.get(r["subject"]) else None))
+                            if r["kind"] == "pane.controlled" and controls.get(r["subject"]) else None,
+                            pin=pins.get((r["workspace_id"], r["subject"])) if r["kind"] == "pin.added" else None))
     return out
 
 

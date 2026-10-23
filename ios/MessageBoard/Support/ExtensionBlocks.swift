@@ -143,7 +143,7 @@ struct ExtensionPostBody: View {
                 Text(failure).font(.caption).foregroundStyle(Tone.needsYou)
             }
             if let by = answer?.tappedBy, answer?.isRunning == false {
-                Text("Updated by @\(by)").font(.caption2).foregroundStyle(.tertiary)
+                Text(PeopleLinks.linked("Updated by @\(by)", [("@\(by)", by)])).font(.caption2).foregroundStyle(.tertiary)
             }
             if let problems = answer?.problems, !problems.isEmpty {
                 Text("\(problems.count) block\(problems.count == 1 ? "" : "s") couldn't be shown")
@@ -257,7 +257,7 @@ struct PostComponents: Hashable {
         case .list(let items, _, _, let limit, let style):
             kind = .list(items: items.map { var item = $0; item.swipe = []; return item }, tap: false, more: false,
                          limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style)
-        case .tabs, .checklist, .actions, .form, .credential, .waterfall:
+        case .tabs, .checklist, .actions, .form, .credential, .waterfall, .traces:
             kind = .empty(title: "Can't show this in a post", note: "“\(block.type)” blocks work in panes.")
         default:
             kind = block.kind

@@ -1,0 +1,56 @@
+// Rules every call shares (TYPES): errors, paged lists, and the summaries a response carries beside its
+// messages. DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "pointman/v1/conversations.proto";
+import "pointman/v1/files.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/projects.proto";
+
+// One error shape for the API, MCP and the CLI: a code to act on, words to show, and where.
+message Error {
+  Code code = 1;
+  string message = 2;           // one sentence a person can act on
+  optional string field = 3;    // where: "blocks[1].value"
+  map<string, string> more = 4; // what else it says: a conflict's fields, a file's problems
+
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    CODE_INVALID = 1;       // 400 and 422 today
+    CODE_UNAUTHENTICATED = 2;
+    CODE_FORBIDDEN = 3;
+    CODE_NOT_FOUND = 4;
+    CODE_CONFLICT = 5;
+    CODE_PENDING_APPROVAL = 6;  // waits on a person's signed approval
+    CODE_TOO_LARGE = 7;
+    CODE_RATE_LIMITED = 8;
+    CODE_NOT_CONNECTED = 9;     // a machine's node isn't there
+    CODE_UPSTREAM = 10;          // another service failed
+    CODE_TIMEOUT = 11;
+  }
+}
+
+// Every list is paged the same way: pass `next` back as `after`.
+message PageRequest {
+  optional string after = 1;
+  optional int32 limit = 2;
+}
+
+message PageInfo {
+  optional string next = 1;  // unset: this was the last page
+}
+
+// The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills
+// from these with no second request, and keeps them by id.
+message Linked {
+  repeated MemberSummary members = 1;
+  repeated ChannelSummary channels = 2;
+  repeated ThreadSummary threads = 3;
+  repeated PostSummary posts = 4;
+  repeated FileSummary files = 5;
+  repeated ProjectSummary projects = 6;
+  repeated EpicSummary epics = 7;
+  repeated TaskSummary tasks = 8;
+}

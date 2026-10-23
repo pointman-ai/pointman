@@ -2568,6 +2568,14 @@
    },
    "ExtensionSignInOut": {
     "properties": {
+     "code": {
+      "description": "waiting: the code the person enters on the page, to show large with a Copy button",
+      "examples": [
+       "B6A7-33B7"
+      ],
+      "title": "Code",
+      "type": "string"
+     },
      "error": {
       "title": "Error",
       "type": "string"
@@ -2599,7 +2607,7 @@
       "type": "string"
      },
      "state": {
-      "description": "starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed",
+      "description": "starting | code (open `url`, then send the code) | waiting (show `code`, open `url`: it finishes by itself once the page says yes) | open (open `url`; nothing to send) | storing | done | failed",
       "title": "State",
       "type": "string"
      },
@@ -2612,6 +2620,12 @@
       "description": "the version stored, once done",
       "title": "Version",
       "type": "integer"
+     },
+     "waits": {
+      "default": false,
+      "description": "nothing is sent back: the sign-in finishes once the page says yes (EXT-69)",
+      "title": "Waits",
+      "type": "boolean"
      }
     },
     "required": [
@@ -3754,9 +3768,16 @@
       "type": "string"
      },
      "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "a project's: where its items' threads go (else #projects)",
-      "title": "Channel",
-      "type": "string"
+      "title": "Channel"
      },
      "closed_at": {
       "description": "when it actually finished (done or dropped)",
@@ -3772,12 +3793,22 @@
       "type": "string"
      },
      "doers": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Doers",
-      "type": "array"
+      "title": "Doers"
      },
      "done_when": {
       "default": [],
@@ -3789,12 +3820,22 @@
       "type": "array"
      },
      "duplicates": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Duplicates",
-      "type": "array"
+      "title": "Duplicates"
      },
      "estimate": {
       "title": "Estimate",
@@ -3830,17 +3871,34 @@
       "type": "string"
      },
      "labels": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Labels",
-      "type": "array"
+      "title": "Labels"
      },
      "lead": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "a project's lead (handle)",
-      "title": "Lead",
-      "type": "string"
+      "title": "Lead"
      },
      "level": {
       "description": "initiative | project | epic | task",
@@ -3848,26 +3906,53 @@
       "type": "string"
      },
      "links": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "PRs, threads, files, pages",
-      "items": {
-       "type": "string"
-      },
-      "title": "Links",
-      "type": "array"
+      "title": "Links"
      },
      "milestone": {
-      "title": "Milestone",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
+      "title": "Milestone"
      },
      "needs": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "items that must finish first (refs, else ids)",
-      "items": {
-       "type": "string"
-      },
-      "title": "Needs",
-      "type": "array"
+      "title": "Needs"
      },
      "outcome": {
       "description": "once closed: completed | not_planned | duplicate",
@@ -3875,14 +3960,28 @@
       "type": "string"
      },
      "owner": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "who's accountable (handle): a person or an agent",
-      "title": "Owner",
-      "type": "string"
+      "title": "Owner"
      },
      "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "the item it's under (id)",
-      "title": "Parent",
-      "type": "string"
+      "title": "Parent"
      },
      "post_count": {
       "default": 0,
@@ -3903,9 +4002,16 @@
       "type": "object"
      },
      "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "the project it's in (its key)",
-      "title": "Project",
-      "type": "string"
+      "title": "Project"
      },
      "rank": {
       "description": "its place in the manual order: sort by it",
@@ -3926,20 +4032,40 @@
       "type": "string"
      },
      "relates": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Relates",
-      "type": "array"
+      "title": "Relates"
      },
      "reviewers": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Reviewers",
-      "type": "array"
+      "title": "Reviewers"
      },
      "revision": {
       "description": "send it back as If-Match when you change it",
@@ -3955,8 +4081,15 @@
       "type": "string"
      },
      "sprint": {
-      "title": "Sprint",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
+      "title": "Sprint"
      },
      "start": {
       "description": "when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end",
@@ -3986,9 +4119,16 @@
       "type": "string"
      },
      "thread": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "its own thread, once someone opens it (POST \u2026/items/{item}/thread)",
-      "title": "Thread",
-      "type": "string"
+      "title": "Thread"
      },
      "title": {
       "title": "Title",
@@ -3998,19 +4138,38 @@
       "title": "Updated At",
       "type": "string"
      },
+     "waiting_on": {
+      "default": [],
+      "description": "what blocks it, or who it waits on (MB-611; empty until core sends Refs)",
+      "items": {
+       "$ref": "#/components/schemas/Ref"
+      },
+      "title": "Waiting On",
+      "type": "array"
+     },
      "why": {
       "description": "why the deadline is hard",
       "title": "Why",
       "type": "string"
      },
      "working": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "agents at work on it now (handles): a live run in its thread, or one that changed it",
-      "items": {
-       "type": "string"
-      },
-      "title": "Working",
-      "type": "array"
+      "title": "Working"
      },
      "x": {
       "additionalProperties": true,
@@ -4146,9 +4305,25 @@
      "author": {
       "$ref": "#/components/schemas/AuthorOut"
      },
+     "id": {
+      "description": "the post (MB-611)",
+      "examples": [
+       "post_18755"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
      "text": {
       "description": "the start of its words",
       "title": "Text",
+      "type": "string"
+     },
+     "thread": {
+      "description": "its thread",
+      "examples": [
+       "thr_2141"
+      ],
+      "title": "Thread",
       "type": "string"
      }
     },
@@ -4831,6 +5006,39 @@
     "title": "MemberOut",
     "type": "object"
    },
+   "MentionOut": {
+    "description": "An unread post that @mentions you, and where it is: what a channel's `mentions` counts (MB-611).",
+    "properties": {
+     "post": {
+      "examples": [
+       "post_18755"
+      ],
+      "title": "Post",
+      "type": "string"
+     },
+     "side_of": {
+      "description": "the post whose side thread it's in; none: the thread's own stream",
+      "examples": [
+       "post_18722"
+      ],
+      "title": "Side Of",
+      "type": "string"
+     },
+     "thread": {
+      "examples": [
+       "thr_2141"
+      ],
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "post",
+     "thread"
+    ],
+    "title": "MentionOut",
+    "type": "object"
+   },
    "MilestoneOut": {
     "properties": {
      "body": {
@@ -5002,6 +5210,14 @@
       "title": "Action",
       "type": "object"
      },
+     "agent": {
+      "description": "the agent it's about (a handle), from its id",
+      "examples": [
+       "refposts"
+      ],
+      "title": "Agent",
+      "type": "string"
+     },
      "alert": {
       "default": false,
       "description": "whether it notifies you (alerts.py): blocked on you or failed, not done",
@@ -5033,6 +5249,19 @@
       "title": "Msg",
       "type": "string"
      },
+     "node": {
+      "description": "the node it's from (its name), from its source",
+      "examples": [
+       "mac-m4"
+      ],
+      "title": "Node",
+      "type": "string"
+     },
+     "post": {
+      "description": "the post its button opens",
+      "title": "Post",
+      "type": "string"
+     },
      "progress": {
       "description": "0 to 100, when it's known",
       "title": "Progress",
@@ -5041,6 +5270,11 @@
      "state": {
       "description": "blocked | error | done (a done one until you've seen it); none you've dismissed at its version",
       "title": "State",
+      "type": "string"
+     },
+     "thread": {
+      "description": "the thread its button opens",
+      "title": "Thread",
       "type": "string"
      },
      "title": {
@@ -6582,6 +6816,26 @@
     "title": "Page[JobOut]",
     "type": "object"
    },
+   "Page_MentionOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/MentionOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[MentionOut]",
+    "type": "object"
+   },
    "Page_PostInThread_": {
     "properties": {
      "items": {
@@ -7238,6 +7492,15 @@
       "$ref": "#/components/schemas/PostItemOut",
       "description": "the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it"
      },
+     "items": {
+      "default": [],
+      "description": "every project item it's about, once each: `item` first, then each its text names, in the order written (MB-618). Each lists it in its posts. An app that knows this shows these and leaves `item` for older ones",
+      "items": {
+       "$ref": "#/components/schemas/PostItemOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
      "kind": {
       "default": "message",
       "description": "message | chart | \u2026 (the apps draw a chart from `chart`)",
@@ -7397,6 +7660,14 @@
       "title": "Channel",
       "type": "string"
      },
+     "channel_id": {
+      "description": "the channel or DM it's in (MB-611)",
+      "examples": [
+       "ch_5"
+      ],
+      "title": "Channel Id",
+      "type": "string"
+     },
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
@@ -7415,7 +7686,7 @@
     "properties": {
      "channels": {
       "default": [],
-      "description": "where they post most: name, posts",
+      "description": "where they post most: id, name, posts",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -7886,6 +8157,62 @@
      "at"
     ],
     "title": "RecentOut",
+    "type": "object"
+   },
+   "Ref": {
+    "description": "Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):\nresolved for whoever reads it.",
+    "properties": {
+     "id": {
+      "description": "stable, while refs, handles and titles change",
+      "examples": [
+       "mem_7"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "image": {
+      "description": "a person's or agent's picture, signed",
+      "title": "Image",
+      "type": "string"
+     },
+     "kind": {
+      "description": "person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link",
+      "examples": [
+       "agent"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "description": "what to show, as it is now; for no_access, only what was written, never a title",
+      "examples": [
+       "@loupe"
+      ],
+      "title": "Label",
+      "type": "string"
+     },
+     "state": {
+      "default": "open",
+      "description": "open | done (closed, ended, despawned, archived) | missing (deleted) | no_access",
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "description": "its address",
+      "examples": [
+       "pointman://member/loupe"
+      ],
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "id",
+     "label",
+     "url"
+    ],
+    "title": "Ref",
     "type": "object"
    },
    "RelayIn": {
@@ -10403,6 +10730,340 @@
      "renditions"
     ],
     "title": "VersionOut",
+    "type": "object"
+   },
+   "WorkflowAskOnIn": {
+    "properties": {
+     "person": {
+      "description": "the person to ask to switch it on (a member's handle)",
+      "examples": [
+       "james"
+      ],
+      "title": "Person",
+      "type": "string"
+     }
+    },
+    "required": [
+     "person"
+    ],
+    "title": "WorkflowAskOnIn",
+    "type": "object"
+   },
+   "WorkflowEventOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "event": {
+      "additionalProperties": true,
+      "title": "Event",
+      "type": "object"
+     },
+     "matched": {
+      "description": "its trigger's `where` held",
+      "title": "Matched",
+      "type": "boolean"
+     },
+     "run": {
+      "description": "the run it started (none: off, didn't match, or over the limit)",
+      "title": "Run",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "at",
+     "matched",
+     "event"
+    ],
+    "title": "WorkflowEventOut",
+    "type": "object"
+   },
+   "WorkflowFileIn": {
+    "properties": {
+     "text": {
+      "description": "the whole file, TOML",
+      "maxLength": 65536,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "WorkflowFileIn",
+    "type": "object"
+   },
+   "WorkflowFileOut": {
+    "properties": {
+     "has_secret": {
+      "default": false,
+      "description": "it has a webhook secret: a new one replaces it, and the old address stops working",
+      "title": "Has Secret",
+      "type": "boolean"
+     },
+     "live_revision": {
+      "description": "the revision that runs; when it isn't `revision`, this text is a draft an agent saved",
+      "title": "Live Revision",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "on": {
+      "title": "On",
+      "type": "boolean"
+     },
+     "revision": {
+      "description": "send it back as If-Match with your edit",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "saved_by": {
+      "description": "who saved this revision (a handle)",
+      "title": "Saved By",
+      "type": "string"
+     },
+     "text": {
+      "description": "the workflow's file as last saved, TOML (docs/dev/workflows.md)",
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "revision",
+     "text",
+     "on"
+    ],
+    "title": "WorkflowFileOut",
+    "type": "object"
+   },
+   "WorkflowOut": {
+    "description": "One of the workspace's workflows (docs/dev/workflows.md).",
+    "properties": {
+     "last_run": {
+      "description": "its last run's state: queued | running | waiting | done | failed",
+      "title": "Last Run",
+      "type": "string"
+     },
+     "last_run_at": {
+      "title": "Last Run At",
+      "type": "string"
+     },
+     "live_revision": {
+      "description": "the revision that runs (a person saved it on); none when off",
+      "title": "Live Revision",
+      "type": "integer"
+     },
+     "name": {
+      "description": "its id in routes",
+      "examples": [
+       "canary"
+      ],
+      "title": "Name",
+      "type": "string"
+     },
+     "on": {
+      "description": "switched on by a person, and running as them; off: a draft or switched off",
+      "title": "On",
+      "type": "boolean"
+     },
+     "revision": {
+      "description": "its newest revision, which may be an agent's draft",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "title": {
+      "description": "its file's `name`",
+      "title": "Title",
+      "type": "string"
+     },
+     "trigger": {
+      "description": "webhook | canary | schedule | event",
+      "title": "Trigger",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "title",
+     "on",
+     "revision",
+     "updated_at"
+    ],
+    "title": "WorkflowOut",
+    "type": "object"
+   },
+   "WorkflowRunOut": {
+    "properties": {
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "event": {
+      "additionalProperties": true,
+      "title": "Event",
+      "type": "object"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "log": {
+      "description": "each step as it ran: id, kind, at, and what it did, or why not",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Log",
+      "type": "array"
+     },
+     "revision": {
+      "description": "the file's revision it runs",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "skipped": {
+      "default": 0,
+      "description": "firings over the limit while it was the newest run",
+      "title": "Skipped",
+      "type": "integer"
+     },
+     "started_at": {
+      "title": "Started At",
+      "type": "string"
+     },
+     "state": {
+      "description": "queued | running | waiting | done | failed",
+      "title": "State",
+      "type": "string"
+     },
+     "step": {
+      "description": "the next step's place, from 0",
+      "title": "Step",
+      "type": "integer"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "waiting": {
+      "additionalProperties": true,
+      "description": "what it waits on: an ask's post, a reply, a time",
+      "title": "Waiting",
+      "type": "object"
+     }
+    },
+    "required": [
+     "id",
+     "state",
+     "step",
+     "revision",
+     "started_at",
+     "updated_at",
+     "log",
+     "event"
+    ],
+    "title": "WorkflowRunOut",
+    "type": "object"
+   },
+   "WorkflowSaved": {
+    "properties": {
+     "draft": {
+      "description": "an agent saved it: it switches nothing, and runs only once a person saves it",
+      "title": "Draft",
+      "type": "boolean"
+     },
+     "live_revision": {
+      "description": "the revision that runs now",
+      "title": "Live Revision",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "on": {
+      "description": "whether it's on now",
+      "title": "On",
+      "type": "boolean"
+     },
+     "revision": {
+      "description": "its revision now (with dry_run: what it would be)",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "saved": {
+      "description": "false for a dry run",
+      "title": "Saved",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "revision",
+     "on",
+     "draft",
+     "saved"
+    ],
+    "title": "WorkflowSaved",
+    "type": "object"
+   },
+   "WorkflowSecret": {
+    "properties": {
+     "secret": {
+      "description": "shown this once: give it to the sender (its webhook's secret), or keep only url",
+      "title": "Secret",
+      "type": "string"
+     },
+     "url": {
+      "description": "where deliveries go: the secret is in it",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "secret",
+     "url"
+    ],
+    "title": "WorkflowSecret",
+    "type": "object"
+   },
+   "WorkflowSenderKeyIn": {
+    "properties": {
+     "key": {
+      "description": "the sender's own signing key (Stripe's whsec_\u2026); none takes it away",
+      "maxLength": 512,
+      "minLength": 8,
+      "title": "Key",
+      "type": "string"
+     }
+    },
+    "title": "WorkflowSenderKeyIn",
+    "type": "object"
+   },
+   "WorkflowTestIn": {
+    "properties": {
+     "event": {
+      "additionalProperties": true,
+      "description": "the event to try (default: the last its trigger saw, else a sample)",
+      "title": "Event",
+      "type": "object"
+     },
+     "text": {
+      "description": "an unsaved file to try instead of the saved one",
+      "maxLength": 65536,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "title": "WorkflowTestIn",
     "type": "object"
    },
    "WorkspaceExtensionOut": {
@@ -13488,6 +14149,93 @@
     "summary": "Edit Channel",
     "tags": [
      "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/channels/{ch}/mentions": {
+   "get": {
+    "description": "Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge\ncan open the first and then the next (MB-611). `thread` keeps one thread's.",
+    "operationId": "channelMentions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "title": "Thread",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_MentionOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Channel Mentions",
+    "tags": [
+     "attention"
     ]
    }
   },
@@ -23430,6 +24178,702 @@
     "summary": "Get Usage",
     "tags": [
      "usage"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows": {
+   "get": {
+    "description": "The workspace's workflows, by name: whether each is on, its trigger, its last run.",
+    "operationId": "listWorkflows",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkflowOut"
+         },
+         "title": "Response Listworkflows",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Workflows",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/schema": {
+   "get": {
+    "description": "What a workflow can say, as data: each trigger and step, their fields, and the fields each step gives to the\nsteps after it (the editor's `{{ }}` picker reads it).",
+    "operationId": "workflowSchema",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Workflowschema",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Workflow Schema",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}": {
+   "delete": {
+    "description": "Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do.",
+    "operationId": "deleteWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Workflow",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/ask-on": {
+   "post": {
+    "description": "Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step\nwould do. Their \"Switch it on\" switches that revision on, as them; an agent can't answer it. The file must say\n`on = true`.",
+    "operationId": "askOn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkflowAskOnIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Askon",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Ask On",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/events": {
+   "get": {
+    "description": "What its trigger saw lately (the last 50, a week), newest first, matched or not, and the run each started.",
+    "operationId": "workflowEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkflowEventOut"
+         },
+         "title": "Response Workflowevents",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Workflow Events",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/runs": {
+   "get": {
+    "description": "Its runs, newest first, each with where it is and its log.",
+    "operationId": "workflowRuns",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkflowRunOut"
+         },
+         "title": "Response Workflowruns",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Workflow Runs",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/secret": {
+   "post": {
+    "description": "A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one\nstops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender\nup (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off.",
+    "operationId": "newWorkflowSecret",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkflowSecret"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Workflow Secret",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/sender-key": {
+   "put": {
+    "description": "The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_\u2026`, most HMAC\nsenders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown\nagain; `key: null` takes it away. A member's to do.",
+    "operationId": "putSenderKey",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkflowSenderKeyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Sender Key",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/test": {
+   "post": {
+    "description": "A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing\nnone of it. `text` tests an unsaved file instead of the saved one.",
+    "operationId": "testWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkflowTestIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Testworkflow",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Test Workflow",
+    "tags": [
+     "workflows"
+    ]
+   }
+  },
+  "/workspaces/{ws}/workflows/{name}/toml": {
+   "get": {
+    "description": "A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the\neditor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match\nwith your edit.",
+    "operationId": "getWorkflowFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "a kept revision: the newest when left out",
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "description": "a kept revision: the newest when left out",
+       "minimum": 1,
+       "title": "Revision",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkflowFileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Workflow File",
+    "tags": [
+     "workflows"
+    ]
+   },
+   "put": {
+    "description": "Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it\nis. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches\nit on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that\nswitches nothing: one that's on keeps running the revision a person saved, and that person is told.",
+    "operationId": "putWorkflowFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "check it: the same answer, nothing saved",
+      "in": "query",
+      "name": "dry_run",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "check it: the same answer, nothing saved",
+       "title": "Dry Run",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "header",
+      "name": "if-match",
+      "required": false,
+      "schema": {
+       "title": "If-Match",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkflowFileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkflowSaved"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Workflow File",
+    "tags": [
+     "workflows"
     ]
    }
   }

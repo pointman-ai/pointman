@@ -1,0 +1,247 @@
+// Initiatives, projects, epics, tasks and what plans them. Each level is its own type with its own id (James, 5918
+// [19398]); a ref (MB-12) is a name that can change (a move across projects, MB-625; a Linear rename). Kinds and
+// their states are the workspace's (cairn, [19420]). DRAFT for review.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/resource.proto";
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+// The workflow category every state belongs to.
+enum Category {
+  CATEGORY_UNSPECIFIED = 0;
+  CATEGORY_TRIAGE = 1;
+  CATEGORY_BACKLOG = 2;
+  CATEGORY_TODO = 3;
+  CATEGORY_ACTIVE = 4;
+  CATEGORY_REVIEW = 5;
+  CATEGORY_DONE = 6;
+  CATEGORY_DROPPED = 7;
+}
+
+// How a closed item ended.
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_COMPLETED = 1;
+  OUTCOME_NOT_PLANNED = 2;
+  OUTCOME_DUPLICATE = 3;
+}
+
+// A kind of item, defined per workspace (the `kinds` table), or one of the built-ins it can be `like`.
+// It sets its level, its states, and what moves it.
+message Kind {
+  string name = 1;                // "task", "bug", or a workspace's own
+  optional string like = 2;       // the kind it starts from
+  Level level = 3;
+  repeated StateDef states = 4;
+  repeated string done_when = 5;  // evidence that closes it: "pr.merged"
+  optional google.protobuf.Duration stale_after = 6;
+  message StateDef {
+    string name = 1;              // "In review"
+    Category category = 2;
+  }
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_INITIATIVE = 1;
+    LEVEL_PROJECT = 2;
+    LEVEL_EPIC = 3;
+    LEVEL_TASK = 4;
+  }
+}
+
+// An item's state: one of its kind's.
+message State {
+  string kind = 1;
+  string name = 2;
+  Category category = 3;
+}
+
+// Any initiative, project, epic or task: what needs and relates point at.
+message ItemRef {
+  oneof item {
+    InitiativeId initiative = 1;
+    ProjectId project = 2;
+    EpicId epic = 3;
+    TaskId task = 4;
+  }
+}
+
+// A task named the way people name it (cairn, 5918 [19459]): its id, or its ref, current or past (MB-625).
+message TaskRef {
+  oneof kind {
+    TaskId id = 1;
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"];  // MB-12
+  }
+}
+
+message EpicRef {
+  oneof kind {
+    EpicId id = 1;
+    string ref = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"];
+  }
+}
+
+// A project by its id or its key (MB).
+message ProjectRef {
+  oneof kind {
+    ProjectId id = 1;
+    string key = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{1,9}$"];
+  }
+}
+
+// What tasks, epics, projects and initiatives share: who, when, how far.
+message Work {
+  // What it is, in a line.
+  string title = 1 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = REQUIRED];
+  // What done means, and anything else worth knowing.
+  optional string body = 2 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // Its kind: task, bug, feature, or one of the workspace's own.
+  string kind = 3;               // a Kind's name
+  State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];       // changed by a transition
+  optional Outcome outcome = 5 [(google.api.field_behavior) = OUTPUT_ONLY];  // once closed
+  // Who owns it.
+  optional MemberId owner = 6;
+  // Who does the work.
+  repeated MemberId doers = 7;
+  // Who reviews it before it's done.
+  repeated MemberId reviewers = 8;
+  // Free words to group it by.
+  repeated string labels = 9;    // free words on the item
+  // What must close before it can start.
+  repeated ItemRef needs = 10;   // open ones make it wait
+  repeated ItemRef relates = 11;
+  // Pages about it: PRs, docs, designs.
+  repeated string links = 12;    // pages about it
+  // Evidence that closes it by itself, like pr.merged.
+  repeated string done_when = 13;
+  // When work is planned to start.
+  optional google.type.Date start = 14;
+  // When it should be done.
+  optional google.type.Date target = 15;
+  // When it must be done, and why in `why`.
+  optional google.type.Date deadline = 16;
+  // Why it matters, in the asker's words with a link to their post.
+  optional string why = 17 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  google.protobuf.Timestamp created_at = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp closed_at = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional ThreadId thread = 21 [(google.api.field_behavior) = OUTPUT_ONLY];  // its own thread
+  int32 revision = 22 [(google.api.field_behavior) = OUTPUT_ONLY];           // send back as If-Match
+}
+
+message Initiative {
+  InitiativeId id = 1;
+  Work work = 2;
+  repeated ProjectId projects = 3;
+}
+
+message Project {
+  option (google.api.resource) = { type: "pointman.ai/Project" pattern: "workspaces/{workspace}/projects/{project}" };
+  ProjectId id = 1;
+  string key = 2;  // MB: the start of its items' refs
+  Work work = 3;
+  optional MemberId lead = 4;
+  optional ChannelId channel = 5;
+  optional string goal = 6;
+  bool auto = 7;   // tell agents when their task is ready
+  optional InitiativeId initiative = 8;
+  optional google.protobuf.Timestamp archived_at = 9;
+}
+
+message ProjectSummary {
+  ProjectId id = 1;
+  string key = 2;
+  string title = 3;
+}
+
+message Epic {
+  EpicId id = 1;
+  string ref = 2;                  // MB-541
+  repeated string past_refs = 3;   // still resolve to it (MB-625)
+  ProjectId project = 4;
+  Work work = 5;
+  optional MilestoneId milestone = 6;
+}
+
+message EpicSummary {
+  EpicId id = 1;
+  string ref = 2;
+  string title = 3;
+  State state = 4;
+}
+
+message Task {
+  option (google.api.resource) = { type: "pointman.ai/Task" pattern: "workspaces/{workspace}/tasks/{task}" };
+  TaskId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-12
+  repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
+  ProjectId project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create, changed by a move
+  // The epic it sits under.
+  optional EpicId epic = 5;
+  Work work = 6;
+  // The sprint it's planned in.
+  optional SprintId sprint = 7;
+  // The milestone it counts toward.
+  optional MilestoneId milestone = 8;
+  // The task it duplicates, when closed as a duplicate.
+  optional TaskId duplicate_of = 9;
+  // How urgent it is.
+  optional Priority priority = 10;
+  // Its size, in points or hours: 0 to 1,000.
+  optional double estimate = 11;
+  string rank = 12 [(google.api.field_behavior) = OUTPUT_ONLY];  // its place in the one manual order
+  enum Priority {
+    PRIORITY_UNSPECIFIED = 0;
+    PRIORITY_URGENT = 1;
+    PRIORITY_HIGH = 2;
+    PRIORITY_NORMAL = 3;
+    PRIORITY_LOW = 4;
+  }
+}
+
+// What a task pill draws (James, 5918 [19400]).
+message TaskSummary {
+  TaskId id = 1;
+  string ref = 2;
+  string title = 3;
+  State state = 4;
+}
+
+message Milestone {
+  MilestoneId id = 1;
+  ProjectId project = 2;
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  optional google.type.Date target = 4;
+  optional google.type.Date deadline = 5;
+}
+
+message Sprint {
+  SprintId id = 1;
+  string name = 2;
+  google.type.Date start = 3;
+  google.type.Date finish = 4;
+}
+
+// A change to an item: of its state, or of its project (MB-625), with who or what made it and on what evidence
+// (a commit that says "Fixes MB-12").
+message Move {
+  MoveId id = 1;
+  ItemRef item = 2;
+  optional State from_state = 3;
+  optional State to_state = 4;
+  optional ProjectId from_project = 5;
+  optional ProjectId to_project = 6;
+  optional string old_ref = 7;
+  optional MemberId by = 8;
+  optional string reason = 9;
+  optional string evidence = 10;  // a commit, a PR, a post: its link
+  google.protobuf.Timestamp at = 11;
+  optional MoveId undo_of = 12;
+}
