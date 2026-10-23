@@ -1,0 +1,206 @@
+// Nodes, machines and their health (TYPES-5): the nodes that run a workspace's agents, the machines whose keys
+// secrets are sealed to, and what each node says needs doing.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+// A node: the program on a machine that runs its agents and extensions.
+message Node {
+  option (google.api.resource) = { type: "pointman.ai/Node" pattern: "workspaces/{workspace}/nodes/{node}" };
+  NodeId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What it goes by: its machine's short name, else its token's.
+  string name = 2;
+  // The computer it runs on, by name.
+  optional MachineName machine = 3;
+  optional string platform = 4;
+  optional string version = 5;
+  bool online = 6;
+  optional google.protobuf.Timestamp last_seen_at = 7;
+  optional double disk_free_gb = 8;
+  // The sealed-secret formats it can open.
+  repeated string opens = 9;
+  // How it's connected.
+  Via via = 10;
+  // The job kinds it has taken over on the stream.
+  repeated string kinds = 11;
+  // The extensions it runs, as it last reported them.
+  repeated Extension extensions = 12;
+  // What its folder-watching is doing (the Python node's).
+  optional Publishing publishing = 13;
+  // Its resident agents' sessions.
+  repeated ResidentSession sessions = 14;
+  // What each Claude Code session open on it uses, the most memory first.
+  repeated SessionUsage usage = 15;
+
+  enum Via {
+    VIA_UNSPECIFIED = 0;
+    VIA_STREAM = 1;  // the node stream
+    VIA_HTTP = 2;    // the Python node's heartbeat
+  }
+  // An extension on the node.
+  message Extension {
+    ExtensionId id = 1;
+    optional string version = 2;
+    // As the node says: running, starting, failed, off.
+    optional string state = 3;
+    // Forms a person fills in for its accounts.
+    repeated Credential credentials = 4;
+  }
+  // A form for one of an extension's accounts: what the apps draw its sheet from.
+  message Credential {
+    string id = 1;
+    optional string title = 2;
+    optional string help = 3;
+    // The vault item it stores, like rota.work.
+    optional string item = 4;
+    optional string value = 5;
+    optional string placeholder = 6;
+    // How many machines need it, and how many have a seal of it.
+    int32 needed = 7;
+    int32 have = 8;
+    // The extension signs the person in itself: the sheet offers Sign in.
+    bool sign_in = 9;
+  }
+  message Publishing {
+    // The folder it watches.
+    optional string root = 1;
+    optional int32 waiting = 2;
+    optional int32 queued = 3;
+    optional int32 published = 4;
+    optional int32 failed = 5;
+    repeated Active active = 6;
+    repeated Failure failures = 7;
+    message Active {
+      optional string path = 1;
+      optional string stage = 2;
+      optional double progress = 3;
+      optional google.protobuf.Timestamp started_at = 4;
+    }
+    message Failure {
+      string path = 1;
+      optional string error = 2;
+      optional int32 attempts = 3;
+    }
+  }
+  message ResidentSession {
+    MemberId agent = 1;
+    State state = 2;
+    optional google.protobuf.Timestamp state_since = 3;
+    enum State {
+      STATE_UNSPECIFIED = 0;
+      STATE_WORKING = 1;
+      STATE_IDLE = 2;
+      STATE_BLOCKED = 3;
+      STATE_EXITED = 4;
+      STATE_MISSING = 5;
+      STATE_STOPPING = 6;
+    }
+  }
+  message SessionUsage {
+    // The agent's handle when it's one of the node's, else the session's name.
+    string who = 1;
+    // `who` is an agent's handle.
+    bool agent = 2;
+    // Its processes' memory, as Activity Monitor counts it.
+    optional double ram_mb = 3;
+    // How many processes: its own tree, and any working in its scratch folder.
+    optional int32 procs = 4;
+    // Its biggest processes, biggest first.
+    repeated Process top = 5;
+    // Its scratch folder, sized every 15 minutes.
+    optional double scratch_mb = 6;
+    // The folder was too big to walk all of: it's at least that.
+    bool scratch_partial = 7;
+    optional google.protobuf.Timestamp seen_at = 8;
+    message Process {
+      string name = 1;
+      double mb = 2;
+    }
+  }
+}
+
+// A machine that sent a key for secrets: approved, waiting, or with a new key to approve.
+message Machine {
+  option (google.api.resource) = { type: "pointman.ai/Machine" pattern: "workspaces/{workspace}/machines/{machine}" };
+  MachineName name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  State state = 2;
+  // The key it sent: compare it with what the machine shows.
+  string fingerprint = 3;
+  optional string approved_fingerprint = 4;
+  optional google.protobuf.Timestamp sent_at = 5;
+  optional google.protobuf.Timestamp approved_at = 6;
+  optional MemberId approved_by = 7;
+  // The approved public key (base64), to seal to; unset until approved.
+  optional string key = 8;
+  // The devices its node has pinned, its roots, by fingerprint, as it last said.
+  repeated string devices = 9;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_APPROVED = 1;
+    STATE_PENDING = 2;
+    STATE_CHANGED = 3;   // a new key to approve
+    STATE_REJECTED = 4;
+  }
+}
+
+// One node's health: its parts, and what each needs.
+message Health {
+  option (google.api.resource) = { type: "pointman.ai/Health" pattern: "workspaces/{workspace}/health/{machine}" plural: "health" };
+  MachineName machine = 1;
+  optional google.protobuf.Timestamp reported_at = 2;
+  // Not heard from in over 3 hours.
+  bool stale = 3;
+  repeated Part parts = 4;
+  // In a line.
+  string summary = 5;
+
+  // What can be done to a part.
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_UPDATE = 1;
+    ACTION_AUTH = 2;     // its person signs in again
+    ACTION_RESTART = 3;
+    ACTION_CHECK = 4;    // the node checks it again (CheckHealth)
+  }
+  // A part of a node: the node itself, an extension, a client, an agent profile.
+  message Part {
+    string id = 1;
+    // What it is, as its node says (node, extension, client…).
+    string kind = 2;
+    optional string parent = 3;
+    optional string name = 4;
+    optional string version = 5;
+    // The newest approved version.
+    optional string latest = 6;
+    State state = 7;
+    repeated Action needs = 8;
+    // Why, in a line.
+    optional string why = 9;
+    // Whose sign-in it is.
+    optional MemberId person = 10;
+    // An extension: the versions its node keeps it to (rota==0.3.0); `latest` is the newest of those.
+    optional string want = 11;
+    // An agent profile's newer version that waits for an owner's OK.
+    optional string pending = 12;
+    enum State {
+      STATE_UNSPECIFIED = 0;  // unknown
+      STATE_OK = 1;
+      STATE_FAILING = 2;
+      STATE_STOPPED = 3;
+    }
+  }
+}
+
+// A job a fix or a check sent a node: follow it with GetJob.
+message HealthJob {
+  JobId job = 1;
+  MachineName machine = 2;
+  optional string part = 3;
+  Health.Action action = 4;
+}

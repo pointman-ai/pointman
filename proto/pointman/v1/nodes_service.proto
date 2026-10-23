@@ -1,0 +1,145 @@
+// Nodes', machines' and health's calls (TYPES-5). Deciding which machines get secrets is a person's: owners and
+// admins, through an app.
+//
+//   ListNodes       GET  /v1/workspaces/{workspace}/nodes
+//   ListMachines    GET  /v1/workspaces/{workspace}/machines
+//   ApproveMachine  POST /v1/workspaces/{workspace}/machines/{machine}:approve
+//   RejectMachine   POST /v1/workspaces/{workspace}/machines/{machine}:reject
+//   ListHealth      GET  /v1/workspaces/{workspace}/health
+//   FixHealth       POST /v1/workspaces/{workspace}/health:fix
+//   CheckHealth     POST /v1/workspaces/{workspace}/health:check
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/nodes.proto";
+import "pointman/v1/options.proto";
+
+service NodeService {
+  // The nodes that run this workspace's agents, online first.
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+}
+
+service MachineService {
+  // The workspace's machines that sent a key for secrets, each with the devices its node has pinned.
+  rpc ListMachines(ListMachinesRequest) returns (ListMachinesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you compared.
+  rpc ApproveMachine(ApproveMachineRequest) returns (ApproveMachineResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Refuse a machine's key: nothing is sealed to it.
+  rpc RejectMachine(RejectMachineRequest) returns (RejectMachineResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service HealthService {
+  // Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for
+  // every part. A node reads it too.
+  rpc ListHealth(ListHealthRequest) returns (ListHealthResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Fix parts: a job each, all or none. Updates and restarts are for owners, admins and the workspace's nodes; a
+  // sign-in is for its person.
+  rpc FixHealth(FixHealthRequest) returns (FixHealthResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Check now: each node, or the one named, checks its parts again and reports.
+  rpc CheckHealth(CheckHealthRequest) returns (CheckHealthResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+message ListNodesRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListNodesResponse {
+  repeated Node nodes = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message ListMachinesRequest {
+  WorkspaceId workspace = 1;
+  PageRequest page = 2;
+}
+message ListMachinesResponse {
+  repeated Machine machines = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message ApproveMachineRequest {
+  WorkspaceId workspace = 1;
+  // The machine.
+  MachineName machine = 2 [(buf.validate.field).required = true];
+  // The fingerprint you compared with what the machine shows: only that key is approved.
+  string fingerprint = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message ApproveMachineResponse {
+  Machine machine = 1;
+  Linked linked = 2;
+}
+
+message RejectMachineRequest {
+  WorkspaceId workspace = 1;
+  // The machine.
+  MachineName machine = 2 [(buf.validate.field).required = true];
+}
+message RejectMachineResponse {}
+
+message ListHealthRequest {
+  WorkspaceId workspace = 1;
+  // Only this machine's node.
+  optional MachineName machine = 2;
+  // Every part, not only those that need something.
+  bool all = 3;
+  PageRequest page = 4;
+}
+message ListHealthResponse {
+  repeated Health health = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message FixHealthRequest {
+  WorkspaceId workspace = 1;
+  // What to fix: a part of a machine's node, and how.
+  repeated Fix fixes = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 100}];
+
+  message Fix {
+    MachineName machine = 1 [(buf.validate.field).required = true];
+    // The part: its id in ListHealth.
+    string part = 2 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+    // Update, auth or restart.
+    Health.Action action = 3 [(buf.validate.field).enum = {defined_only: true, in: [1, 2, 3]}];
+    // Restart even with an agent's run going.
+    bool force = 4;
+  }
+}
+message FixHealthResponse {
+  repeated HealthJob jobs = 1;
+  Linked linked = 2;
+}
+
+message CheckHealthRequest {
+  WorkspaceId workspace = 1;
+  // The one to check; unset: every node.
+  optional MachineName machine = 2;
+}
+message CheckHealthResponse {
+  repeated HealthJob jobs = 1;
+  Linked linked = 2;
+}
