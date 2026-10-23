@@ -3364,14 +3364,36 @@ final class ExtensionSignInTests: XCTestCase {
         }
     }
 
-    /// Sign in on the form's sheet as it goes: not started, waiting for the link, the code, storing,
-    /// and failed (the PNG paths are printed).
+    /// Each reply box keeps its own form (EXT-64, EXT-68; James, thread 17421 [19051]): a thread's and a side thread's in it
+    /// are two boxes, both can be open at once, and closing one leaves the other.
+    @MainActor func testEachReplyBoxKeepsItsOwnForm() {
+        let nav = Navigator()
+        let thread = Navigator.ReplyBox(thread: 17421), side = Navigator.ReplyBox(thread: 17421, root: 18710)
+        nav.secretForm(side).wrappedValue = SecretDraft(form: Self.rota)
+        XCTAssertNil(nav.secretForm(thread).wrappedValue, "the side thread's form isn't its thread's")
+        nav.secretForm(thread).wrappedValue = SecretDraft(name: "OPENAI_KEY")
+        XCTAssertEqual(nav.secretForm(side).wrappedValue?.form?.ext, "rota")
+        XCTAssertEqual(nav.secretForm(thread).wrappedValue?.name, "OPENAI_KEY")
+        let kept = nav.secretForms[side]
+        nav.secretForm(side).wrappedValue?.label = "work"                 // the same form changed: the same keep
+        XCTAssertTrue(nav.secretForms[side] === kept)
+        XCTAssertEqual(nav.secretForms[side]?.draft.label, "work")
+        nav.secretForm(side).wrappedValue = nil
+        XCTAssertNil(nav.secretForms[side])
+        XCTAssertEqual(nav.secretForm(thread).wrappedValue?.name, "OPENAI_KEY", "closing one leaves the other")
+    }
+
+    /// Sign in on the form's sheet as it goes: not started, waiting for the link, the code, the code to enter on a page that
+    /// finishes by itself (EXT-69), storing, and failed (the PNG paths are printed).
     @MainActor func testRenderSignIn() throws {
         let model = AppModel()
         let states: [(String, ExtensionSignIn.State?)] = [
             ("new", nil),
             ("starting", .init(id: "sgn_1", state: "starting")),
             ("code", .init(id: "sgn_1", state: "code", url: "https://claude.ai/oauth/authorize", prompt: "Sign in, then paste the code the page shows.")),
+            ("waiting", .init(id: "sgn_1", state: "waiting", url: "https://github.com/login/device",
+                              prompt: "Enter WDJB-MJHT at https://github.com/login/device, signed in as the account to add.",
+                              code: "WDJB-MJHT", waits: true)),
             ("storing", .init(id: "sgn_1", state: "storing")),
             ("failed", .init(id: "sgn_1", state: "failed", error: "rota isn't running on studio")),
         ]
