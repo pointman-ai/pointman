@@ -121,12 +121,14 @@ class ProposeWorkflowRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class ProposeWorkflowResponse(_message.Message):
-    __slots__ = ("post", "linked")
+    __slots__ = ("post", "linked", "person")
     POST_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
     post: _ids_pb2.PostId
     linked: _common_pb2.Linked
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    person: _ids_pb2.MemberId
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
 
 class RekeyWorkflowRequest(_message.Message):
     __slots__ = ("workspace", "workflow")

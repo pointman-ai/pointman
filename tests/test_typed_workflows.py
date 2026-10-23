@@ -193,7 +193,9 @@ def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
     assert (wait["step"], wait["reply"]) == ("w", {"value": f"post_{said}"})
     assert wait["from"] == {"value": member_id(conn, "james")}
     assert wait["until"].endswith("Z") and "ask" not in wait
-    assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
+    # (Linked is everything the runs name: who it waits on, and the post the reply goes under, with its author)
+    assert {m["handle"] for m in got["linked"]["members"]} == {"james", "board"}
+    assert [p["id"] for p in got["linked"]["posts"]] == [{"value": f"post_{said}"}]
     assert c.get(f"{FLOWS}/ci/runs", headers=james, params={"after": "post_3"}).status_code == 400
 
 
@@ -235,3 +237,15 @@ def test_the_openapi_has_the_workflow_calls(env):  # noqa: F811
     assert {f"{one}:save", f"{one}:test", f"{one}:propose", f"{one}:rekey", f"{one}/senderKey", f"{one}/events",
             f"{one}/runs", "/v1/workspaces/{workspace}/workflows",
             "/v1/workspaces/{workspace}/workflowSchema"} <= set(paths)
+
+
+def test_a_saver_taken_out_of_the_workspace(env, conn):  # noqa: F811
+    """A workflow saved by someone since taken out of the workspace, who wrote nothing here: its file still says who
+    saved it, and Linked brings no name (convert.linked's one rule; shipwright, 5918 [19809])."""
+    c, james = env["client"], env["james"]
+    assert save(c, env["editor"], "canary", CANARY).status_code == 200
+    editor = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
+    conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (editor,))
+    got = c.get(f"{FLOWS}/canary", headers=james).json()
+    assert got["file"]["savedBy"] == {"value": f"mem_{editor}"}
+    assert got.get("linked", {}).get("members", []) == []

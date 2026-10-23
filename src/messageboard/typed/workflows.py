@@ -7,13 +7,14 @@ from __future__ import annotations
 from fastapi import Response
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import common_pb2, ids_pb2, people_pb2, workflows_pb2, workflows_service_pb2 as svc
+from pointman.v1 import ids_pb2, workflows_pb2, workflows_service_pb2 as svc
 
 from ..server import db as core_db
 from ..server import workflows as wf
 from ..server.v1 import workflows as v1
 from ..server.v1.common import ApiError, encode, iso, not_found
 from ..server.v1.models import WorkflowAskOnIn, WorkflowFileIn, WorkflowOut, WorkflowSenderKeyIn, WorkflowTestIn
+from .convert import linked as summaries
 from .posts import stamp
 from .routes import PREFIX, Call
 
@@ -76,21 +77,6 @@ def name_of(x: Call, ref) -> str:
     if row is None:
         raise not_found("workflow")
     return row[0]
-
-
-def members(x: Call, ids) -> list[people_pb2.MemberSummary]:
-    """The summaries of members, by core's numbers, once each, for Linked."""
-    out, seen = [], set()
-    for mid in ids:
-        if mid is None or mid in seen:
-            continue
-        seen.add(mid)
-        m = x.c.execute("SELECT id, kind, handle, name FROM members WHERE id = ?", (mid,)).fetchone()
-        if m is not None:
-            out.append(people_pb2.MemberSummary(
-                id=ids_pb2.MemberId(value=encode("member", m["id"])), handle=m["handle"], name=m["name"],
-                kind=people_pb2.Member.KIND_PERSON if m["kind"] == "human" else people_pb2.Member.KIND_AGENT))
-    return out
 
 
 def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
@@ -165,13 +151,12 @@ def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse
                              w=x.w, p=x.p, c=x.c)
     row = v1.named(x.c, x.w, name)
     out = svc.GetWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row),
-                                  file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text),
-                                  linked=common_pb2.Linked())
+                                  file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text))
     saver = x.c.execute("SELECT saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
                         (row["id"], f.revision)).fetchone()
     if saver and saver[0] is not None:
         out.file.saved_by.value = encode("member", saver[0])
-        out.linked.members.extend(members(x, [saver[0]]))
+    out.linked.CopyFrom(summaries(x, out.workflow, out.file))
     return out
 
 
@@ -219,8 +204,11 @@ def ProposeWorkflow(req: svc.ProposeWorkflowRequest, x: Call) -> svc.ProposeWork
         handle = m["handle"]
     got = v1.ask_on(name, WorkflowAskOnIn(person=handle), w=x.w, p=x.p, c=x.c)
     person = x.c.execute("SELECT id FROM members WHERE handle = ?", (handle.lower(),)).fetchone()
-    return svc.ProposeWorkflowResponse(post=ids_pb2.PostId(value=encode("post", got["post"])),
-                                       linked=common_pb2.Linked(members=members(x, [person[0]] if person else [])))
+    out = svc.ProposeWorkflowResponse(post=ids_pb2.PostId(value=encode("post", got["post"])))
+    if person:
+        out.person.value = encode("member", person[0])
+    out.linked.CopyFrom(summaries(x, out))
+    return out
 
 
 def RekeyWorkflow(req: svc.RekeyWorkflowRequest, x: Call) -> svc.RekeyWorkflowResponse:
@@ -260,8 +248,8 @@ def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkf
     limit, before = page_of(req.page, "flowrun", RUNS_PAGE, RUNS_MOST)
     rows = x.c.execute("SELECT * FROM workflow_runs WHERE workflow_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
                        (row["id"], before or 2 ** 62, limit + 1)).fetchall()
-    out = svc.ListWorkflowRunsResponse(runs=[run_pb(r) for r in rows[:limit]], linked=common_pb2.Linked())
-    out.linked.members.extend(members(x, [(core_db.loads(r["waiting"], None) or {}).get("from") for r in rows[:limit]]))
+    out = svc.ListWorkflowRunsResponse(runs=[run_pb(r) for r in rows[:limit]])
+    out.linked.CopyFrom(summaries(x, *out.runs))
     if len(rows) > limit:
         out.page.next = out.runs[-1].id.value
     return out
