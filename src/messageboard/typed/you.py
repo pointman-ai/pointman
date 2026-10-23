@@ -1,0 +1,251 @@
+"""you_service.proto in core (TYPES-5): who you are, your picture, your apps, devices and the machines you added, outside
+any workspace (Call.w is None). Each call is today's /v1 route underneath, answered as the .proto's messages. A new
+device's sign-in (CreateApp) takes no token, so /next leaves it out until that's reviewed (options.proto)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pydantic
+from fastapi import Response
+
+from pointman.v1 import ids_pb2, people_pb2, you_pb2, you_service_pb2
+
+from ..server import avatars
+from ..server.v1 import people as v1_people, terminals as v1_terminals
+from ..server.v1.common import ApiError
+from ..server.v1.models import DeviceSettings, DeviceSigned, MeChanges, NewDevice, NewNode, NewPairing, PushDevice, Signed
+from .posts import stamp
+from .routes import Call
+from .workspaces import KINDS, paged, workspace_pb
+
+
+def v1(model, **given):
+    """One of /v1's bodies, from what came in: what it refuses (a blank name) is a 422, as /v1's own would be."""
+    try:
+        return model(**given)
+    except pydantic.ValidationError as e:
+        first = e.errors()[0]
+        raise ApiError(422, "invalid_request", f"{'.'.join(str(p) for p in first['loc'])}: {first['msg']}") from None
+
+
+def given(changes, mask, allowed: set[str], what: str) -> set[str]:
+    """An update's change list: the mask's paths, else the fields given; any other is refused."""
+    paths = set(mask.paths) if mask.paths else {f.name for f, _ in changes.ListFields()}
+    if paths - allowed:
+        raise ApiError(422, "invalid_request", f"changes: {what}, not {', '.join(sorted(paths - allowed))}")
+    return paths
+
+
+def app_pb(a) -> you_pb2.App:
+    out = you_pb2.App(id=ids_pb2.AppId(value=a.id), name=a.name, current=a.current, device=a.device)
+    if a.created_at:
+        out.created_at.CopyFrom(stamp(a.created_at))
+    if a.last_used_at:
+        out.last_used_at.CopyFrom(stamp(a.last_used_at))
+    return out
+
+
+def me_pb(m) -> you_pb2.Me:
+    """Today's MeOut as Me."""
+    out = you_pb2.Me(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
+                     workspaces=[workspace_pb(w) for w in m.workspaces])
+    if m.description is not None:
+        out.description = m.description
+    if m.avatar_url:
+        out.avatar_url = m.avatar_url
+    if m.app is not None:
+        out.app.CopyFrom(app_pb(m.app))
+    return out
+
+
+DEVICE_KINDS = {"mobile": people_pb2.Device.KIND_MOBILE, "desktop": people_pb2.Device.KIND_DESKTOP,
+                "machine": people_pb2.Device.KIND_MACHINE}
+DEVICE_STATES = {"waiting": people_pb2.Device.STATE_WAITING, "root": people_pb2.Device.STATE_ROOT,
+                 "joined": people_pb2.Device.STATE_JOINED}
+
+
+def device_pb(d) -> people_pb2.Device:
+    """Today's DeviceOut as a Device."""
+    out = people_pb2.Device(id=ids_pb2.DeviceId(value=d.id), name=d.name, kind=DEVICE_KINDS.get(d.kind, 0),
+                            fingerprint=d.fingerprint, state=DEVICE_STATES.get(d.state, 0), created_at=stamp(d.created_at),
+                            key=d.key, current=d.current, shares=d.shares, roots_on=d.roots_on)
+    if d.approved_by:
+        out.approved_by = d.approved_by
+    if d.app:
+        out.app.value = d.app
+    return out
+
+
+def machine_pb(m) -> you_pb2.MyMachine:
+    out = you_pb2.MyMachine(name=m.machine, created_at=stamp(m.created_at))
+    if m.app:
+        out.app.value = m.app
+    if m.last_seen_at:
+        out.last_seen_at.CopyFrom(stamp(m.last_seen_at))
+    return out
+
+
+def signed(s: people_pb2.Signed) -> DeviceSigned:
+    return v1(DeviceSigned, signed=v1(Signed, device=s.device, payload=s.payload, signature=s.signature))
+
+
+# ---------------------------------------------------------------- you
+
+
+def GetMe(req: you_service_pb2.GetMeRequest, x: Call) -> you_service_pb2.GetMeResponse:
+    return you_service_pb2.GetMeResponse(me=me_pb(v1_people.me(x.request, x.p, x.c)))
+
+
+def UpdateMe(req: you_service_pb2.UpdateMeRequest, x: Call) -> you_service_pb2.UpdateMeResponse:
+    paths = given(req.changes, req.update_mask, {"handle", "name", "description"}, "your handle, name or description")
+    ch = req.changes
+    body = v1(MeChanges, handle=ch.handle or None if "handle" in paths else None,
+              name=ch.name or None if "name" in paths else None,
+              description=ch.description if "description" in paths else None)
+    return you_service_pb2.UpdateMeResponse(me=me_pb(v1_people.edit_me(body, x.request, x.p, x.c)))
+
+
+async def UpdateAvatar(req: you_service_pb2.UpdateAvatarRequest, x: Call) -> you_service_pb2.UpdateAvatarResponse:
+    """/v1's PUT …/avatar takes the photo as the body; here it's the request's bytes, kept the same way."""
+    try:
+        webp = await asyncio.to_thread(avatars.square, req.changes.image)
+        await asyncio.to_thread(avatars.store, x.c, x.ctx.storage, x.p.member_id, webp)
+    except avatars.AvatarError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    url = v1_people.me(x.request, x.p, x.c).avatar_url
+    return you_service_pb2.UpdateAvatarResponse(avatar=you_pb2.Avatar(url=url) if url else you_pb2.Avatar())
+
+
+def DeleteAvatar(req: you_service_pb2.DeleteAvatarRequest, x: Call) -> you_service_pb2.DeleteAvatarResponse:
+    v1_people.remove_avatar(x.request, x.p, x.c)
+    return you_service_pb2.DeleteAvatarResponse()
+
+
+def GetProgress(req: you_service_pb2.GetProgressRequest, x: Call) -> you_service_pb2.GetProgressResponse:
+    g = v1_people.my_progress(req.utc_offset_minutes, p=x.p, c=x.c)
+    out = you_pb2.Progress(days_on_board=g.days_on_board, days_in_a_row=g.days_in_a_row,
+                           decisions_answered=g.decisions_answered, posts=g.posts, joined=g.joined,
+                           unlock_all=g.unlock_all)
+    if g.invite_url:
+        out.invite_url = g.invite_url
+    return you_service_pb2.GetProgressResponse(progress=out)
+
+
+ENVIRONMENTS = {you_pb2.PushToken.ENVIRONMENT_UNSPECIFIED: "production",
+                you_pb2.PushToken.ENVIRONMENT_PRODUCTION: "production",
+                you_pb2.PushToken.ENVIRONMENT_DEVELOPMENT: "development"}
+
+
+def CreatePushToken(req: you_service_pb2.CreatePushTokenRequest, x: Call) -> you_service_pb2.CreatePushTokenResponse:
+    t = req.push_token
+    body = v1(PushDevice, token=t.token, device_name=t.device_name if t.HasField("device_name") else None,
+              environment=ENVIRONMENTS[t.environment], topic=t.topic if t.HasField("topic") else None)
+    done = v1_people.register_push(body, x.request, x.p, x.c)
+    kept = you_pb2.PushToken()
+    kept.CopyFrom(t)
+    kept.environment = (you_pb2.PushToken.ENVIRONMENT_DEVELOPMENT if body.environment == "development"
+                        else you_pb2.PushToken.ENVIRONMENT_PRODUCTION)
+    return you_service_pb2.CreatePushTokenResponse(push_token=kept, enabled=done.enabled)
+
+
+def CreatePairing(req: you_service_pb2.CreatePairingRequest, x: Call) -> you_service_pb2.CreatePairingResponse:
+    name = req.pairing.name if req.pairing.HasField("name") else None
+    made = v1_people.new_pairing(v1(NewPairing, name=name), x.request, x.p, x.c)
+    out = you_pb2.Pairing(code=made.code, link=made.link, expires_at=stamp(made.expires_at))
+    if name is not None:
+        out.name = name
+    return you_service_pb2.CreatePairingResponse(pairing=out)
+
+
+# ---------------------------------------------------------------- apps
+
+
+def ListApps(req: you_service_pb2.ListAppsRequest, x: Call) -> you_service_pb2.ListAppsResponse:
+    items, page = paged(v1_people.list_apps(x.p, x.c), req.page)
+    return you_service_pb2.ListAppsResponse(apps=[app_pb(a) for a in items], page=page)
+
+
+def DeleteApp(req: you_service_pb2.DeleteAppRequest, x: Call) -> you_service_pb2.DeleteAppResponse:
+    v1_people.sign_out_app(req.app.value, x.request, x.p, x.c)
+    return you_service_pb2.DeleteAppResponse()
+
+
+# ---------------------------------------------------------------- devices
+
+
+def one_device(x: Call, device: str) -> people_pb2.Device:
+    """One of your devices as ListDevices has it."""
+    d = next((d for d in v1_terminals.list_devices(x.p, x.c) if d.id == device), None)
+    if d is None:
+        raise ApiError(404, "not_found", "device not found")
+    return device_pb(d)
+
+
+def ListDevices(req: you_service_pb2.ListDevicesRequest, x: Call) -> you_service_pb2.ListDevicesResponse:
+    items, page = paged(v1_terminals.list_devices(x.p, x.c), req.page)
+    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d) for d in items], page=page)
+
+
+def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_service_pb2.CreateDeviceResponse:
+    d = req.device
+    if d.HasField("shares") and d.shares:
+        raise ApiError(422, "invalid_request", "device.shares: a new device keeps its own panes; share them with "
+                                               "UpdateDevice once it's in")
+    if d.kind == people_pb2.Device.KIND_MACHINE:
+        raise ApiError(422, "invalid_request", "device.kind: a machine's own key is its node's to register")
+    kind = {people_pb2.Device.KIND_MOBILE: "mobile", people_pb2.Device.KIND_DESKTOP: "desktop"}.get(d.kind)
+    response = Response()
+    made = v1_terminals.add_device(v1(NewDevice, name=d.name, key=d.key, kind=kind), x.request, response, x.p, x.c)
+    return you_service_pb2.CreateDeviceResponse(device=device_pb(made), existed=response.status_code == 200)
+
+
+def UpdateDevice(req: you_service_pb2.UpdateDeviceRequest, x: Call) -> you_service_pb2.UpdateDeviceResponse:
+    paths = given(req.changes, req.update_mask, {"shares"}, "only whether it shares its panes changes")
+    if paths:
+        v1_terminals.set_device(req.device.value, DeviceSettings(share_panes=req.changes.shares), x.p, x.c)
+    return you_service_pb2.UpdateDeviceResponse(device=one_device(x, req.device.value))
+
+
+def DeleteDevice(req: you_service_pb2.DeleteDeviceRequest, x: Call) -> you_service_pb2.DeleteDeviceResponse:
+    v1_terminals.remove_device(req.device.value, x.p, x.c)
+    return you_service_pb2.DeleteDeviceResponse()
+
+
+def JoinDevice(req: you_service_pb2.JoinDeviceRequest, x: Call) -> you_service_pb2.JoinDeviceResponse:
+    d = v1_terminals.join_device(req.device.value, signed(req.signed), x.p, x.c)
+    return you_service_pb2.JoinDeviceResponse(device=device_pb(d))
+
+
+def LeaveDevice(req: you_service_pb2.LeaveDeviceRequest, x: Call) -> you_service_pb2.LeaveDeviceResponse:
+    d = v1_terminals.leave_device(req.device.value, signed(req.signed), x.p, x.c)
+    return you_service_pb2.LeaveDeviceResponse(device=device_pb(d))
+
+
+# ---------------------------------------------------------------- machines you added
+
+
+def ListMyMachines(req: you_service_pb2.ListMyMachinesRequest, x: Call) -> you_service_pb2.ListMyMachinesResponse:
+    items, page = paged(v1_people.list_my_nodes(x.p, x.c), req.page)
+    return you_service_pb2.ListMyMachinesResponse(my_machines=[machine_pb(m) for m in items], page=page)
+
+
+def CreateMyMachine(req: you_service_pb2.CreateMyMachineRequest, x: Call) -> you_service_pb2.CreateMyMachineResponse:
+    made = v1_people.add_node(v1(NewNode, name=req.my_machine.name), x.request, x.p, x.c)
+    m = next(m for m in v1_people.list_my_nodes(x.p, x.c) if m.machine == made.machine)
+    return you_service_pb2.CreateMyMachineResponse(my_machine=machine_pb(m), token=made.token)
+
+
+def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you_service_pb2.DeleteMyMachineResponse:
+    v1_people.remove_node(req.machine, x.p, x.c)
+    return you_service_pb2.DeleteMyMachineResponse()
+
+
+IMPLS = {
+    **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GetProgress,
+                                                  CreatePushToken, CreatePairing)},
+    **{f"AppService.{fn.__name__}": fn for fn in (ListApps, DeleteApp)},   # CreateApp: no token, not served yet
+    **{f"DeviceService.{fn.__name__}": fn for fn in (ListDevices, CreateDevice, UpdateDevice, DeleteDevice, JoinDevice,
+                                                      LeaveDevice)},
+    **{f"MyMachineService.{fn.__name__}": fn for fn in (ListMyMachines, CreateMyMachine, DeleteMyMachine)},
+}
