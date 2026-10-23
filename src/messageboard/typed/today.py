@@ -2,26 +2,26 @@
 (server/v1/today.py), answered as the .proto's messages. Today's sections are built once, by /v1, as blocks v2; here
 each becomes blocks.proto's family: a ring a Chart stat drawn as a ring, a list a List, the todos an Input checklist,
 the rings' row a Layout stack. A section's blocks keep their names (todos, ring.nodes) in Block.name, since core gives
-them no ids, and a card's avatar (a handle) is its member, with their summary in Linked."""
+them no ids, and a card's avatar (a handle) is its member, summarized in Linked as every area's are (convert.linked:
+only those the reader may see)."""
 
 from __future__ import annotations
 
 from google.protobuf import struct_pb2
 from google.type import date_pb2
 
-from pointman.v1 import blocks_pb2, common_pb2, ids_pb2, people_pb2, today_pb2, today_service_pb2
+from pointman.v1 import blocks_pb2, ids_pb2, today_pb2, today_service_pb2
 
 from ..server.v1 import today as v1_today
 from ..server.v1.common import ApiError, encode
 from ..server.v1.models import NewTodo, TodayInput, TodayInputEvent, TodoChanges
-from .posts import stamp
+from .convert import linked, member, members_by_handle, stamp
 from .routes import Call
 
 TONES = {"neutral": blocks_pb2.TONE_NEUTRAL, "good": blocks_pb2.TONE_GOOD, "warn": blocks_pb2.TONE_WARN,
          "bad": blocks_pb2.TONE_BAD, "info": blocks_pb2.TONE_INFO}
 STYLES = {"rows": blocks_pb2.List.STYLE_ROWS, "cards": blocks_pb2.List.STYLE_CARDS,
           "lines": blocks_pb2.List.STYLE_LINES, "timeline": blocks_pb2.List.STYLE_TIMELINE}
-KINDS = {"human": people_pb2.Member.KIND_PERSON, "agent": people_pb2.Member.KIND_AGENT}
 CHANGES = {"text", "link"}   # what an update's mask may name: the rest of a todo is core's
 MOST_DAYS = 366
 
@@ -56,17 +56,6 @@ def handles(blocks: list[dict]) -> set[str]:
     return out
 
 
-def members(x: Call, wanted: set[str]) -> dict[str, people_pb2.MemberSummary]:
-    """The members those handles are, as Linked's summaries."""
-    if not wanted:
-        return {}
-    rows = x.c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN ({','.join('?' * len(wanted))})",
-                       sorted(wanted)).fetchall()
-    return {r["handle"]: people_pb2.MemberSummary(id=ids_pb2.MemberId(value=encode("member", r["id"])),
-                                                   kind=KINDS.get(r["kind"], 0), handle=r["handle"], name=r["name"])
-            for r in rows}
-
-
 def ring_pb(b: dict, out: blocks_pb2.Chart) -> None:
     """A ring: a stat of its value, its detail the label under it, drawn as a ring against `of`, or filled by its own
     fill where it has none (Needs you's: a third for each)."""
@@ -86,7 +75,7 @@ def ring_pb(b: dict, out: blocks_pb2.Chart) -> None:
         out.link = b["link"]
 
 
-def item_pb(i: dict, who: dict[str, people_pb2.MemberSummary]) -> blocks_pb2.List.Item:
+def item_pb(i: dict, who: dict[str, int]) -> blocks_pb2.List.Item:
     out = blocks_pb2.List.Item(id=i["id"], title=i.get("title") or "", tone=TONES.get(i.get("tone"), 0))
     for k in ("subtitle", "link", "badge", "icon", "context", "note"):
         if i.get(k) is not None:
@@ -94,13 +83,13 @@ def item_pb(i: dict, who: dict[str, people_pb2.MemberSummary]) -> blocks_pb2.Lis
     if i.get("at"):
         out.at.CopyFrom(stamp(i["at"]))
     if i.get("avatar") in who:
-        out.who.CopyFrom(who[i["avatar"]].id)
+        out.who.CopyFrom(member(who[i["avatar"]]))
     out.swipe.extend(blocks_pb2.Input.Actions.Button(id=s["id"], title=s["title"], tone=TONES.get(s.get("tone"), 0))
                      for s in i.get("swipe") or [])
     return out
 
 
-def block_pb(b: dict, who: dict[str, people_pb2.MemberSummary]) -> blocks_pb2.Block:
+def block_pb(b: dict, who: dict[str, int]) -> blocks_pb2.Block:
     """One of Today's blocks (blocks v2, today.md) as blocks.proto's, named as the section named it."""
     out, kind = blocks_pb2.Block(), b.get("type")
     if b.get("id"):
@@ -136,7 +125,7 @@ def block_pb(b: dict, who: dict[str, people_pb2.MemberSummary]) -> blocks_pb2.Bl
     return out
 
 
-def section_pb(s, who: dict[str, people_pb2.MemberSummary]) -> today_pb2.TodaySection:
+def section_pb(s, who: dict[str, int]) -> today_pb2.TodaySection:
     out = today_pb2.TodaySection(id=s.id, blocks=[block_pb(b, who) for b in s.blocks or []])
     if s.title is not None:
         out.title = s.title
@@ -145,10 +134,6 @@ def section_pb(s, who: dict[str, people_pb2.MemberSummary]) -> today_pb2.TodaySe
         out.pane.target.CopyFrom(struct_pb2.Struct())
         out.pane.target.update(s.pane.target or {})
     return out
-
-
-def linked(who: dict[str, people_pb2.MemberSummary]) -> common_pb2.Linked:
-    return common_pb2.Linked(members=sorted(who.values(), key=lambda m: m.handle))
 
 
 # ---------------------------------------------------------------- your todos
@@ -207,11 +192,11 @@ def ListTodoDays(req: today_service_pb2.ListTodoDaysRequest, x: Call) -> today_s
 def GetToday(req: today_service_pb2.GetTodayRequest, x: Call) -> today_service_pb2.GetTodayResponse:
     got = v1_today.get_today(tz=req.tz, sections=",".join(req.sections) if req.sections else None,
                              available=req.available, w=x.w, p=x.p, c=x.c, x=x.ctx)
-    who = members(x, handles([b for s in got.sections for b in s.blocks or []]))
+    who = members_by_handle(x.c, handles([b for s in got.sections for b in s.blocks or []]))
     today = today_pb2.Today(day=day_pb(got.day), sections=[section_pb(s, who) for s in got.sections])
     if got.version:
         today.version.value = encode("event", got.version)
-    out = today_service_pb2.GetTodayResponse(today=today, linked=linked(who))
+    out = today_service_pb2.GetTodayResponse(today=today, linked=linked(x, today))
     for a in got.available or []:
         avail = out.available.add(id=a.id, title=a.title or "")
         if a.from_ != "core":
@@ -228,8 +213,8 @@ def InputTodaySection(req: today_service_pb2.InputTodaySectionRequest,
              **{k: getattr(did, k) for k in ("before", "after") if k in fields and did.HasField(k)}}
     body = TodayInput(section=req.today_section, block=req.block, input=TodayInputEvent(**event))
     got = v1_today.today_input(body, tz=req.tz, w=x.w, p=x.p, c=x.c, x=x.ctx)
-    who = members(x, handles(got.blocks or []))
-    return today_service_pb2.InputTodaySectionResponse(today_section=section_pb(got, who), linked=linked(who))
+    section = section_pb(got, members_by_handle(x.c, handles(got.blocks or [])))
+    return today_service_pb2.InputTodaySectionResponse(today_section=section, linked=linked(x, section))
 
 
 IMPLS = {**{f"TodoService.{fn.__name__}": fn for fn in (ListTodos, CreateTodo, UpdateTodo, DeleteTodo, ListTodoDays)},

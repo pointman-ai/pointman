@@ -192,6 +192,30 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     assert task["who"] == james_id["id"] and task["link"] == f"messageboard://item/{s['task']['ref']}"
 
 
+def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
+    """A card's member is summarized when they're the workspace's, or wrote a post here the reader can see: someone
+    taken out of it keeps their avatar on their post's card. Anyone else a card names gets no summary (shipwright,
+    5918 [19789], [19805])."""
+    from messageboard.server import db
+    c, james = env["client"], env["james"]
+    s = seeded(env)
+    conn = s["conn"]
+    outsider = db.ensure_member(conn, "outsider", "Outsider", "human", None)
+    scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+    conn.execute("DELETE FROM workspace_members WHERE member_id IN (?, ?)", (outsider, scene))   # (both joined it)
+    conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (outsider, int(s["task"]["id"][5:])))
+    r = c.get(TODAY, headers=james, params=TZ)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    sections = {x["id"]: x["blocks"] for x in out["today"]["sections"]}
+    card, task = sections["needs_you"][0]["list"]["items"][0], sections["done"][0]["list"]["items"][1]
+    linked = {m["id"]["value"]: m["handle"] for m in out["linked"]["members"]}
+    assert linked[card["who"]["value"]] == "scene"            # out of the workspace, but wrote the post the card is
+    assert task["who"] == {"value": f"mem_{outsider}"} and f"mem_{outsider}" not in linked
+    assert "outsider" not in linked.values()
+    conn.close()
+
+
 def test_your_order_the_sections_asked_for_and_those_you_could_add(env):  # noqa: F811
     c, james = env["client"], env["james"]
     c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
