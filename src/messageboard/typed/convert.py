@@ -253,6 +253,7 @@ def seen(w, me: int) -> tuple[str, tuple]:
 def linked(x, *messages) -> common_pb2.Linked:
     """The summaries of everything `messages` link, once each, as `x` (a typed Call) may see them."""
     from ..server.v1.conversations import attached_file, preview
+    from ..server.v1.files import seen_where
 
     c, w, me = x.c, x.w, x.p.member_id
     found, present = defaultdict(set), defaultdict(set)
@@ -286,14 +287,23 @@ def linked(x, *messages) -> common_pb2.Linked:
                              else conversations_pb2.Channel.KIND_CHANNEL)
         if r["name"]:
             s.name = r["name"]
+    # a member of the workspace, or one who wrote something here the reader can see (someone taken out of it since:
+    # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"]} - {None})
-    for r in c.execute(f"SELECT id, kind, handle, name FROM members WHERE id IN ({marks(people)}) ORDER BY id",
-                       people) if people else []:
+    for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name FROM members m WHERE m.id IN ({marks(people)})
+                           AND (m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+                                OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
+                                           WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
+                           ORDER BY m.id""", (*people, w.id, *args)) if people else []:
         out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"],
                         kind=people_pb2.Member.KIND_AGENT if r["kind"] == "agent" else people_pb2.Member.KIND_PERSON)
+    # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
+    # uploads, or a project's own that nobody posted
     files = sorted({number(f) for f in found["file"]} - {None})
-    rows = c.execute(f"SELECT id, title, kind, latest_version_id FROM assets WHERE id IN ({marks(files)}) ORDER BY id",
-                     files).fetchall() if files else []
+    cond, cond_args = seen_where(w, x.p)
+    rows = c.execute(f"""SELECT a.id, a.title, a.kind, a.latest_version_id FROM assets a JOIN projects p ON p.id = a.project_id
+                         WHERE a.id IN ({marks(files)}) AND {cond} ORDER BY a.id""",
+                     (*files, *cond_args)).fetchall() if files else []
     vids = sorted({r["latest_version_id"] for r in rows if r["latest_version_id"]})
     versions = {v["id"]: v for v in x.ctx.versions_out(c, c.execute(
         f"SELECT * FROM versions WHERE id IN ({marks(vids)})", vids).fetchall())} if vids else {}

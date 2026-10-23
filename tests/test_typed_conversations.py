@@ -339,3 +339,42 @@ def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
     }.items():
         assert set(d["paths"][path]) == methods, path
     assert set(d["components"]["schemas"]["Thread"]["properties"]) >= {"unread", "readThrough", "lastPost", "item"}
+
+
+def test_linked_names_only_what_the_reader_may_see(env):  # noqa: F811
+    """Linked's summaries come from the ids a response holds; a stray one never brings in a name the reader couldn't
+    see on /v1: a member outside the workspace who wrote nothing here, a file that's someone else's unposted upload."""
+    from types import SimpleNamespace
+
+    from messageboard.server import db
+    from messageboard.server.v1.common import Workspace
+    from messageboard.typed.convert import linked
+    from pointman.v1 import conversations_pb2, ids_pb2
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    tid = new_thread(c, james, "Linked", "Root")["id"]["value"]
+    wrote = new_post(c, scene, tid, "Before I left")
+    up = upload(c, james, png())
+    unposted = ok(c.post("/v1/workspaces/ws_1/files", headers=james, json={
+        "name": "draft.png", "renditions": [{"sha256": up["sha256"], "name": "draft.png"}]}), 201)["id"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        stranger = db.ensure_member(conn, "stranger", "Stranger", "human", None)
+        conn.execute("DELETE FROM workspace_members WHERE member_id IN (?, (SELECT id FROM members WHERE handle = 'scene'))",
+                     (stranger,))   # neither is the workspace's now; scene wrote here, the stranger never did
+        people = {r["handle"]: r["id"] for r in conn.execute("SELECT id, handle FROM members")}
+        holding = conversations_pb2.Reaction(emoji="👀", by=[ids_pb2.MemberId(value=f"mem_{people[h]}")
+                                                             for h in ("james", "scene", "stranger")])
+        files = conversations_pb2.ThreadFile(file=ids_pb2.FileId(value=unposted))
+
+        def as_(handle):
+            who = SimpleNamespace(member_id=people[handle], handle=handle)
+            return linked(SimpleNamespace(c=conn, w=Workspace(1, "board", "board", "member"), p=who,
+                                          ctx=env["app"].state.ctx), holding, files)
+        seen = as_("james")
+        assert {m.handle for m in seen.members} == {"james", "scene"}
+        assert [f.name for f in seen.files] == ["draft.png"]     # james's own upload
+        assert [f.name for f in as_("editor").files] == []      # not posted: not editor's to see
+    finally:
+        conn.close()
+    assert wrote["author"]["value"] == f"mem_{people['scene']}"
