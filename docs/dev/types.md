@@ -9,9 +9,19 @@ each boundary today, with the drift fixes since 1 Oct: [types-inventory.md](type
 ## The answer
 
 Every message and every call is written once, in .proto files. Options of ours on each call name its web route, its
-MCP tool and its CLI command. One generator of ours, a protoc plugin, writes the code for core, the node, the CLI, the
-apps and the extension SDK. JSON on the wire stays exactly as it is: the .proto files are the definition, not a new
-wire format. MCP and the CLI both stay.
+MCP tool and its CLI command. Three tools, agreed with James in 5918 [19311]–[19312]:
+
+| Job | Tool |
+|---|---|
+| Write, lint and check the .proto files; run the generators | buf |
+| Rust types for the node, the CLI and the extension host | buffa (https://github.com/anthropics/buffa) |
+| The CLI's and slash commands | buffa's reflection, reading `pointman.cli` at run time |
+| Core's Python models and the SDK's types | our plugin, `protoc-gen-pointman` |
+| Web routes, and the OpenAPI the apps' Swift comes from | our plugin |
+| MCP tools | our plugin |
+
+JSON on the wire stays as it is: the .proto files are the definition, not a new wire format. MCP and the CLI both stay.
+buffa is customised through its own settings first; changes go upstream rather than into a fork.
 
 ## What it looks like
 
@@ -49,17 +59,18 @@ message ApprovalAsk {
 ## Where it fits
 
 ```
-proto/pointman/*.proto ──► protoc-gen-pointman (Python) ──► core: models, route table, MCP tools
-        │                                                ├─► node + CLI: Rust types, command tree, slash commands
-        └─► buf lint + breaking (WIRE_JSON vs main)      ├─► OpenAPI ──► swift-openapi-generator (apps, as today)
-                                                         └─► extension SDK: typed calls
+proto/pointman/*.proto ──► buf generate ─┬─► buffa ──► node + CLI: Rust types; the CLI reads its commands at run time
+        │                                 └─► protoc-gen-pointman (Python) ──► core: models, route table, MCP tools
+        │                                                                  ├─► OpenAPI ──► swift-openapi-generator (apps)
+        └─► buf lint + breaking (WIRE_JSON vs main)                         └─► extension SDK: typed calls
 ```
 
 - **Core:** `v1/models.py` is generated. Handlers stay code; a test checks every call with a web route has its
   handler, and that the served OpenAPI equals the generated one. `mcp_tools.py`'s tool definitions become generated
   wrappers over the same handlers.
-- **Node and CLI:** a generated Rust types module and clap command tree; command bodies stay code. Slash commands come
-  from the same `cli` option, so the CLI and slash commands stay mirrored (cli.md's rule).
+- **Node and CLI:** buffa's Rust types; command bodies stay code. The CLI builds its command tree from `pointman.cli`
+  through buffa's reflection over an embedded descriptor set, and slash commands come from the same option, so the CLI
+  and slash commands stay mirrored (cli.md's rule).
 - **Apps:** fed our generated OpenAPI instead of FastAPI's; the Swift generator and its script are unchanged. Stream
   frames and events get Codable types too.
 - **Extensions:** the 42 JSON-RPC methods in .proto; the SDK and the node's host typed from them.
@@ -68,7 +79,10 @@ proto/pointman/*.proto ──► protoc-gen-pointman (Python) ──► core: mo
 
 ## Keeping today's JSON
 
-Protobuf's standard JSON mapping would change the wire, so our generator writes the JSON code itself.
+Protobuf's standard JSON mapping would change the wire, so our plugin writes the Python JSON code itself. buffa's Rust
+writes the standard mapping, so every field sets `json_name` to its snake_case name (a lint of ours), kinds stay
+strings, and core's models read both forms (64-bit numbers as strings, default values left out). Where the node's
+JSON goes straight to the apps (direct-path controls), step 3 checks it.
 
 | On the wire | Protobuf's standard JSON | Ours |
 |---|---|---|
@@ -86,12 +100,13 @@ Binary protobuf or gRPC stays possible later, for the node's stream say, from th
 |---|---|---|
 | MCP tools from protobuf | Redpanda's protoc-gen-go-mcp; EnterpriseDB's custom method options | Go only; the idea we copy |
 | CLI commands from protobuf | protoc-gen-cobra, proto-cli, Cosmos autocli | Go only; same idea |
+| Rust types | buffa (Anthropic, Apache-2.0, 0.9) | yes: the node and the CLI |
 | Python models | protobuf-to-pydantic | models only, no routes or MCP |
 | Web routes | google.api.http | yes: we reuse the rule |
 | Change checks | buf breaking, WIRE_JSON | yes, as it is |
 
-None writes Python, Rust and Swift together with our JSON, so we write one plugin: protoc plugins read a
-`CodeGeneratorRequest` on stdin and write files, which is plain Python.
+buffa covers Rust. The rest has been done before only one language at a time, so one plugin of ours does it: protoc
+plugins read a `CodeGeneratorRequest` on stdin and write files, which is plain Python.
 
 ## What changes and what stays
 
@@ -99,7 +114,7 @@ None writes Python, Rust and Swift together with our JSON, so we write one plugi
 |---|---|
 | Core's models are generated, not written | JSON on every connection, byte for byte |
 | The MCP tools are generated wrappers | Handlers: what each call does is code |
-| The CLI's command tree and slash commands are generated | The apps' Swift generator, fed our OpenAPI |
+| The CLI and slash commands are read from the .proto | The apps' Swift generator, fed our OpenAPI |
 | Stream messages and job parameters are typed on every side | MCP and the CLI, both, with today's names |
 | buf fails a change that would break an older reader | Byte layouts in the docs, with test vectors |
 
@@ -110,8 +125,8 @@ None writes Python, Rust and Swift together with our JSON, so we write one plugi
 | Web, MCP and CLI | one definition | web only; MCP and CLI by hand |
 | Breaking changes | buf stops them | tests we'd write |
 | Tied to one language | no | Python |
-| Code we own | a generator, ~2,000 lines (estimate) | none new |
-| New tools | buf and protoc | one, for Rust |
+| Code we own | a plugin, ~1,500 lines (estimate) | none new |
+| New tools | buf, protoc and buffa | one, for Rust |
 | Time to all steps | ~3 weeks (estimate) | ~1½ weeks |
 
 Proto has no string unions, defaults or value bounds of its own: `pointman.field` options and buf's protovalidate
@@ -128,18 +143,20 @@ cover those.
 
 ## Steps (TYPES-4 to TYPES-10, in Backlog until James approves)
 
-1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buf lint and breaking in CI; posts' web
-   calls, MCP tools and CLI commands from .proto, their JSON and OpenAPI unchanged. Three days.
+1. **Posts end to end (TYPES-4).** `options.proto`, `protoc-gen-pointman`, buffa, buf lint and breaking in CI; posts'
+   web calls, MCP tools and CLI commands from .proto, their JSON and OpenAPI unchanged, and buffa's JSON for them
+   compared against today's. Three days.
 2. **The rest of the web API (TYPES-5).** A one-off script turns today's OpenAPI (234 operations, 285 schemas) into
    .proto; models.py is generated; served and generated specs must match. Three days.
 3. **The stream and jobs (TYPES-6).** All 17 message kinds and 38 job kinds, typed in Rust and Swift. Three days.
 4. **Every MCP tool (TYPES-7).** Generated, with descriptions from the .proto. Two days.
-5. **The CLI and slash commands (TYPES-8).** The command tree generated, mirrored. Three days.
+5. **The CLI and slash commands (TYPES-8).** Both read from the .proto through buffa, so they stay mirrored. Three days.
 6. **Extensions (TYPES-9).** The 42 methods; one typed SDK and host. Two days.
 7. **Node and CLI internals (TYPES-10).** The socket's 21 ops typed from the same files. One day.
 
 ## Not checked
 
-- The generator's size and the day counts are estimates.
+- The plugin's size and the day counts are estimates.
+- buffa was read about (README and guide), not run; step 1 runs it.
 - No .proto has been written for the tagged stream messages yet; step 3 tries it.
 - The tools above were read about, not run.
