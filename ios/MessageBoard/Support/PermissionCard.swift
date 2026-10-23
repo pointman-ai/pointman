@@ -136,24 +136,24 @@ struct PermissionCard: View {
     private func header(canDecide: Bool) -> some View {
         Group {
             if p.isAdded {
-                Label("\(who) approved it: added on \(p.machine)", systemImage: "checkmark.circle.fill")
+                Label { people("\(who) approved it: added on \(p.machine)") } icon: { Image(systemName: "checkmark.circle.fill") }
                     .foregroundStyle(Tone.done)
             } else if p.isAdding, !machineOnline {   // kept by core till its node is back (1018 [13734])
-                Label("\(who) approved it: it's added when \(p.machine) is back", systemImage: "clock")
+                Label { people("\(who) approved it: it's added when \(p.machine) is back") } icon: { Image(systemName: "clock") }
                     .foregroundStyle(Tone.warm)
             } else if p.isAdding {
                 HStack(spacing: 6) {
                     MarkLoader().controlSize(.small)
-                    Text("\(who) approved it: adding on \(p.machine)…")
+                    people("\(who) approved it: adding on \(p.machine)…")
                 }
                 .foregroundStyle(Tone.warm)
             } else if p.isFailed {
-                Label("\(who) approved it, but \(p.machine) couldn't add it", systemImage: "exclamationmark.triangle")
+                Label { people("\(who) approved it, but \(p.machine) couldn't add it") } icon: { Image(systemName: "exclamationmark.triangle") }
                     .foregroundStyle(.secondary)
             } else if p.isDeclined {
-                Label("\(who) said not now", systemImage: "xmark.circle").foregroundStyle(.secondary)
+                Label { people("\(who) said not now") } icon: { Image(systemName: "xmark.circle") }.foregroundStyle(.secondary)
             } else if canDecide {
-                Label("\(asker) asks for a permission rule", systemImage: "lock.shield").foregroundStyle(Tone.warm)
+                Label { people("\(asker) asks for a permission rule") } icon: { Image(systemName: "lock.shield") }.foregroundStyle(Tone.warm)
             } else {
                 Label("Waiting on a workspace owner", systemImage: "hourglass").foregroundStyle(.secondary)
             }
@@ -168,6 +168,12 @@ struct PermissionCard: View {
     }
 
     private var asker: String { (p.askedBy ?? message.author?.handle).map { "@\($0)" } ?? "An agent" }
+
+    /// a header's line with who decided and who asked links to their profiles (MB-610)
+    private func people(_ line: String) -> Text {
+        let decider = p.decidedBy.flatMap { $0 == model.me?.handle ? nil : $0 }
+        return Text(PeopleLinks.linked(line, [(who, decider), (asker, p.askedBy ?? message.author?.handle)]))
+    }
 
     /// whether the rule's machine has a node on now, as Machines has it (one this app doesn't know of: as if on)
     private var machineOnline: Bool { model.machines.first { $0.machine == p.machine }?.online ?? true }

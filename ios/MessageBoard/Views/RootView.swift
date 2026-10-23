@@ -328,6 +328,7 @@ struct RouteView: View {
         case .item(let id): ProjectItemView(id: id)
         case .myWork: MyWorkView()
         case .roadmap: ProjectBoardView(roadmap: { model.open(.item($0)) })
+        case .node(let name): MachinePartsPage(machine: model.machine(ofNode: name))
         }
     }
 }

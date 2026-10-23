@@ -58,6 +58,7 @@ enum V1Models {
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = p.side.flatMap(side)
         m.task = p.item.map(task)
+        m.items = p.items.map { $0.map(task) }
     }
 
     /// A post's components (blocks version 2), drawn under its text; none at another version.
@@ -231,7 +232,7 @@ enum V1Models {
                            attachments: t.firstFile.flatMap { attachment($0, at: created) }.map { [$0] } ?? [],
                            attachmentCount: t.fileCount ?? 0,
                            sync: t.sync.map { SyncRef(id: BoardV1.number($0.id) ?? 0, path: $0.path, paused: $0.paused, threadId: id) },
-                           task: t.item.map(task))
+                           task: t.item.map(task), readThrough: BoardV1.number(t.readThrough))
     }
 
     /// A thread and its posts, as the thread screen shows them, with the links pinned to it.
@@ -254,6 +255,7 @@ enum V1Models {
         guard let since = BoardV1.seconds(l.since) else { return nil }
         return StatusLine(handle: l.member.handle, name: l.member.name, state: l.state, doing: l.doing, since: since,
                           lastActiveAt: BoardV1.seconds(l.lastActiveAt), waitingOn: (l.waitingOn ?? []).map(\.name),
+                          waitingOnHandles: (l.waitingOn ?? []).map(\.handle),
                           expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run), thread: BoardV1.number(l.thread))
     }
 
@@ -284,7 +286,7 @@ enum V1Models {
         guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
         return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
                           action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
-                          alert: r.alert)
+                          alert: r.alert, node: r.node, agentHandle: r.agent)
     }
 
     static func answer(_ a: BoardV1.Answered) -> AnswerResult? {

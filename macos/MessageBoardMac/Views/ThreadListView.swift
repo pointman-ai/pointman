@@ -292,7 +292,7 @@ struct ThreadRow: View {
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)
-                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                    ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -493,6 +493,14 @@ struct MachinesListView: View {
     @Environment(Navigator.self) private var nav
 
     var body: some View {
+        ScrollViewReader { proxy in list.onChange(of: nav.machineShown, initial: true) { _, node in
+            guard let node else { return }                  // a link to a node: its machine (MB-610)
+            withAnimation { proxy.scrollTo("machine-\(model.machine(ofNode: node))", anchor: .top) }
+            nav.machineShown = nil
+        } }
+    }
+
+    private var list: some View {
         List {
             Section(model.machineProblems.isEmpty ? "Status" : "Needs attention") {
                 if model.machineProblems.isEmpty {
@@ -538,6 +546,7 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .id("machine-\(m.machine)")
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }
@@ -1070,7 +1079,7 @@ struct SearchResultsView: View {
             nav.open(task.route)
         case .thread(let hit):
             model.engagements.note(.thread(hit.thread), .search, query: shownFor)
-            nav.show(thread: hit.thread, focus: hit.focus)
+            if let jump = hit.jump { nav.go(jump) } else { nav.show(thread: hit.thread) }
         case .file(let id):
             nav.detailPath.append(.asset(id))
         }

@@ -186,6 +186,28 @@ struct API {
         return ThreadPage(threads: page.items.compactMap(V1Models.thread), hasMore: page.next != nil, next: page.next)
     }
 
+    /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
+    /// (MB-611). Nil from a core without them yet (a 404), where the badge works them out itself (MentionWalk.unseen).
+    func mentions(in channel: Int, thread: Int? = nil) async throws -> [MentionStop]? {
+        let ws = try await ws()
+        var stops: [MentionStop] = []
+        var after: String?
+        do {
+            for _ in 0..<5 {
+                let page = try await v1.mentions(in: "ch_\(channel)", thread: thread.map { "thr_\($0)" }, ws: ws, after: after)
+                stops += page.items.compactMap { m in
+                    guard let post = BoardV1.number(m.post), let t = BoardV1.number(m.thread) else { return nil }
+                    return MentionStop(thread: t, post: post, order: post)
+                }
+                guard let next = page.next else { break }
+                after = next
+            }
+        } catch let failure as BoardV1.Failure where failure.status == 404 && stops.isEmpty {
+            return nil
+        }
+        return stops
+    }
+
     func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
         let t = try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
                                        files: attachments.map { "file_\($0.0)" })

@@ -16,12 +16,14 @@ struct PresenceRow: View {
                 HStack(spacing: 8) {
                     HStack(spacing: -7) {
                         ForEach(here) { p in
-                            Avatar(member: model.members.first { $0.handle == p.handle }, size: 24)
-                                .opacity(p.isActive ? 1 : 0.4)
-                                .padding(2)
-                                .overlay(Circle().stroke(p.isActive ? Tone.done : Color.clear, lineWidth: 2))
-                                .background(Circle().fill(.background))
-                                .help(p.label)
+                            RefLink(Ref.member(p.handle)) {             // their profile (MB-610)
+                                Avatar(member: model.members.first { $0.handle == p.handle }, size: 24)
+                                    .opacity(p.isActive ? 1 : 0.4)
+                                    .padding(2)
+                                    .overlay(Circle().stroke(p.isActive ? Tone.done : Color.clear, lineWidth: 2))
+                                    .background(Circle().fill(.background))
+                            }
+                            .help(p.label)
                         }
                     }
                     Text(summary(here))

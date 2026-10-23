@@ -756,12 +756,17 @@ struct SideThreadView: View {
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
         case "post.task":
-            if let link = m.task?.link {
+            if let link = m.tasks.first?.link {            // its first chip's (MB-618)
                 nav?.cardKeys = true                    // its Posts take the keys
                 openURL(link)
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.author":                             // its poster's profile, as their name opens it (MB-610)
+            if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
+        case "post.replied_to":                         // the reply it answers here, as its quote goes there (MB-610)
+            if let to = m.replyTo, to != root { landing = JumpLanding(post: to, ask: landing.ask + 1) }
+            else { model.notice = "That post answers the side thread's post, above" }
         case "post.show_in_finder": Task { await LocalFiles.shared.show(post: m, model: model) }   // its file on this Mac
         case "post.to_reply":
             postsFocused = false

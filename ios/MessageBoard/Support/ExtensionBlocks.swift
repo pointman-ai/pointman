@@ -143,7 +143,7 @@ struct ExtensionPostBody: View {
                 Text(failure).font(.caption).foregroundStyle(Tone.needsYou)
             }
             if let by = answer?.tappedBy, answer?.isRunning == false {
-                Text("Updated by @\(by)").font(.caption2).foregroundStyle(.tertiary)
+                Text(PeopleLinks.linked("Updated by @\(by)", [("@\(by)", by)])).font(.caption2).foregroundStyle(.tertiary)
             }
             if let problems = answer?.problems, !problems.isEmpty {
                 Text("\(problems.count) block\(problems.count == 1 ? "" : "s") couldn't be shown")

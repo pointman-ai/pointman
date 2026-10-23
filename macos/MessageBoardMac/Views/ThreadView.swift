@@ -775,12 +775,16 @@ struct ThreadView: View {
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
         case "post.task":                               // its task's card, as its chip opens it (MB-526)
-            if let link = m.task?.link {
+            if let link = m.tasks.first?.link {            // its first chip's (MB-618)
                 nav?.cardKeys = true                    // its Posts take the keys
                 openURL(link)
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.author":                             // its poster's profile, as their name opens it (MB-610)
+            if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
+        case "post.replied_to":                         // the post it answers, as its quote goes there (MB-610)
+            if let to = m.replyTo, m.replyQuote != nil { go(to: to) } else { model.notice = "That post doesn't answer another" }
         case "post.show_in_finder": Task { await LocalFiles.shared.show(post: m, model: model) }   // its file on this Mac
         case "post.to_reply":
             postsFocused = false

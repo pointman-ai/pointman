@@ -453,6 +453,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
     func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output
+    /// Channel Mentions
+    ///
+    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
+    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
+    func channelMentions(_ input: Operations.ChannelMentions.Input) async throws -> Operations.ChannelMentions.Output
     /// Read Channel
     ///
     /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
@@ -2544,6 +2552,24 @@ extension APIProtocol {
     ) async throws -> Operations.DeleteChannel.Output {
         try await deleteChannel(Operations.DeleteChannel.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Channel Mentions
+    ///
+    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
+    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
+    internal func channelMentions(
+        path: Operations.ChannelMentions.Input.Path,
+        query: Operations.ChannelMentions.Input.Query = .init(),
+        headers: Operations.ChannelMentions.Input.Headers = .init()
+    ) async throws -> Operations.ChannelMentions.Output {
+        try await channelMentions(Operations.ChannelMentions.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }

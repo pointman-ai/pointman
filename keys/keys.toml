@@ -476,6 +476,13 @@ keys = ["/"]
 doc = "Search the board"
 on = ["mac"]
 
+[[action]]
+id = "sidebar.mention"
+name = "Next Mention of You"
+keys = ["shift+2"]
+doc = "Open the next mention of you that you haven't seen in the selected channel, at its post, as its @ badge does (@ on a US keyboard)"
+on = ["mac"]
+
 # Arranging the sidebar (James, thread 649 [11146]): folds and groups are yours, renames and deletes everyone's
 
 [[action]]
@@ -727,6 +734,20 @@ id = "post.task"
 name = "Open Its Task"
 keys = ["t"]
 doc = "Open the selected post's task card, when it's about one (its chip says which)"
+on = ["mac"]
+
+[[action]]
+id = "post.author"
+name = "Open Its Author"
+keys = ["p"]
+doc = "Open the profile of whoever posted the selected post, as a click on their name or face does"
+on = ["mac"]
+
+[[action]]
+id = "post.replied_to"
+name = "Go to What It Answers"
+keys = ["u"]
+doc = "Go to the post the selected post replies to, as a click on its quote does"
 on = ["mac"]
 
 [[action]]

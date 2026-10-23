@@ -231,7 +231,7 @@ struct ChannelRow: View {
                     Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer(minLength: 0)
-                    CountBadge(unread: channel.unread, mentions: channel.mentions)
+                    ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
                 }
             }
         }
@@ -415,13 +415,13 @@ struct ThreadRow: View {
                     if typeSize.isAccessibilitySize {         // the largest sizes: whole pieces, wrapping
                         FlowRow(spacing: 10) {
                             counts
-                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
                         }
                     } else {
                         HStack(spacing: 10) {
                             counts
                             Spacer(minLength: 0)
-                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
                         }
                     }
                 }

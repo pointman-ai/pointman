@@ -178,6 +178,8 @@ struct ForumThread: Codable, Hashable, Identifiable {
     var pins: [ThreadPin]? = nil
     /// its first post's task (MB-526): its replies about that task leave their chip off
     var task: PostTask? = nil
+    /// the last post you've read it to (core's `read_through`): its mentions of you past it are what you haven't seen
+    var readThrough: Int? = nil
 }
 
 /// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).
@@ -406,6 +408,8 @@ struct Message: Codable, Hashable, Identifiable {
     var side: SideInfo? = nil
     /// the task it's about (its task_id, or the task whose own thread it's in; MB-526): its chip opens the task
     var task: PostTask? = nil
+    /// every task it's about, `task` first, then those its text names (MB-618); nil from a core before that (`tasks`)
+    var items: [PostTask]? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
@@ -560,14 +564,19 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     let updatedAt: Double
     /// core's: whether it notifies you (Banners)
     var alert: Bool? = nil
+    /// core's: the node it's from (its name) and the agent it's about, from its source (MB-611); a core from before says
+    /// neither, and they're read from its id
+    var node: String? = nil
+    var agentHandle: String? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
 
     var isDone: Bool { state == "done" }
 
-    /// the machine it's on: the id's first segment, unless it's core's or an agent's
+    /// the machine it's on: core's node, else the id's first segment, unless it's core's or an agent's
     var machine: String? {
+        if let node { return node }
         let first = id.prefix { $0 != "/" }
         return first.isEmpty || first == "core" || first == "agents" ? nil : String(first)
     }
@@ -575,6 +584,7 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// the agent it's about: one that raised it (`agents/<handle>/…`), or whose session on a machine is blocked or
     /// failed (`<machine>/sessions/<handle>/…`)
     var agent: String? {
+        if let agentHandle { return agentHandle }
         let parts = id.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false)
         if parts.count > 1, parts[0] == "agents" { return String(parts[1]) }
         if parts.count > 2, parts[1] == "sessions", machine != nil { return String(parts[2]) }

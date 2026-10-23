@@ -1,0 +1,151 @@
+import AppKit
+import HTTPTypes
+import OpenAPIRuntime
+import SwiftUI
+
+// What a post and the sidebar name opens it, by keys too (MB-610; James, thread 2141 [18715]: "every reference item (in
+// general everywhere) should be clickable to open that referenced object", and [18716]: "we have notification alerts,
+// these refer to a specific message but I can't click to go straight to the notified messages"). Against a core of its
+// own: c3 with @2, the two posts in its thread Relay that mention James listed by core (MB-611), a reply quoting one and
+// one about a task. @ on c3's row opens the first mention at its post, @ again the next; on a selected post P opens
+// its author's profile, U goes to the post it answers, T its task. `KEYS_SMOKE_ONLY=refposts` runs just these; with
+// KEYS_SMOKE_SHOTS set, the window with the first mention open is kept as refposts-badge-day.png and -night.png.
+
+@MainActor func refPostsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("refposts: an API", false); return }
+    let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
+    let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
+    let loupe = #"{"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}"#
+    let task = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"}"#
+    let named = #"{"id": "item_13", "ref": "PFE-13", "title": "Relay numbers", "state": "Done", "category": "done"}"#
+    func post(_ id: Int, _ text: String, by: String, extra: String = "") -> String {
+        let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
+        return #"{"id": "post_\#(id)", "thread": "thr_160", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)"\#(extra)}"#
+    }
+    let asked = "@james the relay is up in Singapore: can you look before I switch the board to it?"
+    let posts = [post(1600, "The relay's plan, for the board's traffic in Asia.", by: james),
+                 post(1601, asked, by: loupe, extra: #", "mentions": ["james"]"#),
+                 post(1602, "Looking now.", by: james, extra: #", "reply_to": "post_1601", "reply_quote": {"id": "post_1601", "text": "\#(asked)", "author": \#(loupe)}"#),
+                 post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: loupe,
+                      extra: #", "mentions": ["james"], "item": \#(task), "items": [\#(task), \#(named)]"#),     // and names PFE-13 (MB-618)
+                 post(1604, "Thanks, switching it over.", by: james)]
+    let head = #"{"id": "thr_160", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 4, "posts": [\#(posts.joined(separator: ", "))]}"#
+    BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if method == "GET", path.contains("/channels/ch_3/mentions") {           // core's list of them (MB-611)
+            return (200, Data(#"{"items": [{"post": "post_1601", "thread": "thr_160", "side_of": null}, {"post": "post_1603", "thread": "thr_160", "side_of": null}], "next": null}"#.utf8))
+        }
+        if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, Data(head.utf8)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }      // as the app sets it (MessageBoardMacApp)
+    if let h = try? JSONDecoder().decode(BoardV1.Thread.self, from: Data(head.utf8)) {
+        model.threadCache[160] = V1Models.detail(h, posts: h.posts ?? [], pins: [])
+    }
+    model.adoptConfig(AppConfig(version: 970, values: [AppConfig.vimKey: .bool(false)]))
+    let channelsBefore = model.channels
+    if let i = model.channels.firstIndex(where: { $0.id == 3 }) {
+        model.channels[i].mentions = 2
+        model.channels[i].unread = 1
+    }
+    if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
+    if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
+    nav.detailPath = []
+    nav.show(thread: 100)                                       // another thread open, c3's row the sidebar's
+    nav.sidebar = .channel(3)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+
+    // @ on c3's row: its first mention of you that you haven't seen, at the post; @ again, the next
+    nav.sidebarFocus = true
+    await settle(0.5)
+    await press("shift+2", window: window)
+    for _ in 0..<24 where nav.focus != 1601 { await settle(0.25) }
+    let first = (nav.thread, nav.focus)
+    let fetched = sent.withLock { $0 }.filter { $0.contains("/channels/ch_3/") }
+    await settle(1.2)
+    await shootRefPosts("refposts-badge", window)
+    nav.sidebarFocus = true
+    await settle(0.5)
+    await press("shift+2", window: window)
+    for _ in 0..<24 where nav.focus != 1603 { await settle(0.25) }
+    let second = (nav.thread, nav.focus)
+    check("@ on a channel's row opens its first mention of you that you haven't seen, at the post; @ again the next, as its @N does",
+          first.0 == 160 && first.1 == 1601 && second.0 == 160 && second.1 == 1603
+            && fetched.contains { $0.hasPrefix("GET") && $0.contains("/channels/ch_3/mentions") },
+          "first \(String(describing: first)), then \(String(describing: second)), asked \(fetched), notice \(model.notice ?? "none")")
+
+    /// the thread's posts with the keys, from its first down `down` posts
+    @MainActor func onPost(_ down: Int) async {
+        nav.detailPath = []
+        model.notice = nil
+        await settle(0.5)
+        nav.postsFocus = true
+        await settle(0.5)
+        await press("g", "g", window: window, gap: 0.2)
+        for _ in 0..<down { await press("j", window: window) }
+        await settle(0.3)
+    }
+    // the post keys on Relay, open whatever the @ checks did
+    nav.detailPath = []
+    nav.show(thread: 160)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    // P on a post: its author's profile, over the thread, as a click on their name or face opens it
+    await onPost(1)                                             // 1601, Loupe's
+    await press("p", window: window)
+    for _ in 0..<12 where nav.detailPath.last != .profile("loupe") { await settle(0.25) }
+    check("P on a selected post opens its author's profile, as their name and face do",
+          nav.detailPath.last == .profile("loupe") && nav.thread == 160, "path \(nav.detailPath), thread \(String(describing: nav.thread))")
+
+    // U on a reply: the post it answers (its quote's), so P there opens that post's author, not the reply's
+    await onPost(2)                                             // 1602, James's, quoting 1601
+    await press("u", window: window, gap: 0.8)
+    await press("p", window: window)
+    for _ in 0..<12 where nav.detailPath.last == nil { await settle(0.25) }
+    let up = nav.detailPath.last
+    await onPost(4)                                             // 1604: answers none
+    await press("u", window: window, gap: 0.6)
+    check("U on a reply goes to the post it answers, as its quote does; on one that answers none, it says so",
+          up == .profile("loupe") && model.notice == "That post doesn't answer another",
+          "P after U \(String(describing: up)), notice \(model.notice ?? "none")")
+
+    // T on a post about a task: its task's card, as its chip opens it
+    await onPost(3)                                             // 1603, about PFE-12
+    await press("t", window: window)
+    for _ in 0..<12 where nav.detailPath.last != .item("PFE-12") { await settle(0.25) }
+    check("T on a selected post opens the task its first chip names (of two: MB-618)", nav.detailPath.last == .item("PFE-12"), "path \(nav.detailPath)")
+
+    nav.detailPath = []
+    nav.cardKeys = false
+    model.notice = nil
+    model.channels = channelsBefore
+    nav.show(thread: 100)
+    await settle(0.6)
+}
+
+/// The window by day and by night, into KEYS_SMOKE_SHOTS.
+@MainActor private func shootRefPosts(_ name: String, _ window: NSWindow) async {
+    guard let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+    let theme = UserDefaults.standard.string(forKey: Look.key), appearance = window.appearance
+    for (look, named) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
+        UserDefaults.standard.set(look, forKey: Look.key)
+        ActiveLook.shared.reload()
+        window.appearance = NSAppearance(named: named)
+        await settle(0.9)
+        if let image = capture(window), let dest = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: shots).appendingPathComponent("\(name)-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
+    UserDefaults.standard.set(theme, forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = appearance
+    await settle(0.4)
+}

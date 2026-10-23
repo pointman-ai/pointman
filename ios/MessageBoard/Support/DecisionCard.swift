@@ -92,14 +92,17 @@ struct DecisionCard: View {
                     Label("Asked again below\(at)", systemImage: "arrow.down.circle")
                         .foregroundStyle(.secondary)
                 } else {
-                    Label("\(who(a)) \(said(a))\(at)", systemImage: "checkmark.circle.fill")
+                    let line = "\(who(a)) \(said(a))\(at)"
+                    Label { Text(PeopleLinks.linked(line, [(who(a), handle(a))])) } icon: { Image(systemName: "checkmark.circle.fill") }
                         .foregroundStyle(Tone.done)
                 }
             } else if canAnswer {
                 Label("Your call", systemImage: "hand.point.up.left.fill").foregroundStyle(Self.warm)
             } else {
-                let names = (d.for ?? []).compactMap(name).joined(separator: ", ")
-                Label(names.isEmpty ? "Waiting for an answer" : "Waiting on \(names)", systemImage: "hourglass")
+                let people: [(name: String, handle: String?)] = (d.for ?? []).compactMap { id in name(id).map { ($0, handle(id)) } }
+                let names = people.map { $0.name }.joined(separator: ", ")
+                Label { Text(PeopleLinks.linked(names.isEmpty ? "Waiting for an answer" : "Waiting on \(names)", people)) }
+                    icon: { Image(systemName: "hourglass") }
                     .foregroundStyle(.secondary)
             }
         }
@@ -305,5 +308,16 @@ struct DecisionCard: View {
         guard let id else { return nil }
         if id == model.me?.id { return "you" }
         return model.members.first { $0.id == id }?.name
+    }
+
+    /// whose profile their name in its header opens (MB-610): nil for you
+    private func handle(_ id: Int?) -> String? {
+        guard let id, id != model.me?.id else { return nil }
+        return model.members.first { $0.id == id }?.handle
+    }
+
+    private func handle(_ a: DecisionAnswer) -> String? {
+        guard a.memberId == nil || a.memberId != model.me?.id else { return nil }
+        return handle(a.memberId) ?? a.handle
     }
 }

@@ -702,12 +702,17 @@ struct TodayClosedRow: View {
 }
 
 /// Who's working now (the Agents at work ring): each agent with what it's doing and for how long,
-/// opening the thread it's working in.
+/// opening the thread it's working in, at the post that started it; one working in no thread, its profile (MB-610).
 struct WorkingNowSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let runs: [AgentRun]
     let open: (Route) -> Void
+
+    /// What a row opens: the thread the run is in, at the post that started it, else the agent's profile.
+    static func route(_ run: AgentRun) -> Route {
+        run.threadId.map { .thread($0, focus: run.triggerMessageId) } ?? .profile(run.handle.lowercased())
+    }
 
     /// One run per agent at work, newest first.
     static func oneEach(_ runs: [AgentRun]) -> [AgentRun] {
@@ -723,7 +728,7 @@ struct WorkingNowSheet: View {
                 }
                 ForEach(runs) { run in
                     Button {
-                        if let thread = run.threadId { open(.thread(thread, focus: run.triggerMessageId)) }
+                        open(Self.route(run))
                     } label: {
                         HStack(spacing: Space.m) {
                             Avatar(member: model.members.first { $0.handle == run.handle }, size: 34)
@@ -737,7 +742,6 @@ struct WorkingNowSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(run.threadId == nil)
                 }
             }
             .navigationTitle("Agents at work")

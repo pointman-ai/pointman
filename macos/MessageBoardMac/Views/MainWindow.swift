@@ -532,7 +532,7 @@ struct RouteView: View {
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .project, .roadmap, .folder, .requests, .myWork: Color.clear   // not pushed here (boards are panels): the sky alone
+        case .channel, .project, .roadmap, .folder, .requests, .myWork, .node: Color.clear   // not pushed here (boards are panels): the sky alone
         }
     }
 }
@@ -556,6 +556,7 @@ struct Sidebar: View {
     @Environment(AppModel.self) var model
     @Environment(Navigator.self) var nav
     @Environment(\.appearsActive) private var inFront
+    @Environment(\.openURL) var openURL
     @FocusState private var focused: Bool
     /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
     /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
@@ -861,6 +862,7 @@ extension Sidebar {
         case "sidebar.open":
             if let heading { if isFolded(heading) { toggle(heading) } } else if let pointed { openPanel(pointed) } else { open() }
         case "sidebar.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
+        case "sidebar.mention": mentionKey()
         case "sidebar.fold": foldKey()
         case "sidebar.new_group": newGroup(with: selectedChannel?.id)
         case "sidebar.rename": startRename()
@@ -887,6 +889,12 @@ extension Sidebar {
     }
 
     private func open() { NotificationCenter.default.post(name: .keyAction, object: "focus.threads") }
+
+    /// @ on a channel's row: its next mention of you that you haven't seen, as its @N opens it (MB-610).
+    private func mentionKey() {
+        guard heading == nil, pointed == nil, case .channel(let id)? = nav.sidebar else { return }
+        Task { if let url = await model.nextMention(in: id) { openURL(url) } }
+    }
 }
 
 struct SidebarChannelRow: View {
@@ -905,7 +913,7 @@ struct SidebarChannelRow: View {
                 .fontWeight(channel.unread > 0 ? .semibold : .regular)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            CountBadge(unread: channel.unread, mentions: channel.mentions)
+            ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
         }
         .help(channel.topic ?? channel.title)
     }

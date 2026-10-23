@@ -21,6 +21,7 @@ enum Route: Hashable {
     case item(String)                        // one item of a project, by id
     case myWork                              // what you own, do and review, in every project
     case roadmap                             // every project's plan: the Gantt view zoomed out (MB-81)
+    case node(String)                        // a node, by name: its machine's page, at it (MB-610; pointman://node/mac-m4)
 }
 
 #if os(iOS)
@@ -1744,6 +1745,9 @@ final class AppModel {
         if url.host == "item", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .item(url.lastPathComponent)                      // pointman://item/MB-123 (TaskRefs)
         }
+        if url.host == "node", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
+            return .node(url.lastPathComponent)                      // pointman://node/mac-m4 (MB-611): runs, sessions, records
+        }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
@@ -1757,6 +1761,11 @@ final class AppModel {
         case "message": return .thread(id, focus: id)
         default: return nil
         }
+    }
+
+    /// The machine a node runs on, as Machines has it (a node's name is its machine's until core says otherwise).
+    func machine(ofNode name: String) -> String {
+        nodes?.first { $0.node == name }?.machine ?? name
     }
 
     /// A link to a file (this version, and a moment in it for video/audio).
