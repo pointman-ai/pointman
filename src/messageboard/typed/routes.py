@@ -106,10 +106,11 @@ def from_text(field, text: str):
 
 def from_query(fields: dict, params) -> dict:
     """A GET's or DELETE's query as its request's JSON: each value as its field's type (from_text), a repeated field's
-    every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py)."""
+    every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py). A request with
+    no `page` has its own `after` or `limit` (ListEvents' cursor, GetThread's limit), taken as its other fields are."""
     given = dict(params)
-    page = {k: given.pop(k) for k in ("after", "limit") if k in given}
-    if page and "page" in fields:
+    page = {k: given.pop(k) for k in ("after", "limit") if k in given} if "page" in fields else {}
+    if page:
         given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
     for name, value in list(given.items()):
         f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)

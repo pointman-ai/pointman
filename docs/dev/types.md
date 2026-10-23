@@ -379,6 +379,26 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
   Then the meta's blocks are dropped.
 
+## Events (TYPES-6)
+
+/v1's one wide EventOut (36 optional fields, its kind a free string) becomes `Event` (events.proto): its EventId,
+time, workspace, and the channel and thread it's in, with a oneof `payload`, one message per kind (40: the
+inventory's 38 and pins' two). Each payload holds what changed as it is now, as step 2's resources (Post with its
+PostActivity, Task, Member, Run…), with the summaries of what they link in the Linked beside it.
+
+| | /v1 | /next |
+|---|---|---|
+| Kind | `"type": "post.created"` | the payload that's set: `postCreated` |
+| Cursor | `after=evt_9` | `after=evt_9`, an EventId; `next` likewise |
+| Left out, gathered | `except=work.updated`, `batch=…` | `skip=work_updated`, `batch=…`, by payload name |
+| Waits | seconds | Durations (`wait=10s`, `batchWait=20s`) |
+| A member, node or device gone | `null` | its id, the resource unset |
+
+- **Served:** EventService.ListEvents (typed/events.py) answers over /v1's long poll, so who sees what stays its rule.
+  The stream's `event` frame carries the same Event (stream.proto's EventFrame), made by the same `event_pb`.
+- **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
+  a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
