@@ -188,15 +188,16 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 else:
                     first = re.match(r"[A-Z][a-z]*", m.name).group(0)
                     verb, noun = first, m.name[len(first):]
-                # a verb on a whole collection names it in the plural (RecallMemories: POST …/memories:recall,
-                # AIP-136), one on an item in the singular (ArchiveProject: POST …/projects/{project}:archive)
-                on_collection = verb not in STANDARD and noun not in resources and one(noun) is not None
-                if on_collection:
-                    noun = one(noun)
+                if verb not in STANDARD and noun not in resources and one(noun) is not None:
+                    noun = one(noun)    # (named in the plural: RecallMemories, SearchPosts)
                 pattern = resources.get(noun)
                 req_full = m.input_type
                 req = messages[req_full][0]
                 fields = {fl.name: fl for fl in req.field}
+                # a custom verb acts on an item when its request names it (a field of the resource's name, or its id:
+                # ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
+                # …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
+                on_collection = verb not in STANDARD and not ({snake(noun), snake(noun) + "_id"} & set(fields))
                 if pattern is None:
                     path = None
                 else:
