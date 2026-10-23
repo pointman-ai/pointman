@@ -28,7 +28,10 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     post = r.json()["post"]
     assert post["id"]["value"].startswith("post_") and post["thread"] == {"value": thr}
     assert post["author"]["value"].startswith("mem_") and post["createdAt"].endswith("Z")
-    assert post["blocks"] == [{"text": {"markdown": "Release 50 is live.\n\nBoth nodes too."}}]
+    # (two text blocks read back as one until step 2 keeps blocks: cairn, 5918 [19677])
+    number = int(post["id"]["value"].split("_")[1])
+    assert post["blocks"] == [{"id": {"value": f"block_{number * 100 + 1}"},
+                               "text": {"markdown": "Release 50 is live.\n\nBoth nodes too."}}]
     # the same post through today's /v1: one post, the blocks' words as its text
     assert c.get(f"/v1/workspaces/ws_1/posts/{post['id']['value']}", headers=james).json()["post"]["text"] == \
         "Release 50 is live.\n\nBoth nodes too."
@@ -40,6 +43,9 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     # deleting is a person's: an agent doesn't get it, the person does
     r = c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=scene)
     assert r.status_code == 403 and "people" in r.text
+    # a node posts nothing (node_binding.is_node: a daemon's token too)
+    r = create(c, env["mac"], thr, "From the machine")
+    assert r.status_code == 403 and "people and agents" in r.text
     assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 200
     assert c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 404
 
@@ -75,7 +81,7 @@ def test_the_post_tools_agents_get(env):  # noqa: F811
     text, err = call(c, scene, "create_post", thread=thr, blocks=["Release 50 is live."])
     assert not err, text
     post = json.loads(text)["post"]
-    assert post["blocks"] == [{"text": {"markdown": "Release 50 is live."}}] and post["thread"] == {"value": thr}
+    assert [b["text"]["markdown"] for b in post["blocks"]] == ["Release 50 is live."] and post["thread"] == {"value": thr}
     text, err = call(c, scene, "get_post", post=post["id"]["value"])
     assert not err and json.loads(text)["post"] == post
     text, err = call(c, scene, "list_posts", thread=thr)
@@ -103,3 +109,16 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert set(req["required"]) == {"thread", "blocks"} and "replyTo" in req["properties"]
     assert schemas["PostId"]["properties"]["value"] == {"type": "string"}
     assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
+
+
+def test_what_next_leaves_out_it_says(env):  # noqa: F811
+    """A post made through /v1 with blocks (a table) reads through /next with its words and a note that the rest comes
+    with step 2, never silently without it."""
+    c, james = env["client"], env["james"]
+    thr = thread(c, james)
+    r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", headers=james, json={
+        "text": "Counts", "blocks": [{"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}]})
+    assert r.status_code == 201, r.text
+    got = c.get(f"{NEXT}/posts/{r.json()['id']}", headers=james).json()["post"]
+    assert got["blocks"][0]["text"] == {"markdown": "Counts"}
+    assert got["blocks"][1]["empty"]["title"] == "Not shown here yet" and "blocks" in got["blocks"][1]["empty"]["note"]

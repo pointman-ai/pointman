@@ -33,8 +33,16 @@ def post_pb(q) -> conversations_pb2.Post:
     if getattr(q, "side_of", None):
         out.side_of.value = q.side_of
     out.also_in_thread = bool(getattr(q, "also_in_thread", False))
-    if q.text:
-        out.blocks.append(blocks_pb2.Block(text=blocks_pb2.Text(markdown=q.text)))
+    number = int(q.id.split("_", 1)[1])
+    if q.text:   # its words, block 1 of the post: a post's blocks are block_<post × 100 + n>, n from 1, never reused
+        out.blocks.append(blocks_pb2.Block(id=ids_pb2.BlockId(value=f"block_{number * 100 + 1}"),
+                                           text=blocks_pb2.Text(markdown=q.text)))
+    left = [k for k, here in (("blocks", q.blocks), ("a chart", q.chart), ("a decision", q.decision),
+                              ("files", q.files), ("a secret request", q.secret_request), ("an extension's answer", q.extension))
+            if here]
+    if left:     # what /v1 has of it and step 2 brings (TYPES-5): said, not dropped silently
+        out.blocks.append(blocks_pb2.Block(id=ids_pb2.BlockId(value=f"block_{number * 100 + 99}"), empty=blocks_pb2.Empty(
+            title="Not shown here yet", note=f"This post also has {', '.join(left)}, read through /v1 until step 2.")))
     return out
 
 

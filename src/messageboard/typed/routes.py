@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.protobuf import json_format, symbol_database
 
+from ..server import node_binding
 from ..server.v1.common import ApiError, Workspace, bounded, caller, conn, install_errors, workspace
 from .doors import descriptors, doors
 
@@ -38,8 +39,9 @@ class Call:
 
 
 def kind_of(p) -> int:
-    """The caller as options.proto's Caller: a person through an app, a node, or (any other token) an agent."""
-    return 1 if p.token_kind == "app" else 3 if p.token_kind == "node" else 2
+    """The caller as options.proto's Caller: a person through an app, a node (node_binding's one rule: a node token, or
+    a daemon's with no kind), or an agent."""
+    return 1 if p.token_kind == "app" else 3 if node_binding.is_node(p) else 2
 
 
 def message(full_name: str):

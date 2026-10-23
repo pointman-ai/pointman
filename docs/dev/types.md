@@ -297,7 +297,9 @@ changes on the wire for anyone until then.
   doors, each message as its standard JSON's schema (camelCase, ids as `{value}` objects, 64-bit numbers as strings,
   Timestamps as date-time), the .proto's comments as descriptions, protovalidate's required fields as `required`.
   The apps' Swift client comes from it (TYPES-11).
-- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its text blocks;
+- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its block 1
+  (`block_<post × 100 + 1>`; step 2 numbers a post's blocks post × 100 + n, never reusing one), and what /v1 has of it
+  beyond words (its blocks, a chart, files…) is said in an Empty block, not dropped, until step 2 (cairn, [19677]). A post's words are its text blocks;
   other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
 - **Rust types:** node/build.rs runs buffa over src/pointman/descriptors.pb (no protoc on any build), so the node
   and CLI's types are always the checked-in descriptors' (node/src/types.rs): standard JSON through serde, and
@@ -347,7 +349,8 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
 
 ## Not checked
 
-- The plugin's size and the day counts are estimates.
-- buffa was read about (README and guide), not run; step 1 runs it.
+- The day counts are estimates. (There's no plugin to size: core derives its doors at run time, as step 1 found.)
+- buf, buffa, grpcio-tools and protovalidate run in step 1's tests; the other tools above were read about, not run.
 - No .proto has been written for the tagged stream messages yet; step 3 tries it.
-- The tools above were read about, not run.
+- Step 1's routes and the CLI were tested against core in tests, not against a live core's /next (it ships at the
+  switch).
