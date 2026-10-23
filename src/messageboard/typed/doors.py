@@ -286,7 +286,8 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 rest = [d["name"] for d in docs if d["name"] not in in_path]
                 callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
                 own = noun.lower()
-                positional = [own] if own in fields and verb not in ("Create", "List") and own != whole else []
+                inputs = {d["name"] for d in docs}   # (an implied field isn't one: `workspaces get` reads your own)
+                positional = [own] if own in inputs and verb not in ("Create", "List") and own != whole else []
                 if whole and verb == "Update":   # the id from the path is the argument; the block itself a file
                     positional = [f"{own}_id"]
                     docs.insert(0, {"name": f"{own}_id", "type": f"{own} id", "required": True, "optional": False,
