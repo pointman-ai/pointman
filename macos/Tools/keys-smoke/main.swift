@@ -2177,10 +2177,11 @@ final class MarketSmoke: URLProtocol {
           "machines \(machines), then \(said()), window title \(title.debugDescription)")
     model.config = configBefore
 
-    // What goes here? offers the four lists, Inbox's beside it: 8 is Needs you, 9 Machines, and "tele" Return Telemetry
+    // What goes here? offers the five lists, Inbox's beside it: 8 is Needs you, 9 Machines, "tele" Return Telemetry and
+    // "pinn" Return Pinned (MB-624)
     await onePanel()
     var chosen: [String] = []
-    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"]] {
+    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"], ["p", "i", "n", "n", "enter"]] {
         nav.panels.open(nil)
         await settle(0.8)
         let asking = nav.panels.focused
@@ -2188,7 +2189,8 @@ final class MarketSmoke: URLProtocol {
         await settle(0.6)
         chosen.append(nav.panels.tree.leaves.first { $0.id == asking }?.content?.label ?? "nothing")
     }
-    check("What goes here? offers Needs you, Machines and Telemetry beside Inbox", chosen == ["Needs you", "Machines", "Telemetry"], "\(chosen)")
+    check("What goes here? offers Needs you, Machines, Telemetry and Pinned beside Inbox",
+          chosen == ["Needs you", "Machines", "Telemetry", "Pinned"], "\(chosen)")
     await onePanel()
 }
 
