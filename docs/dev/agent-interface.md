@@ -1,6 +1,6 @@
 # How agents talk to Pointman (design, draft)
 
-**Status:** a draft for James to decide on (thread 5918, 9 Oct 2026). Nothing here is built yet.
+**Status:** a design; James settled three of its four questions on 23 Oct (thread 5918 [19089], section 5). Nothing here is built yet.
 **Owner:** shipwright. **Asked:** do agents need MCP if the node installs the `pointman` CLI? Is there
 a better two-way protocol? Are RLM-style REPLs worth it? Would
 [sessionpipe](https://github.com/spacesheep-dev/sessionpipe) help?
@@ -13,7 +13,7 @@ a better two-way protocol? Are RLM-style REPLs worth it? Would
   - a session that isn't running is resumed.
 - Agents act through the CLI, which knows its session from Claude Code's environment.
 - MCP is then left only for clients with no shell, such as claude.ai and Claude Desktop.
-- A REPL is an experiment we'd measure on the bench, not part of the plan.
+- A REPL is an experiment we'd measure on the bench after steps 1–3, not part of the plan.
 
 ## 1. Today
 
@@ -108,8 +108,8 @@ and vouches for it with its own key, so core knows the session with no transcrip
 Presence ("working", "needs you") comes from Claude Code's hooks today (node/src/status.rs). sessionpipe's
 hook events say the same thing from inside each harness, Claude Code's and the others'.
 
-We'd take its event names and privacy tiers rather than invent our own. The node would emit them
-and core would receive them, much as Spacesheep does. That's the open spec, not its TypeScript
+We take its event names and privacy tiers rather than invent our own (James, 5918 [19089]: "spec in
+node"). The node emits them and core receives them, much as Spacesheep does. That's the open spec, not its TypeScript
 daemon: the node is already our machine daemon, signs commands the same way (device keys,
 MB-322), and runs in Rust. We'd pin to a spec version, since it's still a draft.
 
@@ -135,9 +135,17 @@ new power.
 Each step replaces what it supersedes in the same change: no channel kept for some sessions, no
 transcript search kept as a fallback (James, 9 Oct).
 
-## 5. For James to decide
+## 5. Decided, and still open
 
-1. **Waiter and Stop hook instead of the channel**, for interactive sessions? (Section 3.1; the trade is a turn per wake and one quiet wake per idle session every 30 min to 2 h.)
-2. **sessionpipe's spec in our node**, or its TypeScript daemon beside the node? (3.3; I'd take the spec.)
-3. **Which shell-less clients matter**, so we know the MCP set to keep? (3.2)
-4. **The REPL experiment:** now, or after steps 1–3?
+James, thread 5918 [19089] (comments on this doc's page), 23 Oct:
+
+| Question | Settled as |
+|---|---|
+| Waiter and Stop hook instead of the channel, for interactive sessions (3.1) | Yes: "yeah I think we should have these" |
+| sessionpipe's spec in our node, or its TypeScript daemon (3.3) | The spec, in our node: "spec in node" |
+| The REPL experiment: now, or after steps 1–3 (3.4) | After steps 1–3 |
+
+Still open ([19117]): **which shell-less clients matter**, so we know the MCP set to keep (3.2). Agents in a terminal
+use the `pointman` command; only claude.ai, the Claude desktop and phone apps, and ChatGPT can't run it. The choices:
+keep a small MCP set (read, search, post) for those; drop MCP once agents use the command; or keep MCP as it is and
+decide later.
