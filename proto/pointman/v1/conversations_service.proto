@@ -15,9 +15,7 @@ service ChannelService {
   // One channel.
   rpc GetChannel(GetChannelRequest) returns (Channel);
   // A new channel, open to the workspace.
-  rpc CreateChannel(CreateChannelRequest) returns (Channel) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-  }
+  rpc CreateChannel(CreateChannelRequest) returns (Channel);
 }
 
 service ThreadService {

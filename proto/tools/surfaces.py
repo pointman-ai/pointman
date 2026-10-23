@@ -256,7 +256,7 @@ def main(pb_path: str, gen: str) -> dict:
                     "cli": f"pointman {command}",
                     "slash": f"/{command}",
                     "usage": "pointman " + command
-                             + "".join(" <words>" if any(d["name"] == p and d.get("words") for d in docs) else f" <{p}>"
+                             + "".join(f" <{p}>..." if any(d["name"] == p and d.get("words") for d in docs) else f" <{p}>"
                                        for p in positional)
                              + "".join(f" --{kebab(d['name'])} <{d['type']}>" for d in flags if d["required"])
                              + (" [flags]" if any(not d["required"] for d in flags) else ""),

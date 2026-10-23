@@ -80,16 +80,14 @@ def cli_help(m):
     if pos:
         lines.append("Arguments:")
         for f in pos:
-            if f.get("words"):   # the words are its first block; --blocks adds the rest
-                lines.append("  <words>".ljust(26) + "Its words: a text block, first. Markdown.")
+            if f.get("words"):   # the request's own list of blocks, one argument each
+                lines.append(f"  <{f['name']}>...".ljust(26) + "Its blocks, in order, at least one. Words are a text "
+                             "block (Markdown); @table.json reads a block from a file.")
             else:
                 lines.append(f"  <{f['name']}>".ljust(26) + desc(f))
         lines.append("")
     lines.append("Flags:")
-    for f in [g for g in pos if g.get("words")] + flags:
-        if f.get("words") and f in pos:
-            lines.append(f"  --{f['name']} <file>".ljust(26) + "More blocks after the words, as JSON: tables, charts, a decision. Words or blocks: at least one.")
-            continue
+    for f in flags:
         t = f["type"]
         words = t.removeprefix("list of ") in ("Markdown", "a title", "text")
         val = ("<id>" if t.endswith(" id") or " id or " in t else "<text>" if words
@@ -168,7 +166,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <tr><th scope="row">Its comment</th><td>the API docs</td><td>the tool's description</td><td>the command's help</td></tr>
 <tr><th scope="row">Who may call</th><td>checked on each call</td><td>agents get only theirs</td><td>shown to who may run it</td></tr>
 </tbody></table></div>
-<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text, or a ref like MB-12. An update changes only the fields given. Where a post's blocks go, plain words are a text block.</p>
+<p class="cap" data-ss-id="rules-cap">Ids are wrapped only in the web API's JSON. The MCP tools and the CLI are our own doors, so they take an id as plain text, or a ref like MB-12. An update changes only the fields given. Where a post's blocks go, plain words are a text block, in the CLI one argument each.</p>
 </section>
 
 <section data-ss-section="example">
@@ -192,7 +190,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 
 <section data-ss-section="mcp">
 <h2 data-ss-id="mcp-h2">MCP: {len(tools)} tools</h2>
-<p data-ss-id="mcp-p">Inputs marked * are required. Creating a channel and deleting a post are people only, so agents don't get those tools.</p>
+<p data-ss-id="mcp-p">Inputs marked * are required. Deleting a post is people only, so agents don't get that tool.</p>
 <div class="scroll-x"><table data-ss-id="mcp-table"><thead><tr><th>Tool</th><th>What it does</th><th>Inputs</th></tr></thead><tbody>{rows_mcp}</tbody></table></div>
 <details class="more" data-ss-section="mcp-schemas"><summary>Every tool's full input schema</summary>{schemas}</details>
 </section>

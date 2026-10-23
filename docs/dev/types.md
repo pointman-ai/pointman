@@ -133,7 +133,8 @@ message Task {
   its text blocks in order; a `TextRef` names the block it's in. Creating a post takes only blocks, at least one (James, [19472]: "should
   text not be inside blocks?", "isn't blocks required too?"); at the MCP and CLI doors, plain words where a
   post's blocks go are a text block: `pointman posts create "Release 48 is live."`,
-  `create_post(blocks=["Release 48 is live."])`. Reading a post also brings what others did to it, beside it:
+  `create_post(blocks=["Release 48 is live."])`. The CLI's arguments are that same list, one block each, and
+  `@table.json` reads a block from a file. Reading a post also brings what others did to it, beside it:
   reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
   times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
   (dailies, note, folder, sync) become block types or go.
