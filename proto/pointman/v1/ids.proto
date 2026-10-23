@@ -88,9 +88,11 @@ message MoveId {
   string value = 1 [(buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"];
 }
 
+// A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no prefix
+// (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine checks its form
+// (typespeople, [19754]).
 message MachineId {
-  option (pointman.v1.id_prefix) = "machine";
-  string value = 1 [(buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$"];
+  string value = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
 }
 
 message RunId {
@@ -207,6 +209,42 @@ message ApprovalId {
 message PinId {
   option (pointman.v1.id_prefix) = "pin";
   string value = 1 [(buf.validate.field).string.pattern = "^pin_[1-9][0-9]*$"];
+}
+
+// A repo a channel follows on GitHub.
+message GithubFollowId {
+  option (pointman.v1.id_prefix) = "ghf";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghf_[1-9][0-9]*$"];
+}
+
+// The GitHub App's installation on an account.
+message GithubInstallationId {
+  option (pointman.v1.id_prefix) = "ghi";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghi_[1-9][0-9]*$"];
+}
+
+// An extension, by its slug (rota, github, voice), as its manifest and the catalogue name it. A grant's server name
+// ("claude.ai Gmail") is free text, a string, not this.
+message ExtensionId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+}
+
+// A workflow (workflows.id). A name (canary) still finds one, through WorkflowRef (typesflow, 5918 [19752]).
+message WorkflowId {
+  option (pointman.v1.id_prefix) = "flow";
+  string value = 1 [(buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$"];
+}
+
+// A workflow's run, not an agent's (RunId).
+message WorkflowRunId {
+  option (pointman.v1.id_prefix) = "flowrun";
+  string value = 1 [(buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$"];
+}
+
+// What a workflow's trigger saw; its list pages by it.
+message WorkflowEventId {
+  option (pointman.v1.id_prefix) = "flowevt";
+  string value = 1 [(buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$"];
 }
 
 // A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
