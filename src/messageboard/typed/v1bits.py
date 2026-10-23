@@ -72,3 +72,27 @@ def checked(model, **fields):
         first = e.errors()[0]
         where = ".".join(str(x) for x in first.get("loc", ()))
         raise ApiError(422, "invalid_request", f"{where}: {first.get('msg', 'invalid')}" if where else "invalid") from None
+
+
+def handle_of(c: sqlite3.Connection, ref) -> str | None:
+    """A MemberRef as /v1's handle: its handle, or its id's; None when unset or no one has that id."""
+    kind = ref.WhichOneof("kind")
+    if kind == "handle":
+        return ref.handle.lstrip("@").lower()
+    if kind == "id":
+        row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.value.split("_", 1)[1]),)).fetchone()
+        return row["handle"] if row else None
+    return None
+
+
+def paged(items: list, id_of, req_page, default: int, most: int) -> tuple[list, str | None]:
+    """A page of a list /v1 answers whole, in id order: those after `after` (an id, the last page's `next`), at most
+    `limit`, and the next page's `after` when there's more."""
+    after, limit = page(req_page, default, most)
+    number = lambda i: int(i.rsplit("_", 1)[1])   # noqa: E731
+    if after is not None:
+        try:
+            items = [x for x in items if number(id_of(x)) > number(after)]
+        except (ValueError, IndexError):
+            raise ApiError(422, "invalid_request", "page.after: the `next` of the last page") from None
+    return items[:limit], (id_of(items[limit - 1]) if len(items) > limit else None)
