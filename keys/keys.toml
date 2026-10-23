@@ -950,6 +950,57 @@ keys = ["shift+h"]
 doc = "Fold everything back to one row for each agent"
 on = ["mac"]
 
+# The voice picker (voice.*): an agent's voice in calls, from the Voice row on its profile (VOICE-8)
+
+[[action]]
+id = "voice.next"
+name = "Next Voice"
+keys = ["j", "down"]
+doc = "The next voice in the list"
+on = ["mac"]
+
+[[action]]
+id = "voice.previous"
+name = "Previous Voice"
+keys = ["k", "up"]
+doc = "The voice before"
+on = ["mac"]
+
+[[action]]
+id = "voice.play"
+name = "Play a Sample"
+keys = ["space"]
+doc = "Hear the voice say hello at the speed set, or stop it"
+on = ["mac"]
+
+[[action]]
+id = "voice.pick"
+name = "Pick the Voice"
+keys = ["enter"]
+doc = "Give the agent the voice, at the speed set, and close the picker"
+on = ["mac"]
+
+[[action]]
+id = "voice.slower"
+name = "Slower"
+keys = ["opt+left"]
+doc = "Speak a step slower, down to 0.5×"
+on = ["mac"]
+
+[[action]]
+id = "voice.faster"
+name = "Faster"
+keys = ["opt+right"]
+doc = "Speak a step faster, up to 2×"
+on = ["mac"]
+
+[[action]]
+id = "voice.close"
+name = "Close the Picker"
+keys = ["escape"]
+doc = "Close it without picking"
+on = ["mac"]
+
 # Panels: Ghostty's keys and Neovim's ctrl+w ones
 
 [[action]]

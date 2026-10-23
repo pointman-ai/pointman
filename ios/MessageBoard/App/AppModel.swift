@@ -277,6 +277,8 @@ final class AppModel {
     var notice: String?
     /// each side thread's root's poster, by root, as the side thread loaded it: its name before its thread has loaded
     var sideRoots: [Int: String] = [:]
+    /// the newest agent.updated's agent, as core has it now: an open profile takes it (its voice picked on another device)
+    var agentUpdated: BoardV1.Agent?
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
@@ -1096,7 +1098,8 @@ final class AppModel {
             if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }
             learn(all)
             if member.id == me?.id { me = member }
-        case "agent.updated":                               // whether it wakes when mentioned
+        case "agent.updated":                               // whether it wakes when mentioned; an open profile's settings
+            if let a = e.agent { agentUpdated = a }
             guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
             let m = members[i]
             guard m.wake != a.wakes else { return true }
