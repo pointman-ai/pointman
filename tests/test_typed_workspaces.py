@@ -79,7 +79,7 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
     r = c.patch(f"{WS}/members/scene", headers=james, json={"changes": {"unlockAll": True}, "updateMask": "handle"})
     assert r.status_code == 422 and "handle" in r.text
     r = c.patch(f"{WS}/members/scene", headers=james, json={"changes": {"handle": "other"}})
-    assert r.status_code == 400   # output only: not a field the parse takes as given? (it's in Member: refused below)
+    assert r.status_code == 422 and "only unlock_all" in r.text
     # owners and admins only, and people only
     assert c.patch(f"{WS}/members/scene", headers=editor, json={"changes": {"unlockAll": True}}).status_code == 403
     r = c.patch(f"{WS}/members/scene", headers=scene, json={"changes": {"unlockAll": True}})

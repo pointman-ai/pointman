@@ -14,6 +14,7 @@ import inspect
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable
 
 import protovalidate
@@ -59,8 +60,8 @@ def message(full_name: str):
 def from_text(field, text: str):
     """A path or query value, given as text, as its field's JSON: an id as {"value"}; a ref (TaskRef, ProjectRef,
     MemberRef, ItemRef: a oneof) as the member the text is, an id by its prefix (task_412) before a ref, key or handle
-    by its pattern (MB-12, MB, @cairn); true or false, numbers and enums (done or CATEGORY_DONE) as themselves.
-    Anything else is left as text, for the parse or the check to refuse."""
+    by its pattern (MB-12, MB, @cairn); a date as YYYY-MM-DD; true or false, numbers and enums (done or CATEGORY_DONE)
+    as themselves. Anything else is left as text, for the parse or the check to refuse."""
     m = field.message_type
     if m is None:
         if field.type == field.TYPE_BOOL:
@@ -75,9 +76,20 @@ def from_text(field, text: str):
             except ValueError:
                 return text
         return text
+    if m.full_name == "google.type.Date":
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            return text
+        try:
+            d = date.fromisoformat(text)
+        except ValueError:
+            return text
+        return {"year": d.year, "month": d.month, "day": d.day}
     if [f.name for f in m.fields] == ["value"]:
         return {"value": text}
-    members = [f for o in m.oneofs for f in o.fields]
+    # its own oneofs, not the one proto3 makes for each `optional` field (_body)
+    members = [f for o in m.oneofs if not (len(o.fields) == 1 and o.name == "_" + o.fields[0].name) for f in o.fields]
+    if not members:   # neither an id nor a oneof: the text, for the parse to refuse (400)
+        return text
     for f in members:   # an id first: its prefix says which (mem_7 would match a handle's pattern too)
         prefix = f.message_type.GetOptions().Extensions[options_pb2.id_prefix] if f.message_type else ""
         if prefix and text.startswith(prefix + "_"):
@@ -89,6 +101,22 @@ def from_text(field, text: str):
                 return {f.json_name: text}
     strings = [f for f in members if f.message_type is None]
     return {(strings or members)[0].json_name: text if strings else {"value": text}}
+
+
+def from_query(fields: dict, params) -> dict:
+    """A GET's or DELETE's query as its request's JSON: each value as its field's type (from_text), a repeated field's
+    every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py)."""
+    given = dict(params)
+    page = {k: given.pop(k) for k in ("after", "limit") if k in given}
+    if page and "page" in fields:
+        given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
+    for name, value in list(given.items()):
+        f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)
+        if f is not None and isinstance(value, str):
+            given.pop(name)
+            given[f.json_name] = ([from_text(f, v) for v in params.getlist(name)] if f.is_repeated
+                                  else from_text(f, value))
+    return given
 
 
 def violations(e: protovalidate.ValidationError) -> list[dict]:
@@ -156,16 +184,8 @@ def endpoint(desc, door: dict, fn: Callable):
                 raise ApiError(400, "invalid_request", "the body isn't JSON") from None
             if not isinstance(given, dict):
                 raise ApiError(400, "invalid_request", f"the body is a {req_cls.DESCRIPTOR.name} object")
-        else:   # the query: an id as its text, and a list's page as `after` and `limit` (doors.py)
-            given = dict(request.query_params)
-            page = {k: given.pop(k) for k in ("after", "limit") if k in given}
-            if page and "page" in fields:
-                given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
-            for name, value in list(given.items()):
-                f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)
-                if f is not None and not f.is_repeated and isinstance(value, str):
-                    given.pop(name)
-                    given[f.json_name] = from_text(f, value)
+        else:
+            given = from_query(fields, request.query_params)
         for var, value in request.path_params.items():
             f = fields.get(var)
             if f is None:

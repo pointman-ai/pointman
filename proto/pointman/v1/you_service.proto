@@ -294,8 +294,15 @@ message ListMyMachinesResponse {
 }
 
 message CreateMyMachineRequest {
-  // The machine: its name.
-  MyMachine my_machine = 1 [(buf.validate.field).required = true];
+  // The machine: its name, letters, digits, - and _ (up to 32), and not `all`.
+  MyMachine my_machine = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "my_machine.name"
+      message: "a machine's name is letters, digits, - and _ (up to 32), and not `all`"
+      expression: "this.machine.value.matches('^[A-Za-z0-9_-]{1,32}$') && !this.machine.value.matches('(?i)^all$')"
+    }
+  ];
 }
 
 message CreateMyMachineResponse {
