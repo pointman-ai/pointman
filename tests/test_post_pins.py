@@ -190,6 +190,15 @@ def test_a_deleted_post_stays_pinned_as_missing(env):  # noqa: F811
     assert c.delete(f"{BASE}/pins/{doomed['id']}", headers=james).status_code == 204     # but can unpin it
     assert pins(c, james)["items"] == []
 
+    # a deleted channel's pins read the same way: missing, never its text
+    look = c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james).json()
+    shot = thread(c, james, "Shot 12", "too blue", channel=look["id"])
+    pin(c, james, root_post(shot))
+    assert c.delete(f"{BASE}/channels/{look['id']}", headers=james).status_code == 204
+    out = c.get(f"{BASE}/pins", headers=james)
+    (got,) = out.json()["items"]
+    assert [got[k]["state"] for k in ("post", "thread", "channel")] == ["missing"] * 3 and "too blue" not in out.text
+
 
 def today(c, headers, **params):
     r = c.get(f"{BASE}/today", headers=headers, params={**TZ, **params})

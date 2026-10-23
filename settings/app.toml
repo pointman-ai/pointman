@@ -107,7 +107,7 @@ doc = "Whether Pointman for Mac checks for a newer build of the download by itse
 key = "app.today.sections"
 type = "sections"
 default = ["rings", "needs_you", "todos", "done"]
-doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos` and `done` (done today), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config set app.today.sections todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."
+doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos`, `done` (done today) and `pinned` (your pinned posts), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config set app.today.sections todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."
 
 # James, thread 9921 [12920], [12928]: the sidebar's items are yours to pick and order, by default Today, Needs you,
 # Extensions and Board (Board: what was Channels)
