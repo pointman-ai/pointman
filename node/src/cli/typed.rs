@@ -526,7 +526,16 @@ mod tests {
         }
         assert_eq!(
             checked,
-            ["pointman posts create", "pointman posts list", "pointman posts get", "pointman posts delete"]
+            [
+                "pointman posts create",
+                "pointman posts list",
+                "pointman posts get",
+                "pointman posts update",
+                "pointman posts delete",
+                "pointman posts search",
+                "pointman posts pin",
+                "pointman posts unpin"
+            ]
         );
     }
 
