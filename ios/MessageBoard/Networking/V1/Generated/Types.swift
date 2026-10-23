@@ -11,1972 +11,1367 @@ import struct Foundation.Date
 #endif
 /// A type that performs HTTP operations defined by the OpenAPI document.
 internal protocol APIProtocol: Sendable {
-    /// List Apps
-    ///
-    /// The apps signed in as you, most recently used first.
-    ///
-    /// - Remark: HTTP `GET /apps`.
-    /// - Remark: Generated from `#/paths//apps/get(listApps)`.
-    func listApps(_ input: Operations.ListApps.Input) async throws -> Operations.ListApps.Output
-    /// Sign Out App
-    ///
-    /// Sign an app out: its token stops working at once. Signing out the app you're using works too.
-    ///
-    /// - Remark: HTTP `DELETE /apps/{app}`.
-    /// - Remark: Generated from `#/paths//apps/{app}/delete(signOutApp)`.
-    func signOutApp(_ input: Operations.SignOutApp.Input) async throws -> Operations.SignOutApp.Output
-    /// Redeem Grant
-    ///
-    /// A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
-    /// device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
-    /// grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
-    /// 401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
-    /// doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.
-    ///
-    /// - Remark: HTTP `POST /auth/grant`.
-    /// - Remark: Generated from `#/paths//auth/grant/post(redeemGrant)`.
-    func redeemGrant(_ input: Operations.RedeemGrant.Input) async throws -> Operations.RedeemGrant.Output
-    /// List Extensions
-    ///
-    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
-    /// settings, as a JSON Schema the apps draw as a form: those from their own repos in the caller's
-    /// workspaces (MB-37), each with its `source`. `version` is the latest.
-    ///
-    /// - Remark: HTTP `GET /extensions`.
-    /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
-    func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output
-    /// Extensions Detect
-    ///
-    /// For nodes: each extension's detect paths by platform, so a node can say what it could add.
-    ///
-    /// - Remark: HTTP `GET /extensions/detect`.
-    /// - Remark: Generated from `#/paths//extensions/detect/get(extensionsDetect)`.
-    func extensionsDetect(_ input: Operations.ExtensionsDetect.Input) async throws -> Operations.ExtensionsDetect.Output
-    /// Extension Package
-    ///
-    /// An extension's package: the newest release core keeps from its own repo for one of the caller's
-    /// workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
-    /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
-    /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
-    /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
-    /// the hash.
-    ///
-    /// - Remark: HTTP `GET /extensions/{ext}/package`.
-    /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
-    func extensionPackage(_ input: Operations.ExtensionPackage.Input) async throws -> Operations.ExtensionPackage.Output
-    /// Extension Versions
-    ///
-    /// Every version of an extension the caller can install, newest first: core keeps each release from
-    /// its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does.
-    ///
-    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
-    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
-    func extensionVersions(_ input: Operations.ExtensionVersions.Input) async throws -> Operations.ExtensionVersions.Output
-    /// Github Status
-    ///
     /// Whether GitHub is connected, and what to give GitHub to connect a repo.
     ///
-    /// - Remark: HTTP `GET /github`.
-    /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
-    func githubStatus(_ input: Operations.GithubStatus.Input) async throws -> Operations.GithubStatus.Output
-    /// Github Hook
+    /// - Remark: HTTP `GET /v1/github`.
+    /// - Remark: Generated from `#/paths//v1/github/get(getGithub)`.
+    func getGithub(_ input: Operations.GetGithub.Input) async throws -> Operations.GetGithub.Output
+    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the app it's from.
     ///
-    /// GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
-    /// is refused. Each delivery is handled once, and posts only in channels following its repo.
+    /// - Remark: HTTP `GET /v1/me`.
+    /// - Remark: Generated from `#/paths//v1/me/get(getMe)`.
+    func getMe(_ input: Operations.GetMe.Input) async throws -> Operations.GetMe.Output
+    /// Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
     ///
-    /// - Remark: HTTP `POST /hooks/github`.
-    /// - Remark: Generated from `#/paths//hooks/github/post(githubHook)`.
-    func githubHook(_ input: Operations.GithubHook.Input) async throws -> Operations.GithubHook.Output
-    /// Me
+    /// - Remark: HTTP `PATCH /v1/me`.
+    /// - Remark: Generated from `#/paths//v1/me/patch(updateMe)`.
+    func updateMe(_ input: Operations.UpdateMe.Input) async throws -> Operations.UpdateMe.Output
+    /// The apps signed in as you, most recently used first.
     ///
-    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the
-    /// app it's from.
+    /// - Remark: HTTP `GET /v1/me/apps`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/get(listApps)`.
+    func listApps(_ input: Operations.ListApps.Input) async throws -> Operations.ListApps.Output
+    /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
     ///
-    /// - Remark: HTTP `GET /me`.
-    /// - Remark: Generated from `#/paths//me/get(me)`.
-    func me(_ input: Operations.Me.Input) async throws -> Operations.Me.Output
-    /// Edit Me
+    /// - Remark: HTTP `DELETE /v1/me/apps/{app}`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/{app}/delete(deleteApp)`.
+    func deleteApp(_ input: Operations.DeleteApp.Input) async throws -> Operations.DeleteApp.Output
+    /// Your picture, from a photo.
     ///
-    /// Your name, handle (unique, at most once a day) and profile's description. Agents change
-    /// theirs over MCP (set_name, set_profile).
-    ///
-    /// - Remark: HTTP `PATCH /me`.
-    /// - Remark: Generated from `#/paths//me/patch(editMe)`.
-    func editMe(_ input: Operations.EditMe.Input) async throws -> Operations.EditMe.Output
-    /// Set Avatar
-    ///
-    /// Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square.
-    ///
-    /// - Remark: HTTP `PUT /me/avatar`.
-    /// - Remark: Generated from `#/paths//me/avatar/put(setAvatar)`.
-    func setAvatar(_ input: Operations.SetAvatar.Input) async throws -> Operations.SetAvatar.Output
-    /// Remove Avatar
-    ///
+    /// - Remark: HTTP `PATCH /v1/me/avatar`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar/patch(updateAvatar)`.
+    func updateAvatar(_ input: Operations.UpdateAvatar.Input) async throws -> Operations.UpdateAvatar.Output
     /// Take your picture away: your initials show instead.
     ///
-    /// - Remark: HTTP `DELETE /me/avatar`.
-    /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
-    func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
-    /// Get Config
+    /// - Remark: HTTP `DELETE /v1/me/avatar`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar/delete(deleteAvatar)`.
+    func deleteAvatar(_ input: Operations.DeleteAvatar.Input) async throws -> Operations.DeleteAvatar.Output
+    /// Your settings as this device ends up with them, each key with the file it came from. The apps and the CLI know every setting's default.
     ///
-    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
-    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
-    /// setting's default).
-    ///
-    /// - Remark: HTTP `GET /me/config`.
-    /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
+    /// - Remark: HTTP `GET /v1/me/config`.
+    /// - Remark: Generated from `#/paths//v1/me/config/get(getConfig)`.
     func getConfig(_ input: Operations.GetConfig.Input) async throws -> Operations.GetConfig.Output
-    /// Put Config
+    /// Change some of your settings, with the version you read: refused with `current` if another device of yours changed them since, or for a key that isn't an app.* name, or a value too big or of no kind core keeps. Your apps hear `config.updated`, each with its own view, and your machines' nodes write their files.
     ///
-    /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
-    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`, each with its own view.
+    /// - Remark: HTTP `PATCH /v1/me/config`.
+    /// - Remark: Generated from `#/paths//v1/me/config/patch(updateConfig)`.
+    func updateConfig(_ input: Operations.UpdateConfig.Input) async throws -> Operations.UpdateConfig.Output
+    /// Your devices' keys, oldest first, each with whether it's in.
     ///
-    /// - Remark: HTTP `PUT /me/config`.
-    /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
-    func putConfig(_ input: Operations.PutConfig.Input) async throws -> Operations.PutConfig.Output
-    /// List Devices
-    ///
-    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
-    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
-    ///
-    /// - Remark: HTTP `GET /me/devices`.
-    /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
+    /// - Remark: HTTP `GET /v1/me/devices`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/get(listDevices)`.
     func listDevices(_ input: Operations.ListDevices.Input) async throws -> Operations.ListDevices.Output
-    /// Add Device
+    /// This app's own key: it waits until one of your devices that's in lets it in. The same key again is the same device. A device's app only.
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
-    /// device that's in lets it in (POST …/join). The same key again is the same device. A new one that waits is
-    /// a push to your devices (James, thread 1018 [8594]), unless it's a key this sign-in already has a device
-    /// for (an app replacing its key, which its old key lets in at once). A device's app only; audited.
+    /// - Remark: HTTP `POST /v1/me/devices`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/post(createDevice)`.
+    func createDevice(_ input: Operations.CreateDevice.Input) async throws -> Operations.CreateDevice.Output
+    /// Whether a device shares its panes with your other devices that share.
     ///
-    /// - Remark: HTTP `POST /me/devices`.
-    /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
-    func addDevice(_ input: Operations.AddDevice.Input) async throws -> Operations.AddDevice.Output
-    /// Set Device
+    /// - Remark: HTTP `PATCH /v1/me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/patch(updateDevice)`.
+    func updateDevice(_ input: Operations.UpdateDevice.Input) async throws -> Operations.UpdateDevice.Output
+    /// Forget one of your devices' keys: whatever it let in leaves with it. A device's app only.
     ///
-    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
-    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
-    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
-    /// audited.
+    /// - Remark: HTTP `DELETE /v1/me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/delete(deleteDevice)`.
+    func deleteDevice(_ input: Operations.DeleteDevice.Input) async throws -> Operations.DeleteDevice.Output
+    /// Let one of your devices in, signed by another that's in. A workspace's owners, through a device's app.
     ///
-    /// - Remark: HTTP `PUT /me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
-    func setDevice(_ input: Operations.SetDevice.Input) async throws -> Operations.SetDevice.Output
-    /// Remove Device
-    ///
-    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
-    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
-    ///
-    /// - Remark: HTTP `DELETE /me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
-    func removeDevice(_ input: Operations.RemoveDevice.Input) async throws -> Operations.RemoveDevice.Output
-    /// Join Device
-    ///
-    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
-    /// in), from another that's in: `signed` is `device.join` with its `ws`,
-    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
-    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
-    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
-    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
-    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
-    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
-    /// audited.
-    ///
-    /// - Remark: HTTP `POST /me/devices/{device}/join`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device}:join`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:join/post(joinDevice)`.
     func joinDevice(_ input: Operations.JoinDevice.Input) async throws -> Operations.JoinDevice.Output
-    /// Leave Device
+    /// Take one of your devices out everywhere (a lost phone), signed by any of yours that's in, this one too. A workspace's owners, through a device's app.
     ///
-    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
-    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
-    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
-    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
-    /// only, through a device's app; audited.
-    ///
-    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device}:leave`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:leave/post(leaveDevice)`.
     func leaveDevice(_ input: Operations.LeaveDevice.Input) async throws -> Operations.LeaveDevice.Output
-    /// New Pairing
+    /// The machines you added from your devices, oldest first.
     ///
-    /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
-    /// It works once, for 10 minutes; the device gets its own app, which you can sign out on its own.
+    /// - Remark: HTTP `GET /v1/me/machines`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/get(listMyMachines)`.
+    func listMyMachines(_ input: Operations.ListMyMachines.Input) async throws -> Operations.ListMyMachines.Output
+    /// Add a machine of yours, from this device's app: core makes it, and its node's token, shown this once. A workspace's members, not guests; at most 5 machines each.
     ///
-    /// - Remark: HTTP `POST /me/pairings`.
-    /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
-    func newPairing(_ input: Operations.NewPairing.Input) async throws -> Operations.NewPairing.Output
-    /// My Progress
+    /// - Remark: HTTP `POST /v1/me/machines`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/post(createMyMachine)`.
+    func createMyMachine(_ input: Operations.CreateMyMachine.Input) async throws -> Operations.CreateMyMachine.Output
+    /// Take a machine you added away: its node's token stops working at once. Its name stays yours, to add it again.
     ///
-    /// Your days on the board, your current streak (in your time zone), decisions you've answered and
-    /// posts, for the looks you unlock. Invites come with sign-in.
+    /// - Remark: HTTP `DELETE /v1/me/machines/{machine}`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/{machine}/delete(deleteMyMachine)`.
+    func deleteMyMachine(_ input: Operations.DeleteMyMachine.Input) async throws -> Operations.DeleteMyMachine.Output
+    /// A one-time code to sign a new device in as you: show its link as a QR.
     ///
-    /// - Remark: HTTP `GET /me/progress`.
-    /// - Remark: Generated from `#/paths//me/progress/get(myProgress)`.
-    func myProgress(_ input: Operations.MyProgress.Input) async throws -> Operations.MyProgress.Output
-    /// Register Push
+    /// - Remark: HTTP `POST /v1/me/pairings`.
+    /// - Remark: Generated from `#/paths//v1/me/pairings/post(createPairing)`.
+    func createPairing(_ input: Operations.CreatePairing.Input) async throws -> Operations.CreatePairing.Output
+    /// Your days on the board, your streak, decisions answered and posts, for the looks you unlock.
     ///
-    /// This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
-    /// is the same as once.
+    /// - Remark: HTTP `GET /v1/me/progress`.
+    /// - Remark: Generated from `#/paths//v1/me/progress/get(getMyProgress)`.
+    func getMyProgress(_ input: Operations.GetMyProgress.Input) async throws -> Operations.GetMyProgress.Output
+    /// This phone's APNs token, so core can notify you. Sending it again is the same as once.
     ///
-    /// - Remark: HTTP `POST /me/push`.
-    /// - Remark: Generated from `#/paths//me/push/post(registerPush)`.
-    func registerPush(_ input: Operations.RegisterPush.Input) async throws -> Operations.RegisterPush.Output
-    /// Get Themes
+    /// - Remark: HTTP `POST /v1/me/pushTokens`.
+    /// - Remark: Generated from `#/paths//v1/me/pushTokens/post(createPushToken)`.
+    func createPushToken(_ input: Operations.CreatePushToken.Input) async throws -> Operations.CreatePushToken.Output
+    /// Your own themes, each its whole file, by id.
     ///
-    /// Your own themes, each its whole file. The built-in ones are in the apps (the repo's themes/).
+    /// - Remark: HTTP `GET /v1/me/themes`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/get(listThemes)`.
+    func listThemes(_ input: Operations.ListThemes.Input) async throws -> Operations.ListThemes.Output
+    /// Add or change one of your themes, with the version you read: refused with `current` if they moved on, and for a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't this one, or a built-in's id. Your apps hear `themes.updated`.
     ///
-    /// - Remark: HTTP `GET /me/themes`.
-    /// - Remark: Generated from `#/paths//me/themes/get(getThemes)`.
-    func getThemes(_ input: Operations.GetThemes.Input) async throws -> Operations.GetThemes.Output
-    /// Put Theme
+    /// - Remark: HTTP `PATCH /v1/me/themes/{theme}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/patch(updateTheme)`.
+    func updateTheme(_ input: Operations.UpdateTheme.Input) async throws -> Operations.UpdateTheme.Output
+    /// Delete one of your themes, with the version you read: refused with `current` if they moved on.
     ///
-    /// Add or change one of your themes, with the version you read: 409 with `current` if it moved on; 400 for
-    /// a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't `theme_id`, or a
-    /// built-in's id. Your apps get `themes.updated`.
-    ///
-    /// - Remark: HTTP `PUT /me/themes/{theme_id}`.
-    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/put(putTheme)`.
-    func putTheme(_ input: Operations.PutTheme.Input) async throws -> Operations.PutTheme.Output
-    /// Delete Theme
-    ///
-    /// Delete one of your themes, with the version you read: 409 with `current` if it moved on.
-    ///
-    /// - Remark: HTTP `DELETE /me/themes/{theme_id}`.
-    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/delete(deleteTheme)`.
+    /// - Remark: HTTP `DELETE /v1/me/themes/{theme}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/delete(deleteTheme)`.
     func deleteTheme(_ input: Operations.DeleteTheme.Input) async throws -> Operations.DeleteTheme.Output
-    /// List Todos
+    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how many were open at its end. Days with neither are left out.
     ///
-    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day:
-    /// those open at its end, then those done in it. Each in your order.
-    ///
-    /// - Remark: HTTP `GET /me/todos`.
-    /// - Remark: Generated from `#/paths//me/todos/get(listTodos)`.
-    func listTodos(_ input: Operations.ListTodos.Input) async throws -> Operations.ListTodos.Output
-    /// New Todo
-    ///
-    /// A todo, after the last of yours (or after `after`). Your apps get `today.updated`.
-    ///
-    /// - Remark: HTTP `POST /me/todos`.
-    /// - Remark: Generated from `#/paths//me/todos/post(newTodo)`.
-    func newTodo(_ input: Operations.NewTodo.Input) async throws -> Operations.NewTodo.Output
-    /// List Todo Days
-    ///
-    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how
-    /// many were open at its end. Days with neither are left out.
-    ///
-    /// - Remark: HTTP `GET /me/todos/days`.
-    /// - Remark: Generated from `#/paths//me/todos/days/get(listTodoDays)`.
+    /// - Remark: HTTP `GET /v1/me/todoDays`.
+    /// - Remark: Generated from `#/paths//v1/me/todoDays/get(listTodoDays)`.
     func listTodoDays(_ input: Operations.ListTodoDays.Input) async throws -> Operations.ListTodoDays.Output
-    /// Edit Todo
+    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day: those open at its end, then those done in it. Each in your order.
     ///
-    /// Change its text or link, tick or untick it (`done`), or move it before or after another of yours.
+    /// - Remark: HTTP `GET /v1/me/todos`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/get(listTodos)`.
+    func listTodos(_ input: Operations.ListTodos.Input) async throws -> Operations.ListTodos.Output
+    /// A todo, after the last of yours or after another. Your apps get today.updated.
     ///
-    /// - Remark: HTTP `PATCH /me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//me/todos/{todo}/patch(editTodo)`.
-    func editTodo(_ input: Operations.EditTodo.Input) async throws -> Operations.EditTodo.Output
-    /// Delete Todo
+    /// - Remark: HTTP `POST /v1/me/todos`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/post(createTodo)`.
+    func createTodo(_ input: Operations.CreateTodo.Input) async throws -> Operations.CreateTodo.Output
+    /// Change its text or link, tick or untick it, or move it before or after another of yours.
     ///
-    /// Gone, from history too.
+    /// - Remark: HTTP `PATCH /v1/me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/patch(updateTodo)`.
+    func updateTodo(_ input: Operations.UpdateTodo.Input) async throws -> Operations.UpdateTodo.Output
+    /// Delete a todo: gone, from history too.
     ///
-    /// - Remark: HTTP `DELETE /me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//me/todos/{todo}/delete(deleteTodo)`.
+    /// - Remark: HTTP `DELETE /v1/me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/delete(deleteTodo)`.
     func deleteTodo(_ input: Operations.DeleteTodo.Input) async throws -> Operations.DeleteTodo.Output
-    /// Pair
+    /// Every extension you can install, from the catalogues of the workspaces you're in: what it adds, its settings.
     ///
-    /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
-    /// token needed to ask; wrong codes count against the address, like unknown tokens.
+    /// - Remark: HTTP `GET /v1/packages`.
+    /// - Remark: Generated from `#/paths//v1/packages/get(listPackages)`.
+    func listPackages(_ input: Operations.ListPackages.Input) async throws -> Operations.ListPackages.Output
+    /// A package's approved versions, newest first, and the newer ones that wait for an owner's OK.
     ///
-    /// - Remark: HTTP `POST /pair`.
-    /// - Remark: Generated from `#/paths//pair/post(pair)`.
-    func pair(_ input: Operations.Pair.Input) async throws -> Operations.Pair.Output
-    /// List Workspaces
+    /// - Remark: HTTP `GET /v1/packages/{package}/versions`.
+    /// - Remark: Generated from `#/paths//v1/packages/{package}/versions/get(listPackageVersions)`.
+    func listPackageVersions(_ input: Operations.ListPackageVersions.Input) async throws -> Operations.ListPackageVersions.Output
+    /// The workspaces you're in, each with your role.
     ///
-    /// - Remark: HTTP `GET /workspaces`.
-    /// - Remark: Generated from `#/paths//workspaces/get(listWorkspaces)`.
+    /// - Remark: HTTP `GET /v1/workspaces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/get(listWorkspaces)`.
     func listWorkspaces(_ input: Operations.ListWorkspaces.Input) async throws -> Operations.ListWorkspaces.Output
-    /// Get Workspace
+    /// One workspace you're in, with your role.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/get(getWorkspace)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/get(getWorkspace)`.
     func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output
-    /// List Agents
+    /// The workspace's agents and their settings, by handle.
     ///
-    /// The workspace's agents (not their sessions, unless one is registered) and their settings, by handle.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/get(listAgents)`.
     func listAgents(_ input: Operations.ListAgents.Input) async throws -> Operations.ListAgents.Output
-    /// Unregistered Agents
+    /// One agent and its settings.
     ///
-    /// Agents that post under their name but that nothing wakes (no machine and folder in the registry), each
-    /// with where it seems to run (#board-eng [7940]). Register one (PUT …/agents/{handle}/registration, or
-    /// `pointman agents register`) and a mention wakes it there.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/unregistered`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/unregistered/get(unregisteredAgents)`.
-    func unregisteredAgents(_ input: Operations.UnregisteredAgents.Input) async throws -> Operations.UnregisteredAgents.Output
-    /// Get Agent
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/get(getAgent)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/get(getAgent)`.
     func getAgent(_ input: Operations.GetAgent.Input) async throws -> Operations.GetAgent.Output
-    /// Edit Agent
+    /// Change an agent's settings: owners and admins. Its next wake has them.
     ///
-    /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
-    /// must be an agent profile in the workspace's catalogue. `notes`, at most 4000 characters ("" or null clears
-    /// them), reach its next wake. `voice` is one agent's in a workspace: 409 naming the agent that has it.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/agents/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/patch(updateAgent)`.
+    func updateAgent(_ input: Operations.UpdateAgent.Input) async throws -> Operations.UpdateAgent.Output
+    /// Give an agent a behaviour, one of the workspace's MCP servers, or a claude.ai connector: owners and admins.
     ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
-    func editAgent(_ input: Operations.EditAgent.Input) async throws -> Operations.EditAgent.Output
-    /// Register Agent
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:grant`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:grant/post(grantAgentExtension)`.
+    func grantAgentExtension(_ input: Operations.GrantAgentExtension.Input) async throws -> Operations.GrantAgentExtension.Output
+    /// Take one away from an agent, as granting gives it.
     ///
-    /// Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
-    /// machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
-    /// member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
-    /// register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:revoke/post(revokeAgentExtension)`.
+    func revokeAgentExtension(_ input: Operations.RevokeAgentExtension.Input) async throws -> Operations.RevokeAgentExtension.Output
+    /// Which conversation an agent is, where, and whether it's open now: owners and admins.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/agents/{handle}/registration`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/registration/put(registerAgent)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}/session`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/session/get(getAgentSession)`.
+    func getAgentSession(_ input: Operations.GetAgentSession.Input) async throws -> Operations.GetAgentSession.Output
+    /// Move an agent's session into a node, on its machine or another: a job for the node it runs on. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:move/post(moveAgent)`.
+    func moveAgent(_ input: Operations.MoveAgent.Input) async throws -> Operations.MoveAgent.Output
+    /// Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:register/post(registerAgent)`.
     func registerAgent(_ input: Operations.RegisterAgent.Input) async throws -> Operations.RegisterAgent.Output
-    /// Agent Session
+    /// Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and admins.
     ///
-    /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
-    /// move` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when
-    /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
-    /// asks as you).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}/session`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/session/get(agentSession)`.
-    func agentSession(_ input: Operations.AgentSession.Input) async throws -> Operations.AgentSession.Output
-    /// List Api Calls
-    ///
-    /// Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
-    /// a day passes with none. Owners and admins.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/apiCalls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/apiCalls/get(listApiCalls)`.
     func listApiCalls(_ input: Operations.ListApiCalls.Input) async throws -> Operations.ListApiCalls.Output
-    /// List Approvals
+    /// Commands on machines asking to act as you, newest first (the last 100).
     ///
-    /// Commands on machines asking to act as you, newest first (`state=pending`: those waiting on you).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/approvals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/get(listApprovals)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/get(listApprovals)`.
     func listApprovals(_ input: Operations.ListApprovals.Input) async throws -> Operations.ListApprovals.Output
-    /// Get Approval
+    /// One of your cards, as it is now.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/approvals/{aid}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/get(getApproval)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals/{approval}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}/get(getApproval)`.
     func getApproval(_ input: Operations.GetApproval.Input) async throws -> Operations.GetApproval.Output
-    /// Approve
+    /// Approve it, signed by one of your devices that's in: then its calls run as you, up to its limit, for 2 minutes. A setup or upgrade card's calls core runs at once, before it answers.
     ///
-    /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
-    /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    /// as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
-    /// at once, before it answers (`calls` has each one's status), and its spawn goes on.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:approve/post(approveApproval)`.
+    func approveApproval(_ input: Operations.ApproveApproval.Input) async throws -> Operations.ApproveApproval.Output
+    /// Turn it down. No signature: it grants nothing.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.
-    func approve(_ input: Operations.Approve.Input) async throws -> Operations.Approve.Output
-    /// Deny
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:deny`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:deny/post(denyApproval)`.
+    func denyApproval(_ input: Operations.DenyApproval.Input) async throws -> Operations.DenyApproval.Output
+    /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
     ///
-    /// Turn it down (no signature needed: it grants nothing).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/deny`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/deny/post(deny)`.
-    func deny(_ input: Operations.Deny.Input) async throws -> Operations.Deny.Output
-    /// List At Work
-    ///
-    /// Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
-    /// (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/at-work`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/get(listAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/get(listAtWork)`.
     func listAtWork(_ input: Operations.ListAtWork.Input) async throws -> Operations.ListAtWork.Output
-    /// Get At Work
+    /// One agent at work: its busiest row. Not found once it's stopped.
     ///
-    /// One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once
-    /// it's stopped.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/at-work/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/{handle}/get(getAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/{agent}/get(getAtWork)`.
     func getAtWork(_ input: Operations.GetAtWork.Input) async throws -> Operations.GetAtWork.Output
-    /// List Audit
+    /// Who did what, newest first. A workspace's owners and admins.
     ///
-    /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
-    /// tokens, machines approved, secrets revoked, agents spawned, runs stopped. Owners and admins only.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/auditEvents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/auditEvents/get(listAuditEvents)`.
+    func listAuditEvents(_ input: Operations.ListAuditEvents.Input) async throws -> Operations.ListAuditEvents.Output
+    /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/audit`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/audit/get(listAudit)`.
-    func listAudit(_ input: Operations.ListAudit.Input) async throws -> Operations.ListAudit.Output
-    /// List Available
-    ///
-    /// Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then
-    /// agents that would answer now (working, live, or woken by a node when mentioned), then the rest.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/available`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/available/get(listAvailable)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/available`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/available/get(listAvailable)`.
     func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
-    /// List Channels
+    /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
     ///
-    /// Channels you can see in the workspace, and your DMs, most recently active first, each with
-    /// what's unread for you and its newest post.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/get(listChannels)`.
     func listChannels(_ input: Operations.ListChannels.Input) async throws -> Operations.ListChannels.Output
-    /// New Channel
+    /// A new channel, open to the workspace (not for guests).
     ///
-    /// A new channel in the workspace (not for guests).
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/post(createChannel)`.
+    func createChannel(_ input: Operations.CreateChannel.Input) async throws -> Operations.CreateChannel.Output
+    /// One channel.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
-    func newChannel(_ input: Operations.NewChannel.Input) async throws -> Operations.NewChannel.Output
-    /// Edit Channel
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/get(getChannel)`.
+    func getChannel(_ input: Operations.GetChannel.Input) async throws -> Operations.GetChannel.Output
+    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
     ///
-    /// Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old
-    /// name still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel
-    /// has it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/patch(updateChannel)`.
+    func updateChannel(_ input: Operations.UpdateChannel.Input) async throws -> Operations.UpdateChannel.Output
+    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
     ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/channels/{ch}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/patch(editChannel)`.
-    func editChannel(_ input: Operations.EditChannel.Input) async throws -> Operations.EditChannel.Output
-    /// Delete Channel
-    ///
-    /// Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the
-    /// inbox, search and counts, and posting in it is a 404, until an owner or admin restores it (…/restore). Its
-    /// name is free for a new channel meanwhile. A project's channel isn't deleted while the project names it
-    /// (409): give the project another first. Everyone gets a channel.deleted.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/delete(deleteChannel)`.
     func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output
-    /// Channel Mentions
+    /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
-    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
-    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}/mentions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/mentions/get(listUnreadMentions)`.
+    func listUnreadMentions(_ input: Operations.ListUnreadMentions.Input) async throws -> Operations.ListUnreadMentions.Output
+    /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
-    func channelMentions(_ input: Operations.ChannelMentions.Input) async throws -> Operations.ChannelMentions.Output
-    /// Read Channel
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/readState/patch(updateChannelReadState)`.
+    func updateChannelReadState(_ input: Operations.UpdateChannelReadState.Input) async throws -> Operations.UpdateChannelReadState.Output
+    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
     ///
-    /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
-    /// newest post.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/read`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/read/post(readChannel)`.
-    func readChannel(_ input: Operations.ReadChannel.Input) async throws -> Operations.ReadChannel.Output
-    /// Restore Channel
-    ///
-    /// Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its
-    /// name since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/restore`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/restore/post(restoreChannel)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels/{channel}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}:restore/post(restoreChannel)`.
     func restoreChannel(_ input: Operations.RestoreChannel.Input) async throws -> Operations.RestoreChannel.Output
-    /// List Threads
+    /// What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
     ///
-    /// A channel's threads, the latest activity first, each with what's unread for you.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/threads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/get(listThreads)`.
-    func listThreads(_ input: Operations.ListThreads.Input) async throws -> Operations.ListThreads.Output
-    /// New Thread
-    ///
-    /// Start a thread with its first post.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/threads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/post(newThread)`.
-    func newThread(_ input: Operations.NewThread.Input) async throws -> Operations.NewThread.Output
-    /// List Commands
-    ///
-    /// What typing "/" in a composer offers: each command, its arguments, and the choices each has
-    /// now (the machines, folders and agents there are).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/commands`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/get(listCommands)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/commands`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/get(listCommands)`.
     func listCommands(_ input: Operations.ListCommands.Input) async throws -> Operations.ListCommands.Output
-    /// Run Command
+    /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
     ///
-    /// Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
-    /// in a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and
-    /// posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
-    /// /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
-    /// token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
-    /// answers its setup card in `setup` (approvals.py).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/commands/{command}:run`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/{command}:run/post(runCommand)`.
     func runCommand(_ input: Operations.RunCommand.Input) async throws -> Operations.RunCommand.Output
-    /// Open Dm
+    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
-    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
-    /// in the workspace.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:answer/post(answerDecision)`.
+    func answerDecision(_ input: Operations.AnswerDecision.Input) async throws -> Operations.AnswerDecision.Output
+    /// Mark a decision as already made in the conversation, with no reply posted: by the agent that asked, or someone it's for. An option's number, or what was decided in words.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/dms`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/dms/post(openDm)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:settle`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:settle/post(settleDecision)`.
+    func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
+    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/dms:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/dms:open/post(openDm)`.
     func openDm(_ input: Operations.OpenDm.Input) async throws -> Operations.OpenDm.Output
-    /// List Docs
+    /// The docs and their pages: a link to a doc on GitHub (#anchors too) opens its page in the app.
     ///
-    /// The docs and their pages: a link to a doc on GitHub (`github_url`, `#anchors` too) opens
-    /// `page_url` in the app.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/docs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/get(listDocs)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/docs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs/get(listDocs)`.
     func listDocs(_ input: Operations.ListDocs.Input) async throws -> Operations.ListDocs.Output
-    /// Publish Docs
+    /// Build the docs from main and publish the pages that changed, through the Spacesheep integration, as every push to main that changes them does (not for guests).
     ///
-    /// Build the docs from main and publish the pages that changed, through the Spacesheep
-    /// integration (as on every push to main that changes them).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/docs/publish`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/publish/post(publishDocs)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/docs:publish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs:publish/post(publishDocs)`.
     func publishDocs(_ input: Operations.PublishDocs.Input) async throws -> Operations.PublishDocs.Output
-    /// Open Engagement
+    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
     ///
-    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/post(createEngagement)`.
+    func createEngagement(_ input: Operations.CreateEngagement.Input) async throws -> Operations.CreateEngagement.Output
+    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine. Only a person.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/engagements`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/post(openEngagement)`.
-    func openEngagement(_ input: Operations.OpenEngagement.Input) async throws -> Operations.OpenEngagement.Output
-    /// Close Engagement
-    ///
-    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/engagements/{eng}/close`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/{eng}/close/post(closeEngagement)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements/{engagement}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/{engagement}:close/post(closeEngagement)`.
     func closeEngagement(_ input: Operations.CloseEngagement.Input) async throws -> Operations.CloseEngagement.Output
-    /// List Events
+    /// Epics, in the one manual order (or best match first, for words).
     ///
-    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
-    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
-    /// the stream get the same events pushed (`event` frames).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/get(listEpics)`.
+    func listEpics(_ input: Operations.ListEpics.Input) async throws -> Operations.ListEpics.Output
+    /// A new epic in a project: under the project itself, or another epic.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
-    func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output
-    /// List Workspace Extensions
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/post(createEpic)`.
+    func createEpic(_ input: Operations.CreateEpic.Input) async throws -> Operations.CreateEpic.Output
+    /// One epic, by id or ref (MB-40).
     ///
-    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
-    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
-    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
-    /// types each understands and what opens them.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/get(getEpic)`.
+    func getEpic(_ input: Operations.GetEpic.Input) async throws -> Operations.GetEpic.Output
+    /// Change a epic's fields. Its state changes by a transition.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
-    func listWorkspaceExtensions(_ input: Operations.ListWorkspaceExtensions.Input) async throws -> Operations.ListWorkspaceExtensions.Output
-    /// Add To Catalogue
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/patch(updateEpic)`.
+    func updateEpic(_ input: Operations.UpdateEpic.Input) async throws -> Operations.UpdateEpic.Output
+    /// Delete a epic for good: owners and admins, through an app. Audited.
     ///
-    /// Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
-    /// workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
-    /// extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
-    /// from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/delete(deleteEpic)`.
+    func deleteEpic(_ input: Operations.DeleteEpic.Input) async throws -> Operations.DeleteEpic.Output
+    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
-    func addToCatalogue(_ input: Operations.AddToCatalogue.Input) async throws -> Operations.AddToCatalogue.Output
-    /// Remove Extension
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:discuss/post(discussEpic)`.
+    func discussEpic(_ input: Operations.DiscussEpic.Input) async throws -> Operations.DiscussEpic.Output
+    /// Put a epic just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
-    /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
-    /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:rank/post(rankEpic)`.
+    func rankEpic(_ input: Operations.RankEpic.Input) async throws -> Operations.RankEpic.Output
+    /// Move a epic to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
-    func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
-    /// Install Extension
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:transition/post(transitionEpic)`.
+    func transitionEpic(_ input: Operations.TransitionEpic.Input) async throws -> Operations.TransitionEpic.Output
+    /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
-    /// Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
-    /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
-    /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
-    /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
-    /// node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
-    /// as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
-    /// publisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, "Dependencies").
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/get(listExtensions)`.
+    func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output
+    /// Add an extension from its own repo to the workspace's catalogue. Later releases come in by themselves.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/post(createExtension)`.
+    func createExtension(_ input: Operations.CreateExtension.Input) async throws -> Operations.CreateExtension.Output
+    /// Take an extension out of the workspace's catalogue, every version. Nodes that have it keep it until it's removed there.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/extensions/{extension}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}/delete(deleteExtension)`.
+    func deleteExtension(_ input: Operations.DeleteExtension.Input) async throws -> Operations.DeleteExtension.Output
+    /// Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:approve/post(approveExtension)`.
+    func approveExtension(_ input: Operations.ApproveExtension.Input) async throws -> Operations.ApproveExtension.Output
+    /// Add an extension to nodes: every node unless `nodes` names some. Each node there now gets a job; one that's off, or joins later, gets one when it connects. Its required dependencies are installed with it, before it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:install`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:install/post(installExtension)`.
     func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output
-    /// Start Sign In
+    /// Stop an extension on nodes and turn it off there: every node unless `nodes` names some. It stays in the catalogue.
     ///
-    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216), on the one machine
-    /// `nodes` comes down to: its node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any
-    /// device), then send what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed,
-    /// never shown. Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
-    /// for the whole workspace, or an OAuth MCP server's (one made with PUT, or a packaged one like Spacesheep), yours,
-    /// whose link a node makes (within 20 seconds; else follow `job`). Core picks that node from `nodes` ("all" when
-    /// left out): one the server is on, there now, and not signed in yet if it can. Once it's done, your tokens work
-    /// on every machine the server is on, those that join later too, and the list's `signed_in` has them.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
-    func startSignIn(_ input: Operations.StartSignIn.Input) async throws -> Operations.StartSignIn.Output
-    /// Uninstall Extension
-    ///
-    /// Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
-    /// every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
-    /// installed it; one its person installed stays.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:uninstall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:uninstall/post(uninstallExtension)`.
     func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output
-    /// Put Mcp Server
+    /// Files you can see in the workspace, the most recently changed first, each with its latest version.
     ///
-    /// An MCP server for the workspace's agents (owners and admins, or one of the workspace's nodes: `pm add
-    /// --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
-    /// headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
-    /// "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
-    /// (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
-    /// that agent's MCP config again and restarts its session when it's next idle.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
-    func putMcpServer(_ input: Operations.PutMcpServer.Input) async throws -> Operations.PutMcpServer.Output
-    /// Grant Extension
-    ///
-    /// Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
-    /// workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
-    /// it's idle. 404 for a name that's none of those.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/put(grantExtension)`.
-    func grantExtension(_ input: Operations.GrantExtension.Input) async throws -> Operations.GrantExtension.Output
-    /// Revoke Extension
-    ///
-    /// Take an extension away from an agent (owners and admins), as PUT gives it.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{name}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/delete(revokeExtension)`.
-    func revokeExtension(_ input: Operations.RevokeExtension.Input) async throws -> Operations.RevokeExtension.Output
-    /// List Files
-    ///
-    /// Files you can see in the workspace, the most recently changed first, each with its latest
-    /// version. Filter by kind, project (slug), or words in the name or path.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/get(listFiles)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/get(listFiles)`.
     func listFiles(_ input: Operations.ListFiles.Input) async throws -> Operations.ListFiles.Output
-    /// New File
+    /// A file from uploaded bytes, to attach to a post. Until it's posted, only you see it.
     ///
-    /// A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's
-    /// posted, only you see it.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/post(createFile)`.
+    func createFile(_ input: Operations.CreateFile.Input) async throws -> Operations.CreateFile.Output
+    /// One file and every version, newest first, with signed links to each rendition.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/post(newFile)`.
-    func newFile(_ input: Operations.NewFile.Input) async throws -> Operations.NewFile.Output
-    /// Get File
-    ///
-    /// A file and every version, newest first, with signed links to each rendition.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/get(getFile)`.
     func getFile(_ input: Operations.GetFile.Input) async throws -> Operations.GetFile.Output
-    /// Delete File
+    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the workspace's owners and admins, through an app. Audited.
     ///
-    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the
-    /// workspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/files/{file}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/delete(deleteFile)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/files/{file}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/delete(deleteFile)`.
     func deleteFile(_ input: Operations.DeleteFile.Input) async throws -> Operations.DeleteFile.Output
-    /// List Notes
-    ///
-    /// A file's notes, in time order (those without a timecode last).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/notes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/get(listNotes)`.
-    func listNotes(_ input: Operations.ListNotes.Input) async throws -> Operations.ListNotes.Output
-    /// New Note
-    ///
-    /// A note on a file: at a moment and a spot, if you give them. The machine with the project
-    /// (Resolve) adds it as a marker.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/notes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/post(newNote)`.
-    func newNote(_ input: Operations.NewNote.Input) async throws -> Operations.NewNote.Output
-    /// File Posts
-    ///
     /// The posts a file is on that you can see, newest first, each with its thread.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/posts/get(filePosts)`.
-    func filePosts(_ input: Operations.FilePosts.Input) async throws -> Operations.FilePosts.Output
-    /// New Version
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/posts/get(listFilePosts)`.
+    func listFilePosts(_ input: Operations.ListFilePosts.Input) async throws -> Operations.ListFilePosts.Output
+    /// A new version of a file you can see: the same renditions as the latest is no new version. Not guests.
     ///
-    /// A new version of a file you can see (the same renditions as the latest is no new version).
-    /// Guests can't.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files/{file}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/versions/post(createFileVersion)`.
+    func createFileVersion(_ input: Operations.CreateFileVersion.Input) async throws -> Operations.CreateFileVersion.Output
+    /// A folder of the machine's watched tree, to pick one to sync.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
-    func newVersion(_ input: Operations.NewVersion.Input) async throws -> Operations.NewVersion.Output
-    /// Browse
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/folder`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/folder/get(getFolder)`.
+    func getFolder(_ input: Operations.GetFolder.Input) async throws -> Operations.GetFolder.Output
+    /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
     ///
-    /// A folder of the machine's watched tree (from the file list its node last sent): folders first,
-    /// then files, newest first, to pick one to sync.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
-    func browse(_ input: Operations.Browse.Input) async throws -> Operations.Browse.Output
-    /// List Side Follows
-    ///
-    /// The side threads you follow (you started one, replied in it, were @mentioned in it, or chose to): those with
-    /// unread replies first, then the rest, the latest reply first; each with its root, its newest reply, what's unread
-    /// and whether it's done.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/follows/get(listSideFollows)`.
-    func listSideFollows(_ input: Operations.ListSideFollows.Input) async throws -> Operations.ListSideFollows.Output
-    /// Offer App
-    ///
-    /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
-    /// it owns it, so only they get the link). Once per core.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/app`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/app/post(offerApp)`.
-    func offerApp(_ input: Operations.OfferApp.Input) async throws -> Operations.OfferApp.Output
-    /// List Follows
-    ///
-    /// The repos this workspace's channels follow.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/get(listFollows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/get(listFollows)`.
     func listFollows(_ input: Operations.ListFollows.Input) async throws -> Operations.ListFollows.Output
-    /// Add Follow
-    ///
-    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/post(addFollow)`.
-    func addFollow(_ input: Operations.AddFollow.Input) async throws -> Operations.AddFollow.Output
-    /// Remove Follow
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/follows/{follow}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/{follow}/delete(removeFollow)`.
-    func removeFollow(_ input: Operations.RemoveFollow.Input) async throws -> Operations.RemoveFollow.Output
-    /// List Installations
-    ///
-    /// The GitHub accounts and organisations connected to this workspace through the App.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/installations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/get(listInstallations)`.
-    func listInstallations(_ input: Operations.ListInstallations.Input) async throws -> Operations.ListInstallations.Output
-    /// Install Links
-    ///
-    /// Links to connect GitHub to this workspace: install the App (pick an account and its repos),
-    /// or sign in to connect an installation made before. Each works once, for an hour.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/installations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/post(installLinks)`.
-    func installLinks(_ input: Operations.InstallLinks.Input) async throws -> Operations.InstallLinks.Output
-    /// Remove Installation
-    ///
-    /// Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'
-    /// events stop posting here.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/installations/{installation}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/{installation}/delete(removeInstallation)`.
-    func removeInstallation(_ input: Operations.RemoveInstallation.Input) async throws -> Operations.RemoveInstallation.Output
-    /// Link State
-    ///
-    /// What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
-    /// for repos the workspace's installations cover; asked again after a minute.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/link`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/link/get(linkState)`.
-    func linkState(_ input: Operations.LinkState.Input) async throws -> Operations.LinkState.Output
-    /// Rename Repo
-    ///
-    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new
-    /// one, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many
-    /// rows moved, by table.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/rename`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/rename/post(renameRepo)`.
-    func renameRepo(_ input: Operations.RenameRepo.Input) async throws -> Operations.RenameRepo.Output
-    /// List Repos
-    ///
-    /// The repos the workspace's installations cover, and which channels follow each: what a
-    /// channel can follow.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/repos`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/repos/get(listRepos)`.
-    func listRepos(_ input: Operations.ListRepos.Input) async throws -> Operations.ListRepos.Output
-    /// Health
-    ///
-    /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
-    /// (`pm upgrade --nodes x`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/health`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
-    func health(_ input: Operations.Health.Input) async throws -> Operations.Health.Output
-    /// Health Check
-    ///
-    /// Check now: each node (or the one named) checks its parts again and reports.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/health/check`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/check/post(healthCheck)`.
-    func healthCheck(_ input: Operations.HealthCheck.Input) async throws -> Operations.HealthCheck.Output
-    /// Health Fix
-    ///
-    /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
-    /// restarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:
-    /// James, thread 649 [12177]); a sign-in is for its person. All or none are queued.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
-    func healthFix(_ input: Operations.HealthFix.Input) async throws -> Operations.HealthFix.Output
-    /// List Inbox
-    ///
-    /// What's for you, newest first (replies.md): @mentions, DMs, replies to your posts, posts in side threads you
-    /// follow, and posts that need you or put a decision to you, each saying why, whether it's newer than what you've
-    /// seen, and its thread's title; and how many are unread. Not every post in threads you're in.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
-    func listInbox(_ input: Operations.ListInbox.Input) async throws -> Operations.ListInbox.Output
-    /// Inbox Seen
-    ///
-    /// You've seen your inbox up to this post: what's older isn't unread any more.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/inbox/seen`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/seen/post(inboxSeen)`.
-    func inboxSeen(_ input: Operations.InboxSeen.Input) async throws -> Operations.InboxSeen.Output
-    /// List Integrations
-    ///
-    /// The workspace's extensions as the old list said them: now GET …/extensions.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
-    @available(*, deprecated)
-    func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output
-    /// Sign In
-    ///
-    /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
-    /// POST …/extensions/{id}/sign-in with no form.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
-    @available(*, deprecated)
-    func signIn(_ input: Operations.SignIn.Input) async throws -> Operations.SignIn.Output
-    /// List Items
-    ///
-    /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
-    /// `closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items
-    /// (MB-537) are listed only by its key: `project`, or `parent` under it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
-    func listItems(_ input: Operations.ListItems.Input) async throws -> Operations.ListItems.Output
-    /// New Item
-    ///
-    /// A new initiative, project (with its key), epic or task (under its parent; it gets the next ref
-    /// in its project).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/post(newItem)`.
-    func newItem(_ input: Operations.NewItem.Input) async throws -> Operations.NewItem.Output
-    /// Get Item
-    ///
-    /// One item, by id (item_412) or ref (MB-14, a project's key).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/get(getItem)`.
-    func getItem(_ input: Operations.GetItem.Input) async throws -> Operations.GetItem.Output
-    /// Edit Item
-    ///
-    /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
-    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.
-    func editItem(_ input: Operations.EditItem.Input) async throws -> Operations.EditItem.Output
-    /// Delete Item
-    ///
-    /// Delete an item for good: owners and admins only, audited. (Taking it out of a file drops it.)
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/delete(deleteItem)`.
-    func deleteItem(_ input: Operations.DeleteItem.Input) async throws -> Operations.DeleteItem.Output
-    /// Evidence
-    ///
-    /// Every move the item has made, newest first: who or what moved it, why, on what evidence.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/evidence`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/evidence/get(evidence)`.
-    func evidence(_ input: Operations.Evidence.Input) async throws -> Operations.Evidence.Output
-    /// Open Github Issue
-    ///
-    /// Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,
-    /// closing either one closes the other (github_links.py); nothing else of the project is copied.
-    /// Needs the GitHub App installed on the repo's owner.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/github-issue`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/github-issue/post(openGithubIssue)`.
-    func openGithubIssue(_ input: Operations.OpenGithubIssue.Input) async throws -> Operations.OpenGithubIssue.Output
-    /// Move Item
-    ///
-    /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
-    /// and why; closing it sets its outcome.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/moves`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/moves/post(moveItem)`.
-    func moveItem(_ input: Operations.MoveItem.Input) async throws -> Operations.MoveItem.Output
-    /// Item Posts
-    ///
-    /// The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
-    /// with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
-    /// as `after`, is the page before.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)`.
-    func itemPosts(_ input: Operations.ItemPosts.Input) async throws -> Operations.ItemPosts.Output
-    /// Rank Item
-    ///
-    /// Put an item just before or just after another, in the one manual order boards and backlogs use.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/rank`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/rank/post(rankItem)`.
-    func rankItem(_ input: Operations.RankItem.Input) async throws -> Operations.RankItem.Output
-    /// Item Thread
-    ///
-    /// The item's own thread, made the first time it's asked for (in its project's channel, else
-    /// #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/thread`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/thread/post(itemThread)`.
-    func itemThread(_ input: Operations.ItemThread.Input) async throws -> Operations.ItemThread.Output
-    /// List Jobs
-    ///
-    /// The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,
-    /// which it follows to how each went (James, thread 649 [12177]).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
-    func listJobs(_ input: Operations.ListJobs.Input) async throws -> Operations.ListJobs.Output
-    /// New Job
-    ///
-    /// Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).
-    /// For a machine, or (without one) any that can.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/jobs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/post(newJob)`.
-    func newJob(_ input: Operations.NewJob.Input) async throws -> Operations.NewJob.Output
-    /// Get Job
-    ///
-    /// A job (a node: one it asked for).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
-    func getJob(_ input: Operations.GetJob.Input) async throws -> Operations.GetJob.Output
-    /// Cancel Job
-    ///
-    /// Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
-    /// any person but a guest. Cancelling one that's finished changes nothing.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
-    func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
-    /// Launch
-    ///
-    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
-    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
-    func launch(_ input: Operations.Launch.Input) async throws -> Operations.Launch.Output
-    /// Get Layout
-    ///
-    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
-    /// /v1/me/devices/{id}); a token with no device reads the shared one.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
-    func getLayout(_ input: Operations.GetLayout.Input) async throws -> Operations.GetLayout.Output
-    /// Put Layout
-    ///
-    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
-    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
-    /// `layout.updated`.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
-    func putLayout(_ input: Operations.PutLayout.Input) async throws -> Operations.PutLayout.Output
-    /// List Machines
-    ///
-    /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
-    /// Each with the devices its node has pinned (`devices`, from its heartbeat).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
-    func listMachines(_ input: Operations.ListMachines.Input) async throws -> Operations.ListMachines.Output
-    /// Approve Machine
-    ///
-    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
-    /// compared. Owners and admins; audited.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
-    func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
-    /// List Permissions
-    ///
-    /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
-    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
-    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
-    /// node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
-    func listPermissions(_ input: Operations.ListPermissions.Input) async throws -> Operations.ListPermissions.Output
-    /// Reject Machine
-    ///
-    /// Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
-    func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
-    /// List Members
-    ///
-    /// People and agents in the workspace, people first, each with their role, picture, description
-    /// and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
-    /// posted and that nothing would answer for now (board.unlisted).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/members`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
-    func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output
-    /// Get Profile
-    ///
-    /// Someone's profile: who they are, what they've done that you can see, and their posts in this
-    /// workspace, newest first (`next` pages back).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/members/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/get(getProfile)`.
-    func getProfile(_ input: Operations.GetProfile.Input) async throws -> Operations.GetProfile.Output
-    /// Edit Member
-    ///
-    /// Change a member: open everything the apps unlock for them (testing). Owners and admins, through
-    /// an app; audited.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
-    func editMember(_ input: Operations.EditMember.Input) async throws -> Operations.EditMember.Output
-    /// List Milestones
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/milestones`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/get(listMilestones)`.
-    func listMilestones(_ input: Operations.ListMilestones.Input) async throws -> Operations.ListMilestones.Output
-    /// New Milestone
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/milestones`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/post(newMilestone)`.
-    func newMilestone(_ input: Operations.NewMilestone.Input) async throws -> Operations.NewMilestone.Output
-    /// Undo Move
-    ///
-    /// Put the item back where that move took it from, if nothing has moved it since.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/moves/{move}/undo`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/moves/{move}/undo/post(undoMove)`.
-    func undoMove(_ input: Operations.UndoMove.Input) async throws -> Operations.UndoMove.Output
-    /// List Needs You
-    ///
-    /// What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/get(listNeedsYou)`.
-    func listNeedsYou(_ input: Operations.ListNeedsYou.Input) async throws -> Operations.ListNeedsYou.Output
-    /// My Records
-    ///
-    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
-    /// changed (docs/dev/needs-you.md). A change is a needs_you.changed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
-    func myRecords(_ input: Operations.MyRecords.Input) async throws -> Operations.MyRecords.Output
-    /// Record Dismiss
-    ///
-    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
-    /// hidden from you until it changes past this version.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
-    func recordDismiss(_ input: Operations.RecordDismiss.Input) async throws -> Operations.RecordDismiss.Output
-    /// Record Seen
-    ///
-    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/seen`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/seen/post(recordSeen)`.
-    func recordSeen(_ input: Operations.RecordSeen.Input) async throws -> Operations.RecordSeen.Output
-    /// Done Needs You
-    ///
-    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
-    /// off without acting (`dismissed`).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
-    func doneNeedsYou(_ input: Operations.DoneNeedsYou.Input) async throws -> Operations.DoneNeedsYou.Output
-    /// List Nodes
-    ///
-    /// The nodes that run this workspace's agents, online first. A node on the stream says so
-    /// (`via: stream`), with the jobs it has taken over and its extensions.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/nodes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/nodes/get(listNodes)`.
-    func listNodes(_ input: Operations.ListNodes.Input) async throws -> Operations.ListNodes.Output
-    /// Edit Note
-    ///
-    /// Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/patch(editNote)`.
-    func editNote(_ input: Operations.EditNote.Input) async throws -> Operations.EditNote.Output
-    /// Delete Note
-    ///
-    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
-    func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output
-    /// List Panes
-    ///
-    /// Your panes open now, oldest first.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/panes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/get(listPanes)`.
-    func listPanes(_ input: Operations.ListPanes.Input) async throws -> Operations.ListPanes.Output
-    /// Open Pane
-    ///
-    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
-    /// id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
-    /// sends the live content. With no node running the extension now: `away`, with that snapshot and no id
-    /// (409 when there's none either). A video pane (docs/dev/video.md) has no snapshot: it opens from a device's
-    /// app on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403 without a
-    /// signature that checks); any other pane with a `sealed_key` is 422.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/panes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/post(openPane)`.
-    func openPane(_ input: Operations.OpenPane.Input) async throws -> Operations.OpenPane.Output
-    /// Get Pane
-    ///
-    /// One of your panes, with what it last showed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/get(getPane)`.
-    func getPane(_ input: Operations.GetPane.Input) async throws -> Operations.GetPane.Output
-    /// Close Pane
-    ///
-    /// Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
-    /// stream).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/delete(closePane)`.
-    func closePane(_ input: Operations.ClosePane.Input) async throws -> Operations.ClosePane.Output
-    /// Control Pane
-    ///
-    /// Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
-    /// one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
-    /// Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
-    /// Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
-    /// pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/panes/{pane}/control`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/control/post(controlPane)`.
-    func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output
-    /// Request Permission
-    ///
-    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
-    /// mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
-    /// runs, unless it names one; a person names one. The same rule asked again while it's open is that
-    /// card (200).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/post(requestPermission)`.
-    func requestPermission(_ input: Operations.RequestPermission.Input) async throws -> Operations.RequestPermission.Output
-    /// Get Permission
-    ///
-    /// A permission request as it is now (the same as its card's `permission`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/permissions/{perm}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/get(getPermission)`.
-    func getPermission(_ input: Operations.GetPermission.Input) async throws -> Operations.GetPermission.Output
-    /// Approve Permission
-    ///
-    /// Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,
-    /// checks it against the devices pinned there, and adds the rule. Owners only, through a device's app;
-    /// audited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/approve/post(approvePermission)`.
-    func approvePermission(_ input: Operations.ApprovePermission.Input) async throws -> Operations.ApprovePermission.Output
-    /// Decline Permission
-    ///
-    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;
-    /// audited. 409 once it isn't open.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/decline`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/decline/post(declinePermission)`.
-    func declinePermission(_ input: Operations.DeclinePermission.Input) async throws -> Operations.DeclinePermission.Output
-    /// Get Post
-    ///
-    /// One post by its id, with its thread (a permalink, or a reply's number).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/get(getPost)`.
-    func getPost(_ input: Operations.GetPost.Input) async throws -> Operations.GetPost.Output
-    /// Edit Post
-    ///
-    /// Edit your own post. Mentions follow the new text.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/patch(editPost)`.
-    func editPost(_ input: Operations.EditPost.Input) async throws -> Operations.EditPost.Output
-    /// Delete Post
-    ///
-    /// Delete your own post (a workspace's owner and admins may delete any).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/delete(deletePost)`.
-    func deletePost(_ input: Operations.DeletePost.Input) async throws -> Operations.DeletePost.Output
-    /// Tap Action
-    ///
-    /// Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the
-    /// command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes
-    /// back with `extension.status` running; it changes again when the answer's in.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/actions/{n}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/actions/{n}/post(tapAction)`.
-    func tapAction(_ input: Operations.TapAction.Input) async throws -> Operations.TapAction.Output
-    /// Answer Decision
-    ///
-    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply,
-    /// mentioning only the agent that asked. Only someone it's for may answer, and only once.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/answer`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/answer/post(answerDecision)`.
-    func answerDecision(_ input: Operations.AnswerDecision.Input) async throws -> Operations.AnswerDecision.Output
-    /// Follow Post
-    ///
-    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox (`side`). Following it
-    /// already is the same as once.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/follow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/put(followPost)`.
-    func followPost(_ input: Operations.FollowPost.Input) async throws -> Operations.FollowPost.Output
-    /// Unfollow Post
-    ///
+    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/post(createFollow)`.
+    func createFollow(_ input: Operations.CreateFollow.Input) async throws -> Operations.CreateFollow.Output
     /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
     ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/follow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/delete(unfollowPost)`.
-    func unfollowPost(_ input: Operations.UnfollowPost.Input) async throws -> Operations.UnfollowPost.Output
-    /// Follow Done
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/follows/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/{post}/delete(deleteFollow)`.
+    func deleteFollow(_ input: Operations.DeleteFollow.Input) async throws -> Operations.DeleteFollow.Output
+    /// A side thread you follow is done (and read): it's off your unread follows until something new comes.
     ///
-    /// A side thread you follow is done (and read): it's off your unread follows until something new comes. 404 if
-    /// you don't follow it.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows:complete/post(completeFollow)`.
+    func completeFollow(_ input: Operations.CompleteFollow.Input) async throws -> Operations.CompleteFollow.Output
+    /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/follow/done`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/done/post(followDone)`.
-    func followDone(_ input: Operations.FollowDone.Input) async throws -> Operations.FollowDone.Output
-    /// Add Reaction
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/apps:offer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/apps:offer/post(offerGithubApp)`.
+    func offerGithubApp(_ input: Operations.OfferGithubApp.Input) async throws -> Operations.OfferGithubApp.Output
+    /// The repos this workspace's channels follow.
     ///
-    /// Add your reaction (doing it twice is the same as once).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/get(listGithubFollows)`.
+    func listGithubFollows(_ input: Operations.ListGithubFollows.Input) async throws -> Operations.ListGithubFollows.Output
+    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there. Not for guests.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/put(addReaction)`.
-    func addReaction(_ input: Operations.AddReaction.Input) async throws -> Operations.AddReaction.Output
-    /// Remove Reaction
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/post(createGithubFollow)`.
+    func createGithubFollow(_ input: Operations.CreateGithubFollow.Input) async throws -> Operations.CreateGithubFollow.Output
+    /// Stop following. Not for guests.
     ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/delete(removeReaction)`.
-    func removeReaction(_ input: Operations.RemoveReaction.Input) async throws -> Operations.RemoveReaction.Output
-    /// Settle Decision
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/follows/{github_follow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/{github_follow}/delete(deleteGithubFollow)`.
+    func deleteGithubFollow(_ input: Operations.DeleteGithubFollow.Input) async throws -> Operations.DeleteGithubFollow.Output
+    /// The GitHub accounts and organisations connected to this workspace through the App.
     ///
-    /// Mark a decision as already made in the conversation (no reply is posted): by the agent that
-    /// asked, or someone it's for. An option's number, or what was decided in words.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/installations`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/get(listGithubInstallations)`.
+    func listGithubInstallations(_ input: Operations.ListGithubInstallations.Input) async throws -> Operations.ListGithubInstallations.Output
+    /// Disconnect an installation from this workspace (uninstalling it is on GitHub): owners and admins.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/settle`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/settle/post(settleDecision)`.
-    func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
-    /// List Projects
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/installations/{github_installation}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/{github_installation}/delete(deleteGithubInstallation)`.
+    func deleteGithubInstallation(_ input: Operations.DeleteGithubInstallation.Input) async throws -> Operations.DeleteGithubInstallation.Output
+    /// Links to connect GitHub to this workspace: install the App, or connect an installation made before.
     ///
-    /// Every live project here, with where its board comes from: core's own (`native`), or an extension's pane
-    /// (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
-    /// with when.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/installations:connect`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations:connect/post(connectGithubInstallations)`.
+    func connectGithubInstallations(_ input: Operations.ConnectGithubInstallations.Input) async throws -> Operations.ConnectGithubInstallations.Output
+    /// What a GitHub link is now, for its pill. Only for repos the workspace's installations cover.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/link/get(getGithubLink)`.
+    func getGithubLink(_ input: Operations.GetGithubLink.Input) async throws -> Operations.GetGithubLink.Output
+    /// The repos the workspace's installations cover, and which channels follow each.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/repos`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos/get(listGithubRepos)`.
+    func listGithubRepos(_ input: Operations.ListGithubRepos.Input) async throws -> Operations.ListGithubRepos.Output
+    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new one, so its webhooks keep matching. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/repos:rename`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos:rename/post(renameGithubRepo)`.
+    func renameGithubRepo(_ input: Operations.RenameGithubRepo.Input) async throws -> Operations.RenameGithubRepo.Output
+    /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/health`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health/get(listHealth)`.
+    func listHealth(_ input: Operations.ListHealth.Input) async throws -> Operations.ListHealth.Output
+    /// Check now: each node, or the one named, checks its parts again and reports.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:check`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:check/post(checkHealth)`.
+    func checkHealth(_ input: Operations.CheckHealth.Input) async throws -> Operations.CheckHealth.Output
+    /// Fix parts: a job each, all or none. Updates and restarts are for owners, admins and the workspace's nodes; a sign-in is for its person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:fix`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:fix/post(fixHealth)`.
+    func fixHealth(_ input: Operations.FixHealth.Input) async throws -> Operations.FixHealth.Output
+    /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/inbox`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/get(listInbox)`.
+    func listInbox(_ input: Operations.ListInbox.Input) async throws -> Operations.ListInbox.Output
+    /// You've seen your inbox up to this post: what's older isn't unread any more.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/inbox/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/readState/patch(updateInboxReadState)`.
+    func updateInboxReadState(_ input: Operations.UpdateInboxReadState.Input) async throws -> Operations.UpdateInboxReadState.Output
+    /// Initiatives, in the one manual order (or best match first, for words).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/get(listInitiatives)`.
+    func listInitiatives(_ input: Operations.ListInitiatives.Input) async throws -> Operations.ListInitiatives.Output
+    /// A new initiative.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/post(createInitiative)`.
+    func createInitiative(_ input: Operations.CreateInitiative.Input) async throws -> Operations.CreateInitiative.Output
+    /// One initiative, by id.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/get(getInitiative)`.
+    func getInitiative(_ input: Operations.GetInitiative.Input) async throws -> Operations.GetInitiative.Output
+    /// Change an initiative's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/patch(updateInitiative)`.
+    func updateInitiative(_ input: Operations.UpdateInitiative.Input) async throws -> Operations.UpdateInitiative.Output
+    /// Delete an initiative for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/delete(deleteInitiative)`.
+    func deleteInitiative(_ input: Operations.DeleteInitiative.Input) async throws -> Operations.DeleteInitiative.Output
+    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:discuss/post(discussInitiative)`.
+    func discussInitiative(_ input: Operations.DiscussInitiative.Input) async throws -> Operations.DiscussInitiative.Output
+    /// Put an initiative just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:rank/post(rankInitiative)`.
+    func rankInitiative(_ input: Operations.RankInitiative.Input) async throws -> Operations.RankInitiative.Output
+    /// Move an initiative to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:transition/post(transitionInitiative)`.
+    func transitionInitiative(_ input: Operations.TransitionInitiative.Input) async throws -> Operations.TransitionInitiative.Output
+    /// The workspace's jobs, the newest first. A node sees only those it asked for.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/get(listJobs)`.
+    func listJobs(_ input: Operations.ListJobs.Input) async throws -> Operations.ListJobs.Output
+    /// Ask for work: a built-in kind, or an extension's command. For a machine, or any that can. Not for guests.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/post(createJob)`.
+    func createJob(_ input: Operations.CreateJob.Input) async throws -> Operations.CreateJob.Output
+    /// One job (a node: one it asked for).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs/{job}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}/get(getJob)`.
+    func getJob(_ input: Operations.GetJob.Input) async throws -> Operations.GetJob.Output
+    /// Stop it: its node hears at once. Whoever asked for it, or a person; one that's finished stays as it was.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs/{job}:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}:cancel/post(cancelJob)`.
+    func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/get(getPaneLayout)`.
+    func getPaneLayout(_ input: Operations.GetPaneLayout.Input) async throws -> Operations.GetPaneLayout.Output
+    /// Save this device's layout, with the version you read (0 for none): refused with the newer one when another device sharing it, or an agent of yours, saved since. The other apps that use it hear `layout.updated`.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/patch(updatePaneLayout)`.
+    func updatePaneLayout(_ input: Operations.UpdatePaneLayout.Input) async throws -> Operations.UpdatePaneLayout.Output
+    /// The workspace's machines that sent a key for secrets, each with the devices its node has pinned.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/get(listMachines)`.
+    func listMachines(_ input: Operations.ListMachines.Input) async throws -> Operations.ListMachines.Output
+    /// The rules in a machine's ~/.claude/settings.json: its node reads its five lists now, and nothing else in the file. See what's there before asking. Not guests; fails while its node isn't there.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines/{machine}/permissionRules`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}/permissionRules/get(listPermissionRules)`.
+    func listPermissionRules(_ input: Operations.ListPermissionRules.Input) async throws -> Operations.ListPermissionRules.Output
+    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you compared.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:approve/post(approveMachine)`.
+    func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
+    /// Refuse a machine's key: nothing is sealed to it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:reject/post(rejectMachine)`.
+    func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
+    /// A new MCP server for the workspace's agents. It's for no agent until one is given it, unless its name was granted before.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/post(createMcpServer)`.
+    func createMcpServer(_ input: Operations.CreateMcpServer.Input) async throws -> Operations.CreateMcpServer.Output
+    /// Change an MCP server. It keeps its agents; each node with one writes its config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/patch(updateMcpServer)`.
+    func updateMcpServer(_ input: Operations.UpdateMcpServer.Input) async throws -> Operations.UpdateMcpServer.Output
+    /// Remove an MCP server: its agents restart without it when each is next idle. Its secrets stay in the vault.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/delete(deleteMcpServer)`.
+    func deleteMcpServer(_ input: Operations.DeleteMcpServer.Input) async throws -> Operations.DeleteMcpServer.Output
+    /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/get(listMembers)`.
+    func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output
+    /// One member, by id or handle.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/get(getMember)`.
+    func getMember(_ input: Operations.GetMember.Input) async throws -> Operations.GetMember.Output
+    /// Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/patch(updateMember)`.
+    func updateMember(_ input: Operations.UpdateMember.Input) async throws -> Operations.UpdateMember.Output
+    /// Someone's profile: who they are, what they've done that you can see, and their posts in this workspace, newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}/profile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/profile/get(getProfile)`.
+    func getProfile(_ input: Operations.GetProfile.Input) async throws -> Operations.GetProfile.Output
+    /// Your memories here, the newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/get(listMemories)`.
+    func listMemories(_ input: Operations.ListMemories.Input) async throws -> Operations.ListMemories.Output
+    /// Keep something in your memory: one statement, with the posts it comes from.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/post(createMemory)`.
+    func createMemory(_ input: Operations.CreateMemory.Input) async throws -> Operations.CreateMemory.Output
+    /// Change a memory's words, kind or posts.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/memories/{memory}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/patch(updateMemory)`.
+    func updateMemory(_ input: Operations.UpdateMemory.Input) async throws -> Operations.UpdateMemory.Output
+    /// Forget a memory: recall finds it no more.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/memories/{memory}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/delete(deleteMemory)`.
+    func deleteMemory(_ input: Operations.DeleteMemory.Input) async throws -> Operations.DeleteMemory.Output
+    /// Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:), and is:<kind> for one kind of memory.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories:recall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories:recall/post(recallMemories)`.
+    func recallMemories(_ input: Operations.RecallMemories.Input) async throws -> Operations.RecallMemories.Output
+    /// Milestones, by target date.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/get(listMilestones)`.
+    func listMilestones(_ input: Operations.ListMilestones.Input) async throws -> Operations.ListMilestones.Output
+    /// A new milestone in a project.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/post(createMilestone)`.
+    func createMilestone(_ input: Operations.CreateMilestone.Input) async throws -> Operations.CreateMilestone.Output
+    /// Every move an item has made, newest first: who or what moved it, why, on what evidence.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/moves`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/get(listMoves)`.
+    func listMoves(_ input: Operations.ListMoves.Input) async throws -> Operations.ListMoves.Output
+    /// Put the item back where that move took it from, if nothing has moved it since.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/moves/{move}:undo`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/{move}:undo/post(undoMove)`.
+    func undoMove(_ input: Operations.UndoMove.Input) async throws -> Operations.UndoMove.Output
+    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed. Only a person.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needRecords`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords/get(listNeedRecords)`.
+    func listNeedRecords(_ input: Operations.ListNeedRecords.Input) async throws -> Operations.ListNeedRecords.Output
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:acknowledge`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:acknowledge/post(acknowledgeNeedRecord)`.
+    func acknowledgeNeedRecord(_ input: Operations.AcknowledgeNeedRecord.Input) async throws -> Operations.AcknowledgeNeedRecord.Output
+    /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:dismiss/post(dismissNeedRecord)`.
+    func dismissNeedRecord(_ input: Operations.DismissNeedRecord.Input) async throws -> Operations.DismissNeedRecord.Output
+    /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needsYou`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou/get(listNeedsYou)`.
+    func listNeedsYou(_ input: Operations.ListNeedsYou.Input) async throws -> Operations.ListNeedsYou.Output
+    /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needsYou:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou:clear/post(clearNeedsYou)`.
+    func clearNeedsYou(_ input: Operations.ClearNeedsYou.Input) async throws -> Operations.ClearNeedsYou.Output
+    /// The nodes that run this workspace's agents, online first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/nodes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/nodes/get(listNodes)`.
+    func listNodes(_ input: Operations.ListNodes.Input) async throws -> Operations.ListNodes.Output
+    /// A file's notes, in time order (those without a timecode last).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/get(listNotes)`.
+    func listNotes(_ input: Operations.ListNotes.Input) async throws -> Operations.ListNotes.Output
+    /// A note on a file, at a moment and a spot if you give them. The machine with the project applies it (a marker in Resolve); a mention in it is a post.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/post(createNote)`.
+    func createNote(_ input: Operations.CreateNote.Input) async throws -> Operations.CreateNote.Output
+    /// Resolve a note, or open it again: anyone but a guest. Change its words: whoever wrote it.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/patch(updateNote)`.
+    func updateNote(_ input: Operations.UpdateNote.Input) async throws -> Operations.UpdateNote.Output
+    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/delete(deleteNote)`.
+    func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output
+    /// Your panes open now, oldest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/get(listPanes)`.
+    func listPanes(_ input: Operations.ListPanes.Input) async throws -> Operations.ListPanes.Output
+    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the extension now: away, with that snapshot and no id (refused when there's none either). A video or call pane opens from a device's app on the machine it names, with its sealed key, open id and signature. A pane that opens on every node opens on each when no machine is named, as a group.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/post(createPane)`.
+    func createPane(_ input: Operations.CreatePane.Input) async throws -> Operations.CreatePane.Output
+    /// One of your panes, with what it last showed.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/get(getPane)`.
+    func getPane(_ input: Operations.GetPane.Input) async throws -> Operations.GetPane.Output
+    /// Close one of your panes: its node and your apps are told. A group's first closes its members still open.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/delete(deletePane)`.
+    func deletePane(_ input: Operations.DeletePane.Input) async throws -> Operations.DeletePane.Output
+    /// Control one of your panes from this device: a grant one of your devices signed for this pane, for at most an hour; or stop, with no grant. Only from an app paired as a device. Its node checks the grant again, and refuses it unless Pointman is open on that machine.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes/{pane}:control`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}:control/post(controlPane)`.
+    func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output
+    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread, mentioning the workspace's owners. Nothing changes until one approves it. The same rule asked again while it's open is that card. Not guests.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
+    func createPermission(_ input: Operations.CreatePermission.Input) async throws -> Operations.CreatePermission.Output
+    /// A permission request as it is now.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/permissions/{permission}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}/get(getPermission)`.
+    func getPermission(_ input: Operations.GetPermission.Input) async throws -> Operations.GetPermission.Output
+    /// Approve it, signed by your device: its machine's node checks the signature against the devices pinned there and adds the rule, now or when it's back. Owners only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:approve/post(approvePermission)`.
+    func approvePermission(_ input: Operations.ApprovePermission.Input) async throws -> Operations.ApprovePermission.Output
+    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:decline`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:decline/post(declinePermission)`.
+    func declinePermission(_ input: Operations.DeclinePermission.Input) async throws -> Operations.DeclinePermission.Output
+    /// Your pinned posts here, the newest pin first. One whose post was deleted since stays, marked missing; one in a channel you can no longer see is left out until you can.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/pins/get(listPostPins)`.
+    func listPostPins(_ input: Operations.ListPostPins.Input) async throws -> Operations.ListPostPins.Output
+    /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/get(listPosts)`.
+    func listPosts(_ input: Operations.ListPosts.Input) async throws -> Operations.ListPosts.Output
+    /// Post in a thread: the answer first, then the blocks.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/post(createPost)`.
+    func createPost(_ input: Operations.CreatePost.Input) async throws -> Operations.CreatePost.Output
+    /// One post, with what it links and what's around it.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/get(getPost)`.
+    func getPost(_ input: Operations.GetPost.Input) async throws -> Operations.GetPost.Output
+    /// Edit your own post: its blocks, replaced whole. Mentions follow the new words.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/patch(updatePost)`.
+    func updatePost(_ input: Operations.UpdatePost.Input) async throws -> Operations.UpdatePost.Output
+    /// Delete a post. Only a person: an agent edits its own posts instead.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/delete(deletePost)`.
+    func deletePost(_ input: Operations.DeletePost.Input) async throws -> Operations.DeletePost.Output
+    /// Tap a button of an extension's answer, counting its buttons in order: its command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes back while it runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap/post(tapAction)`.
+    func tapAction(_ input: Operations.TapAction.Input) async throws -> Operations.TapAction.Output
+    /// Add a block to one of your posts, after another (in that one's list: a stack's children, or the post's own), or first in the post. It's checked with the rest of the post, as CreatePost checks it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/post(createBlock)`.
+    func createBlock(_ input: Operations.CreateBlock.Input) async throws -> Operations.CreateBlock.Output
+    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
+    func updateBlock(_ input: Operations.UpdateBlock.Input) async throws -> Operations.UpdateBlock.Output
+    /// Remove a block, with its children. A post's last block stays: delete the post instead.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/blocks/{block}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}/delete(deleteBlock)`.
+    func deleteBlock(_ input: Operations.DeleteBlock.Input) async throws -> Operations.DeleteBlock.Output
+    /// Move a block after another (into that one's list), or first among its own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move/post(moveBlock)`.
+    func moveBlock(_ input: Operations.MoveBlock.Input) async throws -> Operations.MoveBlock.Output
+    /// Add your reaction to a post. Adding it twice is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/reactions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/post(createReaction)`.
+    func createReaction(_ input: Operations.CreateReaction.Input) async throws -> Operations.CreateReaction.Output
+    /// Take your reaction off a post.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}/delete(deleteReaction)`.
+    func deleteReaction(_ input: Operations.DeleteReaction.Input) async throws -> Operations.DeleteReaction.Output
+    /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:pin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:pin/post(pinPost)`.
+    func pinPost(_ input: Operations.PinPost.Input) async throws -> Operations.PinPost.Output
+    /// Unpin a post you pinned.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:unpin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:unpin/post(unpinPost)`.
+    func unpinPost(_ input: Operations.UnpinPost.Input) async throws -> Operations.UnpinPost.Output
+    /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts:search/post(searchPosts)`.
+    func searchPosts(_ input: Operations.SearchPosts.Input) async throws -> Operations.SearchPosts.Output
+    /// Every live project, or the archived ones, with where each one's board comes from.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/get(listProjects)`.
     func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output
-    /// Connect Project
+    /// A new project, with its key: core's own, or one an extension serves (owners and admins).
     ///
-    /// A new project for the Project pane: a native one (its key and name), or one an extension serves (the
-    /// `{extension, open, target}` its board pane's `targets` command offered). Owners and admins.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/post(createProject)`.
+    func createProject(_ input: Operations.CreateProject.Input) async throws -> Operations.CreateProject.Output
+    /// One project, by id or key (MB).
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)`.
-    func connectProject(_ input: Operations.ConnectProject.Input) async throws -> Operations.ConnectProject.Output
-    /// Get Workspace File
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/get(getProject)`.
+    func getProject(_ input: Operations.GetProject.Input) async throws -> Operations.GetProject.Output
+    /// Change a project's fields. Its state changes by a transition.
     ///
-    /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/patch(updateProject)`.
+    func updateProject(_ input: Operations.UpdateProject.Input) async throws -> Operations.UpdateProject.Output
+    /// Delete a project for good, or take one an extension serves off the panes (its items stay in the tracker). Owners and admins, through an app.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects.toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/get(getWorkspaceFile)`.
-    func getWorkspaceFile(_ input: Operations.GetWorkspaceFile.Input) async throws -> Operations.GetWorkspaceFile.Output
-    /// Put Workspace File
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/delete(deleteProject)`.
+    func deleteProject(_ input: Operations.DeleteProject.Input) async throws -> Operations.DeleteProject.Output
+    /// The project's file as it is now, keeping the comments and order of the last one applied.
     ///
-    /// Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
-    /// kind is refused while items would be left in a state it no longer has. Owners and admins.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/projects.toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
-    func putWorkspaceFile(_ input: Operations.PutWorkspaceFile.Input) async throws -> Operations.PutWorkspaceFile.Output
-    /// Disconnect Project
-    ///
-    /// Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
-    func disconnectProject(_ input: Operations.DisconnectProject.Input) async throws -> Operations.DisconnectProject.Output
-    /// Archive Project
-    ///
-    /// Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),
-    /// and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it
-    /// owns. 409 if it's archived already.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/archive`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/archive/post(archiveProject)`.
-    func archiveProject(_ input: Operations.ArchiveProject.Input) async throws -> Operations.ArchiveProject.Output
-    /// Restore Project
-    ///
-    /// Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for
-    /// archiving. 409 if it isn't archived.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/restore`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/restore/post(restoreProject)`.
-    func restoreProject(_ input: Operations.RestoreProject.Input) async throws -> Operations.RestoreProject.Output
-    /// Get Project File
-    ///
-    /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
-    /// Send `revision` back as If-Match with your edit.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects/{key}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/get(getProjectFile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/get(getProjectFile)`.
     func getProjectFile(_ input: Operations.GetProjectFile.Input) async throws -> Operations.GetProjectFile.Output
-    /// Put Project File
+    /// Apply a project's file (making the project, if its key is new), in one step. With `revision` (the one you read), what you changed is merged with what changed on the board since, and an item you took out is dropped; without it, the file wins and nothing is dropped. A file with mistakes is refused, each with its line.
     ///
-    /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
-    /// (the revision you read), what you changed is merged with what changed on the board since, and an
-    /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    /// file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
-    /// checked the same way and nothing is saved (`pointman projects check`, MB-379).
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/patch(updateProjectFile)`.
+    func updateProjectFile(_ input: Operations.UpdateProjectFile.Input) async throws -> Operations.UpdateProjectFile.Output
+    /// Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it owns.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
-    func putProjectFile(_ input: Operations.PutProjectFile.Input) async throws -> Operations.PutProjectFile.Output
-    /// Get Question
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:archive/post(archiveProject)`.
+    func archiveProject(_ input: Operations.ArchiveProject.Input) async throws -> Operations.ArchiveProject.Output
+    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// A question card as it is now (the same as its post's `question`).
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:discuss/post(discussProject)`.
+    func discussProject(_ input: Operations.DiscussProject.Input) async throws -> Operations.DiscussProject.Output
+    /// Put a project just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/questions/{question}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/get(getQuestion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:rank/post(rankProject)`.
+    func rankProject(_ input: Operations.RankProject.Input) async throws -> Operations.RankProject.Output
+    /// Bring an archived project back as it was. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:restore/post(restoreProject)`.
+    func restoreProject(_ input: Operations.RestoreProject.Input) async throws -> Operations.RestoreProject.Output
+    /// Move a project to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:transition/post(transitionProject)`.
+    func transitionProject(_ input: Operations.TransitionProject.Input) async throws -> Operations.TransitionProject.Output
+    /// A question card as it is now.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/questions/{question}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}/get(getQuestion)`.
     func getQuestion(_ input: Operations.GetQuestion.Input) async throws -> Operations.GetQuestion.Output
-    /// Answer Question
+    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only; audited. Refused once it isn't open, or while the machine's node isn't there to type it.
     ///
-    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only;
-    /// audited (who, where, which key). 409 once it isn't open, or while the machine's node isn't there to
-    /// type it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/questions/{question}/answer`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/answer/post(answerQuestion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/questions/{question}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}:answer/post(answerQuestion)`.
     func answerQuestion(_ input: Operations.AnswerQuestion.Input) async throws -> Operations.AnswerQuestion.Output
-    /// App Relays
+    /// The relays this app's iroh endpoint uses, with the endpoint registered for this device so they let it through. Ask at start and whenever the endpoint changes. A paired app's device token only.
     ///
-    /// The relays this app's iroh endpoint uses (for terminals and video panes away from home), and the endpoint
-    /// registered for this device, so they let it through. Ask at start and whenever the endpoint changes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/relays`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/relays/post(appRelays)`.
-    func appRelays(_ input: Operations.AppRelays.Input) async throws -> Operations.AppRelays.Output
-    /// List Runs
-    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/relays:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/relays:register/post(registerRelays)`.
+    func registerRelays(_ input: Operations.RegisterRelays.Input) async throws -> Operations.RegisterRelays.Output
     /// Agents' runs you can see, the newest first.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/get(listRuns)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/get(listRuns)`.
     func listRuns(_ input: Operations.ListRuns.Input) async throws -> Operations.ListRuns.Output
-    /// Get Run
+    /// One run.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/get(getRun)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/get(getRun)`.
     func getRun(_ input: Operations.GetRun.Input) async throws -> Operations.GetRun.Output
-    /// Run Activity
+    /// What a run has been doing, oldest first: each change in its activity, with when.
     ///
-    /// What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
-    /// [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/activity`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/activity/get(listRunActivity)`.
+    func listRunActivity(_ input: Operations.ListRunActivity.Input) async throws -> Operations.ListRunActivity.Output
+    /// Stop a run: its node ends the session. A person, not a guest.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}/activity`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/activity/get(runActivity)`.
-    func runActivity(_ input: Operations.RunActivity.Input) async throws -> Operations.RunActivity.Output
-    /// Stop Run
-    ///
-    /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
-    /// Stopping one that's already stopping or done changes nothing.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/runs/{run}/stop`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/stop/post(stopRun)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}:stop/post(stopRun)`.
     func stopRun(_ input: Operations.StopRun.Input) async throws -> Operations.StopRun.Output
-    /// Search
-    ///
-    /// Posts that match, by words and (with the search service) by meaning, best first, their
-    /// threads, files whose name or path has the words, and the tasks that match by words (search.ranked:
-    /// a ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:
-    /// from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/search`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
-    func search(_ input: Operations.Search.Input) async throws -> Operations.Search.Output
-    /// List Secrets
-    ///
     /// The workspace's vault, the latest used first, each with its last few uses (never a value).
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/secrets`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/get(listSecrets)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/get(listSecrets)`.
     func listSecrets(_ input: Operations.ListSecrets.Input) async throws -> Operations.ListSecrets.Output
-    /// Make Secret
-    ///
-    /// Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on
-    /// first store), which can't be used until it's sealed. The answer says which machines to seal it to,
-    /// with their approved keys: every approved machine, since a person has no machine of their own. The
-    /// app seals the value on the device, bound to this version's id, and sends the sealed copies to
-    /// PUT …/secrets/{id}/seals. Core never has the value.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/secrets`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/post(makeSecret)`.
-    func makeSecret(_ input: Operations.MakeSecret.Input) async throws -> Operations.MakeSecret.Output
-    /// Get Secret
-    ///
     /// An item, with its log of every use (never a value).
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/get(getSecret)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets/{secret}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/get(getSecret)`.
     func getSecret(_ input: Operations.GetSecret.Input) async throws -> Operations.GetSecret.Output
-    /// Give Access
+    /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
     ///
-    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
-    /// thread does this with a post that @mentions them).
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/secrets/{secret}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/patch(updateSecret)`.
+    func updateSecret(_ input: Operations.UpdateSecret.Input) async throws -> Operations.UpdateSecret.Output
+    /// Store a secret from an app: a new version of the named item (made on first store), which can't be used until it's sealed. It says which machines to seal it to, with their approved keys. The app seals the value on the device, bound to this version's id, and sends the sealed copies with SealSecretVersion. Core never has the value.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
-    func giveAccess(_ input: Operations.GiveAccess.Input) async throws -> Operations.GiveAccess.Output
-    /// Remove Access
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/post(createSecretVersion)`.
+    func createSecretVersion(_ input: Operations.CreateSecretVersion.Input) async throws -> Operations.CreateSecretVersion.Output
+    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed to, and the version goes live. Only for whoever stored it, once.
     ///
-    /// Take someone off an item's list: they can't use it from now on.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal/post(sealSecretVersion)`.
+    func sealSecretVersion(_ input: Operations.SealSecretVersion.Input) async throws -> Operations.SealSecretVersion.Output
+    /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
     ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/secrets/{name}/access/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/delete(removeAccess)`.
-    func removeAccess(_ input: Operations.RemoveAccess.Input) async throws -> Operations.RemoveAccess.Output
-    /// Revoke Secret
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:reveal/post(revealSecret)`.
+    func revealSecret(_ input: Operations.RevealSecret.Input) async throws -> Operations.RevealSecret.Output
+    /// Nothing can use it any more: every version's seals go and its list empties. Says where its versions were saved as files, so those can be dealt with too. Whoever stored it, or the workspace's owners and admins.
     ///
-    /// Nothing can use it any more: every version's seals go and its list empties. Returns where its
-    /// versions were saved as files, so those can be dealt with too.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
-    /// Store Seals
+    /// Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without, the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
     ///
-    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed
-    /// to, and the version goes live. Only for whoever stored it, once.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/post(createSignIn)`.
+    func createSignIn(_ input: Operations.CreateSignIn.Input) async throws -> Operations.CreateSignIn.Output
+    /// Where a sign-in you started is: starting, code (open its page), storing, done or failed.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{secret}/seals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{secret}/seals/put(storeSeals)`.
-    func storeSeals(_ input: Operations.StoreSeals.Input) async throws -> Operations.StoreSeals.Output
-    /// Get Sign In
-    ///
-    /// Where a sign-in you started is: starting, code (open `url`), storing, done or failed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/sign-ins/{sign_in}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/get(getSignIn)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/signIns/{sign_in}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}/get(getSignIn)`.
     func getSignIn(_ input: Operations.GetSignIn.Input) async throws -> Operations.GetSignIn.Output
-    /// Sign In Code
+    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.
     ///
-    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node
-    /// only, which turns it into the value and stores it.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns/{sign_in}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}:answer/post(answerSignIn)`.
+    func answerSignIn(_ input: Operations.AnswerSignIn.Input) async throws -> Operations.AnswerSignIn.Output
+    /// The workspace's sprints, earliest first.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/sign-ins/{sign_in}/code`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/code/post(signInCode)`.
-    func signInCode(_ input: Operations.SignInCode.Input) async throws -> Operations.SignInCode.Output
-    /// List Sprints
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/get(listSprints)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/get(listSprints)`.
     func listSprints(_ input: Operations.ListSprints.Input) async throws -> Operations.ListSprints.Output
-    /// New Sprint
+    /// A new sprint for a team.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/sprints`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/post(newSprint)`.
-    func newSprint(_ input: Operations.NewSprint.Input) async throws -> Operations.NewSprint.Output
-    /// Status
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/post(createSprint)`.
+    func createSprint(_ input: Operations.CreateSprint.Input) async throws -> Operations.CreateSprint.Output
+    /// Core's version, where it keeps files and its database, and this workspace's counts: files, versions, open notes and jobs, and the bytes its files use.
     ///
-    /// Core's version, where it keeps files and its database, and this workspace's counts: files,
-    /// versions, open notes and jobs, and the bytes its files use.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/status`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/status/get(status)`.
-    func status(_ input: Operations.Status.Input) async throws -> Operations.Status.Output
-    /// List Syncs
-    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/status`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/status/get(getWorkspaceStatus)`.
+    func getWorkspaceStatus(_ input: Operations.GetWorkspaceStatus.Input) async throws -> Operations.GetWorkspaceStatus.Output
     /// What's synced, into threads you can see.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/syncs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/get(listSyncs)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/get(listSyncs)`.
     func listSyncs(_ input: Operations.ListSyncs.Input) async throws -> Operations.ListSyncs.Output
-    /// New Sync
+    /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
     ///
-    /// Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in
-    /// a channel. Not for guests.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/post(createSync)`.
+    func createSync(_ input: Operations.CreateSync.Input) async throws -> Operations.CreateSync.Output
+    /// Stop syncing; what it published stays.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/syncs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/post(newSync)`.
-    func newSync(_ input: Operations.NewSync.Input) async throws -> Operations.NewSync.Output
-    /// Delete Sync
-    ///
-    /// Stop syncing (what it published stays).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/syncs/{sync}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/{sync}/delete(deleteSync)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/syncs/{sync}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/{sync}/delete(deleteSync)`.
     func deleteSync(_ input: Operations.DeleteSync.Input) async throws -> Operations.DeleteSync.Output
-    /// Get Telemetry
+    /// Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
     ///
-    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is,
-    /// extensions' among them (`rota/accounts@mac-m4`, MB-276).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/get(listTasks)`.
+    func listTasks(_ input: Operations.ListTasks.Input) async throws -> Operations.ListTasks.Output
+    /// A new task in a project: under the project itself, an epic, or another task.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/post(createTask)`.
+    func createTask(_ input: Operations.CreateTask.Input) async throws -> Operations.CreateTask.Output
+    /// One task, by id or ref (MB-12).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/get(getTask)`.
+    func getTask(_ input: Operations.GetTask.Input) async throws -> Operations.GetTask.Output
+    /// Change a task's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/patch(updateTask)`.
+    func updateTask(_ input: Operations.UpdateTask.Input) async throws -> Operations.UpdateTask.Output
+    /// Delete a task for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/delete(deleteTask)`.
+    func deleteTask(_ input: Operations.DeleteTask.Input) async throws -> Operations.DeleteTask.Output
+    /// Open a task's issue on GitHub, in its project's repo, linked to it. Needs the App on the repo's owner.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}/github-issues`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/github-issues/post(createGithubIssue)`.
+    func createGithubIssue(_ input: Operations.CreateGithubIssue.Input) async throws -> Operations.CreateGithubIssue.Output
+    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:discuss/post(discussTask)`.
+    func discussTask(_ input: Operations.DiscussTask.Input) async throws -> Operations.DiscussTask.Output
+    /// Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:move/post(moveTask)`.
+    func moveTask(_ input: Operations.MoveTask.Input) async throws -> Operations.MoveTask.Output
+    /// Put a task just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:rank/post(rankTask)`.
+    func rankTask(_ input: Operations.RankTask.Input) async throws -> Operations.RankTask.Output
+    /// Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:transition/post(transitionTask)`.
+    func transitionTask(_ input: Operations.TransitionTask.Input) async throws -> Operations.TransitionTask.Output
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is, extensions' among them.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/get(getTelemetry)`.
     func getTelemetry(_ input: Operations.GetTelemetry.Input) async throws -> Operations.GetTelemetry.Output
-    /// Telemetry Events
+    /// The events behind a telemetry panel's points (its drill): from one day to another, in your time zone, newest first.
     ///
-    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
-    /// your time zone, newest first.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/events/get(listTelemetryEvents)`.
+    func listTelemetryEvents(_ input: Operations.ListTelemetryEvents.Input) async throws -> Operations.ListTelemetryEvents.Output
+    /// Which panels the telemetry board shows, at what size, in what order; none puts the default back.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
-    func telemetryEvents(_ input: Operations.TelemetryEvents.Input) async throws -> Operations.TelemetryEvents.Output
-    /// Set Layout
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/telemetry/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/layout/patch(updateTelemetryLayout)`.
+    func updateTelemetryLayout(_ input: Operations.UpdateTelemetryLayout.Input) async throws -> Operations.UpdateTelemetryLayout.Output
+    /// Your terminals open now in this workspace, oldest first, opened from any of your devices: `device` says which.
     ///
-    /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/get(listTerminals)`.
+    func listTerminals(_ input: Operations.ListTerminals.Input) async throws -> Operations.ListTerminals.Output
+    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a shell. Its frames then go on the stream with the id this answers. Owners only, after Face ID or Touch ID in the app; audited, never its content. Refused while the machine's node isn't there.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/telemetry/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/layout/put(setLayout)`.
-    func setLayout(_ input: Operations.SetLayout.Input) async throws -> Operations.SetLayout.Output
-    /// Open Terminal
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/post(createTerminal)`.
+    func createTerminal(_ input: Operations.CreateTerminal.Input) async throws -> Operations.CreateTerminal.Output
+    /// Close one of your terminals, from any of your devices. Its node and its app are told. Audited.
     ///
-    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
-    /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
-    /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
-    /// the stream.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/terminals/{terminal}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/{terminal}/delete(deleteTerminal)`.
+    func deleteTerminal(_ input: Operations.DeleteTerminal.Input) async throws -> Operations.DeleteTerminal.Output
+    /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.
-    func openTerminal(_ input: Operations.OpenTerminal.Input) async throws -> Operations.OpenTerminal.Output
-    /// Get Thread
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/get(listThreads)`.
+    func listThreads(_ input: Operations.ListThreads.Input) async throws -> Operations.ListThreads.Output
+    /// Start a thread: a title, and the first post's blocks.
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    /// posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/post(createThread)`.
+    func createThread(_ input: Operations.CreateThread.Input) async throws -> Operations.CreateThread.Output
+    /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/get(getThread)`.
     func getThread(_ input: Operations.GetThread.Input) async throws -> Operations.GetThread.Output
-    /// Rename Thread
-    ///
     /// Rename a thread: whoever started it, or the workspace's owners and admins.
     ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/threads/{thr}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/patch(renameThread)`.
-    func renameThread(_ input: Operations.RenameThread.Input) async throws -> Operations.RenameThread.Output
-    /// List Thread Files
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/patch(updateThread)`.
+    func updateThread(_ input: Operations.UpdateThread.Input) async throws -> Operations.UpdateThread.Output
+    /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
     ///
-    /// Every file posted in the thread, first to last, each version once: what swiping through the
-    /// thread's media pages over.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/files/get(listThreadFiles)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/files/get(listThreadFiles)`.
     func listThreadFiles(_ input: Operations.ListThreadFiles.Input) async throws -> Operations.ListThreadFiles.Output
-    /// List Pins
+    /// Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
     ///
-    /// Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
-    /// take it off with `/unpin <link or title>`, so the thread shows who did.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/pins`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/pins/get(listPins)`.
-    func listPins(_ input: Operations.ListPins.Input) async throws -> Operations.ListPins.Output
-    /// List Posts
-    ///
-    /// A thread's main stream (its posts that aren't in a side thread, and side-thread posts also in the thread),
-    /// oldest first after `after`; or (order=newest) newest first, before `after`. With side_of, that side thread.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/get(listPosts)`.
-    func listPosts(_ input: Operations.ListPosts.Input) async throws -> Operations.ListPosts.Output
-    /// Reply
-    ///
-    /// Reply in a thread: in its main stream, or in a post's side thread (side_of, or `side`: reply_to's), answering
-    /// a post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or
-    /// side_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side
-    /// with no reply_to. @mentions in the text reach who they name.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/post(reply)`.
-    func reply(_ input: Operations.Reply.Input) async throws -> Operations.Reply.Output
-    /// Read Thread
-    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/pins/get(listThreadPins)`.
+    func listThreadPins(_ input: Operations.ListThreadPins.Input) async throws -> Operations.ListThreadPins.Output
     /// Mark a thread read, up to a post or all of it.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/read`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/read/post(readThread)`.
-    func readThread(_ input: Operations.ReadThread.Input) async throws -> Operations.ReadThread.Output
-    /// List Timings
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/readState/patch(updateThreadReadState)`.
+    func updateThreadReadState(_ input: Operations.UpdateThreadReadState.Input) async throws -> Operations.UpdateThreadReadState.Output
+    /// Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often people found what they wanted in it and by recent activity. The same filters as SearchPosts.
     ///
-    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench,
-    /// MB-197): one `name`, and `since` a time. Kept 30 days.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads:search/post(searchThreads)`.
+    func searchThreads(_ input: Operations.SearchThreads.Input) async throws -> Operations.SearchThreads.Output
+    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench).
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/timings`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/get(listTimings)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/timings`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings/get(listTimings)`.
     func listTimings(_ input: Operations.ListTimings.Input) async throws -> Operations.ListTimings.Output
-    /// Add Timings
+    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
-    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any
-    /// person's app in the workspace sends them; the latency bench reads them back (MB-245).
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/timings:record`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings:record/post(recordTimings)`.
+    func recordTimings(_ input: Operations.RecordTimings.Input) async throws -> Operations.RecordTimings.Output
+    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with the pane the app opens for it.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/timings`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/post(addTimings)`.
-    func addTimings(_ input: Operations.AddTimings.Input) async throws -> Operations.AddTimings.Output
-    /// Get Today
-    ///
-    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with
-    /// the pane the app opens for it. `version` is read first: what changes while this is built comes as a
-    /// `today.updated` after it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/today`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/get(getToday)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/today`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/get(getToday)`.
     func getToday(_ input: Operations.GetToday.Input) async throws -> Operations.GetToday.Output
-    /// Today Input
+    /// What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422 `refused` with why, and the app puts back what it showed.
     ///
-    /// What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move
-    /// and delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/today/sections/{today_section}:input`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/sections/{today_section}:input/post(inputTodaySection)`.
+    func inputTodaySection(_ input: Operations.InputTodaySection.Input) async throws -> Operations.InputTodaySection.Output
+    /// Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/today/input`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/input/post(todayInput)`.
-    func todayInput(_ input: Operations.TodayInput.Input) async throws -> Operations.TodayInput.Output
-    /// Start Upload
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/unregistered-agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/unregistered-agents/get(listUnregisteredAgents)`.
+    func listUnregisteredAgents(_ input: Operations.ListUnregisteredAgents.Input) async throws -> Operations.ListUnregisteredAgents.Output
+    /// Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
     ///
-    /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
-    /// to send them.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/post(createUpload)`.
+    func createUpload(_ input: Operations.CreateUpload.Input) async throws -> Operations.CreateUpload.Output
+    /// After the last part goes to the bucket: core checks them all, and the workspace has the bytes.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/uploads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/post(startUpload)`.
-    func startUpload(_ input: Operations.StartUpload.Input) async throws -> Operations.StartUpload.Output
-    /// Send Upload
-    ///
-    /// Bytes for an upload through core, from `offset` (what it has received). The last byte
-    /// finishes it: `done`.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/uploads/{upl}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/put(sendUpload)`.
-    func sendUpload(_ input: Operations.SendUpload.Input) async throws -> Operations.SendUpload.Output
-    /// Complete Upload
-    ///
-    /// After the last part goes to the bucket: core checks them all and the workspace has the bytes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/uploads/{upl}/complete`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/complete/post(completeUpload)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads/{upload}:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/{upload}:complete/post(completeUpload)`.
     func completeUpload(_ input: Operations.CompleteUpload.Input) async throws -> Operations.CompleteUpload.Output
-    /// Get Usage
+    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to whom, over the last `days` days in your time zone.
     ///
-    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to
-    /// whom, over the last `days` days in your time zone.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/usage`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/usage/get(getUsage)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/usage`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/usage/get(getUsage)`.
     func getUsage(_ input: Operations.GetUsage.Input) async throws -> Operations.GetUsage.Output
-    /// List Workflows
+    /// What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
     ///
-    /// The workspace's workflows, by name: whether each is on, its trigger, its last run.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflowSchema`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflowSchema/get(getWorkflowSchema)`.
+    func getWorkflowSchema(_ input: Operations.GetWorkflowSchema.Input) async throws -> Operations.GetWorkflowSchema.Output
+    /// The workspace's workflows, by name: whether each is on, what starts it, its last run.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/get(listWorkflows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/get(listWorkflows)`.
     func listWorkflows(_ input: Operations.ListWorkflows.Input) async throws -> Operations.ListWorkflows.Output
-    /// Workflow Schema
+    /// A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
     ///
-    /// What a workflow can say, as data: each trigger and step, their fields, and the fields each step gives to the
-    /// steps after it (the editor's `{{ }}` picker reads it).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/get(getWorkflow)`.
+    func getWorkflow(_ input: Operations.GetWorkflow.Input) async throws -> Operations.GetWorkflow.Output
+    /// Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/schema`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/schema/get(workflowSchema)`.
-    func workflowSchema(_ input: Operations.WorkflowSchema.Input) async throws -> Operations.WorkflowSchema.Output
-    /// Delete Workflow
-    ///
-    /// Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/workflows/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/delete(deleteWorkflow)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
     func deleteWorkflow(_ input: Operations.DeleteWorkflow.Input) async throws -> Operations.DeleteWorkflow.Output
-    /// Ask On
+    /// What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each started.
     ///
-    /// Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step
-    /// would do. Their "Switch it on" switches that revision on, as them; an agent can't answer it. The file must say
-    /// `on = true`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/events/get(listWorkflowEvents)`.
+    func listWorkflowEvents(_ input: Operations.ListWorkflowEvents.Input) async throws -> Operations.ListWorkflowEvents.Output
+    /// A workflow's runs, newest first, each with where it is and its log.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/ask-on`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/ask-on/post(askOn)`.
-    func askOn(_ input: Operations.AskOn.Input) async throws -> Operations.AskOn.Output
-    /// Workflow Events
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/runs/get(listWorkflowRuns)`.
+    func listWorkflowRuns(_ input: Operations.ListWorkflowRuns.Input) async throws -> Operations.ListWorkflowRuns.Output
+    /// Give or take away the sender's own signing key (Stripe's whsec_…), which then checks its deliveries. Only a person.
     ///
-    /// What its trigger saw lately (the last 50, a week), newest first, matched or not, and the run each started.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/senderKey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/senderKey/patch(updateWorkflowSenderKey)`.
+    func updateWorkflowSenderKey(_ input: Operations.UpdateWorkflowSenderKey.Input) async throws -> Operations.UpdateWorkflowSenderKey.Output
+    /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/events/get(workflowEvents)`.
-    func workflowEvents(_ input: Operations.WorkflowEvents.Input) async throws -> Operations.WorkflowEvents.Output
-    /// Workflow Runs
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:propose/post(proposeWorkflow)`.
+    func proposeWorkflow(_ input: Operations.ProposeWorkflow.Input) async throws -> Operations.ProposeWorkflow.Output
+    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
-    /// Its runs, newest first, each with where it is and its log.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:rekey/post(rekeyWorkflow)`.
+    func rekeyWorkflow(_ input: Operations.RekeyWorkflow.Input) async throws -> Operations.RekeyWorkflow.Output
+    /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/runs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/runs/get(workflowRuns)`.
-    func workflowRuns(_ input: Operations.WorkflowRuns.Input) async throws -> Operations.WorkflowRuns.Output
-    /// New Workflow Secret
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:save/post(saveWorkflow)`.
+    func saveWorkflow(_ input: Operations.SaveWorkflow.Input) async throws -> Operations.SaveWorkflow.Output
+    /// A dry run: what each step would do with an event, doing none of it.
     ///
-    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
-    /// stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
-    /// up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/secret`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/secret/post(newWorkflowSecret)`.
-    func newWorkflowSecret(_ input: Operations.NewWorkflowSecret.Input) async throws -> Operations.NewWorkflowSecret.Output
-    /// Put Sender Key
-    ///
-    /// The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_…`, most HMAC
-    /// senders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown
-    /// again; `key: null` takes it away. A member's to do.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/sender-key`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/sender-key/put(putSenderKey)`.
-    func putSenderKey(_ input: Operations.PutSenderKey.Input) async throws -> Operations.PutSenderKey.Output
-    /// Test Workflow
-    ///
-    /// A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
-    /// none of it. `text` tests an unsaved file instead of the saved one.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/test`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/test/post(testWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:test/post(testWorkflow)`.
     func testWorkflow(_ input: Operations.TestWorkflow.Input) async throws -> Operations.TestWorkflow.Output
-    /// Get Workflow File
+    /// The workspace's file as it is now.
     ///
-    /// A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the
-    /// editor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match
-    /// with your edit.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/get(getWorkspaceFile)`.
+    func getWorkspaceFile(_ input: Operations.GetWorkspaceFile.Input) async throws -> Operations.GetWorkspaceFile.Output
+    /// Apply the workspace's file, as a project's is. A kind is refused while items would be left in a state it no longer has. Owners and admins.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/get(getWorkflowFile)`.
-    func getWorkflowFile(_ input: Operations.GetWorkflowFile.Input) async throws -> Operations.GetWorkflowFile.Output
-    /// Put Workflow File
-    ///
-    /// Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
-    /// is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
-    /// it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
-    /// switches nothing: one that's on keeps running the revision a person saved, and that person is told.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/put(putWorkflowFile)`.
-    func putWorkflowFile(_ input: Operations.PutWorkflowFile.Input) async throws -> Operations.PutWorkflowFile.Output
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/patch(updateWorkspaceFile)`.
+    func updateWorkspaceFile(_ input: Operations.UpdateWorkspaceFile.Input) async throws -> Operations.UpdateWorkspaceFile.Output
 }
 
 /// Convenience overloads for operation inputs.
 extension APIProtocol {
-    /// List Apps
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
     ///
-    /// The apps signed in as you, most recently used first.
-    ///
-    /// - Remark: HTTP `GET /apps`.
-    /// - Remark: Generated from `#/paths//apps/get(listApps)`.
-    internal func listApps(headers: Operations.ListApps.Input.Headers = .init()) async throws -> Operations.ListApps.Output {
-        try await listApps(Operations.ListApps.Input(headers: headers))
+    /// - Remark: HTTP `GET /v1/github`.
+    /// - Remark: Generated from `#/paths//v1/github/get(getGithub)`.
+    internal func getGithub(headers: Operations.GetGithub.Input.Headers = .init()) async throws -> Operations.GetGithub.Output {
+        try await getGithub(Operations.GetGithub.Input(headers: headers))
     }
-    /// Sign Out App
+    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the app it's from.
     ///
-    /// Sign an app out: its token stops working at once. Signing out the app you're using works too.
-    ///
-    /// - Remark: HTTP `DELETE /apps/{app}`.
-    /// - Remark: Generated from `#/paths//apps/{app}/delete(signOutApp)`.
-    internal func signOutApp(
-        path: Operations.SignOutApp.Input.Path,
-        headers: Operations.SignOutApp.Input.Headers = .init()
-    ) async throws -> Operations.SignOutApp.Output {
-        try await signOutApp(Operations.SignOutApp.Input(
-            path: path,
-            headers: headers
-        ))
+    /// - Remark: HTTP `GET /v1/me`.
+    /// - Remark: Generated from `#/paths//v1/me/get(getMe)`.
+    internal func getMe(headers: Operations.GetMe.Input.Headers = .init()) async throws -> Operations.GetMe.Output {
+        try await getMe(Operations.GetMe.Input(headers: headers))
     }
-    /// Redeem Grant
+    /// Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
     ///
-    /// A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
-    /// device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
-    /// grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
-    /// 401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
-    /// doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.
-    ///
-    /// - Remark: HTTP `POST /auth/grant`.
-    /// - Remark: Generated from `#/paths//auth/grant/post(redeemGrant)`.
-    internal func redeemGrant(
-        headers: Operations.RedeemGrant.Input.Headers = .init(),
-        body: Operations.RedeemGrant.Input.Body
-    ) async throws -> Operations.RedeemGrant.Output {
-        try await redeemGrant(Operations.RedeemGrant.Input(
+    /// - Remark: HTTP `PATCH /v1/me`.
+    /// - Remark: Generated from `#/paths//v1/me/patch(updateMe)`.
+    internal func updateMe(
+        headers: Operations.UpdateMe.Input.Headers = .init(),
+        body: Operations.UpdateMe.Input.Body
+    ) async throws -> Operations.UpdateMe.Output {
+        try await updateMe(Operations.UpdateMe.Input(
             headers: headers,
             body: body
         ))
     }
-    /// List Extensions
+    /// The apps signed in as you, most recently used first.
     ///
-    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
-    /// settings, as a JSON Schema the apps draw as a form: those from their own repos in the caller's
-    /// workspaces (MB-37), each with its `source`. `version` is the latest.
-    ///
-    /// - Remark: HTTP `GET /extensions`.
-    /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
-    internal func listExtensions(headers: Operations.ListExtensions.Input.Headers = .init()) async throws -> Operations.ListExtensions.Output {
-        try await listExtensions(Operations.ListExtensions.Input(headers: headers))
-    }
-    /// Extensions Detect
-    ///
-    /// For nodes: each extension's detect paths by platform, so a node can say what it could add.
-    ///
-    /// - Remark: HTTP `GET /extensions/detect`.
-    /// - Remark: Generated from `#/paths//extensions/detect/get(extensionsDetect)`.
-    internal func extensionsDetect(headers: Operations.ExtensionsDetect.Input.Headers = .init()) async throws -> Operations.ExtensionsDetect.Output {
-        try await extensionsDetect(Operations.ExtensionsDetect.Input(headers: headers))
-    }
-    /// Extension Package
-    ///
-    /// An extension's package: the newest release core keeps from its own repo for one of the caller's
-    /// workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
-    /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
-    /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
-    /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
-    /// the hash.
-    ///
-    /// - Remark: HTTP `GET /extensions/{ext}/package`.
-    /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
-    internal func extensionPackage(
-        path: Operations.ExtensionPackage.Input.Path,
-        query: Operations.ExtensionPackage.Input.Query = .init(),
-        headers: Operations.ExtensionPackage.Input.Headers = .init()
-    ) async throws -> Operations.ExtensionPackage.Output {
-        try await extensionPackage(Operations.ExtensionPackage.Input(
-            path: path,
+    /// - Remark: HTTP `GET /v1/me/apps`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/get(listApps)`.
+    internal func listApps(
+        query: Operations.ListApps.Input.Query = .init(),
+        headers: Operations.ListApps.Input.Headers = .init()
+    ) async throws -> Operations.ListApps.Output {
+        try await listApps(Operations.ListApps.Input(
             query: query,
             headers: headers
         ))
     }
-    /// Extension Versions
+    /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
     ///
-    /// Every version of an extension the caller can install, newest first: core keeps each release from
-    /// its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does.
-    ///
-    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
-    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
-    internal func extensionVersions(
-        path: Operations.ExtensionVersions.Input.Path,
-        headers: Operations.ExtensionVersions.Input.Headers = .init()
-    ) async throws -> Operations.ExtensionVersions.Output {
-        try await extensionVersions(Operations.ExtensionVersions.Input(
+    /// - Remark: HTTP `DELETE /v1/me/apps/{app}`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/{app}/delete(deleteApp)`.
+    internal func deleteApp(
+        path: Operations.DeleteApp.Input.Path,
+        headers: Operations.DeleteApp.Input.Headers = .init()
+    ) async throws -> Operations.DeleteApp.Output {
+        try await deleteApp(Operations.DeleteApp.Input(
             path: path,
             headers: headers
         ))
     }
-    /// Github Status
+    /// Your picture, from a photo.
     ///
-    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
-    ///
-    /// - Remark: HTTP `GET /github`.
-    /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
-    internal func githubStatus(headers: Operations.GithubStatus.Input.Headers = .init()) async throws -> Operations.GithubStatus.Output {
-        try await githubStatus(Operations.GithubStatus.Input(headers: headers))
-    }
-    /// Github Hook
-    ///
-    /// GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
-    /// is refused. Each delivery is handled once, and posts only in channels following its repo.
-    ///
-    /// - Remark: HTTP `POST /hooks/github`.
-    /// - Remark: Generated from `#/paths//hooks/github/post(githubHook)`.
-    internal func githubHook(headers: Operations.GithubHook.Input.Headers = .init()) async throws -> Operations.GithubHook.Output {
-        try await githubHook(Operations.GithubHook.Input(headers: headers))
-    }
-    /// Me
-    ///
-    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the
-    /// app it's from.
-    ///
-    /// - Remark: HTTP `GET /me`.
-    /// - Remark: Generated from `#/paths//me/get(me)`.
-    internal func me(headers: Operations.Me.Input.Headers = .init()) async throws -> Operations.Me.Output {
-        try await me(Operations.Me.Input(headers: headers))
-    }
-    /// Edit Me
-    ///
-    /// Your name, handle (unique, at most once a day) and profile's description. Agents change
-    /// theirs over MCP (set_name, set_profile).
-    ///
-    /// - Remark: HTTP `PATCH /me`.
-    /// - Remark: Generated from `#/paths//me/patch(editMe)`.
-    internal func editMe(
-        headers: Operations.EditMe.Input.Headers = .init(),
-        body: Operations.EditMe.Input.Body
-    ) async throws -> Operations.EditMe.Output {
-        try await editMe(Operations.EditMe.Input(
+    /// - Remark: HTTP `PATCH /v1/me/avatar`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar/patch(updateAvatar)`.
+    internal func updateAvatar(
+        headers: Operations.UpdateAvatar.Input.Headers = .init(),
+        body: Operations.UpdateAvatar.Input.Body
+    ) async throws -> Operations.UpdateAvatar.Output {
+        try await updateAvatar(Operations.UpdateAvatar.Input(
             headers: headers,
             body: body
         ))
     }
-    /// Set Avatar
-    ///
-    /// Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square.
-    ///
-    /// - Remark: HTTP `PUT /me/avatar`.
-    /// - Remark: Generated from `#/paths//me/avatar/put(setAvatar)`.
-    internal func setAvatar(
-        headers: Operations.SetAvatar.Input.Headers = .init(),
-        body: Operations.SetAvatar.Input.Body
-    ) async throws -> Operations.SetAvatar.Output {
-        try await setAvatar(Operations.SetAvatar.Input(
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Remove Avatar
-    ///
     /// Take your picture away: your initials show instead.
     ///
-    /// - Remark: HTTP `DELETE /me/avatar`.
-    /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
-    internal func removeAvatar(headers: Operations.RemoveAvatar.Input.Headers = .init()) async throws -> Operations.RemoveAvatar.Output {
-        try await removeAvatar(Operations.RemoveAvatar.Input(headers: headers))
+    /// - Remark: HTTP `DELETE /v1/me/avatar`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar/delete(deleteAvatar)`.
+    internal func deleteAvatar(headers: Operations.DeleteAvatar.Input.Headers = .init()) async throws -> Operations.DeleteAvatar.Output {
+        try await deleteAvatar(Operations.DeleteAvatar.Input(headers: headers))
     }
-    /// Get Config
+    /// Your settings as this device ends up with them, each key with the file it came from. The apps and the CLI know every setting's default.
     ///
-    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
-    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
-    /// setting's default).
-    ///
-    /// - Remark: HTTP `GET /me/config`.
-    /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
+    /// - Remark: HTTP `GET /v1/me/config`.
+    /// - Remark: Generated from `#/paths//v1/me/config/get(getConfig)`.
     internal func getConfig(
         query: Operations.GetConfig.Input.Query = .init(),
         headers: Operations.GetConfig.Input.Headers = .init()
@@ -1986,102 +1381,77 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Put Config
+    /// Change some of your settings, with the version you read: refused with `current` if another device of yours changed them since, or for a key that isn't an app.* name, or a value too big or of no kind core keeps. Your apps hear `config.updated`, each with its own view, and your machines' nodes write their files.
     ///
-    /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
-    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`, each with its own view.
-    ///
-    /// - Remark: HTTP `PUT /me/config`.
-    /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
-    internal func putConfig(
-        headers: Operations.PutConfig.Input.Headers = .init(),
-        body: Operations.PutConfig.Input.Body
-    ) async throws -> Operations.PutConfig.Output {
-        try await putConfig(Operations.PutConfig.Input(
+    /// - Remark: HTTP `PATCH /v1/me/config`.
+    /// - Remark: Generated from `#/paths//v1/me/config/patch(updateConfig)`.
+    internal func updateConfig(
+        headers: Operations.UpdateConfig.Input.Headers = .init(),
+        body: Operations.UpdateConfig.Input.Body
+    ) async throws -> Operations.UpdateConfig.Output {
+        try await updateConfig(Operations.UpdateConfig.Input(
             headers: headers,
             body: body
         ))
     }
-    /// List Devices
+    /// Your devices' keys, oldest first, each with whether it's in.
     ///
-    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
-    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
-    ///
-    /// - Remark: HTTP `GET /me/devices`.
-    /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
-    internal func listDevices(headers: Operations.ListDevices.Input.Headers = .init()) async throws -> Operations.ListDevices.Output {
-        try await listDevices(Operations.ListDevices.Input(headers: headers))
+    /// - Remark: HTTP `GET /v1/me/devices`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/get(listDevices)`.
+    internal func listDevices(
+        query: Operations.ListDevices.Input.Query = .init(),
+        headers: Operations.ListDevices.Input.Headers = .init()
+    ) async throws -> Operations.ListDevices.Output {
+        try await listDevices(Operations.ListDevices.Input(
+            query: query,
+            headers: headers
+        ))
     }
-    /// Add Device
+    /// This app's own key: it waits until one of your devices that's in lets it in. The same key again is the same device. A device's app only.
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
-    /// device that's in lets it in (POST …/join). The same key again is the same device. A new one that waits is
-    /// a push to your devices (James, thread 1018 [8594]), unless it's a key this sign-in already has a device
-    /// for (an app replacing its key, which its old key lets in at once). A device's app only; audited.
-    ///
-    /// - Remark: HTTP `POST /me/devices`.
-    /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
-    internal func addDevice(
-        headers: Operations.AddDevice.Input.Headers = .init(),
-        body: Operations.AddDevice.Input.Body
-    ) async throws -> Operations.AddDevice.Output {
-        try await addDevice(Operations.AddDevice.Input(
+    /// - Remark: HTTP `POST /v1/me/devices`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/post(createDevice)`.
+    internal func createDevice(
+        headers: Operations.CreateDevice.Input.Headers = .init(),
+        body: Operations.CreateDevice.Input.Body
+    ) async throws -> Operations.CreateDevice.Output {
+        try await createDevice(Operations.CreateDevice.Input(
             headers: headers,
             body: body
         ))
     }
-    /// Set Device
+    /// Whether a device shares its panes with your other devices that share.
     ///
-    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
-    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
-    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
-    /// audited.
-    ///
-    /// - Remark: HTTP `PUT /me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
-    internal func setDevice(
-        path: Operations.SetDevice.Input.Path,
-        headers: Operations.SetDevice.Input.Headers = .init(),
-        body: Operations.SetDevice.Input.Body
-    ) async throws -> Operations.SetDevice.Output {
-        try await setDevice(Operations.SetDevice.Input(
+    /// - Remark: HTTP `PATCH /v1/me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/patch(updateDevice)`.
+    internal func updateDevice(
+        path: Operations.UpdateDevice.Input.Path,
+        headers: Operations.UpdateDevice.Input.Headers = .init(),
+        body: Operations.UpdateDevice.Input.Body
+    ) async throws -> Operations.UpdateDevice.Output {
+        try await updateDevice(Operations.UpdateDevice.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Remove Device
+    /// Forget one of your devices' keys: whatever it let in leaves with it. A device's app only.
     ///
-    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
-    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
-    ///
-    /// - Remark: HTTP `DELETE /me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
-    internal func removeDevice(
-        path: Operations.RemoveDevice.Input.Path,
-        headers: Operations.RemoveDevice.Input.Headers = .init()
-    ) async throws -> Operations.RemoveDevice.Output {
-        try await removeDevice(Operations.RemoveDevice.Input(
+    /// - Remark: HTTP `DELETE /v1/me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/delete(deleteDevice)`.
+    internal func deleteDevice(
+        path: Operations.DeleteDevice.Input.Path,
+        headers: Operations.DeleteDevice.Input.Headers = .init()
+    ) async throws -> Operations.DeleteDevice.Output {
+        try await deleteDevice(Operations.DeleteDevice.Input(
             path: path,
             headers: headers
         ))
     }
-    /// Join Device
+    /// Let one of your devices in, signed by another that's in. A workspace's owners, through a device's app.
     ///
-    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
-    /// in), from another that's in: `signed` is `device.join` with its `ws`,
-    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
-    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
-    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
-    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
-    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
-    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
-    /// audited.
-    ///
-    /// - Remark: HTTP `POST /me/devices/{device}/join`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device}:join`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:join/post(joinDevice)`.
     internal func joinDevice(
         path: Operations.JoinDevice.Input.Path,
         headers: Operations.JoinDevice.Input.Headers = .init(),
@@ -2093,16 +1463,10 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Leave Device
+    /// Take one of your devices out everywhere (a lost phone), signed by any of yours that's in, this one too. A workspace's owners, through a device's app.
     ///
-    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
-    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
-    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
-    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
-    /// only, through a device's app; audited.
-    ///
-    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
-    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device}:leave`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:leave/post(leaveDevice)`.
     internal func leaveDevice(
         path: Operations.LeaveDevice.Input.Path,
         headers: Operations.LeaveDevice.Input.Headers = .init(),
@@ -2114,137 +1478,131 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// New Pairing
+    /// The machines you added from your devices, oldest first.
     ///
-    /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
-    /// It works once, for 10 minutes; the device gets its own app, which you can sign out on its own.
-    ///
-    /// - Remark: HTTP `POST /me/pairings`.
-    /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
-    internal func newPairing(
-        headers: Operations.NewPairing.Input.Headers = .init(),
-        body: Operations.NewPairing.Input.Body
-    ) async throws -> Operations.NewPairing.Output {
-        try await newPairing(Operations.NewPairing.Input(
-            headers: headers,
-            body: body
-        ))
-    }
-    /// My Progress
-    ///
-    /// Your days on the board, your current streak (in your time zone), decisions you've answered and
-    /// posts, for the looks you unlock. Invites come with sign-in.
-    ///
-    /// - Remark: HTTP `GET /me/progress`.
-    /// - Remark: Generated from `#/paths//me/progress/get(myProgress)`.
-    internal func myProgress(
-        query: Operations.MyProgress.Input.Query = .init(),
-        headers: Operations.MyProgress.Input.Headers = .init()
-    ) async throws -> Operations.MyProgress.Output {
-        try await myProgress(Operations.MyProgress.Input(
+    /// - Remark: HTTP `GET /v1/me/machines`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/get(listMyMachines)`.
+    internal func listMyMachines(
+        query: Operations.ListMyMachines.Input.Query = .init(),
+        headers: Operations.ListMyMachines.Input.Headers = .init()
+    ) async throws -> Operations.ListMyMachines.Output {
+        try await listMyMachines(Operations.ListMyMachines.Input(
             query: query,
             headers: headers
         ))
     }
-    /// Register Push
+    /// Add a machine of yours, from this device's app: core makes it, and its node's token, shown this once. A workspace's members, not guests; at most 5 machines each.
     ///
-    /// This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
-    /// is the same as once.
-    ///
-    /// - Remark: HTTP `POST /me/push`.
-    /// - Remark: Generated from `#/paths//me/push/post(registerPush)`.
-    internal func registerPush(
-        headers: Operations.RegisterPush.Input.Headers = .init(),
-        body: Operations.RegisterPush.Input.Body
-    ) async throws -> Operations.RegisterPush.Output {
-        try await registerPush(Operations.RegisterPush.Input(
+    /// - Remark: HTTP `POST /v1/me/machines`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/post(createMyMachine)`.
+    internal func createMyMachine(
+        headers: Operations.CreateMyMachine.Input.Headers = .init(),
+        body: Operations.CreateMyMachine.Input.Body
+    ) async throws -> Operations.CreateMyMachine.Output {
+        try await createMyMachine(Operations.CreateMyMachine.Input(
             headers: headers,
             body: body
         ))
     }
-    /// Get Themes
+    /// Take a machine you added away: its node's token stops working at once. Its name stays yours, to add it again.
     ///
-    /// Your own themes, each its whole file. The built-in ones are in the apps (the repo's themes/).
-    ///
-    /// - Remark: HTTP `GET /me/themes`.
-    /// - Remark: Generated from `#/paths//me/themes/get(getThemes)`.
-    internal func getThemes(headers: Operations.GetThemes.Input.Headers = .init()) async throws -> Operations.GetThemes.Output {
-        try await getThemes(Operations.GetThemes.Input(headers: headers))
+    /// - Remark: HTTP `DELETE /v1/me/machines/{machine}`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/{machine}/delete(deleteMyMachine)`.
+    internal func deleteMyMachine(
+        path: Operations.DeleteMyMachine.Input.Path,
+        headers: Operations.DeleteMyMachine.Input.Headers = .init()
+    ) async throws -> Operations.DeleteMyMachine.Output {
+        try await deleteMyMachine(Operations.DeleteMyMachine.Input(
+            path: path,
+            headers: headers
+        ))
     }
-    /// Put Theme
+    /// A one-time code to sign a new device in as you: show its link as a QR.
     ///
-    /// Add or change one of your themes, with the version you read: 409 with `current` if it moved on; 400 for
-    /// a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't `theme_id`, or a
-    /// built-in's id. Your apps get `themes.updated`.
+    /// - Remark: HTTP `POST /v1/me/pairings`.
+    /// - Remark: Generated from `#/paths//v1/me/pairings/post(createPairing)`.
+    internal func createPairing(
+        headers: Operations.CreatePairing.Input.Headers = .init(),
+        body: Operations.CreatePairing.Input.Body
+    ) async throws -> Operations.CreatePairing.Output {
+        try await createPairing(Operations.CreatePairing.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Your days on the board, your streak, decisions answered and posts, for the looks you unlock.
     ///
-    /// - Remark: HTTP `PUT /me/themes/{theme_id}`.
-    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/put(putTheme)`.
-    internal func putTheme(
-        path: Operations.PutTheme.Input.Path,
-        headers: Operations.PutTheme.Input.Headers = .init(),
-        body: Operations.PutTheme.Input.Body
-    ) async throws -> Operations.PutTheme.Output {
-        try await putTheme(Operations.PutTheme.Input(
+    /// - Remark: HTTP `GET /v1/me/progress`.
+    /// - Remark: Generated from `#/paths//v1/me/progress/get(getMyProgress)`.
+    internal func getMyProgress(
+        query: Operations.GetMyProgress.Input.Query = .init(),
+        headers: Operations.GetMyProgress.Input.Headers = .init()
+    ) async throws -> Operations.GetMyProgress.Output {
+        try await getMyProgress(Operations.GetMyProgress.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// This phone's APNs token, so core can notify you. Sending it again is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/me/pushTokens`.
+    /// - Remark: Generated from `#/paths//v1/me/pushTokens/post(createPushToken)`.
+    internal func createPushToken(
+        headers: Operations.CreatePushToken.Input.Headers = .init(),
+        body: Operations.CreatePushToken.Input.Body
+    ) async throws -> Operations.CreatePushToken.Output {
+        try await createPushToken(Operations.CreatePushToken.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Your own themes, each its whole file, by id.
+    ///
+    /// - Remark: HTTP `GET /v1/me/themes`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/get(listThemes)`.
+    internal func listThemes(
+        query: Operations.ListThemes.Input.Query = .init(),
+        headers: Operations.ListThemes.Input.Headers = .init()
+    ) async throws -> Operations.ListThemes.Output {
+        try await listThemes(Operations.ListThemes.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Add or change one of your themes, with the version you read: refused with `current` if they moved on, and for a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't this one, or a built-in's id. Your apps hear `themes.updated`.
+    ///
+    /// - Remark: HTTP `PATCH /v1/me/themes/{theme}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/patch(updateTheme)`.
+    internal func updateTheme(
+        path: Operations.UpdateTheme.Input.Path,
+        headers: Operations.UpdateTheme.Input.Headers = .init(),
+        body: Operations.UpdateTheme.Input.Body
+    ) async throws -> Operations.UpdateTheme.Output {
+        try await updateTheme(Operations.UpdateTheme.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Delete Theme
+    /// Delete one of your themes, with the version you read: refused with `current` if they moved on.
     ///
-    /// Delete one of your themes, with the version you read: 409 with `current` if it moved on.
-    ///
-    /// - Remark: HTTP `DELETE /me/themes/{theme_id}`.
-    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/delete(deleteTheme)`.
+    /// - Remark: HTTP `DELETE /v1/me/themes/{theme}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/delete(deleteTheme)`.
     internal func deleteTheme(
         path: Operations.DeleteTheme.Input.Path,
-        headers: Operations.DeleteTheme.Input.Headers = .init(),
-        body: Operations.DeleteTheme.Input.Body
+        query: Operations.DeleteTheme.Input.Query = .init(),
+        headers: Operations.DeleteTheme.Input.Headers = .init()
     ) async throws -> Operations.DeleteTheme.Output {
         try await deleteTheme(Operations.DeleteTheme.Input(
             path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Todos
-    ///
-    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day:
-    /// those open at its end, then those done in it. Each in your order.
-    ///
-    /// - Remark: HTTP `GET /me/todos`.
-    /// - Remark: Generated from `#/paths//me/todos/get(listTodos)`.
-    internal func listTodos(
-        query: Operations.ListTodos.Input.Query,
-        headers: Operations.ListTodos.Input.Headers = .init()
-    ) async throws -> Operations.ListTodos.Output {
-        try await listTodos(Operations.ListTodos.Input(
             query: query,
             headers: headers
         ))
     }
-    /// New Todo
+    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how many were open at its end. Days with neither are left out.
     ///
-    /// A todo, after the last of yours (or after `after`). Your apps get `today.updated`.
-    ///
-    /// - Remark: HTTP `POST /me/todos`.
-    /// - Remark: Generated from `#/paths//me/todos/post(newTodo)`.
-    internal func newTodo(
-        headers: Operations.NewTodo.Input.Headers = .init(),
-        body: Operations.NewTodo.Input.Body
-    ) async throws -> Operations.NewTodo.Output {
-        try await newTodo(Operations.NewTodo.Input(
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Todo Days
-    ///
-    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how
-    /// many were open at its end. Days with neither are left out.
-    ///
-    /// - Remark: HTTP `GET /me/todos/days`.
-    /// - Remark: Generated from `#/paths//me/todos/days/get(listTodoDays)`.
+    /// - Remark: HTTP `GET /v1/me/todoDays`.
+    /// - Remark: Generated from `#/paths//v1/me/todoDays/get(listTodoDays)`.
     internal func listTodoDays(
         query: Operations.ListTodoDays.Input.Query,
         headers: Operations.ListTodoDays.Input.Headers = .init()
@@ -2254,29 +1612,51 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Edit Todo
+    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day: those open at its end, then those done in it. Each in your order.
     ///
-    /// Change its text or link, tick or untick it (`done`), or move it before or after another of yours.
+    /// - Remark: HTTP `GET /v1/me/todos`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/get(listTodos)`.
+    internal func listTodos(
+        query: Operations.ListTodos.Input.Query,
+        headers: Operations.ListTodos.Input.Headers = .init()
+    ) async throws -> Operations.ListTodos.Output {
+        try await listTodos(Operations.ListTodos.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A todo, after the last of yours or after another. Your apps get today.updated.
     ///
-    /// - Remark: HTTP `PATCH /me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//me/todos/{todo}/patch(editTodo)`.
-    internal func editTodo(
-        path: Operations.EditTodo.Input.Path,
-        headers: Operations.EditTodo.Input.Headers = .init(),
-        body: Operations.EditTodo.Input.Body
-    ) async throws -> Operations.EditTodo.Output {
-        try await editTodo(Operations.EditTodo.Input(
+    /// - Remark: HTTP `POST /v1/me/todos`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/post(createTodo)`.
+    internal func createTodo(
+        headers: Operations.CreateTodo.Input.Headers = .init(),
+        body: Operations.CreateTodo.Input.Body
+    ) async throws -> Operations.CreateTodo.Output {
+        try await createTodo(Operations.CreateTodo.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change its text or link, tick or untick it, or move it before or after another of yours.
+    ///
+    /// - Remark: HTTP `PATCH /v1/me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/patch(updateTodo)`.
+    internal func updateTodo(
+        path: Operations.UpdateTodo.Input.Path,
+        headers: Operations.UpdateTodo.Input.Headers = .init(),
+        body: Operations.UpdateTodo.Input.Body
+    ) async throws -> Operations.UpdateTodo.Output {
+        try await updateTodo(Operations.UpdateTodo.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Delete Todo
+    /// Delete a todo: gone, from history too.
     ///
-    /// Gone, from history too.
-    ///
-    /// - Remark: HTTP `DELETE /me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//me/todos/{todo}/delete(deleteTodo)`.
+    /// - Remark: HTTP `DELETE /v1/me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/delete(deleteTodo)`.
     internal func deleteTodo(
         path: Operations.DeleteTodo.Input.Path,
         headers: Operations.DeleteTodo.Input.Headers = .init()
@@ -2286,33 +1666,51 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Pair
+    /// Every extension you can install, from the catalogues of the workspaces you're in: what it adds, its settings.
     ///
-    /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
-    /// token needed to ask; wrong codes count against the address, like unknown tokens.
-    ///
-    /// - Remark: HTTP `POST /pair`.
-    /// - Remark: Generated from `#/paths//pair/post(pair)`.
-    internal func pair(
-        headers: Operations.Pair.Input.Headers = .init(),
-        body: Operations.Pair.Input.Body
-    ) async throws -> Operations.Pair.Output {
-        try await pair(Operations.Pair.Input(
-            headers: headers,
-            body: body
+    /// - Remark: HTTP `GET /v1/packages`.
+    /// - Remark: Generated from `#/paths//v1/packages/get(listPackages)`.
+    internal func listPackages(
+        query: Operations.ListPackages.Input.Query = .init(),
+        headers: Operations.ListPackages.Input.Headers = .init()
+    ) async throws -> Operations.ListPackages.Output {
+        try await listPackages(Operations.ListPackages.Input(
+            query: query,
+            headers: headers
         ))
     }
-    /// List Workspaces
+    /// A package's approved versions, newest first, and the newer ones that wait for an owner's OK.
     ///
-    /// - Remark: HTTP `GET /workspaces`.
-    /// - Remark: Generated from `#/paths//workspaces/get(listWorkspaces)`.
-    internal func listWorkspaces(headers: Operations.ListWorkspaces.Input.Headers = .init()) async throws -> Operations.ListWorkspaces.Output {
-        try await listWorkspaces(Operations.ListWorkspaces.Input(headers: headers))
+    /// - Remark: HTTP `GET /v1/packages/{package}/versions`.
+    /// - Remark: Generated from `#/paths//v1/packages/{package}/versions/get(listPackageVersions)`.
+    internal func listPackageVersions(
+        path: Operations.ListPackageVersions.Input.Path,
+        query: Operations.ListPackageVersions.Input.Query = .init(),
+        headers: Operations.ListPackageVersions.Input.Headers = .init()
+    ) async throws -> Operations.ListPackageVersions.Output {
+        try await listPackageVersions(Operations.ListPackageVersions.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
     }
-    /// Get Workspace
+    /// The workspaces you're in, each with your role.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/get(getWorkspace)`.
+    /// - Remark: HTTP `GET /v1/workspaces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/get(listWorkspaces)`.
+    internal func listWorkspaces(
+        query: Operations.ListWorkspaces.Input.Query = .init(),
+        headers: Operations.ListWorkspaces.Input.Headers = .init()
+    ) async throws -> Operations.ListWorkspaces.Output {
+        try await listWorkspaces(Operations.ListWorkspaces.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// One workspace you're in, with your role.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/get(getWorkspace)`.
     internal func getWorkspace(
         path: Operations.GetWorkspace.Input.Path,
         headers: Operations.GetWorkspace.Input.Headers = .init()
@@ -2322,42 +1720,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List Agents
+    /// The workspace's agents and their settings, by handle.
     ///
-    /// The workspace's agents (not their sessions, unless one is registered) and their settings, by handle.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/get(listAgents)`.
     internal func listAgents(
         path: Operations.ListAgents.Input.Path,
+        query: Operations.ListAgents.Input.Query = .init(),
         headers: Operations.ListAgents.Input.Headers = .init()
     ) async throws -> Operations.ListAgents.Output {
         try await listAgents(Operations.ListAgents.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
-    /// Unregistered Agents
+    /// One agent and its settings.
     ///
-    /// Agents that post under their name but that nothing wakes (no machine and folder in the registry), each
-    /// with where it seems to run (#board-eng [7940]). Register one (PUT …/agents/{handle}/registration, or
-    /// `pointman agents register`) and a mention wakes it there.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/unregistered`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/unregistered/get(unregisteredAgents)`.
-    internal func unregisteredAgents(
-        path: Operations.UnregisteredAgents.Input.Path,
-        headers: Operations.UnregisteredAgents.Input.Headers = .init()
-    ) async throws -> Operations.UnregisteredAgents.Output {
-        try await unregisteredAgents(Operations.UnregisteredAgents.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get Agent
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/get(getAgent)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/get(getAgent)`.
     internal func getAgent(
         path: Operations.GetAgent.Input.Path,
         headers: Operations.GetAgent.Input.Headers = .init()
@@ -2367,34 +1748,83 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Edit Agent
+    /// Change an agent's settings: owners and admins. Its next wake has them.
     ///
-    /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
-    /// must be an agent profile in the workspace's catalogue. `notes`, at most 4000 characters ("" or null clears
-    /// them), reach its next wake. `voice` is one agent's in a workspace: 409 naming the agent that has it.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
-    internal func editAgent(
-        path: Operations.EditAgent.Input.Path,
-        headers: Operations.EditAgent.Input.Headers = .init(),
-        body: Operations.EditAgent.Input.Body
-    ) async throws -> Operations.EditAgent.Output {
-        try await editAgent(Operations.EditAgent.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/agents/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/patch(updateAgent)`.
+    internal func updateAgent(
+        path: Operations.UpdateAgent.Input.Path,
+        headers: Operations.UpdateAgent.Input.Headers = .init(),
+        body: Operations.UpdateAgent.Input.Body
+    ) async throws -> Operations.UpdateAgent.Output {
+        try await updateAgent(Operations.UpdateAgent.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Register Agent
+    /// Give an agent a behaviour, one of the workspace's MCP servers, or a claude.ai connector: owners and admins.
     ///
-    /// Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
-    /// machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
-    /// member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
-    /// register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:grant`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:grant/post(grantAgentExtension)`.
+    internal func grantAgentExtension(
+        path: Operations.GrantAgentExtension.Input.Path,
+        headers: Operations.GrantAgentExtension.Input.Headers = .init(),
+        body: Operations.GrantAgentExtension.Input.Body
+    ) async throws -> Operations.GrantAgentExtension.Output {
+        try await grantAgentExtension(Operations.GrantAgentExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Take one away from an agent, as granting gives it.
     ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/agents/{handle}/registration`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/registration/put(registerAgent)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:revoke/post(revokeAgentExtension)`.
+    internal func revokeAgentExtension(
+        path: Operations.RevokeAgentExtension.Input.Path,
+        headers: Operations.RevokeAgentExtension.Input.Headers = .init(),
+        body: Operations.RevokeAgentExtension.Input.Body
+    ) async throws -> Operations.RevokeAgentExtension.Output {
+        try await revokeAgentExtension(Operations.RevokeAgentExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Which conversation an agent is, where, and whether it's open now: owners and admins.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}/session`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/session/get(getAgentSession)`.
+    internal func getAgentSession(
+        path: Operations.GetAgentSession.Input.Path,
+        headers: Operations.GetAgentSession.Input.Headers = .init()
+    ) async throws -> Operations.GetAgentSession.Output {
+        try await getAgentSession(Operations.GetAgentSession.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Move an agent's session into a node, on its machine or another: a job for the node it runs on. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:move/post(moveAgent)`.
+    internal func moveAgent(
+        path: Operations.MoveAgent.Input.Path,
+        headers: Operations.MoveAgent.Input.Headers = .init(),
+        body: Operations.MoveAgent.Input.Body
+    ) async throws -> Operations.MoveAgent.Output {
+        try await moveAgent(Operations.MoveAgent.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:register/post(registerAgent)`.
     internal func registerAgent(
         path: Operations.RegisterAgent.Input.Path,
         headers: Operations.RegisterAgent.Input.Headers = .init(),
@@ -2406,31 +1836,10 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Agent Session
+    /// Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and admins.
     ///
-    /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
-    /// move` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when
-    /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
-    /// asks as you).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}/session`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/session/get(agentSession)`.
-    internal func agentSession(
-        path: Operations.AgentSession.Input.Path,
-        headers: Operations.AgentSession.Input.Headers = .init()
-    ) async throws -> Operations.AgentSession.Output {
-        try await agentSession(Operations.AgentSession.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Api Calls
-    ///
-    /// Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
-    /// a day passes with none. Owners and admins.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/apiCalls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/apiCalls/get(listApiCalls)`.
     internal func listApiCalls(
         path: Operations.ListApiCalls.Input.Path,
         query: Operations.ListApiCalls.Input.Query = .init(),
@@ -2442,12 +1851,10 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List Approvals
+    /// Commands on machines asking to act as you, newest first (the last 100).
     ///
-    /// Commands on machines asking to act as you, newest first (`state=pending`: those waiting on you).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/approvals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/get(listApprovals)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/get(listApprovals)`.
     internal func listApprovals(
         path: Operations.ListApprovals.Input.Path,
         query: Operations.ListApprovals.Input.Query = .init(),
@@ -2459,10 +1866,10 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get Approval
+    /// One of your cards, as it is now.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/approvals/{aid}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/get(getApproval)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals/{approval}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}/get(getApproval)`.
     internal func getApproval(
         path: Operations.GetApproval.Input.Path,
         headers: Operations.GetApproval.Input.Headers = .init()
@@ -2472,64 +1879,55 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Approve
+    /// Approve it, signed by one of your devices that's in: then its calls run as you, up to its limit, for 2 minutes. A setup or upgrade card's calls core runs at once, before it answers.
     ///
-    /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
-    /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    /// as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
-    /// at once, before it answers (`calls` has each one's status), and its spawn goes on.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.
-    internal func approve(
-        path: Operations.Approve.Input.Path,
-        headers: Operations.Approve.Input.Headers = .init(),
-        body: Operations.Approve.Input.Body
-    ) async throws -> Operations.Approve.Output {
-        try await approve(Operations.Approve.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:approve/post(approveApproval)`.
+    internal func approveApproval(
+        path: Operations.ApproveApproval.Input.Path,
+        headers: Operations.ApproveApproval.Input.Headers = .init(),
+        body: Operations.ApproveApproval.Input.Body
+    ) async throws -> Operations.ApproveApproval.Output {
+        try await approveApproval(Operations.ApproveApproval.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Deny
+    /// Turn it down. No signature: it grants nothing.
     ///
-    /// Turn it down (no signature needed: it grants nothing).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/deny`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/deny/post(deny)`.
-    internal func deny(
-        path: Operations.Deny.Input.Path,
-        headers: Operations.Deny.Input.Headers = .init()
-    ) async throws -> Operations.Deny.Output {
-        try await deny(Operations.Deny.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:deny`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:deny/post(denyApproval)`.
+    internal func denyApproval(
+        path: Operations.DenyApproval.Input.Path,
+        headers: Operations.DenyApproval.Input.Headers = .init(),
+        body: Operations.DenyApproval.Input.Body
+    ) async throws -> Operations.DenyApproval.Output {
+        try await denyApproval(Operations.DenyApproval.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
-    /// List At Work
+    /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
     ///
-    /// Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
-    /// (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/at-work`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/get(listAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/get(listAtWork)`.
     internal func listAtWork(
         path: Operations.ListAtWork.Input.Path,
+        query: Operations.ListAtWork.Input.Query = .init(),
         headers: Operations.ListAtWork.Input.Headers = .init()
     ) async throws -> Operations.ListAtWork.Output {
         try await listAtWork(Operations.ListAtWork.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
-    /// Get At Work
+    /// One agent at work: its busiest row. Not found once it's stopped.
     ///
-    /// One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once
-    /// it's stopped.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/at-work/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/{handle}/get(getAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work/{agent}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/{agent}/get(getAtWork)`.
     internal func getAtWork(
         path: Operations.GetAtWork.Input.Path,
         headers: Operations.GetAtWork.Input.Headers = .init()
@@ -2539,31 +1937,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List Audit
+    /// Who did what, newest first. A workspace's owners and admins.
     ///
-    /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
-    /// tokens, machines approved, secrets revoked, agents spawned, runs stopped. Owners and admins only.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/audit`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/audit/get(listAudit)`.
-    internal func listAudit(
-        path: Operations.ListAudit.Input.Path,
-        query: Operations.ListAudit.Input.Query = .init(),
-        headers: Operations.ListAudit.Input.Headers = .init()
-    ) async throws -> Operations.ListAudit.Output {
-        try await listAudit(Operations.ListAudit.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/auditEvents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/auditEvents/get(listAuditEvents)`.
+    internal func listAuditEvents(
+        path: Operations.ListAuditEvents.Input.Path,
+        query: Operations.ListAuditEvents.Input.Query = .init(),
+        headers: Operations.ListAuditEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListAuditEvents.Output {
+        try await listAuditEvents(Operations.ListAuditEvents.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// List Available
+    /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
-    /// Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then
-    /// agents that would answer now (working, live, or woken by a node when mentioned), then the rest.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/available`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/available/get(listAvailable)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/available`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/available/get(listAvailable)`.
     internal func listAvailable(
         path: Operations.ListAvailable.Input.Path,
         query: Operations.ListAvailable.Input.Query = .init(),
@@ -2575,67 +1967,68 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List Channels
+    /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
     ///
-    /// Channels you can see in the workspace, and your DMs, most recently active first, each with
-    /// what's unread for you and its newest post.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/get(listChannels)`.
     internal func listChannels(
         path: Operations.ListChannels.Input.Path,
+        query: Operations.ListChannels.Input.Query = .init(),
         headers: Operations.ListChannels.Input.Headers = .init()
     ) async throws -> Operations.ListChannels.Output {
         try await listChannels(Operations.ListChannels.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
-    /// New Channel
+    /// A new channel, open to the workspace (not for guests).
     ///
-    /// A new channel in the workspace (not for guests).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
-    internal func newChannel(
-        path: Operations.NewChannel.Input.Path,
-        headers: Operations.NewChannel.Input.Headers = .init(),
-        body: Operations.NewChannel.Input.Body
-    ) async throws -> Operations.NewChannel.Output {
-        try await newChannel(Operations.NewChannel.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/post(createChannel)`.
+    internal func createChannel(
+        path: Operations.CreateChannel.Input.Path,
+        headers: Operations.CreateChannel.Input.Headers = .init(),
+        body: Operations.CreateChannel.Input.Body
+    ) async throws -> Operations.CreateChannel.Output {
+        try await createChannel(Operations.CreateChannel.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Edit Channel
+    /// One channel.
     ///
-    /// Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old
-    /// name still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel
-    /// has it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/get(getChannel)`.
+    internal func getChannel(
+        path: Operations.GetChannel.Input.Path,
+        headers: Operations.GetChannel.Input.Headers = .init()
+    ) async throws -> Operations.GetChannel.Output {
+        try await getChannel(Operations.GetChannel.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
     ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/channels/{ch}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/patch(editChannel)`.
-    internal func editChannel(
-        path: Operations.EditChannel.Input.Path,
-        headers: Operations.EditChannel.Input.Headers = .init(),
-        body: Operations.EditChannel.Input.Body
-    ) async throws -> Operations.EditChannel.Output {
-        try await editChannel(Operations.EditChannel.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/patch(updateChannel)`.
+    internal func updateChannel(
+        path: Operations.UpdateChannel.Input.Path,
+        headers: Operations.UpdateChannel.Input.Headers = .init(),
+        body: Operations.UpdateChannel.Input.Body
+    ) async throws -> Operations.UpdateChannel.Output {
+        try await updateChannel(Operations.UpdateChannel.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Delete Channel
+    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
     ///
-    /// Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the
-    /// inbox, search and counts, and posting in it is a 404, until an owner or admin restores it (…/restore). Its
-    /// name is free for a new channel meanwhile. A project's channel isn't deleted while the project names it
-    /// (409): give the project another first. Everyone gets a channel.deleted.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/channels/{channel}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/delete(deleteChannel)`.
     internal func deleteChannel(
         path: Operations.DeleteChannel.Input.Path,
         headers: Operations.DeleteChannel.Input.Headers = .init()
@@ -2645,99 +2038,55 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Channel Mentions
+    /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
-    /// Your unread posts that @mention you in a channel, oldest first: the ones its `mentions` counts, so its badge
-    /// can open the first and then the next (MB-611). `thread` keeps one thread's.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/mentions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/mentions/get(channelMentions)`.
-    internal func channelMentions(
-        path: Operations.ChannelMentions.Input.Path,
-        query: Operations.ChannelMentions.Input.Query = .init(),
-        headers: Operations.ChannelMentions.Input.Headers = .init()
-    ) async throws -> Operations.ChannelMentions.Output {
-        try await channelMentions(Operations.ChannelMentions.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}/mentions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/mentions/get(listUnreadMentions)`.
+    internal func listUnreadMentions(
+        path: Operations.ListUnreadMentions.Input.Path,
+        query: Operations.ListUnreadMentions.Input.Query = .init(),
+        headers: Operations.ListUnreadMentions.Input.Headers = .init()
+    ) async throws -> Operations.ListUnreadMentions.Output {
+        try await listUnreadMentions(Operations.ListUnreadMentions.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Read Channel
+    /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
     ///
-    /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
-    /// newest post.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/read`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/read/post(readChannel)`.
-    internal func readChannel(
-        path: Operations.ReadChannel.Input.Path,
-        headers: Operations.ReadChannel.Input.Headers = .init(),
-        body: Operations.ReadChannel.Input.Body? = nil
-    ) async throws -> Operations.ReadChannel.Output {
-        try await readChannel(Operations.ReadChannel.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/readState/patch(updateChannelReadState)`.
+    internal func updateChannelReadState(
+        path: Operations.UpdateChannelReadState.Input.Path,
+        headers: Operations.UpdateChannelReadState.Input.Headers = .init(),
+        body: Operations.UpdateChannelReadState.Input.Body
+    ) async throws -> Operations.UpdateChannelReadState.Output {
+        try await updateChannelReadState(Operations.UpdateChannelReadState.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Restore Channel
+    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
     ///
-    /// Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its
-    /// name since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/restore`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/restore/post(restoreChannel)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels/{channel}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}:restore/post(restoreChannel)`.
     internal func restoreChannel(
         path: Operations.RestoreChannel.Input.Path,
-        headers: Operations.RestoreChannel.Input.Headers = .init()
+        headers: Operations.RestoreChannel.Input.Headers = .init(),
+        body: Operations.RestoreChannel.Input.Body
     ) async throws -> Operations.RestoreChannel.Output {
         try await restoreChannel(Operations.RestoreChannel.Input(
             path: path,
-            headers: headers
-        ))
-    }
-    /// List Threads
-    ///
-    /// A channel's threads, the latest activity first, each with what's unread for you.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/threads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/get(listThreads)`.
-    internal func listThreads(
-        path: Operations.ListThreads.Input.Path,
-        query: Operations.ListThreads.Input.Query = .init(),
-        headers: Operations.ListThreads.Input.Headers = .init()
-    ) async throws -> Operations.ListThreads.Output {
-        try await listThreads(Operations.ListThreads.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// New Thread
-    ///
-    /// Start a thread with its first post.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/threads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/post(newThread)`.
-    internal func newThread(
-        path: Operations.NewThread.Input.Path,
-        headers: Operations.NewThread.Input.Headers = .init(),
-        body: Operations.NewThread.Input.Body
-    ) async throws -> Operations.NewThread.Output {
-        try await newThread(Operations.NewThread.Input(
-            path: path,
             headers: headers,
             body: body
         ))
     }
-    /// List Commands
+    /// What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
     ///
-    /// What typing "/" in a composer offers: each command, its arguments, and the choices each has
-    /// now (the machines, folders and agents there are).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/commands`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/get(listCommands)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/commands`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/get(listCommands)`.
     internal func listCommands(
         path: Operations.ListCommands.Input.Path,
         headers: Operations.ListCommands.Input.Headers = .init()
@@ -2747,17 +2096,10 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Run Command
+    /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
     ///
-    /// Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
-    /// in a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and
-    /// posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
-    /// /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
-    /// token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
-    /// answers its setup card in `setup` (approvals.py).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/commands/{command}:run`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/{command}:run/post(runCommand)`.
     internal func runCommand(
         path: Operations.RunCommand.Input.Path,
         headers: Operations.RunCommand.Input.Headers = .init(),
@@ -2769,1583 +2111,10 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Open Dm
+    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
-    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
-    /// in the workspace.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/dms`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/dms/post(openDm)`.
-    internal func openDm(
-        path: Operations.OpenDm.Input.Path,
-        headers: Operations.OpenDm.Input.Headers = .init(),
-        body: Operations.OpenDm.Input.Body
-    ) async throws -> Operations.OpenDm.Output {
-        try await openDm(Operations.OpenDm.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Docs
-    ///
-    /// The docs and their pages: a link to a doc on GitHub (`github_url`, `#anchors` too) opens
-    /// `page_url` in the app.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/docs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/get(listDocs)`.
-    internal func listDocs(
-        path: Operations.ListDocs.Input.Path,
-        headers: Operations.ListDocs.Input.Headers = .init()
-    ) async throws -> Operations.ListDocs.Output {
-        try await listDocs(Operations.ListDocs.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Publish Docs
-    ///
-    /// Build the docs from main and publish the pages that changed, through the Spacesheep
-    /// integration (as on every push to main that changes them).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/docs/publish`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/publish/post(publishDocs)`.
-    internal func publishDocs(
-        path: Operations.PublishDocs.Input.Path,
-        headers: Operations.PublishDocs.Input.Headers = .init()
-    ) async throws -> Operations.PublishDocs.Output {
-        try await publishDocs(Operations.PublishDocs.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Open Engagement
-    ///
-    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/engagements`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/post(openEngagement)`.
-    internal func openEngagement(
-        path: Operations.OpenEngagement.Input.Path,
-        headers: Operations.OpenEngagement.Input.Headers = .init(),
-        body: Operations.OpenEngagement.Input.Body
-    ) async throws -> Operations.OpenEngagement.Output {
-        try await openEngagement(Operations.OpenEngagement.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Close Engagement
-    ///
-    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/engagements/{eng}/close`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/{eng}/close/post(closeEngagement)`.
-    internal func closeEngagement(
-        path: Operations.CloseEngagement.Input.Path,
-        headers: Operations.CloseEngagement.Input.Headers = .init(),
-        body: Operations.CloseEngagement.Input.Body
-    ) async throws -> Operations.CloseEngagement.Output {
-        try await closeEngagement(Operations.CloseEngagement.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Events
-    ///
-    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
-    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
-    /// the stream get the same events pushed (`event` frames).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
-    internal func listEvents(
-        path: Operations.ListEvents.Input.Path,
-        query: Operations.ListEvents.Input.Query = .init(),
-        headers: Operations.ListEvents.Input.Headers = .init()
-    ) async throws -> Operations.ListEvents.Output {
-        try await listEvents(Operations.ListEvents.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// List Workspace Extensions
-    ///
-    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
-    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
-    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
-    /// types each understands and what opens them.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
-    internal func listWorkspaceExtensions(
-        path: Operations.ListWorkspaceExtensions.Input.Path,
-        headers: Operations.ListWorkspaceExtensions.Input.Headers = .init()
-    ) async throws -> Operations.ListWorkspaceExtensions.Output {
-        try await listWorkspaceExtensions(Operations.ListWorkspaceExtensions.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Add To Catalogue
-    ///
-    /// Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
-    /// workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
-    /// extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
-    /// from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
-    internal func addToCatalogue(
-        path: Operations.AddToCatalogue.Input.Path,
-        headers: Operations.AddToCatalogue.Input.Headers = .init(),
-        body: Operations.AddToCatalogue.Input.Body
-    ) async throws -> Operations.AddToCatalogue.Output {
-        try await addToCatalogue(Operations.AddToCatalogue.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Remove Extension
-    ///
-    /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
-    /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
-    /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
-    internal func removeExtension(
-        path: Operations.RemoveExtension.Input.Path,
-        headers: Operations.RemoveExtension.Input.Headers = .init()
-    ) async throws -> Operations.RemoveExtension.Output {
-        try await removeExtension(Operations.RemoveExtension.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Install Extension
-    ///
-    /// Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
-    /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
-    /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
-    /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
-    /// node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
-    /// as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
-    /// publisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, "Dependencies").
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
-    internal func installExtension(
-        path: Operations.InstallExtension.Input.Path,
-        headers: Operations.InstallExtension.Input.Headers = .init(),
-        body: Operations.InstallExtension.Input.Body
-    ) async throws -> Operations.InstallExtension.Output {
-        try await installExtension(Operations.InstallExtension.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Start Sign In
-    ///
-    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216), on the one machine
-    /// `nodes` comes down to: its node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any
-    /// device), then send what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed,
-    /// never shown. Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
-    /// for the whole workspace, or an OAuth MCP server's (one made with PUT, or a packaged one like Spacesheep), yours,
-    /// whose link a node makes (within 20 seconds; else follow `job`). Core picks that node from `nodes` ("all" when
-    /// left out): one the server is on, there now, and not signed in yet if it can. Once it's done, your tokens work
-    /// on every machine the server is on, those that join later too, and the list's `signed_in` has them.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
-    internal func startSignIn(
-        path: Operations.StartSignIn.Input.Path,
-        headers: Operations.StartSignIn.Input.Headers = .init(),
-        body: Operations.StartSignIn.Input.Body
-    ) async throws -> Operations.StartSignIn.Output {
-        try await startSignIn(Operations.StartSignIn.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Uninstall Extension
-    ///
-    /// Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
-    /// every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
-    /// installed it; one its person installed stays.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
-    internal func uninstallExtension(
-        path: Operations.UninstallExtension.Input.Path,
-        headers: Operations.UninstallExtension.Input.Headers = .init(),
-        body: Operations.UninstallExtension.Input.Body
-    ) async throws -> Operations.UninstallExtension.Output {
-        try await uninstallExtension(Operations.UninstallExtension.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Put Mcp Server
-    ///
-    /// An MCP server for the workspace's agents (owners and admins, or one of the workspace's nodes: `pm add
-    /// --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
-    /// headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
-    /// "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
-    /// (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
-    /// that agent's MCP config again and restarts its session when it's next idle.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
-    internal func putMcpServer(
-        path: Operations.PutMcpServer.Input.Path,
-        headers: Operations.PutMcpServer.Input.Headers = .init(),
-        body: Operations.PutMcpServer.Input.Body
-    ) async throws -> Operations.PutMcpServer.Output {
-        try await putMcpServer(Operations.PutMcpServer.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Grant Extension
-    ///
-    /// Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
-    /// workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
-    /// it's idle. 404 for a name that's none of those.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/put(grantExtension)`.
-    internal func grantExtension(
-        path: Operations.GrantExtension.Input.Path,
-        headers: Operations.GrantExtension.Input.Headers = .init()
-    ) async throws -> Operations.GrantExtension.Output {
-        try await grantExtension(Operations.GrantExtension.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Revoke Extension
-    ///
-    /// Take an extension away from an agent (owners and admins), as PUT gives it.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{name}/agents/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/delete(revokeExtension)`.
-    internal func revokeExtension(
-        path: Operations.RevokeExtension.Input.Path,
-        headers: Operations.RevokeExtension.Input.Headers = .init()
-    ) async throws -> Operations.RevokeExtension.Output {
-        try await revokeExtension(Operations.RevokeExtension.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Files
-    ///
-    /// Files you can see in the workspace, the most recently changed first, each with its latest
-    /// version. Filter by kind, project (slug), or words in the name or path.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/get(listFiles)`.
-    internal func listFiles(
-        path: Operations.ListFiles.Input.Path,
-        query: Operations.ListFiles.Input.Query = .init(),
-        headers: Operations.ListFiles.Input.Headers = .init()
-    ) async throws -> Operations.ListFiles.Output {
-        try await listFiles(Operations.ListFiles.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// New File
-    ///
-    /// A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's
-    /// posted, only you see it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/post(newFile)`.
-    internal func newFile(
-        path: Operations.NewFile.Input.Path,
-        headers: Operations.NewFile.Input.Headers = .init(),
-        body: Operations.NewFile.Input.Body
-    ) async throws -> Operations.NewFile.Output {
-        try await newFile(Operations.NewFile.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get File
-    ///
-    /// A file and every version, newest first, with signed links to each rendition.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
-    internal func getFile(
-        path: Operations.GetFile.Input.Path,
-        headers: Operations.GetFile.Input.Headers = .init()
-    ) async throws -> Operations.GetFile.Output {
-        try await getFile(Operations.GetFile.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Delete File
-    ///
-    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the
-    /// workspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/files/{file}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/delete(deleteFile)`.
-    internal func deleteFile(
-        path: Operations.DeleteFile.Input.Path,
-        headers: Operations.DeleteFile.Input.Headers = .init()
-    ) async throws -> Operations.DeleteFile.Output {
-        try await deleteFile(Operations.DeleteFile.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Notes
-    ///
-    /// A file's notes, in time order (those without a timecode last).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/notes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/get(listNotes)`.
-    internal func listNotes(
-        path: Operations.ListNotes.Input.Path,
-        headers: Operations.ListNotes.Input.Headers = .init()
-    ) async throws -> Operations.ListNotes.Output {
-        try await listNotes(Operations.ListNotes.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// New Note
-    ///
-    /// A note on a file: at a moment and a spot, if you give them. The machine with the project
-    /// (Resolve) adds it as a marker.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/notes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/post(newNote)`.
-    internal func newNote(
-        path: Operations.NewNote.Input.Path,
-        headers: Operations.NewNote.Input.Headers = .init(),
-        body: Operations.NewNote.Input.Body
-    ) async throws -> Operations.NewNote.Output {
-        try await newNote(Operations.NewNote.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// File Posts
-    ///
-    /// The posts a file is on that you can see, newest first, each with its thread.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/posts/get(filePosts)`.
-    internal func filePosts(
-        path: Operations.FilePosts.Input.Path,
-        headers: Operations.FilePosts.Input.Headers = .init()
-    ) async throws -> Operations.FilePosts.Output {
-        try await filePosts(Operations.FilePosts.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// New Version
-    ///
-    /// A new version of a file you can see (the same renditions as the latest is no new version).
-    /// Guests can't.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
-    internal func newVersion(
-        path: Operations.NewVersion.Input.Path,
-        headers: Operations.NewVersion.Input.Headers = .init(),
-        body: Operations.NewVersion.Input.Body
-    ) async throws -> Operations.NewVersion.Output {
-        try await newVersion(Operations.NewVersion.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Browse
-    ///
-    /// A folder of the machine's watched tree (from the file list its node last sent): folders first,
-    /// then files, newest first, to pick one to sync.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
-    internal func browse(
-        path: Operations.Browse.Input.Path,
-        query: Operations.Browse.Input.Query = .init(),
-        headers: Operations.Browse.Input.Headers = .init()
-    ) async throws -> Operations.Browse.Output {
-        try await browse(Operations.Browse.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// List Side Follows
-    ///
-    /// The side threads you follow (you started one, replied in it, were @mentioned in it, or chose to): those with
-    /// unread replies first, then the rest, the latest reply first; each with its root, its newest reply, what's unread
-    /// and whether it's done.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/follows/get(listSideFollows)`.
-    internal func listSideFollows(
-        path: Operations.ListSideFollows.Input.Path,
-        query: Operations.ListSideFollows.Input.Query = .init(),
-        headers: Operations.ListSideFollows.Input.Headers = .init()
-    ) async throws -> Operations.ListSideFollows.Output {
-        try await listSideFollows(Operations.ListSideFollows.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Offer App
-    ///
-    /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
-    /// it owns it, so only they get the link). Once per core.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/app`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/app/post(offerApp)`.
-    internal func offerApp(
-        path: Operations.OfferApp.Input.Path,
-        headers: Operations.OfferApp.Input.Headers = .init(),
-        body: Operations.OfferApp.Input.Body? = nil
-    ) async throws -> Operations.OfferApp.Output {
-        try await offerApp(Operations.OfferApp.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Follows
-    ///
-    /// The repos this workspace's channels follow.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/get(listFollows)`.
-    internal func listFollows(
-        path: Operations.ListFollows.Input.Path,
-        headers: Operations.ListFollows.Input.Headers = .init()
-    ) async throws -> Operations.ListFollows.Output {
-        try await listFollows(Operations.ListFollows.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Add Follow
-    ///
-    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/follows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/post(addFollow)`.
-    internal func addFollow(
-        path: Operations.AddFollow.Input.Path,
-        headers: Operations.AddFollow.Input.Headers = .init(),
-        body: Operations.AddFollow.Input.Body
-    ) async throws -> Operations.AddFollow.Output {
-        try await addFollow(Operations.AddFollow.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Remove Follow
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/follows/{follow}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/{follow}/delete(removeFollow)`.
-    internal func removeFollow(
-        path: Operations.RemoveFollow.Input.Path,
-        headers: Operations.RemoveFollow.Input.Headers = .init()
-    ) async throws -> Operations.RemoveFollow.Output {
-        try await removeFollow(Operations.RemoveFollow.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Installations
-    ///
-    /// The GitHub accounts and organisations connected to this workspace through the App.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/installations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/get(listInstallations)`.
-    internal func listInstallations(
-        path: Operations.ListInstallations.Input.Path,
-        headers: Operations.ListInstallations.Input.Headers = .init()
-    ) async throws -> Operations.ListInstallations.Output {
-        try await listInstallations(Operations.ListInstallations.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Install Links
-    ///
-    /// Links to connect GitHub to this workspace: install the App (pick an account and its repos),
-    /// or sign in to connect an installation made before. Each works once, for an hour.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/installations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/post(installLinks)`.
-    internal func installLinks(
-        path: Operations.InstallLinks.Input.Path,
-        headers: Operations.InstallLinks.Input.Headers = .init()
-    ) async throws -> Operations.InstallLinks.Output {
-        try await installLinks(Operations.InstallLinks.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Remove Installation
-    ///
-    /// Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'
-    /// events stop posting here.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/installations/{installation}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/{installation}/delete(removeInstallation)`.
-    internal func removeInstallation(
-        path: Operations.RemoveInstallation.Input.Path,
-        headers: Operations.RemoveInstallation.Input.Headers = .init()
-    ) async throws -> Operations.RemoveInstallation.Output {
-        try await removeInstallation(Operations.RemoveInstallation.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Link State
-    ///
-    /// What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
-    /// for repos the workspace's installations cover; asked again after a minute.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/link`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/link/get(linkState)`.
-    internal func linkState(
-        path: Operations.LinkState.Input.Path,
-        query: Operations.LinkState.Input.Query,
-        headers: Operations.LinkState.Input.Headers = .init()
-    ) async throws -> Operations.LinkState.Output {
-        try await linkState(Operations.LinkState.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Rename Repo
-    ///
-    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new
-    /// one, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many
-    /// rows moved, by table.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/github/rename`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/rename/post(renameRepo)`.
-    internal func renameRepo(
-        path: Operations.RenameRepo.Input.Path,
-        headers: Operations.RenameRepo.Input.Headers = .init(),
-        body: Operations.RenameRepo.Input.Body
-    ) async throws -> Operations.RenameRepo.Output {
-        try await renameRepo(Operations.RenameRepo.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Repos
-    ///
-    /// The repos the workspace's installations cover, and which channels follow each: what a
-    /// channel can follow.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/github/repos`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/repos/get(listRepos)`.
-    internal func listRepos(
-        path: Operations.ListRepos.Input.Path,
-        headers: Operations.ListRepos.Input.Headers = .init()
-    ) async throws -> Operations.ListRepos.Output {
-        try await listRepos(Operations.ListRepos.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Health
-    ///
-    /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
-    /// (`pm upgrade --nodes x`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/health`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
-    internal func health(
-        path: Operations.Health.Input.Path,
-        query: Operations.Health.Input.Query = .init(),
-        headers: Operations.Health.Input.Headers = .init()
-    ) async throws -> Operations.Health.Output {
-        try await health(Operations.Health.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Health Check
-    ///
-    /// Check now: each node (or the one named) checks its parts again and reports.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/health/check`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/check/post(healthCheck)`.
-    internal func healthCheck(
-        path: Operations.HealthCheck.Input.Path,
-        headers: Operations.HealthCheck.Input.Headers = .init(),
-        body: Operations.HealthCheck.Input.Body
-    ) async throws -> Operations.HealthCheck.Output {
-        try await healthCheck(Operations.HealthCheck.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Health Fix
-    ///
-    /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
-    /// restarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:
-    /// James, thread 649 [12177]); a sign-in is for its person. All or none are queued.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
-    internal func healthFix(
-        path: Operations.HealthFix.Input.Path,
-        headers: Operations.HealthFix.Input.Headers = .init(),
-        body: Operations.HealthFix.Input.Body
-    ) async throws -> Operations.HealthFix.Output {
-        try await healthFix(Operations.HealthFix.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Inbox
-    ///
-    /// What's for you, newest first (replies.md): @mentions, DMs, replies to your posts, posts in side threads you
-    /// follow, and posts that need you or put a decision to you, each saying why, whether it's newer than what you've
-    /// seen, and its thread's title; and how many are unread. Not every post in threads you're in.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
-    internal func listInbox(
-        path: Operations.ListInbox.Input.Path,
-        query: Operations.ListInbox.Input.Query = .init(),
-        headers: Operations.ListInbox.Input.Headers = .init()
-    ) async throws -> Operations.ListInbox.Output {
-        try await listInbox(Operations.ListInbox.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Inbox Seen
-    ///
-    /// You've seen your inbox up to this post: what's older isn't unread any more.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/inbox/seen`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/seen/post(inboxSeen)`.
-    internal func inboxSeen(
-        path: Operations.InboxSeen.Input.Path,
-        headers: Operations.InboxSeen.Input.Headers = .init(),
-        body: Operations.InboxSeen.Input.Body
-    ) async throws -> Operations.InboxSeen.Output {
-        try await inboxSeen(Operations.InboxSeen.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Integrations
-    ///
-    /// The workspace's extensions as the old list said them: now GET …/extensions.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
-    @available(*, deprecated)
-    internal func listIntegrations(
-        path: Operations.ListIntegrations.Input.Path,
-        headers: Operations.ListIntegrations.Input.Headers = .init()
-    ) async throws -> Operations.ListIntegrations.Output {
-        try await listIntegrations(Operations.ListIntegrations.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Sign In
-    ///
-    /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
-    /// POST …/extensions/{id}/sign-in with no form.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
-    @available(*, deprecated)
-    internal func signIn(
-        path: Operations.SignIn.Input.Path,
-        headers: Operations.SignIn.Input.Headers = .init(),
-        body: Operations.SignIn.Input.Body
-    ) async throws -> Operations.SignIn.Output {
-        try await signIn(Operations.SignIn.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Items
-    ///
-    /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
-    /// `closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items
-    /// (MB-537) are listed only by its key: `project`, or `parent` under it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
-    internal func listItems(
-        path: Operations.ListItems.Input.Path,
-        query: Operations.ListItems.Input.Query = .init(),
-        headers: Operations.ListItems.Input.Headers = .init()
-    ) async throws -> Operations.ListItems.Output {
-        try await listItems(Operations.ListItems.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// New Item
-    ///
-    /// A new initiative, project (with its key), epic or task (under its parent; it gets the next ref
-    /// in its project).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/post(newItem)`.
-    internal func newItem(
-        path: Operations.NewItem.Input.Path,
-        headers: Operations.NewItem.Input.Headers = .init(),
-        body: Operations.NewItem.Input.Body
-    ) async throws -> Operations.NewItem.Output {
-        try await newItem(Operations.NewItem.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Item
-    ///
-    /// One item, by id (item_412) or ref (MB-14, a project's key).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/get(getItem)`.
-    internal func getItem(
-        path: Operations.GetItem.Input.Path,
-        headers: Operations.GetItem.Input.Headers = .init()
-    ) async throws -> Operations.GetItem.Output {
-        try await getItem(Operations.GetItem.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Edit Item
-    ///
-    /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
-    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.
-    internal func editItem(
-        path: Operations.EditItem.Input.Path,
-        headers: Operations.EditItem.Input.Headers = .init(),
-        body: Operations.EditItem.Input.Body
-    ) async throws -> Operations.EditItem.Output {
-        try await editItem(Operations.EditItem.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Delete Item
-    ///
-    /// Delete an item for good: owners and admins only, audited. (Taking it out of a file drops it.)
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/items/{item}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/delete(deleteItem)`.
-    internal func deleteItem(
-        path: Operations.DeleteItem.Input.Path,
-        headers: Operations.DeleteItem.Input.Headers = .init()
-    ) async throws -> Operations.DeleteItem.Output {
-        try await deleteItem(Operations.DeleteItem.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Evidence
-    ///
-    /// Every move the item has made, newest first: who or what moved it, why, on what evidence.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/evidence`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/evidence/get(evidence)`.
-    internal func evidence(
-        path: Operations.Evidence.Input.Path,
-        headers: Operations.Evidence.Input.Headers = .init()
-    ) async throws -> Operations.Evidence.Output {
-        try await evidence(Operations.Evidence.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Open Github Issue
-    ///
-    /// Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,
-    /// closing either one closes the other (github_links.py); nothing else of the project is copied.
-    /// Needs the GitHub App installed on the repo's owner.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/github-issue`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/github-issue/post(openGithubIssue)`.
-    internal func openGithubIssue(
-        path: Operations.OpenGithubIssue.Input.Path,
-        headers: Operations.OpenGithubIssue.Input.Headers = .init(),
-        body: Operations.OpenGithubIssue.Input.Body
-    ) async throws -> Operations.OpenGithubIssue.Output {
-        try await openGithubIssue(Operations.OpenGithubIssue.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Move Item
-    ///
-    /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
-    /// and why; closing it sets its outcome.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/moves`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/moves/post(moveItem)`.
-    internal func moveItem(
-        path: Operations.MoveItem.Input.Path,
-        headers: Operations.MoveItem.Input.Headers = .init(),
-        body: Operations.MoveItem.Input.Body
-    ) async throws -> Operations.MoveItem.Output {
-        try await moveItem(Operations.MoveItem.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Item Posts
-    ///
-    /// The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
-    /// with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
-    /// as `after`, is the page before.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)`.
-    internal func itemPosts(
-        path: Operations.ItemPosts.Input.Path,
-        query: Operations.ItemPosts.Input.Query = .init(),
-        headers: Operations.ItemPosts.Input.Headers = .init()
-    ) async throws -> Operations.ItemPosts.Output {
-        try await itemPosts(Operations.ItemPosts.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Rank Item
-    ///
-    /// Put an item just before or just after another, in the one manual order boards and backlogs use.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/rank`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/rank/post(rankItem)`.
-    internal func rankItem(
-        path: Operations.RankItem.Input.Path,
-        headers: Operations.RankItem.Input.Headers = .init(),
-        body: Operations.RankItem.Input.Body
-    ) async throws -> Operations.RankItem.Output {
-        try await rankItem(Operations.RankItem.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Item Thread
-    ///
-    /// The item's own thread, made the first time it's asked for (in its project's channel, else
-    /// #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/thread`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/thread/post(itemThread)`.
-    internal func itemThread(
-        path: Operations.ItemThread.Input.Path,
-        headers: Operations.ItemThread.Input.Headers = .init()
-    ) async throws -> Operations.ItemThread.Output {
-        try await itemThread(Operations.ItemThread.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Jobs
-    ///
-    /// The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,
-    /// which it follows to how each went (James, thread 649 [12177]).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
-    internal func listJobs(
-        path: Operations.ListJobs.Input.Path,
-        query: Operations.ListJobs.Input.Query = .init(),
-        headers: Operations.ListJobs.Input.Headers = .init()
-    ) async throws -> Operations.ListJobs.Output {
-        try await listJobs(Operations.ListJobs.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// New Job
-    ///
-    /// Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).
-    /// For a machine, or (without one) any that can.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/jobs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/post(newJob)`.
-    internal func newJob(
-        path: Operations.NewJob.Input.Path,
-        headers: Operations.NewJob.Input.Headers = .init(),
-        body: Operations.NewJob.Input.Body
-    ) async throws -> Operations.NewJob.Output {
-        try await newJob(Operations.NewJob.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Job
-    ///
-    /// A job (a node: one it asked for).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
-    internal func getJob(
-        path: Operations.GetJob.Input.Path,
-        headers: Operations.GetJob.Input.Headers = .init()
-    ) async throws -> Operations.GetJob.Output {
-        try await getJob(Operations.GetJob.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Cancel Job
-    ///
-    /// Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
-    /// any person but a guest. Cancelling one that's finished changes nothing.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
-    internal func cancelJob(
-        path: Operations.CancelJob.Input.Path,
-        headers: Operations.CancelJob.Input.Headers = .init()
-    ) async throws -> Operations.CancelJob.Output {
-        try await cancelJob(Operations.CancelJob.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Launch
-    ///
-    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
-    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
-    internal func launch(
-        path: Operations.Launch.Input.Path,
-        query: Operations.Launch.Input.Query = .init(),
-        headers: Operations.Launch.Input.Headers = .init()
-    ) async throws -> Operations.Launch.Output {
-        try await launch(Operations.Launch.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Get Layout
-    ///
-    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
-    /// /v1/me/devices/{id}); a token with no device reads the shared one.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
-    internal func getLayout(
-        path: Operations.GetLayout.Input.Path,
-        headers: Operations.GetLayout.Input.Headers = .init()
-    ) async throws -> Operations.GetLayout.Output {
-        try await getLayout(Operations.GetLayout.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Put Layout
-    ///
-    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
-    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
-    /// `layout.updated`.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
-    internal func putLayout(
-        path: Operations.PutLayout.Input.Path,
-        headers: Operations.PutLayout.Input.Headers = .init(),
-        body: Operations.PutLayout.Input.Body
-    ) async throws -> Operations.PutLayout.Output {
-        try await putLayout(Operations.PutLayout.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Machines
-    ///
-    /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
-    /// Each with the devices its node has pinned (`devices`, from its heartbeat).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
-    internal func listMachines(
-        path: Operations.ListMachines.Input.Path,
-        headers: Operations.ListMachines.Input.Headers = .init()
-    ) async throws -> Operations.ListMachines.Output {
-        try await listMachines(Operations.ListMachines.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Approve Machine
-    ///
-    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
-    /// compared. Owners and admins; audited.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
-    internal func approveMachine(
-        path: Operations.ApproveMachine.Input.Path,
-        headers: Operations.ApproveMachine.Input.Headers = .init(),
-        body: Operations.ApproveMachine.Input.Body
-    ) async throws -> Operations.ApproveMachine.Output {
-        try await approveMachine(Operations.ApproveMachine.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Permissions
-    ///
-    /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
-    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
-    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
-    /// node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
-    internal func listPermissions(
-        path: Operations.ListPermissions.Input.Path,
-        headers: Operations.ListPermissions.Input.Headers = .init()
-    ) async throws -> Operations.ListPermissions.Output {
-        try await listPermissions(Operations.ListPermissions.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Reject Machine
-    ///
-    /// Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
-    internal func rejectMachine(
-        path: Operations.RejectMachine.Input.Path,
-        headers: Operations.RejectMachine.Input.Headers = .init()
-    ) async throws -> Operations.RejectMachine.Output {
-        try await rejectMachine(Operations.RejectMachine.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Members
-    ///
-    /// People and agents in the workspace, people first, each with their role, picture, description
-    /// and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
-    /// posted and that nothing would answer for now (board.unlisted).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/members`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
-    internal func listMembers(
-        path: Operations.ListMembers.Input.Path,
-        headers: Operations.ListMembers.Input.Headers = .init()
-    ) async throws -> Operations.ListMembers.Output {
-        try await listMembers(Operations.ListMembers.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get Profile
-    ///
-    /// Someone's profile: who they are, what they've done that you can see, and their posts in this
-    /// workspace, newest first (`next` pages back).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/members/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/get(getProfile)`.
-    internal func getProfile(
-        path: Operations.GetProfile.Input.Path,
-        query: Operations.GetProfile.Input.Query = .init(),
-        headers: Operations.GetProfile.Input.Headers = .init()
-    ) async throws -> Operations.GetProfile.Output {
-        try await getProfile(Operations.GetProfile.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Edit Member
-    ///
-    /// Change a member: open everything the apps unlock for them (testing). Owners and admins, through
-    /// an app; audited.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
-    internal func editMember(
-        path: Operations.EditMember.Input.Path,
-        headers: Operations.EditMember.Input.Headers = .init(),
-        body: Operations.EditMember.Input.Body
-    ) async throws -> Operations.EditMember.Output {
-        try await editMember(Operations.EditMember.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Milestones
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/milestones`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/get(listMilestones)`.
-    internal func listMilestones(
-        path: Operations.ListMilestones.Input.Path,
-        query: Operations.ListMilestones.Input.Query = .init(),
-        headers: Operations.ListMilestones.Input.Headers = .init()
-    ) async throws -> Operations.ListMilestones.Output {
-        try await listMilestones(Operations.ListMilestones.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// New Milestone
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/milestones`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/post(newMilestone)`.
-    internal func newMilestone(
-        path: Operations.NewMilestone.Input.Path,
-        headers: Operations.NewMilestone.Input.Headers = .init(),
-        body: Operations.NewMilestone.Input.Body
-    ) async throws -> Operations.NewMilestone.Output {
-        try await newMilestone(Operations.NewMilestone.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Undo Move
-    ///
-    /// Put the item back where that move took it from, if nothing has moved it since.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/moves/{move}/undo`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/moves/{move}/undo/post(undoMove)`.
-    internal func undoMove(
-        path: Operations.UndoMove.Input.Path,
-        headers: Operations.UndoMove.Input.Headers = .init()
-    ) async throws -> Operations.UndoMove.Output {
-        try await undoMove(Operations.UndoMove.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Needs You
-    ///
-    /// What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/get(listNeedsYou)`.
-    internal func listNeedsYou(
-        path: Operations.ListNeedsYou.Input.Path,
-        headers: Operations.ListNeedsYou.Input.Headers = .init()
-    ) async throws -> Operations.ListNeedsYou.Output {
-        try await listNeedsYou(Operations.ListNeedsYou.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// My Records
-    ///
-    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
-    /// changed (docs/dev/needs-you.md). A change is a needs_you.changed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
-    internal func myRecords(
-        path: Operations.MyRecords.Input.Path,
-        headers: Operations.MyRecords.Input.Headers = .init()
-    ) async throws -> Operations.MyRecords.Output {
-        try await myRecords(Operations.MyRecords.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Record Dismiss
-    ///
-    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
-    /// hidden from you until it changes past this version.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
-    internal func recordDismiss(
-        path: Operations.RecordDismiss.Input.Path,
-        headers: Operations.RecordDismiss.Input.Headers = .init(),
-        body: Operations.RecordDismiss.Input.Body
-    ) async throws -> Operations.RecordDismiss.Output {
-        try await recordDismiss(Operations.RecordDismiss.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Record Seen
-    ///
-    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/seen`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/seen/post(recordSeen)`.
-    internal func recordSeen(
-        path: Operations.RecordSeen.Input.Path,
-        headers: Operations.RecordSeen.Input.Headers = .init(),
-        body: Operations.RecordSeen.Input.Body
-    ) async throws -> Operations.RecordSeen.Output {
-        try await recordSeen(Operations.RecordSeen.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Done Needs You
-    ///
-    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
-    /// off without acting (`dismissed`).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
-    internal func doneNeedsYou(
-        path: Operations.DoneNeedsYou.Input.Path,
-        headers: Operations.DoneNeedsYou.Input.Headers = .init(),
-        body: Operations.DoneNeedsYou.Input.Body? = nil
-    ) async throws -> Operations.DoneNeedsYou.Output {
-        try await doneNeedsYou(Operations.DoneNeedsYou.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Nodes
-    ///
-    /// The nodes that run this workspace's agents, online first. A node on the stream says so
-    /// (`via: stream`), with the jobs it has taken over and its extensions.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/nodes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/nodes/get(listNodes)`.
-    internal func listNodes(
-        path: Operations.ListNodes.Input.Path,
-        headers: Operations.ListNodes.Input.Headers = .init()
-    ) async throws -> Operations.ListNodes.Output {
-        try await listNodes(Operations.ListNodes.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Edit Note
-    ///
-    /// Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/patch(editNote)`.
-    internal func editNote(
-        path: Operations.EditNote.Input.Path,
-        headers: Operations.EditNote.Input.Headers = .init(),
-        body: Operations.EditNote.Input.Body
-    ) async throws -> Operations.EditNote.Output {
-        try await editNote(Operations.EditNote.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Delete Note
-    ///
-    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
-    internal func deleteNote(
-        path: Operations.DeleteNote.Input.Path,
-        headers: Operations.DeleteNote.Input.Headers = .init()
-    ) async throws -> Operations.DeleteNote.Output {
-        try await deleteNote(Operations.DeleteNote.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Panes
-    ///
-    /// Your panes open now, oldest first.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/panes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/get(listPanes)`.
-    internal func listPanes(
-        path: Operations.ListPanes.Input.Path,
-        headers: Operations.ListPanes.Input.Headers = .init()
-    ) async throws -> Operations.ListPanes.Output {
-        try await listPanes(Operations.ListPanes.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Open Pane
-    ///
-    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
-    /// id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
-    /// sends the live content. With no node running the extension now: `away`, with that snapshot and no id
-    /// (409 when there's none either). A video pane (docs/dev/video.md) has no snapshot: it opens from a device's
-    /// app on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403 without a
-    /// signature that checks); any other pane with a `sealed_key` is 422.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/panes`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/post(openPane)`.
-    internal func openPane(
-        path: Operations.OpenPane.Input.Path,
-        headers: Operations.OpenPane.Input.Headers = .init(),
-        body: Operations.OpenPane.Input.Body
-    ) async throws -> Operations.OpenPane.Output {
-        try await openPane(Operations.OpenPane.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Pane
-    ///
-    /// One of your panes, with what it last showed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/get(getPane)`.
-    internal func getPane(
-        path: Operations.GetPane.Input.Path,
-        headers: Operations.GetPane.Input.Headers = .init()
-    ) async throws -> Operations.GetPane.Output {
-        try await getPane(Operations.GetPane.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Close Pane
-    ///
-    /// Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
-    /// stream).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/delete(closePane)`.
-    internal func closePane(
-        path: Operations.ClosePane.Input.Path,
-        headers: Operations.ClosePane.Input.Headers = .init()
-    ) async throws -> Operations.ClosePane.Output {
-        try await closePane(Operations.ClosePane.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Control Pane
-    ///
-    /// Control one of your panes from this device (docs/dev/panes.md, "Remote control"; EXT-58): `signed`, a grant
-    /// one of your devices signed for this pane, for at most an hour; or stop (`signed: null`), from any of your apps.
-    /// Only from an app paired as a device; an agent can't. Its node checks the grant again, and refuses it unless
-    /// Pointman is open on that machine. Then `pane_ctl controlled` tells your apps who controls it, and a
-    /// pane.controlled lets the Mac being controlled show it. Answers `{}` once the node has it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/panes/{pane}/control`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/control/post(controlPane)`.
-    internal func controlPane(
-        path: Operations.ControlPane.Input.Path,
-        headers: Operations.ControlPane.Input.Headers = .init(),
-        body: Operations.ControlPane.Input.Body
-    ) async throws -> Operations.ControlPane.Output {
-        try await controlPane(Operations.ControlPane.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Request Permission
-    ///
-    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
-    /// mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
-    /// runs, unless it names one; a person names one. The same rule asked again while it's open is that
-    /// card (200).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/post(requestPermission)`.
-    internal func requestPermission(
-        path: Operations.RequestPermission.Input.Path,
-        headers: Operations.RequestPermission.Input.Headers = .init(),
-        body: Operations.RequestPermission.Input.Body
-    ) async throws -> Operations.RequestPermission.Output {
-        try await requestPermission(Operations.RequestPermission.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Permission
-    ///
-    /// A permission request as it is now (the same as its card's `permission`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/permissions/{perm}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/get(getPermission)`.
-    internal func getPermission(
-        path: Operations.GetPermission.Input.Path,
-        headers: Operations.GetPermission.Input.Headers = .init()
-    ) async throws -> Operations.GetPermission.Output {
-        try await getPermission(Operations.GetPermission.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Approve Permission
-    ///
-    /// Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,
-    /// checks it against the devices pinned there, and adds the rule. Owners only, through a device's app;
-    /// audited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/approve`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/approve/post(approvePermission)`.
-    internal func approvePermission(
-        path: Operations.ApprovePermission.Input.Path,
-        headers: Operations.ApprovePermission.Input.Headers = .init(),
-        body: Operations.ApprovePermission.Input.Body
-    ) async throws -> Operations.ApprovePermission.Output {
-        try await approvePermission(Operations.ApprovePermission.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Decline Permission
-    ///
-    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;
-    /// audited. 409 once it isn't open.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/decline`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/decline/post(declinePermission)`.
-    internal func declinePermission(
-        path: Operations.DeclinePermission.Input.Path,
-        headers: Operations.DeclinePermission.Input.Headers = .init()
-    ) async throws -> Operations.DeclinePermission.Output {
-        try await declinePermission(Operations.DeclinePermission.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get Post
-    ///
-    /// One post by its id, with its thread (a permalink, or a reply's number).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/get(getPost)`.
-    internal func getPost(
-        path: Operations.GetPost.Input.Path,
-        headers: Operations.GetPost.Input.Headers = .init()
-    ) async throws -> Operations.GetPost.Output {
-        try await getPost(Operations.GetPost.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Edit Post
-    ///
-    /// Edit your own post. Mentions follow the new text.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/patch(editPost)`.
-    internal func editPost(
-        path: Operations.EditPost.Input.Path,
-        headers: Operations.EditPost.Input.Headers = .init(),
-        body: Operations.EditPost.Input.Body
-    ) async throws -> Operations.EditPost.Output {
-        try await editPost(Operations.EditPost.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Delete Post
-    ///
-    /// Delete your own post (a workspace's owner and admins may delete any).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/delete(deletePost)`.
-    internal func deletePost(
-        path: Operations.DeletePost.Input.Path,
-        headers: Operations.DeletePost.Input.Headers = .init()
-    ) async throws -> Operations.DeletePost.Output {
-        try await deletePost(Operations.DeletePost.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Tap Action
-    ///
-    /// Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the
-    /// command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes
-    /// back with `extension.status` running; it changes again when the answer's in.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/actions/{n}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/actions/{n}/post(tapAction)`.
-    internal func tapAction(
-        path: Operations.TapAction.Input.Path,
-        headers: Operations.TapAction.Input.Headers = .init()
-    ) async throws -> Operations.TapAction.Output {
-        try await tapAction(Operations.TapAction.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Answer Decision
-    ///
-    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply,
-    /// mentioning only the agent that asked. Only someone it's for may answer, and only once.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/answer`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/answer/post(answerDecision)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:answer/post(answerDecision)`.
     internal func answerDecision(
         path: Operations.AnswerDecision.Input.Path,
         headers: Operations.AnswerDecision.Input.Headers = .init(),
@@ -4357,88 +2126,10 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Follow Post
+    /// Mark a decision as already made in the conversation, with no reply posted: by the agent that asked, or someone it's for. An option's number, or what was decided in words.
     ///
-    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox (`side`). Following it
-    /// already is the same as once.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/follow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/put(followPost)`.
-    internal func followPost(
-        path: Operations.FollowPost.Input.Path,
-        headers: Operations.FollowPost.Input.Headers = .init()
-    ) async throws -> Operations.FollowPost.Output {
-        try await followPost(Operations.FollowPost.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Unfollow Post
-    ///
-    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/follow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/delete(unfollowPost)`.
-    internal func unfollowPost(
-        path: Operations.UnfollowPost.Input.Path,
-        headers: Operations.UnfollowPost.Input.Headers = .init()
-    ) async throws -> Operations.UnfollowPost.Output {
-        try await unfollowPost(Operations.UnfollowPost.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Follow Done
-    ///
-    /// A side thread you follow is done (and read): it's off your unread follows until something new comes. 404 if
-    /// you don't follow it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/follow/done`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/done/post(followDone)`.
-    internal func followDone(
-        path: Operations.FollowDone.Input.Path,
-        headers: Operations.FollowDone.Input.Headers = .init()
-    ) async throws -> Operations.FollowDone.Output {
-        try await followDone(Operations.FollowDone.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Add Reaction
-    ///
-    /// Add your reaction (doing it twice is the same as once).
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/put(addReaction)`.
-    internal func addReaction(
-        path: Operations.AddReaction.Input.Path,
-        headers: Operations.AddReaction.Input.Headers = .init()
-    ) async throws -> Operations.AddReaction.Output {
-        try await addReaction(Operations.AddReaction.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Remove Reaction
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/delete(removeReaction)`.
-    internal func removeReaction(
-        path: Operations.RemoveReaction.Input.Path,
-        headers: Operations.RemoveReaction.Input.Headers = .init()
-    ) async throws -> Operations.RemoveReaction.Output {
-        try await removeReaction(Operations.RemoveReaction.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Settle Decision
-    ///
-    /// Mark a decision as already made in the conversation (no reply is posted): by the agent that
-    /// asked, or someone it's for. An option's number, or what was decided in words.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/settle`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/settle/post(settleDecision)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:settle`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:settle/post(settleDecision)`.
     internal func settleDecision(
         path: Operations.SettleDecision.Input.Path,
         headers: Operations.SettleDecision.Input.Headers = .init(),
@@ -4450,691 +2141,1449 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// List Projects
+    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
     ///
-    /// Every live project here, with where its board comes from: core's own (`native`), or an extension's pane
-    /// (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
-    /// with when.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/dms:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/dms:open/post(openDm)`.
+    internal func openDm(
+        path: Operations.OpenDm.Input.Path,
+        headers: Operations.OpenDm.Input.Headers = .init(),
+        body: Operations.OpenDm.Input.Body
+    ) async throws -> Operations.OpenDm.Output {
+        try await openDm(Operations.OpenDm.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The docs and their pages: a link to a doc on GitHub (#anchors too) opens its page in the app.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
-    internal func listProjects(
-        path: Operations.ListProjects.Input.Path,
-        query: Operations.ListProjects.Input.Query = .init(),
-        headers: Operations.ListProjects.Input.Headers = .init()
-    ) async throws -> Operations.ListProjects.Output {
-        try await listProjects(Operations.ListProjects.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/docs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs/get(listDocs)`.
+    internal func listDocs(
+        path: Operations.ListDocs.Input.Path,
+        headers: Operations.ListDocs.Input.Headers = .init()
+    ) async throws -> Operations.ListDocs.Output {
+        try await listDocs(Operations.ListDocs.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Build the docs from main and publish the pages that changed, through the Spacesheep integration, as every push to main that changes them does (not for guests).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/docs:publish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs:publish/post(publishDocs)`.
+    internal func publishDocs(
+        path: Operations.PublishDocs.Input.Path,
+        headers: Operations.PublishDocs.Input.Headers = .init(),
+        body: Operations.PublishDocs.Input.Body
+    ) async throws -> Operations.PublishDocs.Output {
+        try await publishDocs(Operations.PublishDocs.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/post(createEngagement)`.
+    internal func createEngagement(
+        path: Operations.CreateEngagement.Input.Path,
+        headers: Operations.CreateEngagement.Input.Headers = .init(),
+        body: Operations.CreateEngagement.Input.Body
+    ) async throws -> Operations.CreateEngagement.Output {
+        try await createEngagement(Operations.CreateEngagement.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements/{engagement}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/{engagement}:close/post(closeEngagement)`.
+    internal func closeEngagement(
+        path: Operations.CloseEngagement.Input.Path,
+        headers: Operations.CloseEngagement.Input.Headers = .init(),
+        body: Operations.CloseEngagement.Input.Body
+    ) async throws -> Operations.CloseEngagement.Output {
+        try await closeEngagement(Operations.CloseEngagement.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Epics, in the one manual order (or best match first, for words).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/get(listEpics)`.
+    internal func listEpics(
+        path: Operations.ListEpics.Input.Path,
+        query: Operations.ListEpics.Input.Query = .init(),
+        headers: Operations.ListEpics.Input.Headers = .init()
+    ) async throws -> Operations.ListEpics.Output {
+        try await listEpics(Operations.ListEpics.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Connect Project
+    /// A new epic in a project: under the project itself, or another epic.
     ///
-    /// A new project for the Project pane: a native one (its key and name), or one an extension serves (the
-    /// `{extension, open, target}` its board pane's `targets` command offered). Owners and admins.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)`.
-    internal func connectProject(
-        path: Operations.ConnectProject.Input.Path,
-        headers: Operations.ConnectProject.Input.Headers = .init(),
-        body: Operations.ConnectProject.Input.Body
-    ) async throws -> Operations.ConnectProject.Output {
-        try await connectProject(Operations.ConnectProject.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/post(createEpic)`.
+    internal func createEpic(
+        path: Operations.CreateEpic.Input.Path,
+        headers: Operations.CreateEpic.Input.Headers = .init(),
+        body: Operations.CreateEpic.Input.Body
+    ) async throws -> Operations.CreateEpic.Output {
+        try await createEpic(Operations.CreateEpic.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Get Workspace File
+    /// One epic, by id or ref (MB-40).
     ///
-    /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects.toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/get(getWorkspaceFile)`.
-    internal func getWorkspaceFile(
-        path: Operations.GetWorkspaceFile.Input.Path,
-        headers: Operations.GetWorkspaceFile.Input.Headers = .init()
-    ) async throws -> Operations.GetWorkspaceFile.Output {
-        try await getWorkspaceFile(Operations.GetWorkspaceFile.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/get(getEpic)`.
+    internal func getEpic(
+        path: Operations.GetEpic.Input.Path,
+        headers: Operations.GetEpic.Input.Headers = .init()
+    ) async throws -> Operations.GetEpic.Output {
+        try await getEpic(Operations.GetEpic.Input(
             path: path,
             headers: headers
         ))
     }
-    /// Put Workspace File
+    /// Change a epic's fields. Its state changes by a transition.
     ///
-    /// Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
-    /// kind is refused while items would be left in a state it no longer has. Owners and admins.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/projects.toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
-    internal func putWorkspaceFile(
-        path: Operations.PutWorkspaceFile.Input.Path,
-        query: Operations.PutWorkspaceFile.Input.Query = .init(),
-        headers: Operations.PutWorkspaceFile.Input.Headers = .init(),
-        body: Operations.PutWorkspaceFile.Input.Body
-    ) async throws -> Operations.PutWorkspaceFile.Output {
-        try await putWorkspaceFile(Operations.PutWorkspaceFile.Input(
-            path: path,
-            query: query,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Disconnect Project
-    ///
-    /// Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
-    internal func disconnectProject(
-        path: Operations.DisconnectProject.Input.Path,
-        headers: Operations.DisconnectProject.Input.Headers = .init()
-    ) async throws -> Operations.DisconnectProject.Output {
-        try await disconnectProject(Operations.DisconnectProject.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Archive Project
-    ///
-    /// Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),
-    /// and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it
-    /// owns. 409 if it's archived already.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/archive`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/archive/post(archiveProject)`.
-    internal func archiveProject(
-        path: Operations.ArchiveProject.Input.Path,
-        headers: Operations.ArchiveProject.Input.Headers = .init()
-    ) async throws -> Operations.ArchiveProject.Output {
-        try await archiveProject(Operations.ArchiveProject.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Restore Project
-    ///
-    /// Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for
-    /// archiving. 409 if it isn't archived.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/restore`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/restore/post(restoreProject)`.
-    internal func restoreProject(
-        path: Operations.RestoreProject.Input.Path,
-        headers: Operations.RestoreProject.Input.Headers = .init()
-    ) async throws -> Operations.RestoreProject.Output {
-        try await restoreProject(Operations.RestoreProject.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get Project File
-    ///
-    /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
-    /// Send `revision` back as If-Match with your edit.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/projects/{key}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/get(getProjectFile)`.
-    internal func getProjectFile(
-        path: Operations.GetProjectFile.Input.Path,
-        headers: Operations.GetProjectFile.Input.Headers = .init()
-    ) async throws -> Operations.GetProjectFile.Output {
-        try await getProjectFile(Operations.GetProjectFile.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Put Project File
-    ///
-    /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
-    /// (the revision you read), what you changed is merged with what changed on the board since, and an
-    /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    /// file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
-    /// checked the same way and nothing is saved (`pointman projects check`, MB-379).
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
-    internal func putProjectFile(
-        path: Operations.PutProjectFile.Input.Path,
-        query: Operations.PutProjectFile.Input.Query = .init(),
-        headers: Operations.PutProjectFile.Input.Headers = .init(),
-        body: Operations.PutProjectFile.Input.Body
-    ) async throws -> Operations.PutProjectFile.Output {
-        try await putProjectFile(Operations.PutProjectFile.Input(
-            path: path,
-            query: query,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Question
-    ///
-    /// A question card as it is now (the same as its post's `question`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/questions/{question}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/get(getQuestion)`.
-    internal func getQuestion(
-        path: Operations.GetQuestion.Input.Path,
-        headers: Operations.GetQuestion.Input.Headers = .init()
-    ) async throws -> Operations.GetQuestion.Output {
-        try await getQuestion(Operations.GetQuestion.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Answer Question
-    ///
-    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only;
-    /// audited (who, where, which key). 409 once it isn't open, or while the machine's node isn't there to
-    /// type it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/questions/{question}/answer`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/answer/post(answerQuestion)`.
-    internal func answerQuestion(
-        path: Operations.AnswerQuestion.Input.Path,
-        headers: Operations.AnswerQuestion.Input.Headers = .init(),
-        body: Operations.AnswerQuestion.Input.Body
-    ) async throws -> Operations.AnswerQuestion.Output {
-        try await answerQuestion(Operations.AnswerQuestion.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/patch(updateEpic)`.
+    internal func updateEpic(
+        path: Operations.UpdateEpic.Input.Path,
+        headers: Operations.UpdateEpic.Input.Headers = .init(),
+        body: Operations.UpdateEpic.Input.Body
+    ) async throws -> Operations.UpdateEpic.Output {
+        try await updateEpic(Operations.UpdateEpic.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// App Relays
+    /// Delete a epic for good: owners and admins, through an app. Audited.
     ///
-    /// The relays this app's iroh endpoint uses (for terminals and video panes away from home), and the endpoint
-    /// registered for this device, so they let it through. Ask at start and whenever the endpoint changes.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/epics/{epic}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/delete(deleteEpic)`.
+    internal func deleteEpic(
+        path: Operations.DeleteEpic.Input.Path,
+        headers: Operations.DeleteEpic.Input.Headers = .init()
+    ) async throws -> Operations.DeleteEpic.Output {
+        try await deleteEpic(Operations.DeleteEpic.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/relays`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/relays/post(appRelays)`.
-    internal func appRelays(
-        path: Operations.AppRelays.Input.Path,
-        headers: Operations.AppRelays.Input.Headers = .init(),
-        body: Operations.AppRelays.Input.Body
-    ) async throws -> Operations.AppRelays.Output {
-        try await appRelays(Operations.AppRelays.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:discuss/post(discussEpic)`.
+    internal func discussEpic(
+        path: Operations.DiscussEpic.Input.Path,
+        headers: Operations.DiscussEpic.Input.Headers = .init(),
+        body: Operations.DiscussEpic.Input.Body
+    ) async throws -> Operations.DiscussEpic.Output {
+        try await discussEpic(Operations.DiscussEpic.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// List Runs
+    /// Put a epic just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// Agents' runs you can see, the newest first.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:rank/post(rankEpic)`.
+    internal func rankEpic(
+        path: Operations.RankEpic.Input.Path,
+        headers: Operations.RankEpic.Input.Headers = .init(),
+        body: Operations.RankEpic.Input.Body
+    ) async throws -> Operations.RankEpic.Output {
+        try await rankEpic(Operations.RankEpic.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move a epic to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/get(listRuns)`.
-    internal func listRuns(
-        path: Operations.ListRuns.Input.Path,
-        query: Operations.ListRuns.Input.Query = .init(),
-        headers: Operations.ListRuns.Input.Headers = .init()
-    ) async throws -> Operations.ListRuns.Output {
-        try await listRuns(Operations.ListRuns.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:transition/post(transitionEpic)`.
+    internal func transitionEpic(
+        path: Operations.TransitionEpic.Input.Path,
+        headers: Operations.TransitionEpic.Input.Headers = .init(),
+        body: Operations.TransitionEpic.Input.Body
+    ) async throws -> Operations.TransitionEpic.Output {
+        try await transitionEpic(Operations.TransitionEpic.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/get(listExtensions)`.
+    internal func listExtensions(
+        path: Operations.ListExtensions.Input.Path,
+        query: Operations.ListExtensions.Input.Query = .init(),
+        headers: Operations.ListExtensions.Input.Headers = .init()
+    ) async throws -> Operations.ListExtensions.Output {
+        try await listExtensions(Operations.ListExtensions.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Get Run
+    /// Add an extension from its own repo to the workspace's catalogue. Later releases come in by themselves.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/get(getRun)`.
-    internal func getRun(
-        path: Operations.GetRun.Input.Path,
-        headers: Operations.GetRun.Input.Headers = .init()
-    ) async throws -> Operations.GetRun.Output {
-        try await getRun(Operations.GetRun.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/post(createExtension)`.
+    internal func createExtension(
+        path: Operations.CreateExtension.Input.Path,
+        headers: Operations.CreateExtension.Input.Headers = .init(),
+        body: Operations.CreateExtension.Input.Body
+    ) async throws -> Operations.CreateExtension.Output {
+        try await createExtension(Operations.CreateExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Take an extension out of the workspace's catalogue, every version. Nodes that have it keep it until it's removed there.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/extensions/{extension}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}/delete(deleteExtension)`.
+    internal func deleteExtension(
+        path: Operations.DeleteExtension.Input.Path,
+        headers: Operations.DeleteExtension.Input.Headers = .init()
+    ) async throws -> Operations.DeleteExtension.Output {
+        try await deleteExtension(Operations.DeleteExtension.Input(
             path: path,
             headers: headers
         ))
     }
-    /// Run Activity
+    /// Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins.
     ///
-    /// What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
-    /// [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}/activity`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/activity/get(runActivity)`.
-    internal func runActivity(
-        path: Operations.RunActivity.Input.Path,
-        headers: Operations.RunActivity.Input.Headers = .init()
-    ) async throws -> Operations.RunActivity.Output {
-        try await runActivity(Operations.RunActivity.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:approve/post(approveExtension)`.
+    internal func approveExtension(
+        path: Operations.ApproveExtension.Input.Path,
+        headers: Operations.ApproveExtension.Input.Headers = .init(),
+        body: Operations.ApproveExtension.Input.Body
+    ) async throws -> Operations.ApproveExtension.Output {
+        try await approveExtension(Operations.ApproveExtension.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
-    /// Stop Run
+    /// Add an extension to nodes: every node unless `nodes` names some. Each node there now gets a job; one that's off, or joins later, gets one when it connects. Its required dependencies are installed with it, before it.
     ///
-    /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
-    /// Stopping one that's already stopping or done changes nothing.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/runs/{run}/stop`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/stop/post(stopRun)`.
-    internal func stopRun(
-        path: Operations.StopRun.Input.Path,
-        headers: Operations.StopRun.Input.Headers = .init()
-    ) async throws -> Operations.StopRun.Output {
-        try await stopRun(Operations.StopRun.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:install`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:install/post(installExtension)`.
+    internal func installExtension(
+        path: Operations.InstallExtension.Input.Path,
+        headers: Operations.InstallExtension.Input.Headers = .init(),
+        body: Operations.InstallExtension.Input.Body
+    ) async throws -> Operations.InstallExtension.Output {
+        try await installExtension(Operations.InstallExtension.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
-    /// Search
+    /// Stop an extension on nodes and turn it off there: every node unless `nodes` names some. It stays in the catalogue.
     ///
-    /// Posts that match, by words and (with the search service) by meaning, best first, their
-    /// threads, files whose name or path has the words, and the tasks that match by words (search.ranked:
-    /// a ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:
-    /// from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:uninstall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:uninstall/post(uninstallExtension)`.
+    internal func uninstallExtension(
+        path: Operations.UninstallExtension.Input.Path,
+        headers: Operations.UninstallExtension.Input.Headers = .init(),
+        body: Operations.UninstallExtension.Input.Body
+    ) async throws -> Operations.UninstallExtension.Output {
+        try await uninstallExtension(Operations.UninstallExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Files you can see in the workspace, the most recently changed first, each with its latest version.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/search`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
-    internal func search(
-        path: Operations.Search.Input.Path,
-        query: Operations.Search.Input.Query,
-        headers: Operations.Search.Input.Headers = .init()
-    ) async throws -> Operations.Search.Output {
-        try await search(Operations.Search.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/get(listFiles)`.
+    internal func listFiles(
+        path: Operations.ListFiles.Input.Path,
+        query: Operations.ListFiles.Input.Query = .init(),
+        headers: Operations.ListFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListFiles.Output {
+        try await listFiles(Operations.ListFiles.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// List Secrets
+    /// A file from uploaded bytes, to attach to a post. Until it's posted, only you see it.
     ///
-    /// The workspace's vault, the latest used first, each with its last few uses (never a value).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/secrets`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/get(listSecrets)`.
-    internal func listSecrets(
-        path: Operations.ListSecrets.Input.Path,
-        headers: Operations.ListSecrets.Input.Headers = .init()
-    ) async throws -> Operations.ListSecrets.Output {
-        try await listSecrets(Operations.ListSecrets.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Make Secret
-    ///
-    /// Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on
-    /// first store), which can't be used until it's sealed. The answer says which machines to seal it to,
-    /// with their approved keys: every approved machine, since a person has no machine of their own. The
-    /// app seals the value on the device, bound to this version's id, and sends the sealed copies to
-    /// PUT …/secrets/{id}/seals. Core never has the value.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/secrets`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/post(makeSecret)`.
-    internal func makeSecret(
-        path: Operations.MakeSecret.Input.Path,
-        headers: Operations.MakeSecret.Input.Headers = .init(),
-        body: Operations.MakeSecret.Input.Body
-    ) async throws -> Operations.MakeSecret.Output {
-        try await makeSecret(Operations.MakeSecret.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/post(createFile)`.
+    internal func createFile(
+        path: Operations.CreateFile.Input.Path,
+        headers: Operations.CreateFile.Input.Headers = .init(),
+        body: Operations.CreateFile.Input.Body
+    ) async throws -> Operations.CreateFile.Output {
+        try await createFile(Operations.CreateFile.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Get Secret
+    /// One file and every version, newest first, with signed links to each rendition.
     ///
-    /// An item, with its log of every use (never a value).
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/get(getFile)`.
+    internal func getFile(
+        path: Operations.GetFile.Input.Path,
+        headers: Operations.GetFile.Input.Headers = .init()
+    ) async throws -> Operations.GetFile.Output {
+        try await getFile(Operations.GetFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the workspace's owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/get(getSecret)`.
-    internal func getSecret(
-        path: Operations.GetSecret.Input.Path,
-        query: Operations.GetSecret.Input.Query = .init(),
-        headers: Operations.GetSecret.Input.Headers = .init()
-    ) async throws -> Operations.GetSecret.Output {
-        try await getSecret(Operations.GetSecret.Input(
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/files/{file}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/delete(deleteFile)`.
+    internal func deleteFile(
+        path: Operations.DeleteFile.Input.Path,
+        headers: Operations.DeleteFile.Input.Headers = .init()
+    ) async throws -> Operations.DeleteFile.Output {
+        try await deleteFile(Operations.DeleteFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// The posts a file is on that you can see, newest first, each with its thread.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/posts/get(listFilePosts)`.
+    internal func listFilePosts(
+        path: Operations.ListFilePosts.Input.Path,
+        query: Operations.ListFilePosts.Input.Query = .init(),
+        headers: Operations.ListFilePosts.Input.Headers = .init()
+    ) async throws -> Operations.ListFilePosts.Output {
+        try await listFilePosts(Operations.ListFilePosts.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Give Access
+    /// A new version of a file you can see: the same renditions as the latest is no new version. Not guests.
     ///
-    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
-    /// thread does this with a post that @mentions them).
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
-    internal func giveAccess(
-        path: Operations.GiveAccess.Input.Path,
-        headers: Operations.GiveAccess.Input.Headers = .init()
-    ) async throws -> Operations.GiveAccess.Output {
-        try await giveAccess(Operations.GiveAccess.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Remove Access
-    ///
-    /// Take someone off an item's list: they can't use it from now on.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/secrets/{name}/access/{handle}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/delete(removeAccess)`.
-    internal func removeAccess(
-        path: Operations.RemoveAccess.Input.Path,
-        headers: Operations.RemoveAccess.Input.Headers = .init()
-    ) async throws -> Operations.RemoveAccess.Output {
-        try await removeAccess(Operations.RemoveAccess.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Revoke Secret
-    ///
-    /// Nothing can use it any more: every version's seals go and its list empties. Returns where its
-    /// versions were saved as files, so those can be dealt with too.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
-    internal func revokeSecret(
-        path: Operations.RevokeSecret.Input.Path,
-        headers: Operations.RevokeSecret.Input.Headers = .init()
-    ) async throws -> Operations.RevokeSecret.Output {
-        try await revokeSecret(Operations.RevokeSecret.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Store Seals
-    ///
-    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed
-    /// to, and the version goes live. Only for whoever stored it, once.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{secret}/seals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{secret}/seals/put(storeSeals)`.
-    internal func storeSeals(
-        path: Operations.StoreSeals.Input.Path,
-        headers: Operations.StoreSeals.Input.Headers = .init(),
-        body: Operations.StoreSeals.Input.Body
-    ) async throws -> Operations.StoreSeals.Output {
-        try await storeSeals(Operations.StoreSeals.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files/{file}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/versions/post(createFileVersion)`.
+    internal func createFileVersion(
+        path: Operations.CreateFileVersion.Input.Path,
+        headers: Operations.CreateFileVersion.Input.Headers = .init(),
+        body: Operations.CreateFileVersion.Input.Body
+    ) async throws -> Operations.CreateFileVersion.Output {
+        try await createFileVersion(Operations.CreateFileVersion.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Get Sign In
+    /// A folder of the machine's watched tree, to pick one to sync.
     ///
-    /// Where a sign-in you started is: starting, code (open `url`), storing, done or failed.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/sign-ins/{sign_in}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/get(getSignIn)`.
-    internal func getSignIn(
-        path: Operations.GetSignIn.Input.Path,
-        headers: Operations.GetSignIn.Input.Headers = .init()
-    ) async throws -> Operations.GetSignIn.Output {
-        try await getSignIn(Operations.GetSignIn.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Sign In Code
-    ///
-    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node
-    /// only, which turns it into the value and stores it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/sign-ins/{sign_in}/code`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/code/post(signInCode)`.
-    internal func signInCode(
-        path: Operations.SignInCode.Input.Path,
-        headers: Operations.SignInCode.Input.Headers = .init(),
-        body: Operations.SignInCode.Input.Body
-    ) async throws -> Operations.SignInCode.Output {
-        try await signInCode(Operations.SignInCode.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List Sprints
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/get(listSprints)`.
-    internal func listSprints(
-        path: Operations.ListSprints.Input.Path,
-        query: Operations.ListSprints.Input.Query = .init(),
-        headers: Operations.ListSprints.Input.Headers = .init()
-    ) async throws -> Operations.ListSprints.Output {
-        try await listSprints(Operations.ListSprints.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/folder`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/folder/get(getFolder)`.
+    internal func getFolder(
+        path: Operations.GetFolder.Input.Path,
+        query: Operations.GetFolder.Input.Query = .init(),
+        headers: Operations.GetFolder.Input.Headers = .init()
+    ) async throws -> Operations.GetFolder.Output {
+        try await getFolder(Operations.GetFolder.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// New Sprint
+    /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/sprints`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/post(newSprint)`.
-    internal func newSprint(
-        path: Operations.NewSprint.Input.Path,
-        headers: Operations.NewSprint.Input.Headers = .init(),
-        body: Operations.NewSprint.Input.Body
-    ) async throws -> Operations.NewSprint.Output {
-        try await newSprint(Operations.NewSprint.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Status
-    ///
-    /// Core's version, where it keeps files and its database, and this workspace's counts: files,
-    /// versions, open notes and jobs, and the bytes its files use.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/status`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/status/get(status)`.
-    internal func status(
-        path: Operations.Status.Input.Path,
-        headers: Operations.Status.Input.Headers = .init()
-    ) async throws -> Operations.Status.Output {
-        try await status(Operations.Status.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// List Syncs
-    ///
-    /// What's synced, into threads you can see.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/syncs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/get(listSyncs)`.
-    internal func listSyncs(
-        path: Operations.ListSyncs.Input.Path,
-        headers: Operations.ListSyncs.Input.Headers = .init()
-    ) async throws -> Operations.ListSyncs.Output {
-        try await listSyncs(Operations.ListSyncs.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// New Sync
-    ///
-    /// Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in
-    /// a channel. Not for guests.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/syncs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/post(newSync)`.
-    internal func newSync(
-        path: Operations.NewSync.Input.Path,
-        headers: Operations.NewSync.Input.Headers = .init(),
-        body: Operations.NewSync.Input.Body
-    ) async throws -> Operations.NewSync.Output {
-        try await newSync(Operations.NewSync.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Delete Sync
-    ///
-    /// Stop syncing (what it published stays).
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/syncs/{sync}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/{sync}/delete(deleteSync)`.
-    internal func deleteSync(
-        path: Operations.DeleteSync.Input.Path,
-        headers: Operations.DeleteSync.Input.Headers = .init()
-    ) async throws -> Operations.DeleteSync.Output {
-        try await deleteSync(Operations.DeleteSync.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get Telemetry
-    ///
-    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is,
-    /// extensions' among them (`rota/accounts@mac-m4`, MB-276).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
-    internal func getTelemetry(
-        path: Operations.GetTelemetry.Input.Path,
-        query: Operations.GetTelemetry.Input.Query = .init(),
-        headers: Operations.GetTelemetry.Input.Headers = .init()
-    ) async throws -> Operations.GetTelemetry.Output {
-        try await getTelemetry(Operations.GetTelemetry.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/get(listFollows)`.
+    internal func listFollows(
+        path: Operations.ListFollows.Input.Path,
+        query: Operations.ListFollows.Input.Query = .init(),
+        headers: Operations.ListFollows.Input.Headers = .init()
+    ) async throws -> Operations.ListFollows.Output {
+        try await listFollows(Operations.ListFollows.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Telemetry Events
+    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
     ///
-    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
-    /// your time zone, newest first.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/post(createFollow)`.
+    internal func createFollow(
+        path: Operations.CreateFollow.Input.Path,
+        headers: Operations.CreateFollow.Input.Headers = .init(),
+        body: Operations.CreateFollow.Input.Body
+    ) async throws -> Operations.CreateFollow.Output {
+        try await createFollow(Operations.CreateFollow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
-    internal func telemetryEvents(
-        path: Operations.TelemetryEvents.Input.Path,
-        query: Operations.TelemetryEvents.Input.Query,
-        headers: Operations.TelemetryEvents.Input.Headers = .init()
-    ) async throws -> Operations.TelemetryEvents.Output {
-        try await telemetryEvents(Operations.TelemetryEvents.Input(
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/follows/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/{post}/delete(deleteFollow)`.
+    internal func deleteFollow(
+        path: Operations.DeleteFollow.Input.Path,
+        headers: Operations.DeleteFollow.Input.Headers = .init()
+    ) async throws -> Operations.DeleteFollow.Output {
+        try await deleteFollow(Operations.DeleteFollow.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// A side thread you follow is done (and read): it's off your unread follows until something new comes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows:complete/post(completeFollow)`.
+    internal func completeFollow(
+        path: Operations.CompleteFollow.Input.Path,
+        headers: Operations.CompleteFollow.Input.Headers = .init(),
+        body: Operations.CompleteFollow.Input.Body
+    ) async throws -> Operations.CompleteFollow.Output {
+        try await completeFollow(Operations.CompleteFollow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/apps:offer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/apps:offer/post(offerGithubApp)`.
+    internal func offerGithubApp(
+        path: Operations.OfferGithubApp.Input.Path,
+        headers: Operations.OfferGithubApp.Input.Headers = .init(),
+        body: Operations.OfferGithubApp.Input.Body
+    ) async throws -> Operations.OfferGithubApp.Output {
+        try await offerGithubApp(Operations.OfferGithubApp.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The repos this workspace's channels follow.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/get(listGithubFollows)`.
+    internal func listGithubFollows(
+        path: Operations.ListGithubFollows.Input.Path,
+        query: Operations.ListGithubFollows.Input.Query = .init(),
+        headers: Operations.ListGithubFollows.Input.Headers = .init()
+    ) async throws -> Operations.ListGithubFollows.Output {
+        try await listGithubFollows(Operations.ListGithubFollows.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Set Layout
+    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there. Not for guests.
     ///
-    /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/telemetry/layout`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/layout/put(setLayout)`.
-    internal func setLayout(
-        path: Operations.SetLayout.Input.Path,
-        headers: Operations.SetLayout.Input.Headers = .init(),
-        body: Operations.SetLayout.Input.Body
-    ) async throws -> Operations.SetLayout.Output {
-        try await setLayout(Operations.SetLayout.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/post(createGithubFollow)`.
+    internal func createGithubFollow(
+        path: Operations.CreateGithubFollow.Input.Path,
+        headers: Operations.CreateGithubFollow.Input.Headers = .init(),
+        body: Operations.CreateGithubFollow.Input.Body
+    ) async throws -> Operations.CreateGithubFollow.Output {
+        try await createGithubFollow(Operations.CreateGithubFollow.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Open Terminal
+    /// Stop following. Not for guests.
     ///
-    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
-    /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
-    /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
-    /// the stream.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.
-    internal func openTerminal(
-        path: Operations.OpenTerminal.Input.Path,
-        headers: Operations.OpenTerminal.Input.Headers = .init(),
-        body: Operations.OpenTerminal.Input.Body
-    ) async throws -> Operations.OpenTerminal.Output {
-        try await openTerminal(Operations.OpenTerminal.Input(
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/follows/{github_follow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/{github_follow}/delete(deleteGithubFollow)`.
+    internal func deleteGithubFollow(
+        path: Operations.DeleteGithubFollow.Input.Path,
+        headers: Operations.DeleteGithubFollow.Input.Headers = .init()
+    ) async throws -> Operations.DeleteGithubFollow.Output {
+        try await deleteGithubFollow(Operations.DeleteGithubFollow.Input(
             path: path,
-            headers: headers,
-            body: body
+            headers: headers
         ))
     }
-    /// Get Thread
+    /// The GitHub accounts and organisations connected to this workspace through the App.
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    /// posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
-    internal func getThread(
-        path: Operations.GetThread.Input.Path,
-        query: Operations.GetThread.Input.Query = .init(),
-        headers: Operations.GetThread.Input.Headers = .init()
-    ) async throws -> Operations.GetThread.Output {
-        try await getThread(Operations.GetThread.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/installations`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/get(listGithubInstallations)`.
+    internal func listGithubInstallations(
+        path: Operations.ListGithubInstallations.Input.Path,
+        query: Operations.ListGithubInstallations.Input.Query = .init(),
+        headers: Operations.ListGithubInstallations.Input.Headers = .init()
+    ) async throws -> Operations.ListGithubInstallations.Output {
+        try await listGithubInstallations(Operations.ListGithubInstallations.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// Rename Thread
+    /// Disconnect an installation from this workspace (uninstalling it is on GitHub): owners and admins.
     ///
-    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/installations/{github_installation}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/{github_installation}/delete(deleteGithubInstallation)`.
+    internal func deleteGithubInstallation(
+        path: Operations.DeleteGithubInstallation.Input.Path,
+        headers: Operations.DeleteGithubInstallation.Input.Headers = .init()
+    ) async throws -> Operations.DeleteGithubInstallation.Output {
+        try await deleteGithubInstallation(Operations.DeleteGithubInstallation.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Links to connect GitHub to this workspace: install the App, or connect an installation made before.
     ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/threads/{thr}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/patch(renameThread)`.
-    internal func renameThread(
-        path: Operations.RenameThread.Input.Path,
-        headers: Operations.RenameThread.Input.Headers = .init(),
-        body: Operations.RenameThread.Input.Body
-    ) async throws -> Operations.RenameThread.Output {
-        try await renameThread(Operations.RenameThread.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/installations:connect`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations:connect/post(connectGithubInstallations)`.
+    internal func connectGithubInstallations(
+        path: Operations.ConnectGithubInstallations.Input.Path,
+        headers: Operations.ConnectGithubInstallations.Input.Headers = .init(),
+        body: Operations.ConnectGithubInstallations.Input.Body
+    ) async throws -> Operations.ConnectGithubInstallations.Output {
+        try await connectGithubInstallations(Operations.ConnectGithubInstallations.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// List Thread Files
+    /// What a GitHub link is now, for its pill. Only for repos the workspace's installations cover.
     ///
-    /// Every file posted in the thread, first to last, each version once: what swiping through the
-    /// thread's media pages over.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/link/get(getGithubLink)`.
+    internal func getGithubLink(
+        path: Operations.GetGithubLink.Input.Path,
+        query: Operations.GetGithubLink.Input.Query,
+        headers: Operations.GetGithubLink.Input.Headers = .init()
+    ) async throws -> Operations.GetGithubLink.Output {
+        try await getGithubLink(Operations.GetGithubLink.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The repos the workspace's installations cover, and which channels follow each.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/files`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/files/get(listThreadFiles)`.
-    internal func listThreadFiles(
-        path: Operations.ListThreadFiles.Input.Path,
-        headers: Operations.ListThreadFiles.Input.Headers = .init()
-    ) async throws -> Operations.ListThreadFiles.Output {
-        try await listThreadFiles(Operations.ListThreadFiles.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/repos`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos/get(listGithubRepos)`.
+    internal func listGithubRepos(
+        path: Operations.ListGithubRepos.Input.Path,
+        query: Operations.ListGithubRepos.Input.Query = .init(),
+        headers: Operations.ListGithubRepos.Input.Headers = .init()
+    ) async throws -> Operations.ListGithubRepos.Output {
+        try await listGithubRepos(Operations.ListGithubRepos.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new one, so its webhooks keep matching. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/repos:rename`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos:rename/post(renameGithubRepo)`.
+    internal func renameGithubRepo(
+        path: Operations.RenameGithubRepo.Input.Path,
+        headers: Operations.RenameGithubRepo.Input.Headers = .init(),
+        body: Operations.RenameGithubRepo.Input.Body
+    ) async throws -> Operations.RenameGithubRepo.Output {
+        try await renameGithubRepo(Operations.RenameGithubRepo.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/health`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health/get(listHealth)`.
+    internal func listHealth(
+        path: Operations.ListHealth.Input.Path,
+        query: Operations.ListHealth.Input.Query = .init(),
+        headers: Operations.ListHealth.Input.Headers = .init()
+    ) async throws -> Operations.ListHealth.Output {
+        try await listHealth(Operations.ListHealth.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Check now: each node, or the one named, checks its parts again and reports.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:check`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:check/post(checkHealth)`.
+    internal func checkHealth(
+        path: Operations.CheckHealth.Input.Path,
+        headers: Operations.CheckHealth.Input.Headers = .init(),
+        body: Operations.CheckHealth.Input.Body
+    ) async throws -> Operations.CheckHealth.Output {
+        try await checkHealth(Operations.CheckHealth.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Fix parts: a job each, all or none. Updates and restarts are for owners, admins and the workspace's nodes; a sign-in is for its person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:fix`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:fix/post(fixHealth)`.
+    internal func fixHealth(
+        path: Operations.FixHealth.Input.Path,
+        headers: Operations.FixHealth.Input.Headers = .init(),
+        body: Operations.FixHealth.Input.Body
+    ) async throws -> Operations.FixHealth.Output {
+        try await fixHealth(Operations.FixHealth.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/inbox`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/get(listInbox)`.
+    internal func listInbox(
+        path: Operations.ListInbox.Input.Path,
+        query: Operations.ListInbox.Input.Query = .init(),
+        headers: Operations.ListInbox.Input.Headers = .init()
+    ) async throws -> Operations.ListInbox.Output {
+        try await listInbox(Operations.ListInbox.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// You've seen your inbox up to this post: what's older isn't unread any more.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/inbox/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/readState/patch(updateInboxReadState)`.
+    internal func updateInboxReadState(
+        path: Operations.UpdateInboxReadState.Input.Path,
+        headers: Operations.UpdateInboxReadState.Input.Headers = .init(),
+        body: Operations.UpdateInboxReadState.Input.Body
+    ) async throws -> Operations.UpdateInboxReadState.Output {
+        try await updateInboxReadState(Operations.UpdateInboxReadState.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Initiatives, in the one manual order (or best match first, for words).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/get(listInitiatives)`.
+    internal func listInitiatives(
+        path: Operations.ListInitiatives.Input.Path,
+        query: Operations.ListInitiatives.Input.Query = .init(),
+        headers: Operations.ListInitiatives.Input.Headers = .init()
+    ) async throws -> Operations.ListInitiatives.Output {
+        try await listInitiatives(Operations.ListInitiatives.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A new initiative.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/post(createInitiative)`.
+    internal func createInitiative(
+        path: Operations.CreateInitiative.Input.Path,
+        headers: Operations.CreateInitiative.Input.Headers = .init(),
+        body: Operations.CreateInitiative.Input.Body
+    ) async throws -> Operations.CreateInitiative.Output {
+        try await createInitiative(Operations.CreateInitiative.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One initiative, by id.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/get(getInitiative)`.
+    internal func getInitiative(
+        path: Operations.GetInitiative.Input.Path,
+        headers: Operations.GetInitiative.Input.Headers = .init()
+    ) async throws -> Operations.GetInitiative.Output {
+        try await getInitiative(Operations.GetInitiative.Input(
             path: path,
             headers: headers
         ))
     }
-    /// List Pins
+    /// Change an initiative's fields. Its state changes by a transition.
     ///
-    /// Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
-    /// take it off with `/unpin <link or title>`, so the thread shows who did.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/patch(updateInitiative)`.
+    internal func updateInitiative(
+        path: Operations.UpdateInitiative.Input.Path,
+        headers: Operations.UpdateInitiative.Input.Headers = .init(),
+        body: Operations.UpdateInitiative.Input.Body
+    ) async throws -> Operations.UpdateInitiative.Output {
+        try await updateInitiative(Operations.UpdateInitiative.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete an initiative for good: owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/pins`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/pins/get(listPins)`.
-    internal func listPins(
-        path: Operations.ListPins.Input.Path,
-        headers: Operations.ListPins.Input.Headers = .init()
-    ) async throws -> Operations.ListPins.Output {
-        try await listPins(Operations.ListPins.Input(
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/initiatives/{initiative}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/delete(deleteInitiative)`.
+    internal func deleteInitiative(
+        path: Operations.DeleteInitiative.Input.Path,
+        headers: Operations.DeleteInitiative.Input.Headers = .init()
+    ) async throws -> Operations.DeleteInitiative.Output {
+        try await deleteInitiative(Operations.DeleteInitiative.Input(
             path: path,
             headers: headers
         ))
     }
-    /// List Posts
+    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// A thread's main stream (its posts that aren't in a side thread, and side-thread posts also in the thread),
-    /// oldest first after `after`; or (order=newest) newest first, before `after`. With side_of, that side thread.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:discuss/post(discussInitiative)`.
+    internal func discussInitiative(
+        path: Operations.DiscussInitiative.Input.Path,
+        headers: Operations.DiscussInitiative.Input.Headers = .init(),
+        body: Operations.DiscussInitiative.Input.Body
+    ) async throws -> Operations.DiscussInitiative.Output {
+        try await discussInitiative(Operations.DiscussInitiative.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put an initiative just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/get(listPosts)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:rank/post(rankInitiative)`.
+    internal func rankInitiative(
+        path: Operations.RankInitiative.Input.Path,
+        headers: Operations.RankInitiative.Input.Headers = .init(),
+        body: Operations.RankInitiative.Input.Body
+    ) async throws -> Operations.RankInitiative.Output {
+        try await rankInitiative(Operations.RankInitiative.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move an initiative to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:transition/post(transitionInitiative)`.
+    internal func transitionInitiative(
+        path: Operations.TransitionInitiative.Input.Path,
+        headers: Operations.TransitionInitiative.Input.Headers = .init(),
+        body: Operations.TransitionInitiative.Input.Body
+    ) async throws -> Operations.TransitionInitiative.Output {
+        try await transitionInitiative(Operations.TransitionInitiative.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's jobs, the newest first. A node sees only those it asked for.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/get(listJobs)`.
+    internal func listJobs(
+        path: Operations.ListJobs.Input.Path,
+        query: Operations.ListJobs.Input.Query = .init(),
+        headers: Operations.ListJobs.Input.Headers = .init()
+    ) async throws -> Operations.ListJobs.Output {
+        try await listJobs(Operations.ListJobs.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Ask for work: a built-in kind, or an extension's command. For a machine, or any that can. Not for guests.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/post(createJob)`.
+    internal func createJob(
+        path: Operations.CreateJob.Input.Path,
+        headers: Operations.CreateJob.Input.Headers = .init(),
+        body: Operations.CreateJob.Input.Body
+    ) async throws -> Operations.CreateJob.Output {
+        try await createJob(Operations.CreateJob.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One job (a node: one it asked for).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs/{job}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}/get(getJob)`.
+    internal func getJob(
+        path: Operations.GetJob.Input.Path,
+        headers: Operations.GetJob.Input.Headers = .init()
+    ) async throws -> Operations.GetJob.Output {
+        try await getJob(Operations.GetJob.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Stop it: its node hears at once. Whoever asked for it, or a person; one that's finished stays as it was.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs/{job}:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}:cancel/post(cancelJob)`.
+    internal func cancelJob(
+        path: Operations.CancelJob.Input.Path,
+        headers: Operations.CancelJob.Input.Headers = .init(),
+        body: Operations.CancelJob.Input.Body
+    ) async throws -> Operations.CancelJob.Output {
+        try await cancelJob(Operations.CancelJob.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/get(getPaneLayout)`.
+    internal func getPaneLayout(
+        path: Operations.GetPaneLayout.Input.Path,
+        headers: Operations.GetPaneLayout.Input.Headers = .init()
+    ) async throws -> Operations.GetPaneLayout.Output {
+        try await getPaneLayout(Operations.GetPaneLayout.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Save this device's layout, with the version you read (0 for none): refused with the newer one when another device sharing it, or an agent of yours, saved since. The other apps that use it hear `layout.updated`.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/patch(updatePaneLayout)`.
+    internal func updatePaneLayout(
+        path: Operations.UpdatePaneLayout.Input.Path,
+        headers: Operations.UpdatePaneLayout.Input.Headers = .init(),
+        body: Operations.UpdatePaneLayout.Input.Body
+    ) async throws -> Operations.UpdatePaneLayout.Output {
+        try await updatePaneLayout(Operations.UpdatePaneLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's machines that sent a key for secrets, each with the devices its node has pinned.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/get(listMachines)`.
+    internal func listMachines(
+        path: Operations.ListMachines.Input.Path,
+        query: Operations.ListMachines.Input.Query = .init(),
+        headers: Operations.ListMachines.Input.Headers = .init()
+    ) async throws -> Operations.ListMachines.Output {
+        try await listMachines(Operations.ListMachines.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The rules in a machine's ~/.claude/settings.json: its node reads its five lists now, and nothing else in the file. See what's there before asking. Not guests; fails while its node isn't there.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines/{machine}/permissionRules`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}/permissionRules/get(listPermissionRules)`.
+    internal func listPermissionRules(
+        path: Operations.ListPermissionRules.Input.Path,
+        headers: Operations.ListPermissionRules.Input.Headers = .init()
+    ) async throws -> Operations.ListPermissionRules.Output {
+        try await listPermissionRules(Operations.ListPermissionRules.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you compared.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:approve/post(approveMachine)`.
+    internal func approveMachine(
+        path: Operations.ApproveMachine.Input.Path,
+        headers: Operations.ApproveMachine.Input.Headers = .init(),
+        body: Operations.ApproveMachine.Input.Body
+    ) async throws -> Operations.ApproveMachine.Output {
+        try await approveMachine(Operations.ApproveMachine.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Refuse a machine's key: nothing is sealed to it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:reject/post(rejectMachine)`.
+    internal func rejectMachine(
+        path: Operations.RejectMachine.Input.Path,
+        headers: Operations.RejectMachine.Input.Headers = .init(),
+        body: Operations.RejectMachine.Input.Body
+    ) async throws -> Operations.RejectMachine.Output {
+        try await rejectMachine(Operations.RejectMachine.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A new MCP server for the workspace's agents. It's for no agent until one is given it, unless its name was granted before.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/post(createMcpServer)`.
+    internal func createMcpServer(
+        path: Operations.CreateMcpServer.Input.Path,
+        headers: Operations.CreateMcpServer.Input.Headers = .init(),
+        body: Operations.CreateMcpServer.Input.Body
+    ) async throws -> Operations.CreateMcpServer.Output {
+        try await createMcpServer(Operations.CreateMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change an MCP server. It keeps its agents; each node with one writes its config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/patch(updateMcpServer)`.
+    internal func updateMcpServer(
+        path: Operations.UpdateMcpServer.Input.Path,
+        headers: Operations.UpdateMcpServer.Input.Headers = .init(),
+        body: Operations.UpdateMcpServer.Input.Body
+    ) async throws -> Operations.UpdateMcpServer.Output {
+        try await updateMcpServer(Operations.UpdateMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove an MCP server: its agents restart without it when each is next idle. Its secrets stay in the vault.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/delete(deleteMcpServer)`.
+    internal func deleteMcpServer(
+        path: Operations.DeleteMcpServer.Input.Path,
+        headers: Operations.DeleteMcpServer.Input.Headers = .init()
+    ) async throws -> Operations.DeleteMcpServer.Output {
+        try await deleteMcpServer(Operations.DeleteMcpServer.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/get(listMembers)`.
+    internal func listMembers(
+        path: Operations.ListMembers.Input.Path,
+        query: Operations.ListMembers.Input.Query = .init(),
+        headers: Operations.ListMembers.Input.Headers = .init()
+    ) async throws -> Operations.ListMembers.Output {
+        try await listMembers(Operations.ListMembers.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// One member, by id or handle.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/get(getMember)`.
+    internal func getMember(
+        path: Operations.GetMember.Input.Path,
+        headers: Operations.GetMember.Input.Headers = .init()
+    ) async throws -> Operations.GetMember.Output {
+        try await getMember(Operations.GetMember.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/patch(updateMember)`.
+    internal func updateMember(
+        path: Operations.UpdateMember.Input.Path,
+        headers: Operations.UpdateMember.Input.Headers = .init(),
+        body: Operations.UpdateMember.Input.Body
+    ) async throws -> Operations.UpdateMember.Output {
+        try await updateMember(Operations.UpdateMember.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Someone's profile: who they are, what they've done that you can see, and their posts in this workspace, newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}/profile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/profile/get(getProfile)`.
+    internal func getProfile(
+        path: Operations.GetProfile.Input.Path,
+        query: Operations.GetProfile.Input.Query = .init(),
+        headers: Operations.GetProfile.Input.Headers = .init()
+    ) async throws -> Operations.GetProfile.Output {
+        try await getProfile(Operations.GetProfile.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Your memories here, the newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/get(listMemories)`.
+    internal func listMemories(
+        path: Operations.ListMemories.Input.Path,
+        query: Operations.ListMemories.Input.Query = .init(),
+        headers: Operations.ListMemories.Input.Headers = .init()
+    ) async throws -> Operations.ListMemories.Output {
+        try await listMemories(Operations.ListMemories.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Keep something in your memory: one statement, with the posts it comes from.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/post(createMemory)`.
+    internal func createMemory(
+        path: Operations.CreateMemory.Input.Path,
+        headers: Operations.CreateMemory.Input.Headers = .init(),
+        body: Operations.CreateMemory.Input.Body
+    ) async throws -> Operations.CreateMemory.Output {
+        try await createMemory(Operations.CreateMemory.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change a memory's words, kind or posts.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/memories/{memory}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/patch(updateMemory)`.
+    internal func updateMemory(
+        path: Operations.UpdateMemory.Input.Path,
+        headers: Operations.UpdateMemory.Input.Headers = .init(),
+        body: Operations.UpdateMemory.Input.Body
+    ) async throws -> Operations.UpdateMemory.Output {
+        try await updateMemory(Operations.UpdateMemory.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Forget a memory: recall finds it no more.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/memories/{memory}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/delete(deleteMemory)`.
+    internal func deleteMemory(
+        path: Operations.DeleteMemory.Input.Path,
+        headers: Operations.DeleteMemory.Input.Headers = .init()
+    ) async throws -> Operations.DeleteMemory.Output {
+        try await deleteMemory(Operations.DeleteMemory.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:), and is:<kind> for one kind of memory.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories:recall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories:recall/post(recallMemories)`.
+    internal func recallMemories(
+        path: Operations.RecallMemories.Input.Path,
+        headers: Operations.RecallMemories.Input.Headers = .init(),
+        body: Operations.RecallMemories.Input.Body
+    ) async throws -> Operations.RecallMemories.Output {
+        try await recallMemories(Operations.RecallMemories.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Milestones, by target date.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/get(listMilestones)`.
+    internal func listMilestones(
+        path: Operations.ListMilestones.Input.Path,
+        query: Operations.ListMilestones.Input.Query = .init(),
+        headers: Operations.ListMilestones.Input.Headers = .init()
+    ) async throws -> Operations.ListMilestones.Output {
+        try await listMilestones(Operations.ListMilestones.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A new milestone in a project.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/post(createMilestone)`.
+    internal func createMilestone(
+        path: Operations.CreateMilestone.Input.Path,
+        headers: Operations.CreateMilestone.Input.Headers = .init(),
+        body: Operations.CreateMilestone.Input.Body
+    ) async throws -> Operations.CreateMilestone.Output {
+        try await createMilestone(Operations.CreateMilestone.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Every move an item has made, newest first: who or what moved it, why, on what evidence.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/moves`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/get(listMoves)`.
+    internal func listMoves(
+        path: Operations.ListMoves.Input.Path,
+        query: Operations.ListMoves.Input.Query = .init(),
+        headers: Operations.ListMoves.Input.Headers = .init()
+    ) async throws -> Operations.ListMoves.Output {
+        try await listMoves(Operations.ListMoves.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Put the item back where that move took it from, if nothing has moved it since.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/moves/{move}:undo`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/{move}:undo/post(undoMove)`.
+    internal func undoMove(
+        path: Operations.UndoMove.Input.Path,
+        headers: Operations.UndoMove.Input.Headers = .init(),
+        body: Operations.UndoMove.Input.Body
+    ) async throws -> Operations.UndoMove.Output {
+        try await undoMove(Operations.UndoMove.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed. Only a person.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needRecords`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords/get(listNeedRecords)`.
+    internal func listNeedRecords(
+        path: Operations.ListNeedRecords.Input.Path,
+        headers: Operations.ListNeedRecords.Input.Headers = .init()
+    ) async throws -> Operations.ListNeedRecords.Output {
+        try await listNeedRecords(Operations.ListNeedRecords.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:acknowledge`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:acknowledge/post(acknowledgeNeedRecord)`.
+    internal func acknowledgeNeedRecord(
+        path: Operations.AcknowledgeNeedRecord.Input.Path,
+        headers: Operations.AcknowledgeNeedRecord.Input.Headers = .init(),
+        body: Operations.AcknowledgeNeedRecord.Input.Body
+    ) async throws -> Operations.AcknowledgeNeedRecord.Output {
+        try await acknowledgeNeedRecord(Operations.AcknowledgeNeedRecord.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:dismiss/post(dismissNeedRecord)`.
+    internal func dismissNeedRecord(
+        path: Operations.DismissNeedRecord.Input.Path,
+        headers: Operations.DismissNeedRecord.Input.Headers = .init(),
+        body: Operations.DismissNeedRecord.Input.Body
+    ) async throws -> Operations.DismissNeedRecord.Output {
+        try await dismissNeedRecord(Operations.DismissNeedRecord.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needsYou`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou/get(listNeedsYou)`.
+    internal func listNeedsYou(
+        path: Operations.ListNeedsYou.Input.Path,
+        headers: Operations.ListNeedsYou.Input.Headers = .init()
+    ) async throws -> Operations.ListNeedsYou.Output {
+        try await listNeedsYou(Operations.ListNeedsYou.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needsYou:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou:clear/post(clearNeedsYou)`.
+    internal func clearNeedsYou(
+        path: Operations.ClearNeedsYou.Input.Path,
+        headers: Operations.ClearNeedsYou.Input.Headers = .init(),
+        body: Operations.ClearNeedsYou.Input.Body
+    ) async throws -> Operations.ClearNeedsYou.Output {
+        try await clearNeedsYou(Operations.ClearNeedsYou.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The nodes that run this workspace's agents, online first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/nodes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/nodes/get(listNodes)`.
+    internal func listNodes(
+        path: Operations.ListNodes.Input.Path,
+        query: Operations.ListNodes.Input.Query = .init(),
+        headers: Operations.ListNodes.Input.Headers = .init()
+    ) async throws -> Operations.ListNodes.Output {
+        try await listNodes(Operations.ListNodes.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A file's notes, in time order (those without a timecode last).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/get(listNotes)`.
+    internal func listNotes(
+        path: Operations.ListNotes.Input.Path,
+        query: Operations.ListNotes.Input.Query,
+        headers: Operations.ListNotes.Input.Headers = .init()
+    ) async throws -> Operations.ListNotes.Output {
+        try await listNotes(Operations.ListNotes.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A note on a file, at a moment and a spot if you give them. The machine with the project applies it (a marker in Resolve); a mention in it is a post.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/post(createNote)`.
+    internal func createNote(
+        path: Operations.CreateNote.Input.Path,
+        headers: Operations.CreateNote.Input.Headers = .init(),
+        body: Operations.CreateNote.Input.Body
+    ) async throws -> Operations.CreateNote.Output {
+        try await createNote(Operations.CreateNote.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Resolve a note, or open it again: anyone but a guest. Change its words: whoever wrote it.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/patch(updateNote)`.
+    internal func updateNote(
+        path: Operations.UpdateNote.Input.Path,
+        headers: Operations.UpdateNote.Input.Headers = .init(),
+        body: Operations.UpdateNote.Input.Body
+    ) async throws -> Operations.UpdateNote.Output {
+        try await updateNote(Operations.UpdateNote.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/delete(deleteNote)`.
+    internal func deleteNote(
+        path: Operations.DeleteNote.Input.Path,
+        headers: Operations.DeleteNote.Input.Headers = .init()
+    ) async throws -> Operations.DeleteNote.Output {
+        try await deleteNote(Operations.DeleteNote.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Your panes open now, oldest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/get(listPanes)`.
+    internal func listPanes(
+        path: Operations.ListPanes.Input.Path,
+        query: Operations.ListPanes.Input.Query = .init(),
+        headers: Operations.ListPanes.Input.Headers = .init()
+    ) async throws -> Operations.ListPanes.Output {
+        try await listPanes(Operations.ListPanes.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the extension now: away, with that snapshot and no id (refused when there's none either). A video or call pane opens from a device's app on the machine it names, with its sealed key, open id and signature. A pane that opens on every node opens on each when no machine is named, as a group.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/post(createPane)`.
+    internal func createPane(
+        path: Operations.CreatePane.Input.Path,
+        headers: Operations.CreatePane.Input.Headers = .init(),
+        body: Operations.CreatePane.Input.Body
+    ) async throws -> Operations.CreatePane.Output {
+        try await createPane(Operations.CreatePane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One of your panes, with what it last showed.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/get(getPane)`.
+    internal func getPane(
+        path: Operations.GetPane.Input.Path,
+        headers: Operations.GetPane.Input.Headers = .init()
+    ) async throws -> Operations.GetPane.Output {
+        try await getPane(Operations.GetPane.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Close one of your panes: its node and your apps are told. A group's first closes its members still open.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/delete(deletePane)`.
+    internal func deletePane(
+        path: Operations.DeletePane.Input.Path,
+        headers: Operations.DeletePane.Input.Headers = .init()
+    ) async throws -> Operations.DeletePane.Output {
+        try await deletePane(Operations.DeletePane.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Control one of your panes from this device: a grant one of your devices signed for this pane, for at most an hour; or stop, with no grant. Only from an app paired as a device. Its node checks the grant again, and refuses it unless Pointman is open on that machine.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes/{pane}:control`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}:control/post(controlPane)`.
+    internal func controlPane(
+        path: Operations.ControlPane.Input.Path,
+        headers: Operations.ControlPane.Input.Headers = .init(),
+        body: Operations.ControlPane.Input.Body
+    ) async throws -> Operations.ControlPane.Output {
+        try await controlPane(Operations.ControlPane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread, mentioning the workspace's owners. Nothing changes until one approves it. The same rule asked again while it's open is that card. Not guests.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
+    internal func createPermission(
+        path: Operations.CreatePermission.Input.Path,
+        headers: Operations.CreatePermission.Input.Headers = .init(),
+        body: Operations.CreatePermission.Input.Body
+    ) async throws -> Operations.CreatePermission.Output {
+        try await createPermission(Operations.CreatePermission.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A permission request as it is now.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/permissions/{permission}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}/get(getPermission)`.
+    internal func getPermission(
+        path: Operations.GetPermission.Input.Path,
+        headers: Operations.GetPermission.Input.Headers = .init()
+    ) async throws -> Operations.GetPermission.Output {
+        try await getPermission(Operations.GetPermission.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Approve it, signed by your device: its machine's node checks the signature against the devices pinned there and adds the rule, now or when it's back. Owners only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:approve/post(approvePermission)`.
+    internal func approvePermission(
+        path: Operations.ApprovePermission.Input.Path,
+        headers: Operations.ApprovePermission.Input.Headers = .init(),
+        body: Operations.ApprovePermission.Input.Body
+    ) async throws -> Operations.ApprovePermission.Output {
+        try await approvePermission(Operations.ApprovePermission.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:decline`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:decline/post(declinePermission)`.
+    internal func declinePermission(
+        path: Operations.DeclinePermission.Input.Path,
+        headers: Operations.DeclinePermission.Input.Headers = .init(),
+        body: Operations.DeclinePermission.Input.Body
+    ) async throws -> Operations.DeclinePermission.Output {
+        try await declinePermission(Operations.DeclinePermission.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Your pinned posts here, the newest pin first. One whose post was deleted since stays, marked missing; one in a channel you can no longer see is left out until you can.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/pins/get(listPostPins)`.
+    internal func listPostPins(
+        path: Operations.ListPostPins.Input.Path,
+        query: Operations.ListPostPins.Input.Query = .init(),
+        headers: Operations.ListPostPins.Input.Headers = .init()
+    ) async throws -> Operations.ListPostPins.Output {
+        try await listPostPins(Operations.ListPostPins.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/get(listPosts)`.
     internal func listPosts(
         path: Operations.ListPosts.Input.Path,
         query: Operations.ListPosts.Input.Query = .init(),
@@ -5146,50 +3595,1071 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Reply
+    /// Post in a thread: the answer first, then the blocks.
     ///
-    /// Reply in a thread: in its main stream, or in a post's side thread (side_of, or `side`: reply_to's), answering
-    /// a post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or
-    /// side_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side
-    /// with no reply_to. @mentions in the text reach who they name.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/posts`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/post(reply)`.
-    internal func reply(
-        path: Operations.Reply.Input.Path,
-        headers: Operations.Reply.Input.Headers = .init(),
-        body: Operations.Reply.Input.Body
-    ) async throws -> Operations.Reply.Output {
-        try await reply(Operations.Reply.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/post(createPost)`.
+    internal func createPost(
+        path: Operations.CreatePost.Input.Path,
+        headers: Operations.CreatePost.Input.Headers = .init(),
+        body: Operations.CreatePost.Input.Body
+    ) async throws -> Operations.CreatePost.Output {
+        try await createPost(Operations.CreatePost.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Read Thread
+    /// One post, with what it links and what's around it.
     ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/get(getPost)`.
+    internal func getPost(
+        path: Operations.GetPost.Input.Path,
+        headers: Operations.GetPost.Input.Headers = .init()
+    ) async throws -> Operations.GetPost.Output {
+        try await getPost(Operations.GetPost.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Edit your own post: its blocks, replaced whole. Mentions follow the new words.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/patch(updatePost)`.
+    internal func updatePost(
+        path: Operations.UpdatePost.Input.Path,
+        headers: Operations.UpdatePost.Input.Headers = .init(),
+        body: Operations.UpdatePost.Input.Body
+    ) async throws -> Operations.UpdatePost.Output {
+        try await updatePost(Operations.UpdatePost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a post. Only a person: an agent edits its own posts instead.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/delete(deletePost)`.
+    internal func deletePost(
+        path: Operations.DeletePost.Input.Path,
+        headers: Operations.DeletePost.Input.Headers = .init()
+    ) async throws -> Operations.DeletePost.Output {
+        try await deletePost(Operations.DeletePost.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Tap a button of an extension's answer, counting its buttons in order: its command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes back while it runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap/post(tapAction)`.
+    internal func tapAction(
+        path: Operations.TapAction.Input.Path,
+        headers: Operations.TapAction.Input.Headers = .init(),
+        body: Operations.TapAction.Input.Body
+    ) async throws -> Operations.TapAction.Output {
+        try await tapAction(Operations.TapAction.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Add a block to one of your posts, after another (in that one's list: a stack's children, or the post's own), or first in the post. It's checked with the rest of the post, as CreatePost checks it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/post(createBlock)`.
+    internal func createBlock(
+        path: Operations.CreateBlock.Input.Path,
+        headers: Operations.CreateBlock.Input.Headers = .init(),
+        body: Operations.CreateBlock.Input.Body
+    ) async throws -> Operations.CreateBlock.Output {
+        try await createBlock(Operations.CreateBlock.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Replace a block, its id saying which: its children sent with their ids keep them.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
+    internal func updateBlock(
+        path: Operations.UpdateBlock.Input.Path,
+        headers: Operations.UpdateBlock.Input.Headers = .init(),
+        body: Operations.UpdateBlock.Input.Body
+    ) async throws -> Operations.UpdateBlock.Output {
+        try await updateBlock(Operations.UpdateBlock.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove a block, with its children. A post's last block stays: delete the post instead.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/blocks/{block}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}/delete(deleteBlock)`.
+    internal func deleteBlock(
+        path: Operations.DeleteBlock.Input.Path,
+        headers: Operations.DeleteBlock.Input.Headers = .init()
+    ) async throws -> Operations.DeleteBlock.Output {
+        try await deleteBlock(Operations.DeleteBlock.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Move a block after another (into that one's list), or first among its own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move/post(moveBlock)`.
+    internal func moveBlock(
+        path: Operations.MoveBlock.Input.Path,
+        headers: Operations.MoveBlock.Input.Headers = .init(),
+        body: Operations.MoveBlock.Input.Body
+    ) async throws -> Operations.MoveBlock.Output {
+        try await moveBlock(Operations.MoveBlock.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Add your reaction to a post. Adding it twice is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/reactions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/post(createReaction)`.
+    internal func createReaction(
+        path: Operations.CreateReaction.Input.Path,
+        headers: Operations.CreateReaction.Input.Headers = .init(),
+        body: Operations.CreateReaction.Input.Body
+    ) async throws -> Operations.CreateReaction.Output {
+        try await createReaction(Operations.CreateReaction.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Take your reaction off a post.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}/delete(deleteReaction)`.
+    internal func deleteReaction(
+        path: Operations.DeleteReaction.Input.Path,
+        headers: Operations.DeleteReaction.Input.Headers = .init()
+    ) async throws -> Operations.DeleteReaction.Output {
+        try await deleteReaction(Operations.DeleteReaction.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:pin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:pin/post(pinPost)`.
+    internal func pinPost(
+        path: Operations.PinPost.Input.Path,
+        headers: Operations.PinPost.Input.Headers = .init(),
+        body: Operations.PinPost.Input.Body
+    ) async throws -> Operations.PinPost.Output {
+        try await pinPost(Operations.PinPost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Unpin a post you pinned.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:unpin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:unpin/post(unpinPost)`.
+    internal func unpinPost(
+        path: Operations.UnpinPost.Input.Path,
+        headers: Operations.UnpinPost.Input.Headers = .init(),
+        body: Operations.UnpinPost.Input.Body
+    ) async throws -> Operations.UnpinPost.Output {
+        try await unpinPost(Operations.UnpinPost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts:search/post(searchPosts)`.
+    internal func searchPosts(
+        path: Operations.SearchPosts.Input.Path,
+        headers: Operations.SearchPosts.Input.Headers = .init(),
+        body: Operations.SearchPosts.Input.Body
+    ) async throws -> Operations.SearchPosts.Output {
+        try await searchPosts(Operations.SearchPosts.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Every live project, or the archived ones, with where each one's board comes from.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/get(listProjects)`.
+    internal func listProjects(
+        path: Operations.ListProjects.Input.Path,
+        query: Operations.ListProjects.Input.Query = .init(),
+        headers: Operations.ListProjects.Input.Headers = .init()
+    ) async throws -> Operations.ListProjects.Output {
+        try await listProjects(Operations.ListProjects.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A new project, with its key: core's own, or one an extension serves (owners and admins).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/post(createProject)`.
+    internal func createProject(
+        path: Operations.CreateProject.Input.Path,
+        headers: Operations.CreateProject.Input.Headers = .init(),
+        body: Operations.CreateProject.Input.Body
+    ) async throws -> Operations.CreateProject.Output {
+        try await createProject(Operations.CreateProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One project, by id or key (MB).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/get(getProject)`.
+    internal func getProject(
+        path: Operations.GetProject.Input.Path,
+        headers: Operations.GetProject.Input.Headers = .init()
+    ) async throws -> Operations.GetProject.Output {
+        try await getProject(Operations.GetProject.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Change a project's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/patch(updateProject)`.
+    internal func updateProject(
+        path: Operations.UpdateProject.Input.Path,
+        headers: Operations.UpdateProject.Input.Headers = .init(),
+        body: Operations.UpdateProject.Input.Body
+    ) async throws -> Operations.UpdateProject.Output {
+        try await updateProject(Operations.UpdateProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a project for good, or take one an extension serves off the panes (its items stay in the tracker). Owners and admins, through an app.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/projects/{project}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/delete(deleteProject)`.
+    internal func deleteProject(
+        path: Operations.DeleteProject.Input.Path,
+        headers: Operations.DeleteProject.Input.Headers = .init()
+    ) async throws -> Operations.DeleteProject.Output {
+        try await deleteProject(Operations.DeleteProject.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// The project's file as it is now, keeping the comments and order of the last one applied.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/get(getProjectFile)`.
+    internal func getProjectFile(
+        path: Operations.GetProjectFile.Input.Path,
+        headers: Operations.GetProjectFile.Input.Headers = .init()
+    ) async throws -> Operations.GetProjectFile.Output {
+        try await getProjectFile(Operations.GetProjectFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Apply a project's file (making the project, if its key is new), in one step. With `revision` (the one you read), what you changed is merged with what changed on the board since, and an item you took out is dropped; without it, the file wins and nothing is dropped. A file with mistakes is refused, each with its line.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/patch(updateProjectFile)`.
+    internal func updateProjectFile(
+        path: Operations.UpdateProjectFile.Input.Path,
+        headers: Operations.UpdateProjectFile.Input.Headers = .init(),
+        body: Operations.UpdateProjectFile.Input.Body
+    ) async throws -> Operations.UpdateProjectFile.Output {
+        try await updateProjectFile(Operations.UpdateProjectFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it owns.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:archive/post(archiveProject)`.
+    internal func archiveProject(
+        path: Operations.ArchiveProject.Input.Path,
+        headers: Operations.ArchiveProject.Input.Headers = .init(),
+        body: Operations.ArchiveProject.Input.Body
+    ) async throws -> Operations.ArchiveProject.Output {
+        try await archiveProject(Operations.ArchiveProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:discuss/post(discussProject)`.
+    internal func discussProject(
+        path: Operations.DiscussProject.Input.Path,
+        headers: Operations.DiscussProject.Input.Headers = .init(),
+        body: Operations.DiscussProject.Input.Body
+    ) async throws -> Operations.DiscussProject.Output {
+        try await discussProject(Operations.DiscussProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put a project just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:rank/post(rankProject)`.
+    internal func rankProject(
+        path: Operations.RankProject.Input.Path,
+        headers: Operations.RankProject.Input.Headers = .init(),
+        body: Operations.RankProject.Input.Body
+    ) async throws -> Operations.RankProject.Output {
+        try await rankProject(Operations.RankProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Bring an archived project back as it was. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:restore/post(restoreProject)`.
+    internal func restoreProject(
+        path: Operations.RestoreProject.Input.Path,
+        headers: Operations.RestoreProject.Input.Headers = .init(),
+        body: Operations.RestoreProject.Input.Body
+    ) async throws -> Operations.RestoreProject.Output {
+        try await restoreProject(Operations.RestoreProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move a project to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:transition/post(transitionProject)`.
+    internal func transitionProject(
+        path: Operations.TransitionProject.Input.Path,
+        headers: Operations.TransitionProject.Input.Headers = .init(),
+        body: Operations.TransitionProject.Input.Body
+    ) async throws -> Operations.TransitionProject.Output {
+        try await transitionProject(Operations.TransitionProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A question card as it is now.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/questions/{question}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}/get(getQuestion)`.
+    internal func getQuestion(
+        path: Operations.GetQuestion.Input.Path,
+        headers: Operations.GetQuestion.Input.Headers = .init()
+    ) async throws -> Operations.GetQuestion.Output {
+        try await getQuestion(Operations.GetQuestion.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only; audited. Refused once it isn't open, or while the machine's node isn't there to type it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/questions/{question}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}:answer/post(answerQuestion)`.
+    internal func answerQuestion(
+        path: Operations.AnswerQuestion.Input.Path,
+        headers: Operations.AnswerQuestion.Input.Headers = .init(),
+        body: Operations.AnswerQuestion.Input.Body
+    ) async throws -> Operations.AnswerQuestion.Output {
+        try await answerQuestion(Operations.AnswerQuestion.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The relays this app's iroh endpoint uses, with the endpoint registered for this device so they let it through. Ask at start and whenever the endpoint changes. A paired app's device token only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/relays:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/relays:register/post(registerRelays)`.
+    internal func registerRelays(
+        path: Operations.RegisterRelays.Input.Path,
+        headers: Operations.RegisterRelays.Input.Headers = .init(),
+        body: Operations.RegisterRelays.Input.Body
+    ) async throws -> Operations.RegisterRelays.Output {
+        try await registerRelays(Operations.RegisterRelays.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Agents' runs you can see, the newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/get(listRuns)`.
+    internal func listRuns(
+        path: Operations.ListRuns.Input.Path,
+        query: Operations.ListRuns.Input.Query = .init(),
+        headers: Operations.ListRuns.Input.Headers = .init()
+    ) async throws -> Operations.ListRuns.Output {
+        try await listRuns(Operations.ListRuns.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// One run.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/get(getRun)`.
+    internal func getRun(
+        path: Operations.GetRun.Input.Path,
+        headers: Operations.GetRun.Input.Headers = .init()
+    ) async throws -> Operations.GetRun.Output {
+        try await getRun(Operations.GetRun.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// What a run has been doing, oldest first: each change in its activity, with when.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/activity`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/activity/get(listRunActivity)`.
+    internal func listRunActivity(
+        path: Operations.ListRunActivity.Input.Path,
+        query: Operations.ListRunActivity.Input.Query = .init(),
+        headers: Operations.ListRunActivity.Input.Headers = .init()
+    ) async throws -> Operations.ListRunActivity.Output {
+        try await listRunActivity(Operations.ListRunActivity.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Stop a run: its node ends the session. A person, not a guest.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}:stop/post(stopRun)`.
+    internal func stopRun(
+        path: Operations.StopRun.Input.Path,
+        headers: Operations.StopRun.Input.Headers = .init(),
+        body: Operations.StopRun.Input.Body
+    ) async throws -> Operations.StopRun.Output {
+        try await stopRun(Operations.StopRun.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's vault, the latest used first, each with its last few uses (never a value).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/get(listSecrets)`.
+    internal func listSecrets(
+        path: Operations.ListSecrets.Input.Path,
+        query: Operations.ListSecrets.Input.Query = .init(),
+        headers: Operations.ListSecrets.Input.Headers = .init()
+    ) async throws -> Operations.ListSecrets.Output {
+        try await listSecrets(Operations.ListSecrets.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// An item, with its log of every use (never a value).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets/{secret}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/get(getSecret)`.
+    internal func getSecret(
+        path: Operations.GetSecret.Input.Path,
+        query: Operations.GetSecret.Input.Query = .init(),
+        headers: Operations.GetSecret.Input.Headers = .init()
+    ) async throws -> Operations.GetSecret.Output {
+        try await getSecret(Operations.GetSecret.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/secrets/{secret}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/patch(updateSecret)`.
+    internal func updateSecret(
+        path: Operations.UpdateSecret.Input.Path,
+        headers: Operations.UpdateSecret.Input.Headers = .init(),
+        body: Operations.UpdateSecret.Input.Body
+    ) async throws -> Operations.UpdateSecret.Output {
+        try await updateSecret(Operations.UpdateSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Store a secret from an app: a new version of the named item (made on first store), which can't be used until it's sealed. It says which machines to seal it to, with their approved keys. The app seals the value on the device, bound to this version's id, and sends the sealed copies with SealSecretVersion. Core never has the value.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/post(createSecretVersion)`.
+    internal func createSecretVersion(
+        path: Operations.CreateSecretVersion.Input.Path,
+        headers: Operations.CreateSecretVersion.Input.Headers = .init(),
+        body: Operations.CreateSecretVersion.Input.Body
+    ) async throws -> Operations.CreateSecretVersion.Output {
+        try await createSecretVersion(Operations.CreateSecretVersion.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed to, and the version goes live. Only for whoever stored it, once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal/post(sealSecretVersion)`.
+    internal func sealSecretVersion(
+        path: Operations.SealSecretVersion.Input.Path,
+        headers: Operations.SealSecretVersion.Input.Headers = .init(),
+        body: Operations.SealSecretVersion.Input.Body
+    ) async throws -> Operations.SealSecretVersion.Output {
+        try await sealSecretVersion(Operations.SealSecretVersion.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:reveal/post(revealSecret)`.
+    internal func revealSecret(
+        path: Operations.RevealSecret.Input.Path,
+        headers: Operations.RevealSecret.Input.Headers = .init(),
+        body: Operations.RevealSecret.Input.Body
+    ) async throws -> Operations.RevealSecret.Output {
+        try await revealSecret(Operations.RevealSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Nothing can use it any more: every version's seals go and its list empties. Says where its versions were saved as files, so those can be dealt with too. Whoever stored it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.
+    internal func revokeSecret(
+        path: Operations.RevokeSecret.Input.Path,
+        headers: Operations.RevokeSecret.Input.Headers = .init(),
+        body: Operations.RevokeSecret.Input.Body
+    ) async throws -> Operations.RevokeSecret.Output {
+        try await revokeSecret(Operations.RevokeSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without, the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/post(createSignIn)`.
+    internal func createSignIn(
+        path: Operations.CreateSignIn.Input.Path,
+        headers: Operations.CreateSignIn.Input.Headers = .init(),
+        body: Operations.CreateSignIn.Input.Body
+    ) async throws -> Operations.CreateSignIn.Output {
+        try await createSignIn(Operations.CreateSignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Where a sign-in you started is: starting, code (open its page), storing, done or failed.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/signIns/{sign_in}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}/get(getSignIn)`.
+    internal func getSignIn(
+        path: Operations.GetSignIn.Input.Path,
+        headers: Operations.GetSignIn.Input.Headers = .init()
+    ) async throws -> Operations.GetSignIn.Output {
+        try await getSignIn(Operations.GetSignIn.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns/{sign_in}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}:answer/post(answerSignIn)`.
+    internal func answerSignIn(
+        path: Operations.AnswerSignIn.Input.Path,
+        headers: Operations.AnswerSignIn.Input.Headers = .init(),
+        body: Operations.AnswerSignIn.Input.Body
+    ) async throws -> Operations.AnswerSignIn.Output {
+        try await answerSignIn(Operations.AnswerSignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's sprints, earliest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/get(listSprints)`.
+    internal func listSprints(
+        path: Operations.ListSprints.Input.Path,
+        query: Operations.ListSprints.Input.Query = .init(),
+        headers: Operations.ListSprints.Input.Headers = .init()
+    ) async throws -> Operations.ListSprints.Output {
+        try await listSprints(Operations.ListSprints.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A new sprint for a team.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/post(createSprint)`.
+    internal func createSprint(
+        path: Operations.CreateSprint.Input.Path,
+        headers: Operations.CreateSprint.Input.Headers = .init(),
+        body: Operations.CreateSprint.Input.Body
+    ) async throws -> Operations.CreateSprint.Output {
+        try await createSprint(Operations.CreateSprint.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Core's version, where it keeps files and its database, and this workspace's counts: files, versions, open notes and jobs, and the bytes its files use.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/status`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/status/get(getWorkspaceStatus)`.
+    internal func getWorkspaceStatus(
+        path: Operations.GetWorkspaceStatus.Input.Path,
+        headers: Operations.GetWorkspaceStatus.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkspaceStatus.Output {
+        try await getWorkspaceStatus(Operations.GetWorkspaceStatus.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// What's synced, into threads you can see.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/get(listSyncs)`.
+    internal func listSyncs(
+        path: Operations.ListSyncs.Input.Path,
+        query: Operations.ListSyncs.Input.Query = .init(),
+        headers: Operations.ListSyncs.Input.Headers = .init()
+    ) async throws -> Operations.ListSyncs.Output {
+        try await listSyncs(Operations.ListSyncs.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/post(createSync)`.
+    internal func createSync(
+        path: Operations.CreateSync.Input.Path,
+        headers: Operations.CreateSync.Input.Headers = .init(),
+        body: Operations.CreateSync.Input.Body
+    ) async throws -> Operations.CreateSync.Output {
+        try await createSync(Operations.CreateSync.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Stop syncing; what it published stays.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/syncs/{sync}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/{sync}/delete(deleteSync)`.
+    internal func deleteSync(
+        path: Operations.DeleteSync.Input.Path,
+        headers: Operations.DeleteSync.Input.Headers = .init()
+    ) async throws -> Operations.DeleteSync.Output {
+        try await deleteSync(Operations.DeleteSync.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/get(listTasks)`.
+    internal func listTasks(
+        path: Operations.ListTasks.Input.Path,
+        query: Operations.ListTasks.Input.Query = .init(),
+        headers: Operations.ListTasks.Input.Headers = .init()
+    ) async throws -> Operations.ListTasks.Output {
+        try await listTasks(Operations.ListTasks.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// A new task in a project: under the project itself, an epic, or another task.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/post(createTask)`.
+    internal func createTask(
+        path: Operations.CreateTask.Input.Path,
+        headers: Operations.CreateTask.Input.Headers = .init(),
+        body: Operations.CreateTask.Input.Body
+    ) async throws -> Operations.CreateTask.Output {
+        try await createTask(Operations.CreateTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One task, by id or ref (MB-12).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/get(getTask)`.
+    internal func getTask(
+        path: Operations.GetTask.Input.Path,
+        headers: Operations.GetTask.Input.Headers = .init()
+    ) async throws -> Operations.GetTask.Output {
+        try await getTask(Operations.GetTask.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Change a task's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/patch(updateTask)`.
+    internal func updateTask(
+        path: Operations.UpdateTask.Input.Path,
+        headers: Operations.UpdateTask.Input.Headers = .init(),
+        body: Operations.UpdateTask.Input.Body
+    ) async throws -> Operations.UpdateTask.Output {
+        try await updateTask(Operations.UpdateTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a task for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/tasks/{task}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/delete(deleteTask)`.
+    internal func deleteTask(
+        path: Operations.DeleteTask.Input.Path,
+        headers: Operations.DeleteTask.Input.Headers = .init()
+    ) async throws -> Operations.DeleteTask.Output {
+        try await deleteTask(Operations.DeleteTask.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Open a task's issue on GitHub, in its project's repo, linked to it. Needs the App on the repo's owner.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}/github-issues`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/github-issues/post(createGithubIssue)`.
+    internal func createGithubIssue(
+        path: Operations.CreateGithubIssue.Input.Path,
+        headers: Operations.CreateGithubIssue.Input.Headers = .init(),
+        body: Operations.CreateGithubIssue.Input.Body
+    ) async throws -> Operations.CreateGithubIssue.Output {
+        try await createGithubIssue(Operations.CreateGithubIssue.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:discuss/post(discussTask)`.
+    internal func discussTask(
+        path: Operations.DiscussTask.Input.Path,
+        headers: Operations.DiscussTask.Input.Headers = .init(),
+        body: Operations.DiscussTask.Input.Body
+    ) async throws -> Operations.DiscussTask.Output {
+        try await discussTask(Operations.DiscussTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:move/post(moveTask)`.
+    internal func moveTask(
+        path: Operations.MoveTask.Input.Path,
+        headers: Operations.MoveTask.Input.Headers = .init(),
+        body: Operations.MoveTask.Input.Body
+    ) async throws -> Operations.MoveTask.Output {
+        try await moveTask(Operations.MoveTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put a task just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:rank/post(rankTask)`.
+    internal func rankTask(
+        path: Operations.RankTask.Input.Path,
+        headers: Operations.RankTask.Input.Headers = .init(),
+        body: Operations.RankTask.Input.Body
+    ) async throws -> Operations.RankTask.Output {
+        try await rankTask(Operations.RankTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:transition/post(transitionTask)`.
+    internal func transitionTask(
+        path: Operations.TransitionTask.Input.Path,
+        headers: Operations.TransitionTask.Input.Headers = .init(),
+        body: Operations.TransitionTask.Input.Body
+    ) async throws -> Operations.TransitionTask.Output {
+        try await transitionTask(Operations.TransitionTask.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is, extensions' among them.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/get(getTelemetry)`.
+    internal func getTelemetry(
+        path: Operations.GetTelemetry.Input.Path,
+        query: Operations.GetTelemetry.Input.Query = .init(),
+        headers: Operations.GetTelemetry.Input.Headers = .init()
+    ) async throws -> Operations.GetTelemetry.Output {
+        try await getTelemetry(Operations.GetTelemetry.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The events behind a telemetry panel's points (its drill): from one day to another, in your time zone, newest first.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/events/get(listTelemetryEvents)`.
+    internal func listTelemetryEvents(
+        path: Operations.ListTelemetryEvents.Input.Path,
+        query: Operations.ListTelemetryEvents.Input.Query,
+        headers: Operations.ListTelemetryEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListTelemetryEvents.Output {
+        try await listTelemetryEvents(Operations.ListTelemetryEvents.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Which panels the telemetry board shows, at what size, in what order; none puts the default back.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/telemetry/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/layout/patch(updateTelemetryLayout)`.
+    internal func updateTelemetryLayout(
+        path: Operations.UpdateTelemetryLayout.Input.Path,
+        headers: Operations.UpdateTelemetryLayout.Input.Headers = .init(),
+        body: Operations.UpdateTelemetryLayout.Input.Body
+    ) async throws -> Operations.UpdateTelemetryLayout.Output {
+        try await updateTelemetryLayout(Operations.UpdateTelemetryLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Your terminals open now in this workspace, oldest first, opened from any of your devices: `device` says which.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/get(listTerminals)`.
+    internal func listTerminals(
+        path: Operations.ListTerminals.Input.Path,
+        query: Operations.ListTerminals.Input.Query = .init(),
+        headers: Operations.ListTerminals.Input.Headers = .init()
+    ) async throws -> Operations.ListTerminals.Output {
+        try await listTerminals(Operations.ListTerminals.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a shell. Its frames then go on the stream with the id this answers. Owners only, after Face ID or Touch ID in the app; audited, never its content. Refused while the machine's node isn't there.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/post(createTerminal)`.
+    internal func createTerminal(
+        path: Operations.CreateTerminal.Input.Path,
+        headers: Operations.CreateTerminal.Input.Headers = .init(),
+        body: Operations.CreateTerminal.Input.Body
+    ) async throws -> Operations.CreateTerminal.Output {
+        try await createTerminal(Operations.CreateTerminal.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Close one of your terminals, from any of your devices. Its node and its app are told. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/terminals/{terminal}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/{terminal}/delete(deleteTerminal)`.
+    internal func deleteTerminal(
+        path: Operations.DeleteTerminal.Input.Path,
+        headers: Operations.DeleteTerminal.Input.Headers = .init()
+    ) async throws -> Operations.DeleteTerminal.Output {
+        try await deleteTerminal(Operations.DeleteTerminal.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/get(listThreads)`.
+    internal func listThreads(
+        path: Operations.ListThreads.Input.Path,
+        query: Operations.ListThreads.Input.Query = .init(),
+        headers: Operations.ListThreads.Input.Headers = .init()
+    ) async throws -> Operations.ListThreads.Output {
+        try await listThreads(Operations.ListThreads.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Start a thread: a title, and the first post's blocks.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/post(createThread)`.
+    internal func createThread(
+        path: Operations.CreateThread.Input.Path,
+        headers: Operations.CreateThread.Input.Headers = .init(),
+        body: Operations.CreateThread.Input.Body
+    ) async throws -> Operations.CreateThread.Output {
+        try await createThread(Operations.CreateThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/get(getThread)`.
+    internal func getThread(
+        path: Operations.GetThread.Input.Path,
+        query: Operations.GetThread.Input.Query = .init(),
+        headers: Operations.GetThread.Input.Headers = .init()
+    ) async throws -> Operations.GetThread.Output {
+        try await getThread(Operations.GetThread.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/patch(updateThread)`.
+    internal func updateThread(
+        path: Operations.UpdateThread.Input.Path,
+        headers: Operations.UpdateThread.Input.Headers = .init(),
+        body: Operations.UpdateThread.Input.Body
+    ) async throws -> Operations.UpdateThread.Output {
+        try await updateThread(Operations.UpdateThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/files/get(listThreadFiles)`.
+    internal func listThreadFiles(
+        path: Operations.ListThreadFiles.Input.Path,
+        headers: Operations.ListThreadFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListThreadFiles.Output {
+        try await listThreadFiles(Operations.ListThreadFiles.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/pins/get(listThreadPins)`.
+    internal func listThreadPins(
+        path: Operations.ListThreadPins.Input.Path,
+        headers: Operations.ListThreadPins.Input.Headers = .init()
+    ) async throws -> Operations.ListThreadPins.Output {
+        try await listThreadPins(Operations.ListThreadPins.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Mark a thread read, up to a post or all of it.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/read`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/read/post(readThread)`.
-    internal func readThread(
-        path: Operations.ReadThread.Input.Path,
-        headers: Operations.ReadThread.Input.Headers = .init(),
-        body: Operations.ReadThread.Input.Body? = nil
-    ) async throws -> Operations.ReadThread.Output {
-        try await readThread(Operations.ReadThread.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/readState/patch(updateThreadReadState)`.
+    internal func updateThreadReadState(
+        path: Operations.UpdateThreadReadState.Input.Path,
+        headers: Operations.UpdateThreadReadState.Input.Headers = .init(),
+        body: Operations.UpdateThreadReadState.Input.Body
+    ) async throws -> Operations.UpdateThreadReadState.Output {
+        try await updateThreadReadState(Operations.UpdateThreadReadState.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// List Timings
+    /// Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often people found what they wanted in it and by recent activity. The same filters as SearchPosts.
     ///
-    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench,
-    /// MB-197): one `name`, and `since` a time. Kept 30 days.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads:search/post(searchThreads)`.
+    internal func searchThreads(
+        path: Operations.SearchThreads.Input.Path,
+        headers: Operations.SearchThreads.Input.Headers = .init(),
+        body: Operations.SearchThreads.Input.Body
+    ) async throws -> Operations.SearchThreads.Output {
+        try await searchThreads(Operations.SearchThreads.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench).
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/timings`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/get(listTimings)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/timings`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings/get(listTimings)`.
     internal func listTimings(
         path: Operations.ListTimings.Input.Path,
         query: Operations.ListTimings.Input.Query = .init(),
@@ -5201,32 +4671,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Add Timings
+    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
-    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any
-    /// person's app in the workspace sends them; the latency bench reads them back (MB-245).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/timings`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/post(addTimings)`.
-    internal func addTimings(
-        path: Operations.AddTimings.Input.Path,
-        headers: Operations.AddTimings.Input.Headers = .init(),
-        body: Operations.AddTimings.Input.Body
-    ) async throws -> Operations.AddTimings.Output {
-        try await addTimings(Operations.AddTimings.Input(
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/timings:record`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings:record/post(recordTimings)`.
+    internal func recordTimings(
+        path: Operations.RecordTimings.Input.Path,
+        headers: Operations.RecordTimings.Input.Headers = .init(),
+        body: Operations.RecordTimings.Input.Body
+    ) async throws -> Operations.RecordTimings.Output {
+        try await recordTimings(Operations.RecordTimings.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Get Today
+    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with the pane the app opens for it.
     ///
-    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with
-    /// the pane the app opens for it. `version` is read first: what changes while this is built comes as a
-    /// `today.updated` after it.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/today`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/get(getToday)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/today`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/get(getToday)`.
     internal func getToday(
         path: Operations.GetToday.Input.Path,
         query: Operations.GetToday.Input.Query,
@@ -5238,86 +4701,70 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Today Input
+    /// What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422 `refused` with why, and the app puts back what it showed.
     ///
-    /// What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move
-    /// and delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/today/sections/{today_section}:input`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/sections/{today_section}:input/post(inputTodaySection)`.
+    internal func inputTodaySection(
+        path: Operations.InputTodaySection.Input.Path,
+        headers: Operations.InputTodaySection.Input.Headers = .init(),
+        body: Operations.InputTodaySection.Input.Body
+    ) async throws -> Operations.InputTodaySection.Output {
+        try await inputTodaySection(Operations.InputTodaySection.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/today/input`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/input/post(todayInput)`.
-    internal func todayInput(
-        path: Operations.TodayInput.Input.Path,
-        query: Operations.TodayInput.Input.Query,
-        headers: Operations.TodayInput.Input.Headers = .init(),
-        body: Operations.TodayInput.Input.Body
-    ) async throws -> Operations.TodayInput.Output {
-        try await todayInput(Operations.TodayInput.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/unregistered-agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/unregistered-agents/get(listUnregisteredAgents)`.
+    internal func listUnregisteredAgents(
+        path: Operations.ListUnregisteredAgents.Input.Path,
+        query: Operations.ListUnregisteredAgents.Input.Query = .init(),
+        headers: Operations.ListUnregisteredAgents.Input.Headers = .init()
+    ) async throws -> Operations.ListUnregisteredAgents.Output {
+        try await listUnregisteredAgents(Operations.ListUnregisteredAgents.Input(
             path: path,
             query: query,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Start Upload
-    ///
-    /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
-    /// to send them.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/uploads`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/post(startUpload)`.
-    internal func startUpload(
-        path: Operations.StartUpload.Input.Path,
-        headers: Operations.StartUpload.Input.Headers = .init(),
-        body: Operations.StartUpload.Input.Body
-    ) async throws -> Operations.StartUpload.Output {
-        try await startUpload(Operations.StartUpload.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Send Upload
-    ///
-    /// Bytes for an upload through core, from `offset` (what it has received). The last byte
-    /// finishes it: `done`.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/uploads/{upl}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/put(sendUpload)`.
-    internal func sendUpload(
-        path: Operations.SendUpload.Input.Path,
-        query: Operations.SendUpload.Input.Query,
-        headers: Operations.SendUpload.Input.Headers = .init(),
-        body: Operations.SendUpload.Input.Body
-    ) async throws -> Operations.SendUpload.Output {
-        try await sendUpload(Operations.SendUpload.Input(
-            path: path,
-            query: query,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Complete Upload
-    ///
-    /// After the last part goes to the bucket: core checks them all and the workspace has the bytes.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/uploads/{upl}/complete`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/complete/post(completeUpload)`.
-    internal func completeUpload(
-        path: Operations.CompleteUpload.Input.Path,
-        headers: Operations.CompleteUpload.Input.Headers = .init()
-    ) async throws -> Operations.CompleteUpload.Output {
-        try await completeUpload(Operations.CompleteUpload.Input(
-            path: path,
             headers: headers
         ))
     }
-    /// Get Usage
+    /// Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
     ///
-    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to
-    /// whom, over the last `days` days in your time zone.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/post(createUpload)`.
+    internal func createUpload(
+        path: Operations.CreateUpload.Input.Path,
+        headers: Operations.CreateUpload.Input.Headers = .init(),
+        body: Operations.CreateUpload.Input.Body
+    ) async throws -> Operations.CreateUpload.Output {
+        try await createUpload(Operations.CreateUpload.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// After the last part goes to the bucket: core checks them all, and the workspace has the bytes.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/usage`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/usage/get(getUsage)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads/{upload}:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/{upload}:complete/post(completeUpload)`.
+    internal func completeUpload(
+        path: Operations.CompleteUpload.Input.Path,
+        headers: Operations.CompleteUpload.Input.Headers = .init(),
+        body: Operations.CompleteUpload.Input.Body
+    ) async throws -> Operations.CompleteUpload.Output {
+        try await completeUpload(Operations.CompleteUpload.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to whom, over the last `days` days in your time zone.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/usage`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/usage/get(getUsage)`.
     internal func getUsage(
         path: Operations.GetUsage.Input.Path,
         query: Operations.GetUsage.Input.Query = .init(),
@@ -5329,12 +4776,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List Workflows
+    /// What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
     ///
-    /// The workspace's workflows, by name: whether each is on, its trigger, its last run.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflowSchema`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflowSchema/get(getWorkflowSchema)`.
+    internal func getWorkflowSchema(
+        path: Operations.GetWorkflowSchema.Input.Path,
+        headers: Operations.GetWorkflowSchema.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkflowSchema.Output {
+        try await getWorkflowSchema(Operations.GetWorkflowSchema.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// The workspace's workflows, by name: whether each is on, what starts it, its last run.
     ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/get(listWorkflows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/get(listWorkflows)`.
     internal func listWorkflows(
         path: Operations.ListWorkflows.Input.Path,
         headers: Operations.ListWorkflows.Input.Headers = .init()
@@ -5344,28 +4802,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Workflow Schema
+    /// A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
     ///
-    /// What a workflow can say, as data: each trigger and step, their fields, and the fields each step gives to the
-    /// steps after it (the editor's `{{ }}` picker reads it).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/schema`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/schema/get(workflowSchema)`.
-    internal func workflowSchema(
-        path: Operations.WorkflowSchema.Input.Path,
-        headers: Operations.WorkflowSchema.Input.Headers = .init()
-    ) async throws -> Operations.WorkflowSchema.Output {
-        try await workflowSchema(Operations.WorkflowSchema.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/get(getWorkflow)`.
+    internal func getWorkflow(
+        path: Operations.GetWorkflow.Input.Path,
+        query: Operations.GetWorkflow.Input.Query = .init(),
+        headers: Operations.GetWorkflow.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkflow.Output {
+        try await getWorkflow(Operations.GetWorkflow.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
-    /// Delete Workflow
+    /// Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
     ///
-    /// Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/workflows/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/delete(deleteWorkflow)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
     internal func deleteWorkflow(
         path: Operations.DeleteWorkflow.Input.Path,
         headers: Operations.DeleteWorkflow.Input.Headers = .init()
@@ -5375,100 +4830,100 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Ask On
+    /// What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each started.
     ///
-    /// Ask a person to switch a workflow's newest revision on: @board sends them a decision card with what each step
-    /// would do. Their "Switch it on" switches that revision on, as them; an agent can't answer it. The file must say
-    /// `on = true`.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/ask-on`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/ask-on/post(askOn)`.
-    internal func askOn(
-        path: Operations.AskOn.Input.Path,
-        headers: Operations.AskOn.Input.Headers = .init(),
-        body: Operations.AskOn.Input.Body
-    ) async throws -> Operations.AskOn.Output {
-        try await askOn(Operations.AskOn.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Workflow Events
-    ///
-    /// What its trigger saw lately (the last 50, a week), newest first, matched or not, and the run each started.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/events`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/events/get(workflowEvents)`.
-    internal func workflowEvents(
-        path: Operations.WorkflowEvents.Input.Path,
-        headers: Operations.WorkflowEvents.Input.Headers = .init()
-    ) async throws -> Operations.WorkflowEvents.Output {
-        try await workflowEvents(Operations.WorkflowEvents.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Workflow Runs
-    ///
-    /// Its runs, newest first, each with where it is and its log.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/runs`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/runs/get(workflowRuns)`.
-    internal func workflowRuns(
-        path: Operations.WorkflowRuns.Input.Path,
-        query: Operations.WorkflowRuns.Input.Query = .init(),
-        headers: Operations.WorkflowRuns.Input.Headers = .init()
-    ) async throws -> Operations.WorkflowRuns.Output {
-        try await workflowRuns(Operations.WorkflowRuns.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/events/get(listWorkflowEvents)`.
+    internal func listWorkflowEvents(
+        path: Operations.ListWorkflowEvents.Input.Path,
+        query: Operations.ListWorkflowEvents.Input.Query = .init(),
+        headers: Operations.ListWorkflowEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListWorkflowEvents.Output {
+        try await listWorkflowEvents(Operations.ListWorkflowEvents.Input(
             path: path,
             query: query,
             headers: headers
         ))
     }
-    /// New Workflow Secret
+    /// A workflow's runs, newest first, each with where it is and its log.
     ///
-    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
-    /// stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
-    /// up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/secret`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/secret/post(newWorkflowSecret)`.
-    internal func newWorkflowSecret(
-        path: Operations.NewWorkflowSecret.Input.Path,
-        headers: Operations.NewWorkflowSecret.Input.Headers = .init()
-    ) async throws -> Operations.NewWorkflowSecret.Output {
-        try await newWorkflowSecret(Operations.NewWorkflowSecret.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/runs/get(listWorkflowRuns)`.
+    internal func listWorkflowRuns(
+        path: Operations.ListWorkflowRuns.Input.Path,
+        query: Operations.ListWorkflowRuns.Input.Query = .init(),
+        headers: Operations.ListWorkflowRuns.Input.Headers = .init()
+    ) async throws -> Operations.ListWorkflowRuns.Output {
+        try await listWorkflowRuns(Operations.ListWorkflowRuns.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
-    /// Put Sender Key
+    /// Give or take away the sender's own signing key (Stripe's whsec_…), which then checks its deliveries. Only a person.
     ///
-    /// The sender's own signing key, for a webhook whose sender makes its key (Stripe's `whsec_…`, most HMAC
-    /// senders): its deliveries are then checked with it rather than the workflow's secret. Kept encrypted, never shown
-    /// again; `key: null` takes it away. A member's to do.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/sender-key`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/sender-key/put(putSenderKey)`.
-    internal func putSenderKey(
-        path: Operations.PutSenderKey.Input.Path,
-        headers: Operations.PutSenderKey.Input.Headers = .init(),
-        body: Operations.PutSenderKey.Input.Body
-    ) async throws -> Operations.PutSenderKey.Output {
-        try await putSenderKey(Operations.PutSenderKey.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/senderKey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/senderKey/patch(updateWorkflowSenderKey)`.
+    internal func updateWorkflowSenderKey(
+        path: Operations.UpdateWorkflowSenderKey.Input.Path,
+        headers: Operations.UpdateWorkflowSenderKey.Input.Headers = .init(),
+        body: Operations.UpdateWorkflowSenderKey.Input.Body
+    ) async throws -> Operations.UpdateWorkflowSenderKey.Output {
+        try await updateWorkflowSenderKey(Operations.UpdateWorkflowSenderKey.Input(
             path: path,
             headers: headers,
             body: body
         ))
     }
-    /// Test Workflow
+    /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
-    /// A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
-    /// none of it. `text` tests an unsaved file instead of the saved one.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:propose/post(proposeWorkflow)`.
+    internal func proposeWorkflow(
+        path: Operations.ProposeWorkflow.Input.Path,
+        headers: Operations.ProposeWorkflow.Input.Headers = .init(),
+        body: Operations.ProposeWorkflow.Input.Body
+    ) async throws -> Operations.ProposeWorkflow.Output {
+        try await proposeWorkflow(Operations.ProposeWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/workflows/{name}/test`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/test/post(testWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:rekey/post(rekeyWorkflow)`.
+    internal func rekeyWorkflow(
+        path: Operations.RekeyWorkflow.Input.Path,
+        headers: Operations.RekeyWorkflow.Input.Headers = .init(),
+        body: Operations.RekeyWorkflow.Input.Body
+    ) async throws -> Operations.RekeyWorkflow.Output {
+        try await rekeyWorkflow(Operations.RekeyWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:save/post(saveWorkflow)`.
+    internal func saveWorkflow(
+        path: Operations.SaveWorkflow.Input.Path,
+        headers: Operations.SaveWorkflow.Input.Headers = .init(),
+        body: Operations.SaveWorkflow.Input.Body
+    ) async throws -> Operations.SaveWorkflow.Output {
+        try await saveWorkflow(Operations.SaveWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A dry run: what each step would do with an event, doing none of it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:test/post(testWorkflow)`.
     internal func testWorkflow(
         path: Operations.TestWorkflow.Input.Path,
         headers: Operations.TestWorkflow.Input.Headers = .init(),
@@ -5480,43 +4935,30 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Get Workflow File
+    /// The workspace's file as it is now.
     ///
-    /// A workflow's file as it is now, or a kept revision (`?revision=`: the live one beside an agent's draft, for the
-    /// editor's diff; flowapps, #security 18010 [18653]), with who saved it. Send the newest `revision` back as If-Match
-    /// with your edit.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/workflows/{name}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/get(getWorkflowFile)`.
-    internal func getWorkflowFile(
-        path: Operations.GetWorkflowFile.Input.Path,
-        query: Operations.GetWorkflowFile.Input.Query = .init(),
-        headers: Operations.GetWorkflowFile.Input.Headers = .init()
-    ) async throws -> Operations.GetWorkflowFile.Output {
-        try await getWorkflowFile(Operations.GetWorkflowFile.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/get(getWorkspaceFile)`.
+    internal func getWorkspaceFile(
+        path: Operations.GetWorkspaceFile.Input.Path,
+        headers: Operations.GetWorkspaceFile.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkspaceFile.Output {
+        try await getWorkspaceFile(Operations.GetWorkspaceFile.Input(
             path: path,
-            query: query,
             headers: headers
         ))
     }
-    /// Put Workflow File
+    /// Apply the workspace's file, as a project's is. A kind is refused while items would be left in a state it no longer has. Owners and admins.
     ///
-    /// Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
-    /// is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
-    /// it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
-    /// switches nothing: one that's on keeps running the revision a person saved, and that person is told.
-    ///
-    /// - Remark: HTTP `PUT /workspaces/{ws}/workflows/{name}/toml`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/workflows/{name}/toml/put(putWorkflowFile)`.
-    internal func putWorkflowFile(
-        path: Operations.PutWorkflowFile.Input.Path,
-        query: Operations.PutWorkflowFile.Input.Query = .init(),
-        headers: Operations.PutWorkflowFile.Input.Headers = .init(),
-        body: Operations.PutWorkflowFile.Input.Body
-    ) async throws -> Operations.PutWorkflowFile.Output {
-        try await putWorkflowFile(Operations.PutWorkflowFile.Input(
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/patch(updateWorkspaceFile)`.
+    internal func updateWorkspaceFile(
+        path: Operations.UpdateWorkspaceFile.Input.Path,
+        headers: Operations.UpdateWorkspaceFile.Input.Headers = .init(),
+        body: Operations.UpdateWorkspaceFile.Input.Body
+    ) async throws -> Operations.UpdateWorkspaceFile.Output {
+        try await updateWorkspaceFile(Operations.UpdateWorkspaceFile.Input(
             path: path,
-            query: query,
             headers: headers,
             body: body
         ))
@@ -5528,7 +4970,7 @@ internal enum Servers {
     internal enum Server1 {
         internal static func url() throws -> Foundation.URL {
             try Foundation.URL(
-                validatingOpenAPIServerURL: "/v1",
+                validatingOpenAPIServerURL: "/next",
                 variables: []
             )
         }
@@ -5536,7 +4978,7 @@ internal enum Servers {
     @available(*, deprecated, renamed: "Servers.Server1.url")
     internal static func server1() throws -> Foundation.URL {
         try Foundation.URL(
-            validatingOpenAPIServerURL: "/v1",
+            validatingOpenAPIServerURL: "/next",
             variables: []
         )
     }

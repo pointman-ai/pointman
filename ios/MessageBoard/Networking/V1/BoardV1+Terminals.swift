@@ -6,18 +6,18 @@ import OpenAPIRuntime
 // else 403. And the relays its iroh endpoint uses (PFE-34). Shared with the Mac.
 
 extension BoardV1 {
-    typealias Question = Components.Schemas.QuestionOut
-    typealias Terminal = Components.Schemas.TerminalOut
+    typealias Question = OldComponents.Schemas.QuestionOut
+    typealias Terminal = OldComponents.Schemas.TerminalOut
 
-    static func signed(_ s: SignedRequest) -> Components.Schemas.Signed {
+    static func signed(_ s: SignedRequest) -> OldComponents.Schemas.Signed {
         .init(device: s.device, payload: s.payload, signature: s.signature)
     }
 
     /// Answers a session's question with one of its options' keys. Core types it into the pane
     /// (through the node) and answers with the question as it is now.
     func answerQuestion(_ id: String, key: String, signed: SignedRequest? = nil, in ws: String) async throws -> Question {
-        let body = Components.Schemas.QuestionAnswer(key: key, signed: signed.map(Self.signed))
-        switch try await client.answerQuestion(path: .init(question: id, ws: ws), body: .json(body)) {
+        let body = OldComponents.Schemas.QuestionAnswer(key: key, signed: signed.map(Self.signed))
+        switch try await old.answerQuestion(path: .init(question: id, ws: ws), body: .json(body)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that answer.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -28,7 +28,7 @@ extension BoardV1 {
     /// key, and answers with the terminal's id for the frames (201). 409: no node there takes
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
-        switch try await client.openTerminal(path: .init(ws: ws), body: .json(Self.newTerminal(r))) {
+        switch try await old.openTerminal(path: .init(ws: ws), body: .json(Self.newTerminal(r))) {
         case .created(let made): return try made.body.json.id
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that terminal.")
         case .undocumented(let status, let payload):
@@ -40,9 +40,9 @@ extension BoardV1 {
 
     /// The open's body. An agent's pane: who may type and until when (signed too), and the pane's ref core
     /// routes by. A shell that starts a program: its line, as the signed payload has it (EXT-16).
-    static func newTerminal(_ r: TerminalRequest) -> Components.Schemas.NewTerminal {
+    static func newTerminal(_ r: TerminalRequest) -> OldComponents.Schemas.NewTerminal {
         let driving = r.target.driver != nil && r.driverUntil != nil
-        return Components.Schemas.NewTerminal(
+        return OldComponents.Schemas.NewTerminal(
             cols: r.cols, command: r.target.kind == .shell ? r.target.command : nil,
             driver: driving ? r.target.driver : nil, driverMode: driving ? ._type : nil,
             driverUntil: driving ? r.driverUntil : nil, folder: r.target.folder, handle: r.target.handle,
@@ -54,7 +54,7 @@ extension BoardV1 {
     /// (docs/dev/relays.md): a relay lets through only the IDs core has. A token that isn't a paired
     /// device's is refused (403), with core's reason.
     func relays(endpoint: String, in ws: String) async throws -> [IrohRelay] {
-        switch try await client.appRelays(path: .init(ws: ws), body: .json(.init(endpointId: endpoint))) {
+        switch try await old.appRelays(path: .init(ws: ws), body: .json(.init(endpointId: endpoint))) {
         case .ok(let ok): return try ok.body.json.relays.map { IrohRelay(url: $0.url, quicPort: $0.quicPort) }
         case .unprocessableContent: throw Failure.invalid("Core couldn't take this device's iroh ID.")
         case .undocumented(let status, let payload):

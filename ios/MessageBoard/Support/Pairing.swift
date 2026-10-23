@@ -69,7 +69,7 @@ enum Pairing {
 }
 
 extension BoardV1 {
-    typealias PairingCode = Components.Schemas.PairingOut
+    typealias PairingCode = OldComponents.Schemas.PairingOut
 
     /// A one-time code to sign a new device in as you; its `link` goes in a QR.
     func newPairing(name: String? = nil) async throws -> PairingCode {

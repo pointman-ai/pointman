@@ -8,14 +8,14 @@ import OpenAPIRuntime
 // doesn't. Shared with the Mac.
 
 extension BoardV1 {
-    typealias WorkflowListed = Components.Schemas.WorkflowOut
-    typealias WorkflowFileOut = Components.Schemas.WorkflowFileOut
-    typealias WorkflowEventOut = Components.Schemas.WorkflowEventOut
-    typealias WorkflowRunOut = Components.Schemas.WorkflowRunOut
-    typealias WorkflowSecret = Components.Schemas.WorkflowSecret
+    typealias WorkflowListed = OldComponents.Schemas.WorkflowOut
+    typealias WorkflowFileOut = OldComponents.Schemas.WorkflowFileOut
+    typealias WorkflowEventOut = OldComponents.Schemas.WorkflowEventOut
+    typealias WorkflowRunOut = OldComponents.Schemas.WorkflowRunOut
+    typealias WorkflowSecret = OldComponents.Schemas.WorkflowSecret
 
     func workflows(in ws: String) async throws -> [WorkflowListed] {
-        switch try await client.listWorkflows(path: .init(ws: ws)) {
+        switch try await old.listWorkflows(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -24,7 +24,7 @@ extension BoardV1 {
 
     /// A workflow's file: the newest revision, or a kept one.
     func workflowFile(_ name: String, revision: Int? = nil, in ws: String) async throws -> WorkflowFileOut {
-        switch try await client.getWorkflowFile(path: .init(name: name, ws: ws), query: .init(revision: revision)) {
+        switch try await old.getWorkflowFile(path: .init(name: name, ws: ws), query: .init(revision: revision)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a workflow's revision.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -32,7 +32,7 @@ extension BoardV1 {
     }
 
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
-        switch try await client.workflowSchema(path: .init(ws: ws)) {
+        switch try await old.workflowSchema(path: .init(ws: ws)) {
         case .ok(let ok): return WorkflowSchema(V1Models.json(try ok.body.json) ?? .null)
         case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -41,7 +41,7 @@ extension BoardV1 {
 
     /// What its trigger saw lately (the last 50, a week), newest first, matched or not.
     func workflowEvents(_ name: String, in ws: String) async throws -> [WorkflowEvent] {
-        switch try await client.workflowEvents(path: .init(name: name, ws: ws)) {
+        switch try await old.workflowEvents(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json.map(WorkflowEvent.init)
         case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -50,7 +50,7 @@ extension BoardV1 {
 
     /// Its runs, newest first, each with its log.
     func workflowRuns(_ name: String, limit: Int = Workflows.runsShown, in ws: String) async throws -> [WorkflowRun] {
-        switch try await client.workflowRuns(path: .init(name: name, ws: ws), query: .init(limit: limit)) {
+        switch try await old.workflowRuns(path: .init(name: name, ws: ws), query: .init(limit: limit)) {
         case .ok(let ok): return try ok.body.json.map(WorkflowRun.init)
         case .unprocessableContent: throw Failure.invalid("Core couldn't list those runs.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -60,7 +60,7 @@ extension BoardV1 {
     /// A new secret for its webhook, shown this once with the address deliveries go to; the old one stops working.
     /// 409: it has one now (or its trigger has no webhook), and core says which.
     func newWorkflowSecret(_ name: String, in ws: String) async throws -> WorkflowSecret {
-        switch try await client.newWorkflowSecret(path: .init(name: name, ws: ws)) {
+        switch try await old.newWorkflowSecret(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -69,7 +69,7 @@ extension BoardV1 {
 
     /// The sender's own signing key (Stripe's `whsec_…`), kept encrypted by core and never shown again; nil takes it away.
     func putSenderKey(_ name: String, key: String?, in ws: String) async throws {
-        switch try await client.putSenderKey(path: .init(name: name, ws: ws), body: .json(.init(key: key))) {
+        switch try await old.putSenderKey(path: .init(name: name, ws: ws), body: .json(.init(key: key))) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("A sender's key is 8 to 512 characters.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -77,7 +77,7 @@ extension BoardV1 {
     }
 
     func deleteWorkflow(_ name: String, in ws: String) async throws {
-        switch try await client.deleteWorkflow(path: .init(name: name, ws: ws)) {
+        switch try await old.deleteWorkflow(path: .init(name: name, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

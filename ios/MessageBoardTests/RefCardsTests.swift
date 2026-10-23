@@ -160,7 +160,7 @@ final class RefCardsTests: XCTestCase {
         item.attention = ["waiting"]
         XCTAssertEqual(CardStatus.of(item, me: "james")?.text, "Waiting on loupe")
         XCTAssertEqual(CardStatus.of(item, me: "james")?.link, Ref.member("loupe"))
-        item.waitingOn = [Components.Schemas.Ref(id: "item_69", kind: "item", label: "AGC-69 · Live clients", state: "open",
+        item.waitingOn = [OldComponents.Schemas.Ref(id: "item_69", kind: "item", label: "AGC-69 · Live clients", state: "open",
                                                  url: "pointman://item/AGC-69")]
         item.attention = ["blocked"]
         XCTAssertEqual(CardStatus.of(item, me: "james")?.text, "Needs AGC-69")

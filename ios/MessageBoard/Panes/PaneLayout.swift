@@ -53,7 +53,7 @@ struct PaneLayout: Codable, Hashable {
     }
 
     /// The layout on a `layout.updated` event, as the generated client has it.
-    init?(core: Components.Schemas.LayoutOut) {
+    init?(core: OldComponents.Schemas.LayoutOut) {
         guard let data = try? JSONEncoder().encode(core), let l = try? JSONDecoder().decode(PaneLayout.self, from: data) else { return nil }
         self = l
     }

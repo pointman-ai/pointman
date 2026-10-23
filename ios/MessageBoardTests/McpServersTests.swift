@@ -131,7 +131,7 @@ final class McpServersTests: XCTestCase {
             "env": .object(["TOKEN": .string("secret:FILES_TOKEN")]), "nodes": .string("all"),
         ])
         // what the generated client sends: the union of "all" or a list, and nothing it doesn't know
-        let input = try McpServers.generated(Components.Schemas.McpExtensionIn.self, from: s.body)
+        let input = try McpServers.generated(OldComponents.Schemas.McpExtensionIn.self, from: s.body)
         XCTAssertEqual(input.nodes?.value1, .all)
         XCTAssertEqual(input.env?.additionalProperties, ["TOKEN": "secret:FILES_TOKEN"])
         XCTAssertNil(input.url)

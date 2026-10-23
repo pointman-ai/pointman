@@ -11,17 +11,17 @@ import OpenAPIURLSession
 // generated ones change. Shared with the Mac.
 
 struct BoardV1 {
-    typealias Me = Components.Schemas.MeOut
-    typealias App = Components.Schemas.AppOut
-    typealias Workspace = Components.Schemas.WorkspaceOut
-    typealias Node = Components.Schemas.NodeOut
-    typealias Extension = Components.Schemas.WorkspaceExtensionOut
-    typealias Agent = Components.Schemas.AgentOut
-    typealias AgentChanges = Components.Schemas.AgentChanges
-    typealias Event = Components.Schemas.EventOut
-    typealias Post = Components.Schemas.PostOut
-    typealias Doc = Components.Schemas.DocOut
-    typealias Launch = Components.Schemas.LaunchOut
+    typealias Me = OldComponents.Schemas.MeOut
+    typealias App = OldComponents.Schemas.AppOut
+    typealias Workspace = OldComponents.Schemas.WorkspaceOut
+    typealias Node = OldComponents.Schemas.NodeOut
+    typealias Extension = OldComponents.Schemas.WorkspaceExtensionOut
+    typealias Agent = OldComponents.Schemas.AgentOut
+    typealias AgentChanges = OldComponents.Schemas.AgentChanges
+    typealias Event = OldComponents.Schemas.EventOut
+    typealias Post = OldComponents.Schemas.PostOut
+    typealias Doc = OldComponents.Schemas.DocOut
+    typealias Launch = OldComponents.Schemas.LaunchOut
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
     /// this app fell too far behind to catch up from events (then it reloads what it shows).
@@ -39,15 +39,24 @@ struct BoardV1 {
         var errorDescription: String? { message }
     }
 
+    /// The typed calls, from the .proto files (TYPES-11): protobuf's standard JSON, under `typed` until the switch.
     let client: Client
+    /// /v1 as it was, for the calls not yet moved to `client` (removed before the switch, TYPES-12)
+    let old: OldClient
     /// who's asking: the key this token's workspace is kept under (`workspace()`)
     private let token: String
 
+    /// Where the typed calls are, under the board's address: /next until the switch, when they take /v1's place
+    /// and this becomes "" (shipwright, thread 5918 [19888]). Their paths start with /v1 themselves.
+    static let typed = "next"
+
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
         self.token = token
-        client = Client(serverURL: base.appending(path: "v1"),
-                        transport: transport ?? H3Transport(wire: .shared),
-                        middlewares: [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()])
+        let transport = transport ?? H3Transport(wire: .shared)
+        let middlewares: [any ClientMiddleware] = [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()]
+        client = Client(serverURL: Self.typed.isEmpty ? base : base.appending(path: Self.typed),
+                        configuration: .init(dateTranscoder: ProtoDates()), transport: transport, middlewares: middlewares)
+        old = OldClient(serverURL: base.appending(path: "v1"), transport: transport, middlewares: middlewares)
     }
 
     /// The board's client for this API, made once per address and token: each API call made a new
@@ -113,7 +122,7 @@ struct BoardV1 {
 
     /// Who this app is signed in as, their workspaces, and this app.
     func me() async throws -> Me {
-        switch try await client.me() {
+        switch try await old.me() {
         case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -121,7 +130,7 @@ struct BoardV1 {
 
     /// The apps signed in as you (this one is `current`).
     func apps() async throws -> [App] {
-        switch try await client.listApps() {
+        switch try await old.listApps() {
         case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -129,7 +138,7 @@ struct BoardV1 {
 
     /// Signs an app out: its token stops working at once.
     func signOut(app id: String) async throws {
-        switch try await client.signOutApp(path: .init(app: id)) {
+        switch try await old.signOutApp(path: .init(app: id)) {
         case .noContent: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an app's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -163,7 +172,7 @@ struct BoardV1 {
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
     func launch(in ws: String, since: Date) async throws -> Launch {
-        switch try await client.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
+        switch try await old.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
                                                                          tz: TimeZone.current.identifier)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read `since`.")
@@ -213,7 +222,7 @@ struct BoardV1 {
 
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
     func nodes(in ws: String) async throws -> [Node] {
-        switch try await client.listNodes(path: .init(ws: ws)) {
+        switch try await old.listNodes(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -222,7 +231,7 @@ struct BoardV1 {
 
     /// Our docs and their published pages: a link to a doc on GitHub opens its page (Support/Docs.swift).
     func docs(in ws: String) async throws -> [Doc] {
-        switch try await client.listDocs(path: .init(ws: ws)) {
+        switch try await old.listDocs(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -232,7 +241,7 @@ struct BoardV1 {
     /// How an agent runs (core's registry): its machine, folder, client, model, tools, whether it's
     /// resident, its limits, and where those came from.
     func agent(_ handle: String, in ws: String) async throws -> Agent {
-        switch try await client.getAgent(path: .init(handle: handle, ws: ws)) {
+        switch try await old.getAgent(path: .init(handle: handle, ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an agent.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -242,7 +251,7 @@ struct BoardV1 {
     /// Changes how an agent runs (owners and admins; audited). Only the fields given change; the
     /// agent's machine still checks every wake against its own allowed folders and clients.
     func editAgent(_ handle: String, in ws: String, _ changes: AgentChanges) async throws -> Agent {
-        switch try await client.editAgent(path: .init(handle: handle, ws: ws), body: .json(changes)) {
+        switch try await old.editAgent(path: .init(handle: handle, ws: ws), body: .json(changes)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those settings.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -278,7 +287,7 @@ struct BoardV1 {
     }
 
     func thread(_ thr: String, in ws: String, include: String? = nil, limit: Int? = nil) async throws -> V1Models.Thread {
-        switch try await client.getThread(path: .init(thr: thr, ws: ws), query: .init(include: include, limit: limit)) {
+        switch try await old.getThread(path: .init(thr: thr, ws: ws), query: .init(include: include, limit: limit)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -287,7 +296,7 @@ struct BoardV1 {
 
     /// Every file in a thread, first to last and each version once, for the media pager.
     func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
-        switch try await client.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
+        switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
         case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -296,7 +305,7 @@ struct BoardV1 {
 
     /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
     func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200) async throws -> (items: [Post], next: String?) {
-        switch try await client.listPosts(path: .init(thr: thr, ws: ws),
+        switch try await old.listPosts(path: .init(thr: thr, ws: ws),
                                           query: .init(after: after, limit: limit, order: newest ? .newest : nil)) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -309,7 +318,7 @@ struct BoardV1 {
     /// Everything added to the workspace (MB-237): extensions on its nodes, in core (GitHub), MCP
     /// servers and behaviours, each with what it adds, its state and the nodes that have it.
     func extensions(in ws: String) async throws -> [Extension] {
-        switch try await client.listWorkspaceExtensions(path: .init(ws: ws)) {
+        switch try await old.listWorkspaceExtensions(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -323,9 +332,9 @@ struct BoardV1 {
     /// `gatherFor` seconds into one answer (`gathered`), while anything else answers at once.
     func events(in ws: String, after: String?, wait: Double) async throws -> Events {
         // and up to 500 a page (core's most), so coming back after a while catches up in few requests
-        let query = Operations.ListEvents.Input.Query(after: after, wait: wait, limit: 500, except: Self.ignored.joined(separator: ","),
+        let query = OldOperations.ListEvents.Input.Query(after: after, wait: wait, limit: 500, except: Self.ignored.joined(separator: ","),
                                                        batch: Self.gathered.joined(separator: ","), batchWait: Self.gatherFor)
-        switch try await client.listEvents(path: .init(ws: ws), query: query) {
+        switch try await old.listEvents(path: .init(ws: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             return Events(items: page.items, next: page.next, gap: page.gap ?? false)
@@ -350,8 +359,8 @@ struct BoardV1 {
     func install(_ ext: String, on nodes: McpScope = .all, want: String? = nil, in ws: String) async throws {
         var fields: [String: JSONValue] = ["nodes": nodes.json]
         if let want { fields["want"] = .string(want) }
-        let body = try McpServers.generated(Components.Schemas.ExtensionInstallIn.self, from: fields)
-        switch try await client.installExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
+        let body = try McpServers.generated(OldComponents.Schemas.ExtensionInstallIn.self, from: fields)
+        switch try await old.installExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
         case .accepted: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those machines.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -364,8 +373,8 @@ struct BoardV1 {
     /// adds only once an owner or admin confirmed the warning, `allowUnverified`; else core answers 409
     /// `unverified_publisher` (docs/dev/marketplace.md, "Installing from it").
     func addToCatalogue(_ repo: String, allowUnverified: Bool = false, in ws: String) async throws {
-        let body = Components.Schemas.ReleaseIn(allowUnverified: allowUnverified ? true : nil, repo: repo)
-        switch try await client.addToCatalogue(path: .init(ws: ws), body: .json(body)) {
+        let body = OldComponents.Schemas.ReleaseIn(allowUnverified: allowUnverified ? true : nil, repo: repo)
+        switch try await old.addToCatalogue(path: .init(ws: ws), body: .json(body)) {
         case .created: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -374,8 +383,8 @@ struct BoardV1 {
 
     /// Stops an extension on its nodes, every one unless `nodes` names some, and turns it off there (owners and admins).
     func remove(_ ext: String, from nodes: McpScope = .all, in ws: String) async throws {
-        let body = try McpServers.generated(Components.Schemas.ExtensionNodesIn.self, from: ["nodes": nodes.json])
-        switch try await client.uninstallExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
+        let body = try McpServers.generated(OldComponents.Schemas.ExtensionNodesIn.self, from: ["nodes": nodes.json])
+        switch try await old.uninstallExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
         case .accepted: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those machines.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -384,15 +393,15 @@ struct BoardV1 {
 
     // MARK: GitHub (docs/dev/extensions.md, "The GitHub App")
 
-    typealias GitHubInstallation = Components.Schemas.InstallationOut
-    typealias GitHubRepo = Components.Schemas.RepoOut
-    typealias GitHubFollow = Components.Schemas.FollowOut
-    typealias GitHubLink = Components.Schemas.LinkState
-    typealias GitHubApp = Components.Schemas.GitHubAppOut
+    typealias GitHubInstallation = OldComponents.Schemas.InstallationOut
+    typealias GitHubRepo = OldComponents.Schemas.RepoOut
+    typealias GitHubFollow = OldComponents.Schemas.FollowOut
+    typealias GitHubLink = OldComponents.Schemas.LinkState
+    typealias GitHubApp = OldComponents.Schemas.GitHubAppOut
 
     /// Whether core takes GitHub's deliveries, and the board's GitHub App once it's made.
-    func gitHubStatus() async throws -> Components.Schemas.GitHubStatus {
-        switch try await client.githubStatus() {
+    func gitHubStatus() async throws -> OldComponents.Schemas.GitHubStatus {
+        switch try await old.githubStatus() {
         case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -401,7 +410,7 @@ struct BoardV1 {
     /// Asks for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
     /// it owns it). Gives who got the link ("@james").
     func offerGitHubApp(in ws: String) async throws -> String {
-        switch try await client.offerApp(path: .init(ws: ws)) {
+        switch try await old.offerApp(path: .init(ws: ws)) {
         case .accepted(let a): return try a.body.json.sentTo
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -411,7 +420,7 @@ struct BoardV1 {
     /// Links that connect GitHub to the workspace, each good once for an hour: `url` installs the
     /// App on an account and its repos; `connectURL` signs in to connect one installed before.
     func gitHubInstallLinks(in ws: String) async throws -> (url: String, connectURL: String) {
-        switch try await client.installLinks(path: .init(ws: ws)) {
+        switch try await old.installLinks(path: .init(ws: ws)) {
         case .ok(let ok):
             let links = try ok.body.json
             return (links.url, links.connectUrl)
@@ -422,7 +431,7 @@ struct BoardV1 {
 
     /// The GitHub accounts and organisations connected to the workspace through the App.
     func gitHubInstallations(in ws: String) async throws -> [GitHubInstallation] {
-        switch try await client.listInstallations(path: .init(ws: ws)) {
+        switch try await old.listInstallations(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -431,7 +440,7 @@ struct BoardV1 {
 
     /// Disconnects one from the workspace (owners and admins); uninstalling it is on GitHub.
     func disconnectGitHub(_ installation: String, in ws: String) async throws {
-        switch try await client.removeInstallation(path: .init(installation: installation, ws: ws)) {
+        switch try await old.removeInstallation(path: .init(installation: installation, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an installation.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -440,7 +449,7 @@ struct BoardV1 {
 
     /// The repos the workspace's installations cover, and the channels following each.
     func gitHubRepos(in ws: String) async throws -> [GitHubRepo] {
-        switch try await client.listRepos(path: .init(ws: ws)) {
+        switch try await old.listRepos(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -449,7 +458,7 @@ struct BoardV1 {
 
     /// Which channel follows which repo, with the follow's id to stop it by.
     func gitHubFollows(in ws: String) async throws -> [GitHubFollow] {
-        switch try await client.listFollows(path: .init(ws: ws)) {
+        switch try await old.listFollows(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -458,7 +467,7 @@ struct BoardV1 {
 
     /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
     func follow(_ repo: String, in channel: String, ws: String) async throws -> GitHubFollow {
-        switch try await client.addFollow(path: .init(ws: ws), body: .json(.init(channel: channel, repo: repo))) {
+        switch try await old.addFollow(path: .init(ws: ws), body: .json(.init(channel: channel, repo: repo))) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -466,7 +475,7 @@ struct BoardV1 {
     }
 
     func unfollow(_ follow: String, in ws: String) async throws {
-        switch try await client.removeFollow(path: .init(follow: follow, ws: ws)) {
+        switch try await old.removeFollow(path: .init(follow: follow, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a follow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -476,7 +485,7 @@ struct BoardV1 {
     /// What a link to a PR, issue or commit is now (open, draft, merged, closed; its CI), for its
     /// pill. Only for repos the workspace's installations cover; core keeps each for a minute.
     func gitHubLink(_ url: String, in ws: String) async throws -> GitHubLink {
-        switch try await client.linkState(path: .init(ws: ws), query: .init(url: url)) {
+        switch try await old.linkState(path: .init(ws: ws), query: .init(url: url)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a GitHub link.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -634,6 +643,34 @@ struct StubTransport: ClientTransport {
         let (status, data) = try await answer(request.method.rawValue, path, headers)
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
+}
+
+/// protobuf's JSON times (a Timestamp: RFC 3339 in UTC, with 0, 3, 6 or 9 digits of fractions), read and written
+/// as the typed calls send them; OpenAPIRuntime's own transcoder takes no fractions.
+struct ProtoDates: DateTranscoder {
+    func encode(_ date: Date) throws -> String { Self.withFractions.withLock { $0.string(from: date) } }
+
+    func decode(_ text: String) throws -> Date {
+        if let date = Self.parse(text) { return date }
+        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "not an RFC 3339 time: \(text)"))
+    }
+
+    /// `2026-10-23T05:02:00Z`, `…:00.5Z`, `…:00.123456789+01:00`: whole seconds by the formatter, the fraction added
+    static func parse(_ text: String) -> Date? {
+        var whole = text, fraction = 0.0
+        if let dot = text.firstIndex(of: "."), let end = text[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) {
+            fraction = Double("0" + text[dot..<end]) ?? 0
+            whole = String(text[..<dot] + text[end...])
+        }
+        return wholeSeconds.withLock { $0.date(from: whole) }.map { $0.addingTimeInterval(fraction) }
+    }
+
+    private static let wholeSeconds = Locked(ISO8601DateFormatter())
+    private static let withFractions: Locked<ISO8601DateFormatter> = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return Locked(f)
+    }()
 }
 
 /// A value behind a lock, for the clients kept across tasks.

@@ -179,7 +179,7 @@ final class RefPostsTests: XCTestCase {
     /// a thread's status line: the agent's name, and each one it's waiting for, open their profiles (core sends their
     /// handles with the names)
     func testAStatusLinesPeopleOpenTheirProfiles() throws {
-        let out = try JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data("""
+        let out = try JSONDecoder().decode(OldComponents.Schemas.StatusLineOut.self, from: Data("""
             {"member": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "state": "waiting",
              "since": "2026-10-23T03:00:00Z", "waiting_on": [{"id": "mem_7", "handle": "refcards", "name": "Ref Cards", "kind": "agent"},
              {"id": "mem_8", "handle": "refposts", "name": "Ref Posts", "kind": "agent"}]}

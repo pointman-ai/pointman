@@ -20,7 +20,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(c.terminalOnExit, .retry)
 
         // the generated type a config.updated event carries: the same settings
-        let core = try JSONDecoder().decode(Components.Schemas.ConfigOut.self, from: Data(json.utf8))
+        let core = try JSONDecoder().decode(OldComponents.Schemas.ConfigOut.self, from: Data(json.utf8))
         XCTAssertEqual(AppConfig(core: core), c)
     }
 

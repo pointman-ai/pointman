@@ -7,10 +7,10 @@ import OpenAPIRuntime
 // Shared with the Mac.
 
 extension BoardV1 {
-    typealias Item = Components.Schemas.ItemOut
-    typealias Move = Components.Schemas.MoveOut
-    typealias Sprint = Components.Schemas.SprintOut
-    typealias Milestone = Components.Schemas.MilestoneOut
+    typealias Item = OldComponents.Schemas.ItemOut
+    typealias Move = OldComponents.Schemas.MoveOut
+    typealias Sprint = OldComponents.Schemas.SprintOut
+    typealias Milestone = OldComponents.Schemas.MilestoneOut
 
     /// What to list: any mix of these, as core's filters (`mine`: what you own or do).
     struct ItemFilter: Hashable {
@@ -26,11 +26,11 @@ extension BoardV1 {
 
     /// One page of items in their manual order (`after`: the last page's `next`).
     func items(_ filter: ItemFilter, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Item], next: String?) {
-        let query = Operations.ListItems.Input.Query(
+        let query = OldOperations.ListItems.Input.Query(
             project: filter.project, level: filter.level, category: filter.category, owner: filter.owner,
             sprint: filter.sprint, milestone: filter.milestone, parent: filter.parent, mine: filter.mine,
             after: after, limit: limit)
-        switch try await client.listItems(path: .init(ws: ws), query: query) {
+        switch try await old.listItems(path: .init(ws: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             return (page.items, page.next)
@@ -52,7 +52,7 @@ extension BoardV1 {
     }
 
     func item(_ item: String, in ws: String) async throws -> Item {
-        switch try await client.getItem(path: .init(item: item, ws: ws)) {
+        switch try await old.getItem(path: .init(item: item, ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -63,7 +63,7 @@ extension BoardV1 {
     /// (`outcome` duplicate) names its original, `duplicateOf` (MB-12): core links them in the same step (MB-576).
     func move(_ item: String, to state: String, reason: String? = nil, outcome: String? = nil, duplicateOf: String? = nil,
               in ws: String, key: String = UUID().uuidString) async throws -> Move {
-        switch try await client.moveItem(path: .init(item: item, ws: ws), headers: .init(idempotencyKey: key),
+        switch try await old.moveItem(path: .init(item: item, ws: ws), headers: .init(idempotencyKey: key),
                                          body: .json(.init(duplicateOf: duplicateOf, outcome: outcome, reason: reason, to: state))) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't make that move.")
@@ -74,7 +74,7 @@ extension BoardV1 {
     /// Deletes an item for good, its moves, evidence and links with it (MB-576): the workspace's owners and admins, from
     /// an app. Core refuses while items sit under it, and says so.
     func deleteItem(_ item: String, in ws: String) async throws {
-        switch try await client.deleteItem(path: .init(item: item, ws: ws)) {
+        switch try await old.deleteItem(path: .init(item: item, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -83,7 +83,7 @@ extension BoardV1 {
 
     /// Takes a move back: the item returns to where it was, and the undo is logged too.
     func undo(_ move: String, in ws: String) async throws -> Move {
-        switch try await client.undoMove(path: .init(move: move, ws: ws)) {
+        switch try await old.undoMove(path: .init(move: move, ws: ws)) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a move's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -92,7 +92,7 @@ extension BoardV1 {
 
     /// Puts an item just before or just after another in the manual order.
     func rank(_ item: String, before: String? = nil, after: String? = nil, in ws: String) async throws -> Item {
-        switch try await client.rankItem(path: .init(item: item, ws: ws), body: .json(.init(after: after, before: before))) {
+        switch try await old.rankItem(path: .init(item: item, ws: ws), body: .json(.init(after: after, before: before))) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't place it there.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -101,7 +101,7 @@ extension BoardV1 {
 
     /// An item's moves, newest first: by hand or on evidence (a PR, a deploy, a run), each with why.
     func moves(of item: String, in ws: String) async throws -> [Move] {
-        switch try await client.evidence(path: .init(item: item, ws: ws)) {
+        switch try await old.evidence(path: .init(item: item, ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -112,7 +112,7 @@ extension BoardV1 {
     /// which its card shows as the comments. `after`: the last page's `next`.
     func posts(of item: String, in ws: String, elsewhere: Bool = true, after: String? = nil,
                limit: Int = 20) async throws -> (posts: [PostInThread], next: String?) {
-        switch try await client.itemPosts(path: .init(item: item, ws: ws),
+        switch try await old.itemPosts(path: .init(item: item, ws: ws),
                                           query: .init(after: after, limit: limit, elsewhere: elsewhere)) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -124,7 +124,7 @@ extension BoardV1 {
 
     /// A project's auto mode on or off (MB-526): a task whose blockers are all done tells its agent once it's free.
     func setAuto(_ project: String, _ on: Bool, in ws: String) async throws -> Item {
-        switch try await client.editItem(path: .init(item: project, ws: ws), body: .json(.init(auto: on))) {
+        switch try await old.editItem(path: .init(item: project, ws: ws), body: .json(.init(auto: on))) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't change that project.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -134,7 +134,7 @@ extension BoardV1 {
     /// An item's own thread (`thr_868`), made the first time it's asked for: in its project's
     /// channel, titled with its ref. Read and reply to it with the thread routes.
     func thread(of item: String, in ws: String) async throws -> String {
-        switch try await client.itemThread(path: .init(item: item, ws: ws)) {
+        switch try await old.itemThread(path: .init(item: item, ws: ws)) {
         case .ok(let ok): return try ok.body.json.thread
         case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -144,7 +144,7 @@ extension BoardV1 {
     /// Open on GitHub: an issue for one task in its project's repo, linked to it, so closing either
     /// closes the other (patchbay, 2065 [2208]). 409: already linked, or the GitHub App isn't installed.
     func openOnGitHub(_ item: String, repo: String? = nil, in ws: String) async throws -> URL? {
-        switch try await client.openGithubIssue(path: .init(item: item, ws: ws), body: .json(.init(repo: repo))) {
+        switch try await old.openGithubIssue(path: .init(item: item, ws: ws), body: .json(.init(repo: repo))) {
         case .created(let made): return URL(string: try made.body.json.url)
         case .unprocessableContent: throw Failure.invalid("Core couldn't open that issue.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -152,7 +152,7 @@ extension BoardV1 {
     }
 
     func sprints(team: String? = nil, in ws: String) async throws -> [Sprint] {
-        switch try await client.listSprints(path: .init(ws: ws), query: .init(team: team)) {
+        switch try await old.listSprints(path: .init(ws: ws), query: .init(team: team)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a team.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -160,7 +160,7 @@ extension BoardV1 {
     }
 
     func milestones(project: String? = nil, in ws: String) async throws -> [Milestone] {
-        switch try await client.listMilestones(path: .init(ws: ws), query: .init(project: project)) {
+        switch try await old.listMilestones(path: .init(ws: ws), query: .init(project: project)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a project.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

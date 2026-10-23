@@ -206,7 +206,7 @@ final class TodayStoreTests: XCTestCase {
           {"id": "ext:rota/accounts", "title": "Claude accounts", "blocks": null,
            "pane": {"extension": "rota", "pane": "accounts", "target": {}}}]}
         """#
-        let core = try JSONDecoder().decode(Components.Schemas.TodayOut.self, from: Data(json.utf8))
+        let core = try JSONDecoder().decode(OldComponents.Schemas.TodayOut.self, from: Data(json.utf8))
         let page = try JSONDecoder().decode(TodayPage.self, from: JSONEncoder().encode(core))
         XCTAssertEqual(page.day, "2026-10-12")
         XCTAssertEqual(page.version, 7)

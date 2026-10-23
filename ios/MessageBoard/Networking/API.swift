@@ -468,13 +468,13 @@ struct API {
     func deleteAsset(_ id: Int) async throws { try await v1.deleteFile("file_\(id)", in: try await ws()) }
 
     func addNote(asset: Int, _ body: NoteBody) async throws -> Note {
-        let note = Components.Schemas.NewNote(text: body.body, timecode: body.timecode,
+        let note = OldComponents.Schemas.NewNote(text: body.body, timecode: body.timecode,
                                               version: body.versionId.map { "ver_\($0)" }, x: body.x, y: body.y)
         return try V1Models.note(try await v1.newNote(on: "file_\(asset)", in: try await ws(), note)).orThrow()
     }
 
     func patchNote(_ id: Int, _ body: NotePatchBody) async throws -> Note {
-        let changes = Components.Schemas.NoteChanges(resolved: body.resolved, text: body.body)
+        let changes = OldComponents.Schemas.NoteChanges(resolved: body.resolved, text: body.body)
         return try V1Models.note(try await v1.editNote("note_\(id)", in: try await ws(), changes)).orThrow()
     }
 
@@ -497,7 +497,7 @@ struct API {
     /// held a single part to ~300 KB/s, and sometimes stalled it outright (a pasted screenshot "stuck").
     static let throughBoard = 16 * 1024 * 1024
 
-    private typealias Upload = Components.Schemas.UploadOut
+    private typealias Upload = OldComponents.Schemas.UploadOut
 
     /// Upload bytes; returns the sha256. Core says how: through itself (in one request up to 16 MiB,
     /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. These
@@ -505,7 +505,7 @@ struct API {
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
         let base = "/v1/workspaces/\(try await ws())/uploads"
-        let ask = try JSONEncoder().encode(Components.Schemas.StartUpload(mime: mime, sha256: sha, size: data.count))
+        let ask = try JSONEncoder().encode(OldComponents.Schemas.StartUpload(mime: mime, sha256: sha, size: data.count))
         for _ in 0..<5 {
             let up: Upload = try await v1Call(request("POST", base, body: ask))
             if up.done { progress(1); return sha }
@@ -625,7 +625,7 @@ struct API {
     /// A file from uploaded bytes: one rendition per file (the photo, its thumbnail, a video's poster).
     func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {
         let renditions = files.map {
-            Components.Schemas.NewRendition(duration: $0.duration, height: $0.height, mime: $0.mime, name: $0.name,
+            OldComponents.Schemas.NewRendition(duration: $0.duration, height: $0.height, mime: $0.mime, name: $0.name,
                                             role: $0.role, sha256: $0.sha256, width: $0.width)
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
@@ -731,7 +731,7 @@ struct API {
     }
 
     func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
-        let body = Components.Schemas.NewSync(channel: channel.map { "ch_\($0)" }, includeExisting: includeExisting, path: path,
+        let body = OldComponents.Schemas.NewSync(channel: channel.map { "ch_\($0)" }, includeExisting: includeExisting, path: path,
                                               thread: thread.map { "thr_\($0)" }, title: title)
         return try V1Models.sync(try await v1.newSync(body, in: try await ws())).orThrow()
     }
@@ -966,7 +966,7 @@ struct API {
 
     /// Starts signing in to an extension (Settings › Extensions' Sign In), once for every node it's on;
     /// `url` is the page to open once core has it.
-    func startSignIn(_ ext: String) async throws -> Components.Schemas.ExtensionSignInOut {
+    func startSignIn(_ ext: String) async throws -> OldComponents.Schemas.ExtensionSignInOut {
         try await BoardV1.following(self).signIn(ext, in: try await ws())
     }
 

@@ -32,7 +32,7 @@ struct AppConfig: Codable, Equatable {
     }
 
     /// The settings on a `config.updated` event, as the generated client has them.
-    init?(core: Components.Schemas.ConfigOut) {
+    init?(core: OldComponents.Schemas.ConfigOut) {
         guard let data = try? JSONEncoder().encode(core), let c = try? JSONDecoder().decode(AppConfig.self, from: data) else { return nil }
         self = c
     }

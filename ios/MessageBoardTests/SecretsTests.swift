@@ -46,7 +46,7 @@ final class SecretsTests: XCTestCase {
     /// that post, for that name, in its thread.
     func testARequestAndItsDraft() throws {
         let json = #"{"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene", "status": "stored", "stored_by": "james"}"#
-        let payload = try JSONDecoder().decode(Components.Schemas.PostOut.SecretRequestPayload.self, from: Data(json.utf8))
+        let payload = try JSONDecoder().decode(OldComponents.Schemas.PostOut.SecretRequestPayload.self, from: Data(json.utf8))
         let request = try XCTUnwrap(V1Models.secretRequest(payload))
         XCTAssertEqual(request, SecretRequest(name: "GRAFANA_API_KEY", why: "to read the dashboards", by: "scene", status: "stored", storedBy: "james"))
         XCTAssertFalse(request.isOpen)

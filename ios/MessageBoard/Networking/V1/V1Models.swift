@@ -6,8 +6,8 @@ import Foundation
 // hashes, so the image cache and the file pager work as before. Shared with the Mac.
 
 enum V1Models {
-    typealias File = Components.Schemas.AttachedFileOut
-    typealias Thread = Components.Schemas.ThreadOut
+    typealias File = OldComponents.Schemas.AttachedFileOut
+    typealias Thread = OldComponents.Schemas.ThreadOut
 
     /// A post as the apps draw it; nil if its ids aren't ones the apps can follow. A thread's first
     /// post carries the thread's title and reply count.
@@ -68,7 +68,7 @@ enum V1Models {
     }
 
     /// The task a post or a thread is about (MB-526).
-    static func task(_ i: Components.Schemas.PostItemOut) -> PostTask {
+    static func task(_ i: OldComponents.Schemas.PostItemOut) -> PostTask {
         PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
     }
 
@@ -77,19 +77,19 @@ enum V1Models {
         PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
     }
 
-    static func quote(_ q: Components.Schemas.ReplyQuoteOut) -> ReplyQuote? {
+    static func quote(_ q: OldComponents.Schemas.ReplyQuoteOut) -> ReplyQuote? {
         BoardV1.number(q.id).map { ReplyQuote(id: $0, handle: q.author.handle, name: q.author.name, text: q.text) }
     }
 
     /// A root's side thread; nil before its first reply.
-    static func side(_ s: Components.Schemas.SideOut) -> SideInfo? {
+    static func side(_ s: OldComponents.Schemas.SideOut) -> SideInfo? {
         guard s.count > 0 else { return nil }
         return SideInfo(count: s.count, lastAt: BoardV1.seconds(s.lastAt), lastId: BoardV1.number(s.lastId),
                         people: s.people ?? [], unread: s.unread ?? 0)
     }
 
     /// A side thread you follow, as the inbox's Followed list draws it.
-    static func follow(_ f: Components.Schemas.SideFollowOut) -> SideFollow? {
+    static func follow(_ f: OldComponents.Schemas.SideFollowOut) -> SideFollow? {
         guard let t = thread(f.thread), let root = message(f.root, thread: f.thread) else { return nil }
         return SideFollow(root: root, thread: t, latest: f.latest.flatMap { message($0, thread: f.thread) },
                           unread: f.unread ?? 0, done: f.done ?? false, reason: f.reason)
@@ -109,13 +109,13 @@ enum V1Models {
     }
 
     /// An agent's request for a secret on its post (core sends it as a plain object).
-    static func secretRequest(_ r: Components.Schemas.PostOut.SecretRequestPayload) -> SecretRequest? {
+    static func secretRequest(_ r: OldComponents.Schemas.PostOut.SecretRequestPayload) -> SecretRequest? {
         guard let data = try? JSONEncoder().encode(r) else { return nil }
         return try? JSONDecoder().decode(SecretRequest.self, from: data)
     }
 
     /// The member the app knows (with its picture), else one made from the post's author.
-    static func member(_ a: Components.Schemas.AuthorOut) -> Member {
+    static func member(_ a: OldComponents.Schemas.AuthorOut) -> Member {
         Directory.shared.member(a.handle)
             ?? Member(id: BoardV1.number(a.id) ?? 0, handle: a.handle, name: a.name, kind: a.kind,
                       description: nil, lastSeen: nil, wake: nil, avatar: avatar(a.avatarUrl))
@@ -124,7 +124,7 @@ enum V1Models {
     /// Someone in the workspace, and for an agent's session where it runs and whether it's open.
     /// Whether an agent wakes when mentioned comes from the agents list (`agents`); without it, from
     /// the members the app has loaded.
-    static func member(_ m: Components.Schemas.MemberOut, agents: [String: BoardV1.Agent]? = nil) -> Member {
+    static func member(_ m: OldComponents.Schemas.MemberOut, agents: [String: BoardV1.Agent]? = nil) -> Member {
         var wake = Directory.shared.member(m.handle)?.wake
         if let agents, m.kind == "agent", m.session == nil { wake = agents[m.handle]?.wakes ?? false }
         let session = m.session.map {
@@ -173,19 +173,19 @@ enum V1Models {
         return Attachment(asset: asset, version: version)
     }
 
-    static func fileRef(_ r: Components.Schemas.RenditionOut) -> FileRef {
+    static func fileRef(_ r: OldComponents.Schemas.RenditionOut) -> FileRef {
         FileRef(role: r.role, name: r.name, path: nil, mime: r.mime, size: r.size, width: r.width,
                 height: r.height, duration: r.duration, sha256: r.sha256, url: r.url, streamUrl: r.streamUrl)
     }
 
     /// A file in a thread's media list: the post it's on, and a note's timecode.
-    static func media(_ f: Components.Schemas.ThreadFileOut) -> ThreadMedia? {
+    static func media(_ f: OldComponents.Schemas.ThreadFileOut) -> ThreadMedia? {
         guard let post = BoardV1.number(f.post), let a = attachment(f.file, at: 0) else { return nil }
         return ThreadMedia(messageId: post, asset: a.asset, version: a.version, timecode: f.timecode)
     }
 
     /// A decision on a post: its options, pick, who decides, and the answer once there is one.
-    static func decision(_ d: Components.Schemas.DecisionOut?) -> Decision? {
+    static func decision(_ d: OldComponents.Schemas.DecisionOut?) -> Decision? {
         guard let d else { return nil }
         let answer = d.answer.map { a in
             DecisionAnswer(memberId: Directory.shared.member(a.by)?.id, handle: a.by, choice: a.choice,
@@ -244,14 +244,14 @@ enum V1Models {
     }
 
     /// An agent in a thread now, for the faces at its top.
-    static func presence(_ p: Components.Schemas.PresentOut) -> Presence? {
+    static func presence(_ p: OldComponents.Schemas.PresentOut) -> Presence? {
         guard let until = BoardV1.seconds(p.until) else { return nil }
         return Presence(handle: p.member.handle, name: p.member.name, state: p.state, doing: p.doing,
                         working: p.working ?? false, seenAt: Date().timeIntervalSince1970, until: until)
     }
 
     /// One agent's line in a thread's status (MB-101).
-    static func statusLine(_ l: Components.Schemas.StatusLineOut) -> StatusLine? {
+    static func statusLine(_ l: OldComponents.Schemas.StatusLineOut) -> StatusLine? {
         guard let since = BoardV1.seconds(l.since) else { return nil }
         return StatusLine(handle: l.member.handle, name: l.member.name, state: l.state, doing: l.doing, since: since,
                           lastActiveAt: BoardV1.seconds(l.lastActiveAt), waitingOn: (l.waitingOn ?? []).map(\.name),
@@ -372,7 +372,7 @@ enum V1Models {
 
     /// A version with its render details (`meta`, keys camel-cased as the details list reads them),
     /// where it came from, and a Resolve timeline's tracks and markers (TimelineStrip).
-    static func version(_ v: Components.Schemas.VersionOut, file: Int) -> Version? {
+    static func version(_ v: OldComponents.Schemas.VersionOut, file: Int) -> Version? {
         guard let id = BoardV1.number(v.id), let at = BoardV1.seconds(v.createdAt) else { return nil }
         var meta = object(v.meta) ?? [:]
         if let link = v.link { meta["link"] = .object(["url": .string(link.url), "label": .string(link.label)]) }
@@ -394,7 +394,7 @@ enum V1Models {
 
     /// A folder on the machine, each entry with its kind, the file it published, the sync that covers
     /// it (the longest synced path it's in) and, for a folder, whether something inside is synced.
-    static func listing(_ f: Components.Schemas.FolderOut, syncs: [BoardV1.SyncItem]) -> FileListing {
+    static func listing(_ f: OldComponents.Schemas.FolderOut, syncs: [BoardV1.SyncItem]) -> FileListing {
         let active = syncs.compactMap(syncRef)
         func covering(_ path: String) -> SyncRef? {
             active.filter { path == $0.path || path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
@@ -425,7 +425,7 @@ enum V1Models {
     /// Core and the machines: its version, storage and the workspace's counts, each Python node (the
     /// one that publishes, with a heartbeat: `publishing`) as an AgentStatus, most recently seen
     /// first, and every node.
-    static func status(_ core: Components.Schemas.StatusOut, nodes: [BoardV1.Node]) -> ServerStatus {
+    static func status(_ core: OldComponents.Schemas.StatusOut, nodes: [BoardV1.Node]) -> ServerStatus {
         let python = nodes.filter { $0.publishing != nil }
             .sorted { (BoardV1.seconds($0.lastSeenAt) ?? 0) > (BoardV1.seconds($1.lastSeenAt) ?? 0) }
         let agents = python.map { n in

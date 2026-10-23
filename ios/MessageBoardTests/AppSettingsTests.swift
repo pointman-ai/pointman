@@ -161,7 +161,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(c.panesBar, .hidden)
         XCTAssertEqual(c.groups.map(\.name), ["work", "studio"], "in [groups]' order")
         XCTAssertEqual(c.groups.first?.devices, ["macbook-pro-3", "nixos"])
-        let event = try JSONDecoder().decode(Components.Schemas.ConfigOut.self, from: Data(json.utf8))
+        let event = try JSONDecoder().decode(OldComponents.Schemas.ConfigOut.self, from: Data(json.utf8))
         XCTAssertEqual(AppConfig(core: event), c, "a config.updated keeps them")
 
         let kept = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"version": 3, "values": {"app.panes.bar": "always"}}"#.utf8))

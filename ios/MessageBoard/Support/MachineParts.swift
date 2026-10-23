@@ -7,13 +7,13 @@ import SwiftUI
 // sign-in is its own person's, updates and restarts are owners' and admins'. Shared with the Mac.
 
 extension BoardV1 {
-    typealias NodeHealth = Components.Schemas.NodeHealthOut
-    typealias Part = Components.Schemas.HealthPartOut
-    typealias HealthJob = Components.Schemas.HealthJobOut
+    typealias NodeHealth = OldComponents.Schemas.NodeHealthOut
+    typealias Part = OldComponents.Schemas.HealthPartOut
+    typealias HealthJob = OldComponents.Schemas.HealthJobOut
 
     /// Each machine's parts: only what needs something (or is failing), unless `all`.
     func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
-        switch try await client.health(path: .init(ws: ws), query: .init(machine: machine, all: all)) {
+        switch try await old.health(path: .init(ws: ws), query: .init(machine: machine, all: all)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't read that.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -22,8 +22,8 @@ extension BoardV1 {
 
     /// One job per fix. Core refuses the lot if any isn't yours to do.
     func fix(_ items: [(machine: String, part: String, action: String)], force: Bool = false, in ws: String) async throws -> [HealthJob] {
-        let body = Components.Schemas.HealthFix(items: items.map { .init(action: $0.action, force: force, machine: $0.machine, part: $0.part) })
-        switch try await client.healthFix(path: .init(ws: ws), body: .json(body)) {
+        let body = OldComponents.Schemas.HealthFix(items: items.map { .init(action: $0.action, force: force, machine: $0.machine, part: $0.part) })
+        switch try await old.healthFix(path: .init(ws: ws), body: .json(body)) {
         case .created(let made): return try made.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take those fixes.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -32,7 +32,7 @@ extension BoardV1 {
 
     /// Asks machines to look again now (all of them, or one).
     func checkHealth(machine: String? = nil, in ws: String) async throws -> [HealthJob] {
-        switch try await client.healthCheck(path: .init(ws: ws), body: .json(.init(machine: machine))) {
+        switch try await old.healthCheck(path: .init(ws: ws), body: .json(.init(machine: machine))) {
         case .created(let made): return try made.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't ask that machine.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -40,7 +40,7 @@ extension BoardV1 {
     }
 
     func job(_ id: String, in ws: String) async throws -> Job {
-        switch try await client.getJob(path: .init(job: id, ws: ws)) {
+        switch try await old.getJob(path: .init(job: id, ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("That isn't a job's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

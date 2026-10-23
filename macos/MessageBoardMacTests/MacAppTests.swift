@@ -306,7 +306,7 @@ final class MacAppTests: XCTestCase {
     /// a run's own row rather than on a line of their own.
     func testThreadStatusLines() throws {
         let json = #"{"member":{"id":"mem_4","handle":"loupe","name":"Loupe","kind":"agent"},"state":"waiting","since":"2026-10-05T06:28:00Z","waiting_on":[{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"}],"run":null}"#
-        let waiting = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(json.utf8))))
+        let waiting = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(OldComponents.Schemas.StatusLineOut.self, from: Data(json.utf8))))
         XCTAssertEqual(waiting.handle, "loupe")
         XCTAssertEqual(waiting.waitingOn, ["Gantt"])
         XCTAssertEqual(waiting.since, ISO8601DateFormatter().date(from: "2026-10-05T06:28:00Z")!.timeIntervalSince1970)
@@ -314,7 +314,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertNil(waiting.thread)
         XCTAssertFalse(waiting.warm)
         let away = #"{"member":{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"},"state":"working","doing":"running the iPad UI tests","since":"2026-10-05T06:30:00Z","run":"run_7","thread":"thr_2141"}"#
-        let elsewhere = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(away.utf8))))
+        let elsewhere = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(OldComponents.Schemas.StatusLineOut.self, from: Data(away.utf8))))
         XCTAssertEqual(elsewhere.thread, 2141)
         XCTAssertEqual(elsewhere.run, 7)
 

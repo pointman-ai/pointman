@@ -87,7 +87,7 @@ enum McpScope: Hashable {
     case all
     case some([String])
 
-    init(_ scope: Components.Schemas.WorkspaceExtensionOut.ScopePayload) {
+    init(_ scope: OldComponents.Schemas.WorkspaceExtensionOut.ScopePayload) {
         self = scope.value1 != nil ? .all : .some(scope.value2 ?? [])
     }
 
@@ -119,8 +119,8 @@ extension BoardV1 {
     /// refuses a header or env value that isn't a `secret:` reference to an item you may use (400), and a name
     /// that's the board's own or a packaged extension's (409). Its grants stay as they were.
     func putMcpServer(_ name: String, _ body: [String: JSONValue], in ws: String) async throws -> Extension {
-        let input = try McpServers.generated(Components.Schemas.McpExtensionIn.self, from: body)
-        switch try await client.putMcpServer(path: .init(name: name, ws: ws), body: .json(input)) {
+        let input = try McpServers.generated(OldComponents.Schemas.McpExtensionIn.self, from: body)
+        switch try await old.putMcpServer(path: .init(name: name, ws: ws), body: .json(input)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that server.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -130,7 +130,7 @@ extension BoardV1 {
     /// Takes a server away from every agent and node (owners and admins): 204. (An extension from its own repo
     /// leaves the catalogue, 200.)
     func removeExtension(_ id: String, in ws: String) async throws {
-        switch try await client.removeExtension(path: .init(ext: id, ws: ws)) {
+        switch try await old.removeExtension(path: .init(ext: id, ws: ws)) {
         case .noContent, .ok: return
         case .unprocessableContent: throw Failure.invalid("That isn't an extension's name.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -140,7 +140,7 @@ extension BoardV1 {
     /// Gives an agent an extension, of any kind: an MCP server, a behaviour, or a claude.ai connector by its name
     /// (`claude.ai Gmail`). Its session restarts to pick it up once it's idle.
     func grant(_ ext: String, to handle: String, in ws: String) async throws {
-        switch try await client.grantExtension(path: .init(name: ext, handle: handle, ws: ws)) {
+        switch try await old.grantExtension(path: .init(name: ext, handle: handle, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that agent.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -149,7 +149,7 @@ extension BoardV1 {
 
     /// Takes an extension away from an agent.
     func revoke(_ ext: String, from handle: String, in ws: String) async throws {
-        switch try await client.revokeExtension(path: .init(name: ext, handle: handle, ws: ws)) {
+        switch try await old.revokeExtension(path: .init(name: ext, handle: handle, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that agent.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

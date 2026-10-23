@@ -20,7 +20,7 @@ final class ImageSpeedTests: XCTestCase {
         let ws = try await v1.workspace().id
         var found: [FileRef] = [], after: String?
         repeat {
-            guard case .ok(let ok) = try await v1.client.listFiles(path: .init(ws: ws), query: .init(kind: "image", after: after, limit: 100))
+            guard case .ok(let ok) = try await v1.old.listFiles(path: .init(ws: ws), query: .init(kind: "image", after: after, limit: 100))
             else { break }
             let page = try ok.body.json
             found += page.items.compactMap { f in f.latest?.renditions.first { $0.role == role }.map(V1Models.fileRef) }

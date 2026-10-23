@@ -119,7 +119,7 @@ enum Nodes {
     }
 
     /// A session's usage from API v1; `top` comes as [name, MB] pairs.
-    static func usage(_ u: Components.Schemas.SessionUsageOut) -> SessionUsage {
+    static func usage(_ u: OldComponents.Schemas.SessionUsageOut) -> SessionUsage {
         let top: [SessionUsage.Process] = (u.top ?? []).compactMap { pair in
             guard case .array(let v)? = V1Models.json(pair), v.count == 2,
                   case .string(let name) = v[0], case .number(let mb) = v[1] else { return nil }

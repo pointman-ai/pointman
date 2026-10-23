@@ -6,11 +6,11 @@ import OpenAPIRuntime
 // now; only your own are yours to see. Shared with the Mac.
 
 extension BoardV1 {
-    typealias ApprovalOut = Components.Schemas.ApprovalOut
+    typealias ApprovalOut = OldComponents.Schemas.ApprovalOut
 
     /// Yours, newest first: those still waiting on you, or (pending false) the last hundred, however they ended.
     func approvals(in ws: String, pending: Bool = true) async throws -> [Approval] {
-        switch try await client.listApprovals(path: .init(ws: ws), query: .init(state: pending ? "pending" : nil)) {
+        switch try await old.listApprovals(path: .init(ws: ws), query: .init(state: pending ? "pending" : nil)) {
         case .ok(let ok): return try ok.body.json.items.map(V1Models.approval)
         case .unprocessableContent: throw Failure.invalid("Core couldn't list your approvals.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -19,7 +19,7 @@ extension BoardV1 {
 
     /// One of yours as it is now (404: not yours, or no such approval).
     func approval(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.getApproval(path: .init(aid: id, ws: ws)) {
+        switch try await old.getApproval(path: .init(aid: id, ws: ws)) {
         case .ok(let ok): return V1Models.approval(try ok.body.json)
         case .unprocessableContent: throw Failure.invalid("Core couldn't read that approval.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -30,8 +30,8 @@ extension BoardV1 {
     /// routes, up to its limit, for 2 minutes. 403 with core's words: a device that isn't in, a stale or reused
     /// signature, a card that's changed; 409: decided or expired already.
     func approve(_ id: String, signed: SignedRequest, in ws: String) async throws -> Approval {
-        let body = Components.Schemas.ApprovalSigned(signed: Self.signed(signed))
-        switch try await client.approve(path: .init(aid: id, ws: ws), body: .json(body)) {
+        let body = OldComponents.Schemas.ApprovalSigned(signed: Self.signed(signed))
+        switch try await old.approve(path: .init(aid: id, ws: ws), body: .json(body)) {
         case .ok(let ok): return V1Models.approval(try ok.body.json)
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that approval.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -40,7 +40,7 @@ extension BoardV1 {
 
     /// Denies it, unsigned: it grants nothing. 409 if it was decided or expired already.
     func deny(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.deny(path: .init(aid: id, ws: ws)) {
+        switch try await old.deny(path: .init(aid: id, ws: ws)) {
         case .ok(let ok): return V1Models.approval(try ok.body.json)
         case .unprocessableContent: throw Failure.invalid("Core couldn't deny that approval.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

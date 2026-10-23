@@ -30,7 +30,7 @@ struct ItemRef: Hashable {
         id = string
     }
 
-    init(_ ref: Components.Schemas.Ref) {
+    init(_ ref: OldComponents.Schemas.Ref) {
         id = ref.id
         label = ref.label
         url = URL(string: ref.url).flatMap { $0.scheme == nil ? nil : $0 }
@@ -72,33 +72,33 @@ struct ItemRef: Hashable {
 /// A field that's a string or a Ref (core's `str | Ref`)
 protocol NamedOne {
     var value1: String? { get }
-    var value2: Components.Schemas.Ref? { get }
-    init(value1: String?, value2: Components.Schemas.Ref?)
+    var value2: OldComponents.Schemas.Ref? { get }
+    init(value1: String?, value2: OldComponents.Schemas.Ref?)
 }
 
 /// A field that's a list of strings or of Refs (core's `list[str] | list[Ref]`)
 protocol NamedMany {
     var value1: [String]? { get }
-    var value2: [Components.Schemas.Ref]? { get }
-    init(value1: [String]?, value2: [Components.Schemas.Ref]?)
+    var value2: [OldComponents.Schemas.Ref]? { get }
+    init(value1: [String]?, value2: [OldComponents.Schemas.Ref]?)
 }
 
-extension Components.Schemas.ItemOut.OwnerPayload: NamedOne {}
-extension Components.Schemas.ItemOut.LeadPayload: NamedOne {}
-extension Components.Schemas.ItemOut.ParentPayload: NamedOne {}
-extension Components.Schemas.ItemOut.ProjectPayload: NamedOne {}
-extension Components.Schemas.ItemOut.SprintPayload: NamedOne {}
-extension Components.Schemas.ItemOut.MilestonePayload: NamedOne {}
-extension Components.Schemas.ItemOut.ThreadPayload: NamedOne {}
-extension Components.Schemas.ItemOut.ChannelPayload: NamedOne {}
-extension Components.Schemas.ItemOut.DoersPayload: NamedMany {}
-extension Components.Schemas.ItemOut.ReviewersPayload: NamedMany {}
-extension Components.Schemas.ItemOut.WorkingPayload: NamedMany {}
-extension Components.Schemas.ItemOut.NeedsPayload: NamedMany {}
-extension Components.Schemas.ItemOut.RelatesPayload: NamedMany {}
-extension Components.Schemas.ItemOut.DuplicatesPayload: NamedMany {}
-extension Components.Schemas.ItemOut.LinksPayload: NamedMany {}
-extension Components.Schemas.ItemOut.LabelsPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.OwnerPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.LeadPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.ParentPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.ProjectPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.SprintPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.MilestonePayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.ThreadPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.ChannelPayload: NamedOne {}
+extension OldComponents.Schemas.ItemOut.DoersPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.ReviewersPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.WorkingPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.NeedsPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.RelatesPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.DuplicatesPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.LinksPayload: NamedMany {}
+extension OldComponents.Schemas.ItemOut.LabelsPayload: NamedMany {}
 
 extension NamedOne {
     /// the old shape, a string (what the apps write back, and the fixtures)

@@ -70,7 +70,7 @@ final class RepliesTests: XCTestCase {
                                      "replies": 12]
         let raw: [String: Any] = ["root": post(901), "thread": thread, "latest": post(907, extra: ["side_of": "post_901"]),
                                   "unread": 2, "done": false, "reason": "replied", "followed_at": "2026-10-18T04:40:00Z"]
-        let out = try JSONDecoder().decode(Components.Schemas.SideFollowOut.self, from: json(raw))
+        let out = try JSONDecoder().decode(OldComponents.Schemas.SideFollowOut.self, from: json(raw))
         let f = try XCTUnwrap(V1Models.follow(out))
         XCTAssertEqual(f.id, 901)
         XCTAssertEqual(f.thread.title, "UI/UX")
