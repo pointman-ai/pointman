@@ -14,7 +14,8 @@ API = Path(__file__).resolve().parents[1] / "node/src/cli/api.rs"
 def cli_paths() -> list[tuple[str, str]]:
     text = API.read_text()
     start = text.index("pub const PATHS")
-    return re.findall(r'\("([A-Z]+)", "(/v1/[^"]*)"\)', text[start:text.index("];", start)])
+    # /v1, and /next/v1: the calls from the .proto files until the switch (TYPES-4)
+    return re.findall(r'\("([A-Z]+)", "((?:/next)?/v1/[^"]*)"\)', text[start:text.index("];", start)])
 
 
 def test_every_path_the_rust_cli_calls_is_served(env):
