@@ -118,3 +118,62 @@ message ObjectId {
     string url = 30;  // a link outside Pointman
   }
 }
+
+// Files, secrets and settings (typesfiles, TYPES-5): each its /v1 prefix.
+
+message MemoryId {
+  option (pointman.v1.id_prefix) = "memo";
+  string value = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
+}
+
+message PermissionId {
+  option (pointman.v1.id_prefix) = "perm";
+  string value = 1 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"];
+}
+
+message QuestionId {
+  option (pointman.v1.id_prefix) = "q";
+  string value = 1 [(buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"];
+}
+
+message TerminalId {
+  option (pointman.v1.id_prefix) = "term";
+  string value = 1 [(buf.validate.field).string.pattern = "^term_[1-9][0-9]*$"];
+}
+
+message PaneId {
+  option (pointman.v1.id_prefix) = "pane";
+  string value = 1 [(buf.validate.field).string.pattern = "^pane_[1-9][0-9]*$"];
+}
+
+message TimingId {
+  option (pointman.v1.id_prefix) = "tim";
+  string value = 1 [(buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$"];
+}
+
+message SecretId {
+  option (pointman.v1.id_prefix) = "sec";
+  string value = 1 [(buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"];
+}
+
+message SignInId {
+  option (pointman.v1.id_prefix) = "sgn";
+  string value = 1 [(buf.validate.field).string.pattern = "^sgn_[1-9][0-9]*$"];
+}
+
+message NoteId {
+  option (pointman.v1.id_prefix) = "note";
+  string value = 1 [(buf.validate.field).string.pattern = "^note_[1-9][0-9]*$"];
+}
+
+// An upload's id is random, not a number: 32 hex digits.
+message UploadId {
+  option (pointman.v1.id_prefix) = "upl";
+  string value = 1 [(buf.validate.field).string.pattern = "^upl_[0-9a-f]{32}$"];
+}
+
+// A theme's id is its own name, the [theme] id in its file (dusk), not a number: a-z, 0-9 and -, 2 to 32,
+// starting with a letter.
+message ThemeId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$"];
+}
