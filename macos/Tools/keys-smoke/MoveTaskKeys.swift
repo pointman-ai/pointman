@@ -204,7 +204,7 @@ private struct MoveTaskTransport: ClientTransport {
     let line = projects.moveLine("item_12", to: "VOICE")
     let epics = model.taskAsked?.project == "VOICE" && window.attachedSheet != nil
         && projects.moveEpics(in: "VOICE").map(\.id) == [MovePicker.none, "VOICE-3"]
-        && line == "PFE-12 becomes VOICE-·, its sprint and milestone are cleared, its 2 subtasks move with it"
+        && line == "PFE-12 gets a VOICE ref, its sprint and milestone are cleared, its 2 subtasks move with it"
     await shoot("epics")
     await send("escape", gap: 0.8)
     check("typing voi and Return shows VOICE's epics (None first) under what changes, and Esc goes back to the projects",

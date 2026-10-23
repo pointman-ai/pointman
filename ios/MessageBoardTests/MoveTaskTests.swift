@@ -149,9 +149,9 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(epics.first?.title, "None")
         XCTAssertEqual(KeyPicks.filtered(epics, "calls").first?.id, "VOICE-3")
         XCTAssertEqual(projects.moveLine("item_1", to: "VOICE"),
-                       "MB-1 becomes VOICE-·, its sprint and milestone are cleared, its 2 subtasks move with it")
-        XCTAssertEqual(projects.moveLine("item_5", to: "VOICE"), "MB-5 becomes VOICE-·, its subtask moves with it")
-        XCTAssertEqual(projects.moveLine("item_2", to: "VOICE"), "MB-2 becomes VOICE-·")
+                       "MB-1 gets a VOICE ref, its sprint and milestone are cleared, its 2 subtasks move with it")
+        XCTAssertEqual(projects.moveLine("item_5", to: "VOICE"), "MB-5 gets a VOICE ref, its subtask moves with it")
+        XCTAssertEqual(projects.moveLine("item_2", to: "VOICE"), "MB-2 gets a VOICE ref")
         model.askMove("item_1")
         let ask = try XCTUnwrap(model.taskAsked)
         XCTAssertEqual(ask.kind, .move)

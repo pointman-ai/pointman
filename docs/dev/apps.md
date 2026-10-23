@@ -208,7 +208,7 @@ James, thread 5918 [19407] (MB-627; core's half is MB-625, docs/dev/projects.md,
 task's menu (`TaskCloseItems`, so wherever a task shows: its board card, My work, the Schedule, the Timeline and Roadmap
 rows, its card's ⋯) starts with **Move to Project…**; ⌥⌘P on the Mac. It asks in two `KeyPicker`s (`MovePicker`): the
 live projects but its own, then None (straight under the project) and that project's open epics, under a line saying
-what changes ("MB-12 becomes VOICE-·, its sprint and milestone are cleared, its 3 subtasks move with it";
+what changes ("MB-12 gets a VOICE ref, its sprint and milestone are cleared, its 3 subtasks move with it";
 `ProjectsModel.moveLine` names only what it has). Esc goes back a step. The pick is the item PATCH, `project` and
 `parent`, with its revision as If-Match (`BoardV1.transfer`). Core's answer is the task as it is now: its card shows the
 new ref at once, the old board drops it, the new one (if loaded) gains it, and what was under it is read again. Every

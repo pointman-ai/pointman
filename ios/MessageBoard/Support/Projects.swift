@@ -526,11 +526,11 @@ extension ProjectsModel {
             + epics.map { KeyPick(id: $0.ref ?? $0.id, title: $0.title, detail: $0.ref, also: $0.ref ?? "") }
     }
 
-    /// What the move changes, said before it's made: "MB-12 becomes VOICE-·, its sprint and milestone are cleared, its 3
+    /// What the move changes, said before it's made: "MB-12 gets a VOICE ref, its sprint and milestone are cleared, its 3
     /// subtasks move with it". Its number there is core's to give; a sprint, a milestone or subtasks it hasn't go unsaid.
     func moveLine(_ id: String, to key: String) -> String {
         guard let it = items[id] else { return "" }
-        var parts = ["\(it.ref ?? "It") becomes \(key)-·"]
+        var parts = ["\(it.ref ?? "It") gets a \(key) ref"]
         switch (it.sprintName != nil, it.milestoneName != nil) {
         case (true, true): parts.append("its sprint and milestone are cleared")
         case (true, false): parts.append("its sprint is cleared")
@@ -620,8 +620,9 @@ struct MovePicker: View {
             .frame(width: 460)
         #else
         NavigationStack {
-            picker
-                .padding(.horizontal, Space.l)
+            picker                                          // at the top, under the sheet's bar, as the keyboard leaves it room
+                .padding(.horizontal, Space.l).padding(.top, Space.s)
+                .frame(maxHeight: .infinity, alignment: .top)
                 .navigationTitle(project == nil ? "Move to Project" : "Under an Epic")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -636,7 +637,7 @@ struct MovePicker: View {
     @ViewBuilder private var picker: some View {
         if let project {
             VStack(spacing: Space.s) {
-                Text(Self.epicTitle(ask, project)).font(.headline)
+                if Self.titled { Text(Self.epicTitle(ask, project)).font(.headline) }
                 Text(model.projects.moveLine(ask.item, to: project))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -652,8 +653,8 @@ struct MovePicker: View {
             .accessibilityIdentifier("move-epic-picker")
             .task(id: project) { await load(project) }
         } else {
-            KeyPicker(title: Self.title(ask), prompt: "Find a project", rows: model.projects.moveProjects(for: ask.item),
-                      pick: { row, _ in step(to: row.id) }, back: { dismiss() })
+            KeyPicker(title: Self.titled ? Self.title(ask) : nil, prompt: "Find a project",
+                      rows: model.projects.moveProjects(for: ask.item), pick: { row, _ in step(to: row.id) }, back: { dismiss() })
                 .overlay {
                     if model.projects.projects.count < 2 && model.projects.loadedOnce {
                         Text("There's no other project").foregroundStyle(.secondary)
@@ -668,6 +669,14 @@ struct MovePicker: View {
     private func step(to project: String?) {
         if model.taskAsked?.id == ask.id { model.taskAsked?.project = project }
     }
+
+    /// Its words over the picker: the Mac's sheet has no bar to say it; the iPhone's bar says it already, and the change
+    /// line under it names the task and the project.
+    #if os(macOS)
+    private static let titled = true
+    #else
+    private static let titled = false
+    #endif
 
     /// "Move MB-12 to…"
     static func title(_ ask: TaskAsk) -> String { "Move \(ask.name) to…" }
