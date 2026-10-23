@@ -93,7 +93,8 @@ import SwiftUI
 
     // MB-620: a trace beside the thread fits its panel, and still does once the window is narrower. James's panel was
     // wide (a tree column and lanes side by side, PaneTraceView.narrowBelow and up), where bars drawn at a width measured
-    // before held the trace at that width: so the window is made wide enough for that first, and stays so after
+    // before held the trace at that width once the panel got narrower (before the fix: drawn 566 in a panel 386 wide):
+    // so the window is made wide enough for that first
     let frame = window.frame
     window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1700, height: frame.height), display: true)
     await settle(0.6)
@@ -115,7 +116,7 @@ import SwiftUI
     window.setFrame(frame, display: true)
     await settle(0.6)
     check("trace fit: a wide trace beside the thread fits its panel, and still does once the window is 360 points narrower",
-          wide.0 && narrow.0 && roomNarrow >= PaneTraceView.narrowBelow && roomNarrow < roomWide,
+          wide.0 && narrow.0 && roomWide >= PaneTraceView.narrowBelow && roomNarrow < roomWide,
           "before: \(wide.1); after: \(narrow.1)")
     nav.panels.close(beside)
     nav.panels.focus(thread)
