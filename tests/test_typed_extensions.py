@@ -1,7 +1,7 @@
 """Extensions' calls from extensions_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes:
 the catalogue's packages, the workspace's extensions (installed on nodes, approved, taken out), its MCP servers as a
 resource of their own, sign-ins, and what agents are given. Owners and admins and the workspace's nodes change them;
-agents install and uninstall what the catalogue has."""
+agents install and uninstall what the catalogue has, and ask for an MCP server as request_access does (TYPES-7)."""
 
 import pytest
 
@@ -11,6 +11,8 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_extension_releases import gh  # noqa: F401  (a fixture: GitHub's releases, a stand-in)
 from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
 from tests.test_integrations import SHEEP
+from tests.test_mcp_access import linear, setup
+from tests.test_v1 import app_token
 from tests.test_mcp_servers import store
 
 NEXT = "/next/v1/workspaces/ws_1"
@@ -193,3 +195,31 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
         "repo": "pointman-ai/mb-rota", "tag": "v9.9.9"}).status_code
     assert c.get("/next/v1/packages/rota/versions", headers=james).json()["versions"] == [
         {"version": "0.6.0", "state": "STATE_APPROVED"}]
+
+
+def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: F811
+    c, james, mac, scene, conn, root = setup(env)
+    linear(c, james)
+    url, thread = f"{NEXT}/mcp-servers:ask", {"value": f"thr_{root}"}
+    r = c.post(url, headers=scene, json={"server": "linear", "why": "to file the bugs", "thread": thread})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"post": r.json()["post"], "server": "linear"}
+    ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
+    assert ask["id"] == r.json()["post"]["value"] and ask["decision"]["options"] == ["Allow linear", "Not now"]
+    assert "@james" in ask["text"] and "to file the bugs" in ask["text"]
+    # a claude.ai connector by its name, as its machine lists it
+    c.post("/v1/node/health", json={"machine": "studio", "parts": [
+        {"id": "mcp/claude.ai Google Drive", "kind": "mcp", "state": "ok"}]}, headers=mac)
+    r = c.post(url, headers=scene, json={"server": "Google Drive", "why": "the contract templates", "thread": thread})
+    assert r.status_code == 200 and r.json()["server"] == "claude.ai Google Drive", r.text
+    # only the workspace's servers, never the board; an agent's, not a person's
+    for server, why in (("sentry", "has no MCP server called sentry"), ("pointman", "server:")):
+        r = c.post(url, headers=scene, json={"server": server, "why": "x", "thread": thread})
+        assert r.status_code == 400 and why in r.json()["error"]["message"], (server, r.text)
+    r = c.post(url, headers=app_token(env["data"], "james", "iphone"), json={"server": "linear", "why": "x",
+                                                                            "thread": thread})
+    assert r.status_code == 403
+    for body, field in (({"why": "x", "thread": thread}, "server"), ({"server": "linear", "thread": thread}, "why"),
+                        ({"server": "linear", "why": "x"}, "thread")):
+        r = c.post(url, headers=scene, json=body)
+        assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
