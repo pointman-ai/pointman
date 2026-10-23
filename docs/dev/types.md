@@ -26,36 +26,37 @@ buffa is customised through its own settings first; changes go upstream rather t
 
 ## What it looks like
 
+The schema is the one place (James, 5918 [19442]): a method's name and kind (Create, Get, List, Update, Delete, or a
+custom verb) and its resource's address give its web route, MCP tool and CLI command, by Google's API design rules
+(AIP); its request's fields and comments give their inputs, flags and help; its validation rules give required and
+limits. Only what the schema can't say is annotated: who may call, where it differs from people and agents.
+
 ```proto
-// Post in a thread: the answer first, then the blocks.
-rpc PostMessage(NewPost) returns (Post) {
-  option (google.api.http) = { post: "/v1/workspaces/{ws}/threads/{thread}/posts" body: "*" };
-  option (pointman.mcp) = { tool: "post_message" };
-  option (pointman.cli) = { command: "post" args: ["text"] slash: true };
-}
-
-message NewPost {
-  string thread = 1;
-  string text = 2;
-  optional string reply_to = 3;
-  repeated Block blocks = 4;
-  string state = 5 [(pointman.field).values = "open done"];   // an open list: old apps skip new values
-}
-
-message ApprovalAsk {
-  option (pointman.message).strict = true;   // core refuses an unknown field here, as today
+message Post {
+  option (google.api.resource) = { pattern: "workspaces/{workspace}/threads/{thread}/posts/{post}" };
   ...
+}
+
+service Posts {
+  // Post in a thread: the answer first, then the blocks.
+  rpc CreatePost(CreatePostRequest) returns (PostResponse);
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse);
+  rpc EditBlock(EditBlockRequest) returns (PostResponse);
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
 }
 ```
 
-- **Comments are the text:** a call's comment becomes its docs, its MCP tool's description and its CLI help.
-- **`google.api.http`** is the standard rule for a web route; `pointman.mcp`, `pointman.cli`, `pointman.field` and
-  `pointman.message` are options we define in `proto/pointman/options.proto`.
-- **Strict inputs** (cairn, 5918 [19275]): `(pointman.message).strict` keeps core refusing unknown fields where it does
-  on purpose today (`extra="forbid"`): ApprovalAsk, ApprovalAsker, ApprovalCallIn, AgentChanges, NodeExtFile,
-  McpExtensionIn, the chart models and the extension manifest. A typo there is refused, not ignored, so generating the
-  models never loosens approvals.
-- The shapes are illustrative.
+| Method | Web API | MCP | CLI |
+|---|---|---|---|
+| CreatePost | POST /v1/workspaces/{workspace}/threads/{thread}/posts | create_post | pointman posts create, /posts create |
+| ListPosts | GET …/threads/{thread}/posts | list_posts | pointman posts list |
+| EditBlock | POST …/posts/{post}:editBlock | edit_block | pointman posts edit-block |
+| a request field | body or query | a tool input | a flag or argument |
+
+Today's tool names change with the conventions (`post_message` becomes `create_post`); pre-release, without aliases.
+The full drafts are in `proto/pointman/v1`.
 
 ## Every value has a real type
 
