@@ -283,17 +283,14 @@ extension DeviceRegistration {
 extension BoardV1 {
     /// Your devices, every page: their keys, whether each is in, and which is this sign-in's.
     func devices() async throws -> [MyDevice] {
-        var all: [MyDevice] = [], after: String?
-        repeat {
+        try await every { after in
             switch try await client.listDevices(query: .init(after: after, limit: "500")) {
             case .ok(let ok):
                 let page = try ok.body.json
-                all += (page.devices ?? []).map(MyDevice.init)
-                after = page.page?.next
+                return ((page.devices ?? []).map(MyDevice.init), page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
-        } while after != nil
-        return all
+        }
     }
 
     /// Tells core a device's public key (X9.63, base64) and kind (`mobile`, `desktop`): the device, waiting until one

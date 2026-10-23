@@ -108,7 +108,7 @@ enum GitHub {
     }
 }
 
-/// What GitHub links are now, for their pills (core's GET …/github/link): asked as the workspace's own
+/// What GitHub links are now, for their pills (core's GetGithubLink): asked as the workspace's own
 /// installation, so only for accounts it's installed on (anything else can't answer), at most once a
 /// minute a link while it's on screen (ten for one that's settled), and kept on this device between
 /// launches (github-links.json in the board's cache folder): after a launch every pill on screen was
@@ -354,7 +354,7 @@ struct GitHubSettingsView: View {
 
     private func installationRow(_ i: BoardV1.GitHubInstallation) -> some View {
         HStack(spacing: Space.m) {
-            Image(systemName: i.accountType == "Organization" ? "building.2" : "person.crop.circle")
+            Image(systemName: i.accountKind == "organization" ? "building.2" : "person.crop.circle")
                 .foregroundStyle(.secondary).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(i.account)
@@ -449,7 +449,7 @@ struct GitHubSettingsView: View {
         var extra: [String: [String]] = [:]
         for f in follows where !have.contains(f.repo.lowercased()) { extra[f.repo, default: []].append(f.channel) }
         let all = repos + extra.map { BoardV1.GitHubRepo(account: String($0.key.split(separator: "/").first ?? ""),
-                                                         followedIn: $0.value, _private: false, repo: $0.key) }
+                                                         followedIn: $0.value, isPrivate: false, repo: $0.key) }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return GitHub.ordered(q.isEmpty ? all : all.filter { $0.repo.lowercased().contains(q) })
     }
@@ -465,8 +465,8 @@ struct GitHubSettingsView: View {
             }
         } label: {
             HStack(spacing: Space.m) {
-                Image(systemName: r._private ? "lock" : "book.closed").foregroundStyle(.secondary).frame(width: 24)
-                    .accessibilityLabel(r._private ? "Private" : "Public")
+                Image(systemName: r.isPrivate ? "lock" : "book.closed").foregroundStyle(.secondary).frame(width: 24)
+                    .accessibilityLabel(r.isPrivate ? "Private" : "Public")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.repo.split(separator: "/").last.map(String.init) ?? r.repo)
                     Text(r.account + " · " + GitHub.channels(r.followedIn, names: channelNames))
