@@ -102,11 +102,16 @@ message Post {
   reactions, its side thread's line, the references core found. Live posts on 23 Oct mixed decision + blocks 27
   times, decision + permission 55 and extension + blocks 21; as blocks these are just lists. `kind`'s unlisted values
   (dailies, note, folder, sync) become block types or go.
-- **`Block` is one type with ~20 kinds** (James, [19351]): `Block { id; oneof kind { Text, Table, Chart, Decision,
+- **`Block` is one type with ~20 kinds** (James, [19351]): `Block { key; oneof kind { Text, Table, Chart, Decision,
   Files, Stat, List, Code, Diff, Image, Timeline, Spawn, PermissionAsk, SecretRequest, Question, … } }`, the same
   blocks custom panels draw (panes.md). A oneof is a closed set in every language (Rust and Swift enums, a Python
   union), so drawing code must handle every kind. `PostText` is renamed `Text`: task bodies and panels use it too;
   `Title` stays separate. `Files` holds one or more files, drawn as a strip as attachments are today.
+- **Blocks hold ids, never copies** (James, [19355]): `Files` is `repeated FileId` (each optionally pinned to a
+  `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
+  a post brings the File objects it names beside it, as references come. A block's own name is `string key`, not an id
+  type: it names its place inside one post or panel (what a live update replaces), and "Id" is kept for things that
+  point at real objects.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
