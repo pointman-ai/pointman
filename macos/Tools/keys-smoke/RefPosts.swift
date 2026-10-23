@@ -42,6 +42,7 @@ import SwiftUI
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))
+    nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }      // as the app sets it (MessageBoardMacApp)
     if let h = try? JSONDecoder().decode(BoardV1.Thread.self, from: Data(head.utf8)) {
         model.threadCache[160] = V1Models.detail(h, posts: h.posts ?? [], pins: [])
     }
@@ -89,6 +90,11 @@ import SwiftUI
         for _ in 0..<down { await press("j", window: window) }
         await settle(0.3)
     }
+    // the post keys on Relay, open whatever the @ checks did
+    nav.detailPath = []
+    nav.show(thread: 160)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
     // P on a post: its author's profile, over the thread, as a click on their name or face opens it
     await onPost(1)                                             // 1601, Loupe's
     await press("p", window: window)
