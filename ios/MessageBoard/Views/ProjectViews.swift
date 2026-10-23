@@ -130,7 +130,7 @@ struct ProjectRow: View {
                 Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if let lead = project.lead ?? project.owner {
+            if let lead = project.leadHandle ?? project.ownerHandle {
                 Avatar(member: model.members.first { $0.handle == lead }, size: 24)
             }
             if project.progress != nil { ProgressRing(progress: project.progress?.additionalProperties) }
@@ -231,7 +231,7 @@ struct MyWorkView: View {
             async let inReview = v1.allItems(.init(level: "task", category: "review"), in: ws)
             let me = model.me?.handle
             mine = try await own.filter { !["done", "dropped"].contains($0.category) }
-            reviews = try await inReview.filter { item in me.map { (item.reviewers ?? []).contains($0) } ?? false }
+            reviews = try await inReview.filter { item in me.map { item.reviewerHandles.contains($0) } ?? false }
             for item in mine + reviews { model.projects.took(item) }
             failure = nil
         } catch {

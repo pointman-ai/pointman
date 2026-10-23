@@ -40,7 +40,7 @@ final class RefCardsTests: XCTestCase {
             "Needs AGC-69", "Needs MB-999", "Under VOICE-1", "In its words MB-563",    // AGC-69 in its words is a Need already
             "Owner @boardsmith", "Reviewer @shipwright", "Link pointman #42",           // the owner once, though doing and reviewing it
         ])
-        XCTAssertEqual(refs.map(\.url.absoluteString), [
+        XCTAssertEqual(refs.map { $0.url?.absoluteString }, [
             "pointman://item/AGC-69", "pointman://item/MB-999", "pointman://item/VOICE-1", "pointman://item/MB-563",
             "pointman://member/boardsmith", "pointman://member/shipwright", "https://github.com/pointman-ai/pointman/pull/42",
         ])
@@ -54,7 +54,7 @@ final class RefCardsTests: XCTestCase {
         let card = try Self.decode(Self.item("item_6", ref: "VOICE-6", title: "Live agent sessions", needs: ["MB-999"]))
         let ref = try XCTUnwrap(TaskReferences.of(card, missing: ["MB-999"]).first)
         XCTAssertEqual(ref.standing, .missing)
-        XCTAssertEqual(AppModel.route(for: ref.url), .item("MB-999"))
+        XCTAssertEqual(ref.url.flatMap(AppModel.route(for:)), .item("MB-999"))
         XCTAssertEqual(ref.note, "Not found: deleted, or not yours to see")
         let row = ReferencePicker.row(ref)
         XCTAssertEqual(row.title, "MB-999")
@@ -86,6 +86,95 @@ final class RefCardsTests: XCTestCase {
         await model.projects.lookUp(["AGC-69", "MB-999"], api: api, ws: "ws_1")
         XCTAssertEqual(asked.withLock { $0 }.filter { $0.contains("/items/AGC-69") || $0.contains("/items/MB-999") }.count, 2,
                        "each looked up once")
+    }
+
+    // MARK: each field as a string or a Ref (MB-611's transition)
+
+    /// Every task field core is moving to Refs reads the same through its accessor, whichever shape came: the handle,
+    /// ref, id, key or name the views key on.
+    func testEachFieldReadsTheSameAsAStringOrARef() throws {
+        let strings = try Self.decode(Self.both(refs: false))
+        let refs = try Self.decode(Self.both(refs: true))
+        for item in [strings, refs] {
+            XCTAssertEqual(item.ownerHandle, "loupe")
+            XCTAssertEqual(item.leadHandle, "james")
+            XCTAssertEqual(item.doerHandles, ["boardsmith"])
+            XCTAssertEqual(item.reviewerHandles, ["shipwright", "loupe"])
+            XCTAssertEqual(item.workingHandles, ["boardsmith"])
+            XCTAssertEqual(item.parentKey, "item_40")
+            XCTAssertEqual(item.projectKey, "VOICE")
+            XCTAssertEqual(item.milestoneName, "Beta")
+            XCTAssertEqual(item.sprintName, "Sprint 41")
+            XCTAssertEqual(item.needKeys, ["AGC-69", "MB-999", "SEC-4"])
+            XCTAssertEqual(item.relateRefs.map(\.key), ["VOICE-7"])
+            XCTAssertEqual(item.duplicateKeys, ["MB-3"])
+            XCTAssertEqual(ProjectsModel.original(of: item), "MB-3")
+            XCTAssertEqual(item.linkStrings, ["https://github.com/pointman-ai/pointman/pull/42"])
+            XCTAssertEqual(item.labelNames, ["voice", "node"])
+            XCTAssertEqual(item.threadKey, "thr_868")
+            XCTAssertEqual(ProjectItemView.number(item.threadKey), 868)
+            XCTAssertEqual(item.channelKey, "ch_3")
+        }
+        XCTAssertFalse(strings.needRefs.contains(where: \.resolved), "a string says nothing of where it stands")
+        XCTAssertTrue(refs.needRefs.allSatisfy(\.resolved))
+        XCTAssertEqual(refs.needRefs.map(\.state), [.done, .missing, .noAccess])
+        XCTAssertEqual(refs.waitingOnRefs.map(\.key), ["loupe"])
+        XCTAssertTrue(strings.waitingOnRefs.isEmpty)
+    }
+
+    /// Drawn from core's Refs: done and missing look closed, one that's not yours shows only what was written (no title,
+    /// no address, can't be picked), a person and a link open where the Ref says.
+    func testRefsAreDrawnByTheirState() throws {
+        let refs = TaskReferences.of(try Self.decode(Self.both(refs: true)), keys: ["VOICE", "AGC", "MB", "SEC"])
+        let needs = refs.filter { $0.role == "Needs" }
+        XCTAssertEqual(needs.map(\.name), ["AGC-69", "MB-999", "SEC-4"])
+        XCTAssertEqual(needs.map(\.standing), [.done, .missing, .noAccess])
+        XCTAssertEqual(needs.map(\.closed), [true, true, true])
+        XCTAssertEqual(needs[0].title, "Live clients")
+        XCTAssertEqual(needs[0].note, "Live clients · Done")
+        XCTAssertEqual(needs[0].column, .done)
+        XCTAssertEqual(needs[1].note, TaskReference.notFound)
+        XCTAssertEqual(needs[1].url, Ref.item("MB-999"), "a missing one still opens, and its card says so")
+        XCTAssertNil(needs[2].title, "never a title it isn't yours to see")
+        XCTAssertNil(needs[2].url)
+        XCTAssertEqual(needs[2].note, "Not yours to see")
+        XCTAssertNotNil(ReferencePicker.row(needs[2]).unavailable)
+        XCTAssertNil(ReferencePicker.row(needs[0]).unavailable)
+        let under = try XCTUnwrap(refs.first { $0.role == "Under" })
+        XCTAssertEqual(under.name, "VOICE-1")
+        XCTAssertEqual(under.title, "Voice calls with agents")
+        XCTAssertEqual(under.url, Ref.item("VOICE-1"))
+        XCTAssertEqual(refs.filter { $0.kind == .person }.map(\.name), ["@loupe", "@boardsmith", "@shipwright"])
+        XCTAssertEqual(refs.first { $0.kind == .person }?.url, Ref.member("loupe"))
+        XCTAssertEqual(refs.first { $0.kind == .link }?.name, "pointman #42")
+        // from the strings: the same names and links, where they stand looked up instead
+        let fromStrings = TaskReferences.of(try Self.decode(Self.both(refs: false)), missing: ["MB-999"], keys: ["VOICE", "AGC", "MB", "SEC"])
+        XCTAssertEqual(fromStrings.filter { $0.role == "Needs" }.map(\.standing), [.unknown, .missing, .unknown])
+        XCTAssertEqual(fromStrings.filter { $0.kind == .person }.map(\.url), refs.filter { $0.kind == .person }.map(\.url))
+    }
+
+    /// waiting_on, once core sends it, is what the status chip names and opens: a person it waits on, or a task it needs.
+    func testTheStatusChipNamesWhatCoreSaysItWaitsOn() throws {
+        var item = try Self.decode(Self.both(refs: true))
+        item.working = nil                              // no one at work on it, which the chip would say first
+        item.attention = ["waiting"]
+        XCTAssertEqual(CardStatus.of(item, me: "james")?.text, "Waiting on loupe")
+        XCTAssertEqual(CardStatus.of(item, me: "james")?.link, Ref.member("loupe"))
+        item.waitingOn = [Components.Schemas.Ref(id: "item_69", kind: "item", label: "AGC-69 · Live clients", state: "open",
+                                                 url: "pointman://item/AGC-69")]
+        item.attention = ["blocked"]
+        XCTAssertEqual(CardStatus.of(item, me: "james")?.text, "Needs AGC-69")
+        XCTAssertEqual(CardStatus.of(item, me: "james")?.link, Ref.item("AGC-69"))
+    }
+
+    /// A card kept on disk (DiskCache) comes back as it was, in either shape.
+    func testAnItemWithRefsRoundTrips() throws {
+        for refs in [false, true] {
+            let item = try Self.decode(Self.both(refs: refs))
+            let again = try JSONDecoder().decode(BoardV1.Item.self, from: JSONEncoder().encode(item))
+            XCTAssertEqual(again, item)
+            XCTAssertEqual(again.needRefs, item.needRefs)
+        }
     }
 
     // MARK: the status chip
@@ -266,6 +355,48 @@ final class RefCardsTests: XCTestCase {
         if let target { o["target"] = target }
         if let labels { o["labels"] = labels }
         if let doneWhen { o["done_when"] = doneWhen }
+        let data = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// VOICE-6 with every moving field: as core sends them now (strings), or as Refs, the same things named.
+    nonisolated private static func both(refs: Bool) -> String {
+        func ref(_ kind: String, _ id: String, _ label: String, _ url: String, _ state: String = "open") -> [String: Any] {
+            ["kind": kind, "id": id, "label": label, "url": url, "state": state]
+        }
+        func person(_ handle: String, kind: String = "agent") -> [String: Any] {
+            ref(kind, "mem_\(handle)", "@\(handle)", "pointman://member/\(handle)")
+        }
+        var o: [String: Any] = ["id": "item_6", "ref": "VOICE-6", "level": "task", "kind": "feature", "title": "Live agent sessions",
+                                "state": "Todo", "category": "todo", "rank": "a", "ready": true, "revision": 1,
+                                "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-21T14:00:00Z", "attention": ["blocked"]]
+        if refs {
+            o["owner"] = person("loupe")
+            o["lead"] = person("james", kind: "person")
+            o["doers"] = [person("boardsmith")]
+            o["reviewers"] = [person("shipwright"), person("loupe")]
+            o["working"] = [person("boardsmith")]
+            o["parent"] = ref("item", "item_40", "VOICE-1 · Voice calls with agents", "pointman://item/VOICE-1")
+            o["project"] = ref("project", "item_p0", "VOICE · Voice calls", "pointman://project/VOICE")
+            o["milestone"] = ref("milestone", "ms_3", "Beta", "pointman://milestone/ms_3")
+            o["sprint"] = ref("sprint", "sp_41", "Sprint 41", "pointman://sprint/sp_41")
+            o["needs"] = [ref("item", "item_69", "AGC-69 · Live clients", "pointman://item/AGC-69", "done"),
+                          ref("item", "item_999", "MB-999", "pointman://item/MB-999", "missing"),
+                          ref("item", "item_sec4", "SEC-4", "", "no_access")]
+            o["relates"] = [ref("item", "item_7", "VOICE-7 · Who's speaking", "pointman://item/VOICE-7")]
+            o["duplicates"] = [ref("item", "item_3", "MB-3 · The first one", "pointman://item/MB-3")]
+            o["links"] = [ref("link", "lnk_1", "pointman #42", "https://github.com/pointman-ai/pointman/pull/42")]
+            o["labels"] = [ref("label", "lbl_1", "voice", "pointman://label/voice"), ref("label", "lbl_2", "node", "pointman://label/node")]
+            o["thread"] = ref("thread", "thr_868", "VOICE-6", "pointman://thread/868")
+            o["channel"] = ref("channel", "ch_3", "#voice", "pointman://channel/3")
+            o["waiting_on"] = [person("loupe")]
+        } else {
+            o["owner"] = "loupe"; o["lead"] = "james"; o["doers"] = ["boardsmith"]; o["reviewers"] = ["shipwright", "loupe"]
+            o["working"] = ["boardsmith"]; o["parent"] = "item_40"; o["project"] = "VOICE"; o["milestone"] = "Beta"
+            o["sprint"] = "Sprint 41"; o["needs"] = ["AGC-69", "MB-999", "SEC-4"]; o["relates"] = ["VOICE-7"]
+            o["duplicates"] = ["MB-3"]; o["links"] = ["https://github.com/pointman-ai/pointman/pull/42"]; o["labels"] = ["voice", "node"]
+            o["thread"] = "thr_868"; o["channel"] = "ch_3"
+        }
         let data = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }

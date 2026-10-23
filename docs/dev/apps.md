@@ -215,6 +215,17 @@ Today's closed task's owner and the Posts' authors, each also a VoiceOver action
 `TaskReferences.of(item)` in its card's order: Needs, Under, Duplicate of, the refs in its words, its people, its links.
 Labels stay text: no board filters by one yet. Core's half, one Ref shape with its state, is MB-611.
 
+**A task's fields as strings or Refs** (MB-611's three moves, docs/dev/references.md; loupe, thread 2141 [18872]).
+ItemOut's owner, lead, doers, reviewers, working, parent, project, milestone, sprint, needs, relates, duplicates, links,
+labels, thread and channel come as the old string (or list of them) or as Refs, and `waiting_on` as Refs. The client
+has only those lines regenerated (from shipwright's c013aa4f). Views read each field through one accessor in
+Networking/V1/ItemRefs.swift: `ownerRef`, `needRefs`… give an `ItemRef` (the string, or a Ref's id, label, address and
+state), and `ownerHandle`, `parentKey`, `projectKey`, `needKeys`, `sprintName`… the string the views key on, the same
+from either shape. `TaskReferences.task`, `.person` and `.link` turn one into what the card and the picker draw: a Ref
+says where it stands (done and missing look closed; `no_access` shows only what was written, no title, and opens nowhere
+when it has no address), and a string is looked up as before. `waiting_on`'s first, once core sends it, is what the
+status chip names and opens.
+
 ### Archived projects
 
 James, thread 2141 [16315], [16335] (MB-537; core's half in docs/dev/projects.md). Archive Project… asks once

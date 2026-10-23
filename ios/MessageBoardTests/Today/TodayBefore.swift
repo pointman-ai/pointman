@@ -358,7 +358,7 @@ struct TodayClosedRowBefore: View {
                 .frame(width: 28, height: 28)
             Text([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
-            if let owner = task.owner { Avatar(member: model.members.first { $0.handle == owner }, size: 20) }
+            if let owner = task.ownerHandle { Avatar(member: model.members.first { $0.handle == owner }, size: 20) }
             Text(Date(timeIntervalSince1970: TodayStateBefore.closedAt(task)).formatted(date: .omitted, time: .shortened))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }

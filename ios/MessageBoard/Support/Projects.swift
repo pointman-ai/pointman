@@ -190,7 +190,7 @@ final class ProjectsModel {
         it.category = ProjectColumn.done.rawValue
         it.state = ProjectColumn.done.title
         it.outcome = close.outcome
-        if let original = close.original { it.duplicates = [original] }
+        if let original = close.original { it.duplicates = .strings([original]) }
         items[id] = it
         let v1 = BoardV1(api)
         do {
@@ -212,7 +212,7 @@ final class ProjectsModel {
         try await BoardV1(api).deleteItem(id, in: ws)
         let gone = items[id]
         items[id] = nil
-        if let project = gone?.project { boards[project]?.removeAll { $0 == id } }
+        if let project = gone?.projectKey { boards[project]?.removeAll { $0 == id } }
         deleted.formUnion([id] + [gone?.ref].compactMap { $0 })
         if lastMove?.item == id { lastMove = nil }
         if keyTask == id { keyTask = nil }
@@ -229,12 +229,12 @@ final class ProjectsModel {
     }
 
     /// A duplicate's original, by ref (core's `duplicates`: refs, else ids)
-    nonisolated static func original(of item: BoardV1.Item) -> String? { item.duplicates?.first }
+    nonisolated static func original(of item: BoardV1.Item) -> String? { item.duplicateKeys.first }
 
     /// Duplicate of…'s rows (MB-576): the board's other tasks, the open ones first in the board's order, then the
     /// closed; typing finds one by its title or its ref (`123`, `MB-123`).
     func duplicateRows(for id: String) -> [KeyPick] {
-        guard let item = items[id], let key = item.project else { return [] }
+        guard let item = items[id], let key = item.projectKey else { return [] }
         let tasks = (boards[key] ?? []).compactMap { items[$0] }.filter { $0.level == "task" && $0.id != id && $0.ref != nil }
         let open = ProjectColumn.allCases.filter { $0 != .done }.flatMap { c in tasks.filter { $0.category == c.rawValue }.sorted { $0.rank < $1.rank } }
         let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? "") > ($1.closedAt ?? "") }
@@ -271,7 +271,7 @@ final class ProjectsModel {
     func took(_ item: BoardV1.Item) {
         if let known = items[item.id], known.revision > item.revision { return }
         items[item.id] = item
-        if let key = item.project, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
+        if let key = item.projectKey, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
             ids.append(item.id)
             boards[key] = ids
         }
@@ -355,7 +355,7 @@ extension AppModel {
     }
 
     private func onArchivedBoard(_ it: BoardV1.Item) -> Bool {
-        it.project.map { connectedProjects.archivedProject($0) != nil } ?? false
+        it.projectKey.map { connectedProjects.archivedProject($0) != nil } ?? false
     }
 
     /// Close as › Done or Not needed (or a duplicate's pick): the board shows it at once with Undo; core's sentence if
@@ -470,7 +470,7 @@ struct DuplicatePicker: View {
 
     /// the board, when it isn't loaded here yet (a card opened from a link)
     private func loadBoard() async {
-        guard let key = model.projects.items[ask.item]?.project, model.projects.boards[key] == nil, let api = model.api,
+        guard let key = model.projects.items[ask.item]?.projectKey, model.projects.boards[key] == nil, let api = model.api,
               let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         await model.projects.loadBoard(key, api: api, ws: ws)
     }

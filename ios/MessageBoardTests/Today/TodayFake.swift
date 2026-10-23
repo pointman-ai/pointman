@@ -100,7 +100,7 @@ enum TodayFake {
                                               "icon": .string("checkmark.circle.fill"), "tone": .string("good"),
                                               "at": .string(iso(TodayStateBefore.closedAt(task))),
                                               "link": .string("messageboard://item/\(task.ref ?? task.id)")]
-                if let owner = task.owner { o["avatar"] = .string(owner) }
+                if let owner = task.ownerHandle { o["avatar"] = .string(owner) }
                 return .object(o)
             }
         }

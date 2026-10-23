@@ -134,10 +134,10 @@ struct PaneBoard: Hashable {
             guard let category = i["category"]?.string ?? states.first(where: { $0.name == state })?.category else { return nil }
             seen.insert(id)
             return BoardV1.Item(category: category, createdAt: "", id: id, kind: i["kind"]?.string ?? "task",
-                                level: i["level"]?.string ?? "task", links: i["url"]?.string.map { [$0] },
-                                owner: i["owner"]?.string, parent: i["parent"]?.string, priority: i["priority"]?.string,
-                                project: p["key"]?.string, rank: i["rank"]?.string ?? "", ready: true, ref: i["ref"]?.string,
-                                revision: 0, sprint: i["sprint"]?.string,
+                                level: i["level"]?.string ?? "task", links: i["url"]?.string.map { BoardV1.Item.LinksPayload.strings([$0]) },
+                                owner: .string(i["owner"]?.string), parent: .string(i["parent"]?.string), priority: i["priority"]?.string,
+                                project: .string(p["key"]?.string), rank: i["rank"]?.string ?? "", ready: true, ref: i["ref"]?.string,
+                                revision: 0, sprint: .string(i["sprint"]?.string),
                                 state: state ?? ProjectColumn(rawValue: category)?.title ?? category,
                                 target: i["target"]?.string, title: i["title"]?.string ?? "", updatedAt: "")
         }
@@ -236,7 +236,7 @@ final class PaneBoardSource: BoardSource {
     }
 
     func link(for item: BoardV1.Item) -> (title: String, url: URL)? {
-        guard let url = item.links?.first.flatMap(URL.init(string:)) else { return nil }
+        guard let url = item.linkStrings.first.flatMap(URL.init(string:)) else { return nil }
         return ("Open in \(Self.toolName(board?.project.leadingTool))", url)
     }
 

@@ -900,7 +900,7 @@ struct ProjectCard: View {
 
     /// who's on it, at most two: the owner, then its reviewers
     private var shown: [String] {
-        Array(([item.owner].compactMap { $0 } + (item.reviewers ?? []).filter { $0 != item.owner }).prefix(2))
+        Array(([item.ownerHandle].compactMap { $0 } + item.reviewerHandles.filter { $0 != item.ownerHandle }).prefix(2))
     }
 
     /// what the card names that opens: its people (the board's members), its status's task or person, its original
@@ -924,7 +924,7 @@ struct ProjectCard: View {
                             #endif
                     }
                 }
-                .overlay { if item.working?.contains(handle) == true { Circle().stroke(Tone.working, lineWidth: 2).padding(-2).allowsHitTesting(false) } }
+                .overlay { if item.workingHandles.contains(handle) { Circle().stroke(Tone.working, lineWidth: 2).padding(-2).allowsHitTesting(false) } }
             }
         }
     }
@@ -1103,21 +1103,28 @@ struct CardStatus: Equatable {
 
     static func of(_ item: BoardV1.Item, me: String?) -> CardStatus? {
         let attention = item.attention ?? []
-        if item.category == "review", let me, (item.reviewers ?? []).contains(me) {
+        if item.category == "review", let me, item.reviewerHandles.contains(me) {
             return CardStatus(text: "Waiting on you", icon: "person.fill", tone: .needsYou)
         }
-        if let who = item.working?.first {
-            let more = (item.working?.count ?? 1) - 1
+        if let who = item.workingHandles.first {
+            let more = item.workingHandles.count - 1
             return CardStatus(text: more > 0 ? "\(who) and \(more) more at work" : "\(who) is working", icon: "circle.fill", tone: .working,
                               link: Ref.member(who))
         }
         if let held = item.held {
             return CardStatus(text: "Held: \(held)", icon: "pause.fill", tone: .quiet)
         }
-        if attention.contains("blocked"), let first = item.needs?.first {
+        // what core says it waits on (MB-611's waiting_on), once it sends Refs: its first, as it stands
+        if attention.contains("blocked") || attention.contains("waiting"), let first = item.waitingOnRefs.first {
+            let person = first.kind == "person" || first.kind == "agent"
+            let name = person ? first.shown.replacingOccurrences(of: "@", with: "") : first.name ?? first.shown
+            return CardStatus(text: person ? "Waiting on \(name)" : "Needs \(first.state == .noAccess ? first.shown : name)",
+                              icon: person ? "hourglass" : "nosign", tone: .quiet, link: first.url)
+        }
+        if attention.contains("blocked"), let first = item.needKeys.first {
             return CardStatus(text: "Needs \(first)", icon: "nosign", tone: .quiet, link: Ref.item(first))
         }
-        if attention.contains("waiting"), let who = item.reviewers?.first {
+        if attention.contains("waiting"), let who = item.reviewerHandles.first {
             return CardStatus(text: "Waiting on \(who)", icon: "hourglass", tone: .quiet, link: Ref.member(who))
         }
         if attention.contains("stale") {

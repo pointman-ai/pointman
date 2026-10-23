@@ -3754,9 +3754,16 @@
       "type": "string"
      },
      "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "a project's: where its items' threads go (else #projects)",
-      "title": "Channel",
-      "type": "string"
+      "title": "Channel"
      },
      "closed_at": {
       "description": "when it actually finished (done or dropped)",
@@ -3772,12 +3779,22 @@
       "type": "string"
      },
      "doers": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Doers",
-      "type": "array"
+      "title": "Doers"
      },
      "done_when": {
       "default": [],
@@ -3789,12 +3806,22 @@
       "type": "array"
      },
      "duplicates": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Duplicates",
-      "type": "array"
+      "title": "Duplicates"
      },
      "estimate": {
       "title": "Estimate",
@@ -3830,17 +3857,34 @@
       "type": "string"
      },
      "labels": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Labels",
-      "type": "array"
+      "title": "Labels"
      },
      "lead": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "a project's lead (handle)",
-      "title": "Lead",
-      "type": "string"
+      "title": "Lead"
      },
      "level": {
       "description": "initiative | project | epic | task",
@@ -3848,26 +3892,53 @@
       "type": "string"
      },
      "links": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "PRs, threads, files, pages",
-      "items": {
-       "type": "string"
-      },
-      "title": "Links",
-      "type": "array"
+      "title": "Links"
      },
      "milestone": {
-      "title": "Milestone",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
+      "title": "Milestone"
      },
      "needs": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "items that must finish first (refs, else ids)",
-      "items": {
-       "type": "string"
-      },
-      "title": "Needs",
-      "type": "array"
+      "title": "Needs"
      },
      "outcome": {
       "description": "once closed: completed | not_planned | duplicate",
@@ -3875,14 +3946,28 @@
       "type": "string"
      },
      "owner": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "who's accountable (handle): a person or an agent",
-      "title": "Owner",
-      "type": "string"
+      "title": "Owner"
      },
      "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "the item it's under (id)",
-      "title": "Parent",
-      "type": "string"
+      "title": "Parent"
      },
      "post_count": {
       "default": 0,
@@ -3903,9 +3988,16 @@
       "type": "object"
      },
      "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "the project it's in (its key)",
-      "title": "Project",
-      "type": "string"
+      "title": "Project"
      },
      "rank": {
       "description": "its place in the manual order: sort by it",
@@ -3926,20 +4018,40 @@
       "type": "string"
      },
      "relates": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Relates",
-      "type": "array"
+      "title": "Relates"
      },
      "reviewers": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
-      "items": {
-       "type": "string"
-      },
-      "title": "Reviewers",
-      "type": "array"
+      "title": "Reviewers"
      },
      "revision": {
       "description": "send it back as If-Match when you change it",
@@ -3955,8 +4067,15 @@
       "type": "string"
      },
      "sprint": {
-      "title": "Sprint",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
+      "title": "Sprint"
      },
      "start": {
       "description": "when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end",
@@ -3986,9 +4105,16 @@
       "type": "string"
      },
      "thread": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/Ref"
+       }
+      ],
       "description": "its own thread, once someone opens it (POST \u2026/items/{item}/thread)",
-      "title": "Thread",
-      "type": "string"
+      "title": "Thread"
      },
      "title": {
       "title": "Title",
@@ -3998,19 +4124,38 @@
       "title": "Updated At",
       "type": "string"
      },
+     "waiting_on": {
+      "default": [],
+      "description": "what blocks it, or who it waits on (MB-611; empty until core sends Refs)",
+      "items": {
+       "$ref": "#/components/schemas/Ref"
+      },
+      "title": "Waiting On",
+      "type": "array"
+     },
      "why": {
       "description": "why the deadline is hard",
       "title": "Why",
       "type": "string"
      },
      "working": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/Ref"
+        },
+        "type": "array"
+       }
+      ],
       "default": [],
       "description": "agents at work on it now (handles): a live run in its thread, or one that changed it",
-      "items": {
-       "type": "string"
-      },
-      "title": "Working",
-      "type": "array"
+      "title": "Working"
      },
      "x": {
       "additionalProperties": true,
@@ -7867,6 +8012,62 @@
      "at"
     ],
     "title": "RecentOut",
+    "type": "object"
+   },
+   "Ref": {
+    "description": "Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):\nresolved for whoever reads it.",
+    "properties": {
+     "id": {
+      "description": "stable, while refs, handles and titles change",
+      "examples": [
+       "mem_7"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "image": {
+      "description": "a person's or agent's picture, signed",
+      "title": "Image",
+      "type": "string"
+     },
+     "kind": {
+      "description": "person | agent | channel | thread | post | item | project | milestone | sprint | label | file | node | machine | run | extension | pane | workflow | secret | link",
+      "examples": [
+       "agent"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "description": "what to show, as it is now; for no_access, only what was written, never a title",
+      "examples": [
+       "@loupe"
+      ],
+      "title": "Label",
+      "type": "string"
+     },
+     "state": {
+      "default": "open",
+      "description": "open | done (closed, ended, despawned, archived) | missing (deleted) | no_access",
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "description": "its address",
+      "examples": [
+       "pointman://member/loupe"
+      ],
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "id",
+     "label",
+     "url"
+    ],
+    "title": "Ref",
     "type": "object"
    },
    "RelayIn": {
