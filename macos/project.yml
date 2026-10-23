@@ -129,6 +129,9 @@ targets:
       # Needs you's Mark Complete and Dismiss, wherever an item shows (MB-616)
       - path: ../ios/MessageBoard/Support/NeedsActions.swift
         group: Shared
+      # a thread row's Mark as Read, Mark Complete and Dismiss, everywhere one shows (MB-623)
+      - path: ../ios/MessageBoard/Support/ThreadMenu.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Dots.swift

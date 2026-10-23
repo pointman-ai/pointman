@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 195)
+        XCTAssertEqual(keys.actions.count, 196)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -175,6 +175,8 @@ final class KeysTests: XCTestCase {
             "profile.choose_voice": ["opt+cmd+v"],
             "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
+            // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
+            "list.mark_read": ["shift+cmd+u"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

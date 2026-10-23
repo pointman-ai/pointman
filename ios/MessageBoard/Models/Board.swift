@@ -568,6 +568,8 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// neither, and they're read from its id
     var node: String? = nil
     var agentHandle: String? = nil
+    /// the thread its button opens (core's, MB-611): its row's menu there has its acts too (MB-623)
+    var thread: Int? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
@@ -821,7 +823,7 @@ struct SideFollow: Hashable, Identifiable {
 struct InboxItem: Codable, Hashable, Identifiable {
     let why: String
     let message: Message
-    let unread: Bool
+    var unread: Bool
     var threadId: Int? = nil
     var threadTitle: String? = nil
     /// core's: whether it notifies you (Banners)

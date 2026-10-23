@@ -189,12 +189,12 @@ struct BoardSidebar: View {
                 LoadingRow()
             }
             ForEach(channels) { c in
-                ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+                ChannelRow(channel: c).tag(SidebarPick.channel(c.id)).channelReadMenu(c)   // MB-623
             }
         }
         Section("Direct messages") {
             ForEach(dms) { c in
-                ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+                ChannelRow(channel: c).tag(SidebarPick.channel(c.id)).channelReadMenu(c)   // MB-623
             }
             Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
         }
