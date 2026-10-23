@@ -45,12 +45,17 @@ struct PaneView: View {
             if let path = pane.pagePath { PanePageView(pane: pane, path: path) }
             else { opening }
         case .blocks?:
-            let decoded = PaneBlocks.decode(pane.content ?? .array([]))
-            PaneBlocksView(blocks: decoded.blocks, enabled: live, revision: pane.revision, refusal: pane.refusal,
-                           problems: decoded.problems) { pane.send($0) }
-                .environment(\.paneSource, PaneSource(ext: pane.ext, machine: pane.machine))
-                // a patch changes what it names in place: rows slide, values move, nothing flashes
-                .animation(.snappy(duration: 0.22), value: pane.revision)
+            if !pane.members.isEmpty {
+                PaneGroupView(lead: pane, enabled: live)                    // opened on every machine (EXT-65)
+                    .environment(\.paneSource, PaneSource(ext: pane.ext, machine: pane.machine))
+            } else {
+                let decoded = PaneBlocks.decode(pane.content ?? .array([]))
+                PaneBlocksView(blocks: decoded.blocks, enabled: live, revision: pane.revision, refusal: pane.refusal,
+                               problems: decoded.problems) { pane.send($0) }
+                    .environment(\.paneSource, PaneSource(ext: pane.ext, machine: pane.machine))
+                    // a patch changes what it names in place: rows slide, values move, nothing flashes
+                    .animation(.snappy(duration: 0.22), value: pane.revision)
+            }
         case .board?:
             PaneBoardView(pane: pane)                                  // the projects board, fed by the pane
         case .terminal?:
@@ -88,4 +93,98 @@ struct PaneView: View {
             return nil
         }
     }
+}
+
+/// A pane opened on every machine that runs its extension (`machines = "all"`; EXT-65, James 17979 [18763]: "I would
+/// expect traces to show me all activity across all nodes") as one view. Traces merge (PaneTrace.merged and .live): a
+/// thread's waterfall from every machine, and one Live list. Anything else shows each machine's blocks in turn, under
+/// its name. Each machine's patches keep its part current, and an input goes back to the pane it came from, with that
+/// pane's own ids (loupe [18774]). Shared with the Mac.
+struct PaneGroupView: View {
+    let lead: PaneSession
+    /// the lead's node is here and the stream is up
+    let enabled: Bool
+
+    /// one machine's pane and its blocks
+    private struct Read {
+        let pane: PaneSession
+        let blocks: [PaneBlock]
+    }
+
+    /// one machine's trace, and its pane
+    private struct Source {
+        let part: PaneTrace.Part
+        let pane: PaneSession
+    }
+
+    var body: some View {
+        let panes = [lead] + lead.members
+        let read = panes.map { Read(pane: $0, blocks: PaneBlocks.decode($0.content ?? .array([])).blocks) }
+        let sources = read.flatMap { r in
+            r.blocks.compactMap { b -> Source? in
+                guard case .waterfall(let t) = b.kind else { return nil }
+                return Source(part: PaneTrace.Part(machine: r.pane.machine ?? t.machine ?? r.pane.id, block: b.id, trace: t), pane: r.pane)
+            }
+        }
+        let whole = sources.filter { !$0.part.trace.compact }
+        Group {
+            if !whole.isEmpty, let trace = PaneTrace.merged(whole.map(\.part)) {
+                PaneTraceView(id: "group", trace: trace, fills: true)      // a thread's waterfall, every machine's agents
+                    .environment(\.paneSend, route(whole))
+            } else if read.allSatisfy({ $0.pane.content == nil }) {
+                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)   // no machine has answered yet
+            } else if !sources.isEmpty {
+                ScrollView { PaneTraceList(traces: PaneTrace.live(sources.map(\.part))).padding(Space.m) }   // one Live list
+                    .disabled(!enabled)
+            } else if read.allSatisfy({ $0.blocks.allSatisfy(\.isEmpty) }) {
+                ScrollView {                                            // nothing on any of them: one placeholder
+                    PaneBlockView(block: Self.nothing(read.flatMap(\.blocks), machines: panes.compactMap(\.machine)))
+                        .padding(Space.m)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.l) {
+                        ForEach(read.indices, id: \.self) { i in                // an away machine's pane has no id
+                            let r = read[i]
+                            VStack(alignment: .leading, spacing: Space.s) {
+                                Label(r.pane.machine ?? "A machine", systemImage: "desktopcomputer")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                PaneBlocksView(blocks: r.blocks, enabled: enabled && r.pane.phase.takesInput, revision: r.pane.revision,
+                                               refusal: r.pane.refusal) { [pane = r.pane] in pane.send($0) }
+                                    .environment(\.paneScrolls, false)
+                            }
+                        }
+                    }
+                    .padding(Space.m)
+                }
+            }
+        }
+        .saturation(enabled ? 1 : 0)
+        .opacity(enabled ? 1 : 0.6)
+        .accessibilityIdentifier("pane-group")
+    }
+
+    /// An input from the merged trace, back to the machine its span came from, with its own block and span ids.
+    private func route(_ sources: [Source]) -> (PaneInput) -> Void {
+        guard enabled else { return { _ in } }
+        return { input in
+            guard case .openSpan(_, let span) = input, let home = PaneTrace.home(of: span, in: sources.map(\.part)),
+                  let source = sources.first(where: { $0.part.machine == home.part.machine }) else { return }
+            source.pane.send(.openSpan(block: home.part.block, span: home.span))
+        }
+    }
+
+    /// Every machine's placeholder as one: the first one's title, and which machines were looked at.
+    static func nothing(_ blocks: [PaneBlock], machines: [String]) -> PaneBlock {
+        var title: String?
+        for case .empty(let t, _) in blocks.map(\.kind) where t != nil { title = t; break }
+        let names = machines.sorted()
+        let note = names.isEmpty ? nil : "Looked on " + (names.count == 1 ? names[0]
+            : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]) + "."
+        return PaneBlock(id: "group-empty", type: "empty", kind: .empty(title: title ?? "Nothing here", note: note))
+    }
+}
+
+private extension PaneBlock {
+    var isEmpty: Bool { if case .empty = kind { true } else { false } }
 }
