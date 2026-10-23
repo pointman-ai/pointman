@@ -195,7 +195,8 @@ def ListMembers(req: people_service_pb2.ListMembersRequest, x: Call) -> people_s
     if req.HasField("kind"):
         rows = [m for m in rows if KINDS.get(m.kind) == req.kind]
     items, page = paged(rows, req.page)
-    return people_service_pb2.ListMembersResponse(members=members(x, items), page=page)
+    listed = members(x, items)   # an agent session's parent off this page comes as a summary beside them
+    return people_service_pb2.ListMembersResponse(members=listed, page=page, linked=convert.linked(x, *listed))
 
 
 def GetMember(req: people_service_pb2.GetMemberRequest, x: Call) -> people_service_pb2.GetMemberResponse:

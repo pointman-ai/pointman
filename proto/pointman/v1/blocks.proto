@@ -33,6 +33,7 @@ message Block {
     View view = 19;    // panels only
     Custom custom = 21;
     Empty empty = 20;
+    ExtensionAnswer extension_answer = 22;
   }
 }
 
@@ -452,6 +453,48 @@ message Custom {
   string type = 1;                // the extension's message, e.g. "resolve.timeline"
   google.protobuf.Any value = 2;
   repeated Block fallback = 3;    // standard blocks
+}
+
+// ---- ExtensionAnswer: an extension command's run (MB-276), as Spawn is an agent's: who asked, where it runs and
+// how it's going. What it answered follows in the post's other blocks. Only core makes one.
+
+message ExtensionAnswer {
+  ExtensionId extension = 1;
+  // The extension's name, as people know it.
+  string name = 2;
+  // The command, by its kind (resolve.render).
+  string command = 3;
+  // The machine it runs on.
+  MachineId machine = 4;
+  // Who asked for it.
+  optional MemberId asked_by = 5;
+  State state = 6;
+  // Failed: why.
+  optional string error = 7;
+  // Done, with what its answer couldn't hold, or a pane it couldn't open.
+  repeated string problems = 8;
+  // The job that runs it, on its machine's node.
+  optional JobId job = 9;
+  // The button tapped to run it again, by its title, and who tapped it.
+  optional string tapped = 10;
+  optional MemberId tapped_by = 11;
+  // The device a pane its answer opens goes to: the asking app's.
+  optional DeviceId asked_on = 12;
+  // The pane its answer opened.
+  optional Pane pane = 13;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_DONE = 2;
+    STATE_FAILED = 3;
+  }
+  message Pane {
+    // What it opened, as the extension names its pane.
+    string open = 1;
+    // Where: its address on that device.
+    string at = 2;
+  }
 }
 
 // ---- Empty: nothing yet, or what went wrong.

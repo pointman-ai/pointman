@@ -125,8 +125,18 @@ message FileSummary {
   FileId id = 1;
   string name = 2;
   string kind = 3;  // the File's kind, by name
+  // A screen-sized image to show: the image itself, or a video's poster.
   optional string thumb_url = 4;
+  // The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
   optional FileVersionId version = 5;
+  // That version's number.
+  optional int32 number = 6;
+  // What an inline image or player loads: the first rendition that isn't a thumbnail or a poster.
+  optional Rendition main = 7;
+  // Every file of that version (the original, thumbnail, poster, proxy, waveform…), each with its sha256 for caches.
+  repeated Rendition renditions = 8;
+  // A page (HTML): where it opens, sandboxed.
+  optional string page_url = 9;
 }
 
 // One file to put in a new version: bytes this workspace has uploaded.

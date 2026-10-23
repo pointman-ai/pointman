@@ -32,7 +32,7 @@ TONE_BAD: Tone
 TONE_INFO: Tone
 
 class Block(_message.Message):
-    __slots__ = ("id", "name", "text", "chart", "list", "files", "code", "layout", "ask", "spawn", "input", "view", "custom", "empty")
+    __slots__ = ("id", "name", "text", "chart", "list", "files", "code", "layout", "ask", "spawn", "input", "view", "custom", "empty", "extension_answer")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -47,6 +47,7 @@ class Block(_message.Message):
     VIEW_FIELD_NUMBER: _ClassVar[int]
     CUSTOM_FIELD_NUMBER: _ClassVar[int]
     EMPTY_FIELD_NUMBER: _ClassVar[int]
+    EXTENSION_ANSWER_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.BlockId
     name: str
     text: Text
@@ -61,7 +62,8 @@ class Block(_message.Message):
     view: View
     custom: Custom
     empty: Empty
-    def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ...) -> None: ...
+    extension_answer: ExtensionAnswer
+    def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ..., extension_answer: _Optional[_Union[ExtensionAnswer, _Mapping]] = ...) -> None: ...
 
 class Text(_message.Message):
     __slots__ = ("markdown", "heading")
@@ -705,6 +707,53 @@ class Custom(_message.Message):
     value: _any_pb2.Any
     fallback: _containers.RepeatedCompositeFieldContainer[Block]
     def __init__(self, type: _Optional[str] = ..., value: _Optional[_Union[_any_pb2.Any, _Mapping]] = ..., fallback: _Optional[_Iterable[_Union[Block, _Mapping]]] = ...) -> None: ...
+
+class ExtensionAnswer(_message.Message):
+    __slots__ = ("extension", "name", "command", "machine", "asked_by", "state", "error", "problems", "job", "tapped", "tapped_by", "asked_on", "pane")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[ExtensionAnswer.State]
+        STATE_RUNNING: _ClassVar[ExtensionAnswer.State]
+        STATE_DONE: _ClassVar[ExtensionAnswer.State]
+        STATE_FAILED: _ClassVar[ExtensionAnswer.State]
+    STATE_UNSPECIFIED: ExtensionAnswer.State
+    STATE_RUNNING: ExtensionAnswer.State
+    STATE_DONE: ExtensionAnswer.State
+    STATE_FAILED: ExtensionAnswer.State
+    class Pane(_message.Message):
+        __slots__ = ("open", "at")
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        AT_FIELD_NUMBER: _ClassVar[int]
+        open: str
+        at: str
+        def __init__(self, open: _Optional[str] = ..., at: _Optional[str] = ...) -> None: ...
+    EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    ASKED_BY_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROBLEMS_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    TAPPED_FIELD_NUMBER: _ClassVar[int]
+    TAPPED_BY_FIELD_NUMBER: _ClassVar[int]
+    ASKED_ON_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
+    extension: _ids_pb2.ExtensionId
+    name: str
+    command: str
+    machine: _ids_pb2.MachineId
+    asked_by: _ids_pb2.MemberId
+    state: ExtensionAnswer.State
+    error: str
+    problems: _containers.RepeatedScalarFieldContainer[str]
+    job: _ids_pb2.JobId
+    tapped: str
+    tapped_by: _ids_pb2.MemberId
+    asked_on: _ids_pb2.DeviceId
+    pane: ExtensionAnswer.Pane
+    def __init__(self, extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., command: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[ExtensionAnswer.State, str]] = ..., error: _Optional[str] = ..., problems: _Optional[_Iterable[str]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., tapped: _Optional[str] = ..., tapped_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., asked_on: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., pane: _Optional[_Union[ExtensionAnswer.Pane, _Mapping]] = ...) -> None: ...
 
 class Empty(_message.Message):
     __slots__ = ("title", "note")

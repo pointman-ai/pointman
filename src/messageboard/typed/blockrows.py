@@ -29,7 +29,8 @@ from .routes import Call
 B = blocks_pb2
 MAX_FILES = 12   # a /v1 post's (PostBody.files)
 NOT_HERE = {"ask": "a question is a decision: DecisionService",
-            "spawn": "a /spawn card is core's: post `/spawn …` as your words"}
+            "spawn": "a /spawn card is core's: post `/spawn …` as your words",
+            "extension_answer": "an extension's answer is core's: run its command (RunCommand)"}
 
 
 def kids(b: blocks_pb2.Block) -> list[tuple[str, object, str]]:

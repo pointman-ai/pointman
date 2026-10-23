@@ -4,7 +4,8 @@ the .proto's messages, with the summaries of what they link beside them (common.
 
 from __future__ import annotations
 
-from pointman.v1 import attention_pb2, attention_service_pb2 as svc, ids_pb2
+from pointman.v1 import attention_pb2, ids_pb2
+from pointman.v1 import attention_service_pb2 as svc
 
 from ..server import board
 from ..server.v1 import conversations as v1_conv
@@ -15,7 +16,7 @@ from ..server.v1.models import ChannelRead, EngagementClose, EngagementOpen, Inb
 from . import convert
 from .convert import stamp
 from .doors import snake
-from .posts import post_pb
+from .posts import posts_pb
 from .routes import Call
 
 
@@ -53,9 +54,10 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     after, limit = page(req)
     got = v1_conv.list_inbox(after, limit, req.since.ToJsonString() if req.HasField("since") else None,
                              w=x.w, p=x.p, c=x.c, x=x.ctx)
-    out = svc.ListInboxResponse(unread=got.unread)
-    for i in got.items:
-        out.items.append(attention_pb2.InboxItem(post=post_pb(i.post), why=enum(attention_pb2.InboxItem.Why, i.why),
+    posts, activity = posts_pb(x.c, [i.post for i in got.items])   # each post as ListPosts has it, what's around it beside
+    out = svc.ListInboxResponse(unread=got.unread, activity=activity)
+    for i, post in zip(got.items, posts):
+        out.items.append(attention_pb2.InboxItem(post=post, why=enum(attention_pb2.InboxItem.Why, i.why),
                                                  unread=i.unread, alert=i.alert))
     if got.next:
         out.page.next = got.next
@@ -103,10 +105,11 @@ def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> s
 
 
 def ListNeedsYou(req: svc.ListNeedsYouRequest, x: Call) -> svc.ListNeedsYouResponse:
-    out = svc.ListNeedsYouResponse()
-    for i in v1_conv.list_needs_you(w=x.w, p=x.p, c=x.c, x=x.ctx):
-        out.items.append(attention_pb2.NeedsYouItem(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind),
-                                                    post=post_pb(i.post)))
+    got = v1_conv.list_needs_you(w=x.w, p=x.p, c=x.c, x=x.ctx)
+    posts, activity = posts_pb(x.c, [i.post for i in got])   # each post as ListPosts has it, what's around it beside
+    out = svc.ListNeedsYouResponse(activity=activity)
+    for i, post in zip(got, posts):
+        out.items.append(attention_pb2.NeedsYouItem(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post))
     return with_linked(x, out)
 
 
