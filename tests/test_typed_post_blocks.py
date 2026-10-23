@@ -1,0 +1,212 @@
+"""A post's blocks kept as rows (TYPES-13, docs/dev/types.md): a post made through /next keeps each block with core's
+id, through edits and moves, and its body is its words; it holds what a /v1 post may, checked by /v1's own check; a
+/v1 post with only words and files moves in on its first change, any other is changed through /v1 until the switch."""
+
+from google.protobuf import json_format
+
+from messageboard.server import db
+from messageboard.typed import blockrows
+from messageboard.typed.blocks import block_pb
+from messageboard.typed.posts import placed
+from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, text_pb2
+from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_typed_conversations import general, ok
+from tests.test_v1 import png, upload
+
+NEXT = "/next/v1/workspaces/ws_1"
+V1 = "/v1/workspaces/ws_1"
+
+
+def today(d: dict) -> dict:
+    """One of today's blocks as the Block a request sends."""
+    return json_format.MessageToDict(block_pb(d))
+
+
+def words(markdown: str) -> dict:
+    return {"text": {"markdown": markdown}}
+
+
+STATS = {"layout": {"stack": {"horizontal": True, "children": [
+    today({"type": "stat", "id": "tests", "label": "Tests", "value": "1584/0", "tone": "good"}),
+    today({"type": "stat", "id": "nodes", "label": "Nodes", "value": "2"})]}}}
+TABLE = today({"type": "table", "id": "checks", "columns": ["Check", "Result"], "rows": [{"id": "r1", "cells": ["iOS", "pass"]}]})
+
+
+def thread(c, who) -> str:
+    return ok(c.post(f"{NEXT}/threads", headers=who, json={"channel": {"value": general(c, who)}, "title": "Blocks"}),
+              201)["thread"]["id"]["value"]
+
+
+def create(c, who, thr, *blocks, status=201):
+    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr}, "blocks": list(blocks)})
+    assert r.status_code == status, r.text
+    return r.json()["post"] if status == 201 else r
+
+
+def ids(post) -> list[str]:
+    out = []
+    for b in post["blocks"]:
+        out.append(b["id"]["value"])
+        out.extend(k["id"]["value"] for k in b.get("layout", {}).get("stack", {}).get("children", []))
+    return out
+
+
+def rows(env, post) -> list[int]:
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return [r[0] for r in conn.execute("SELECT id FROM post_blocks WHERE message_id = ? ORDER BY id",
+                                           (int(post["id"]["value"].split("_")[1]),))]
+    finally:
+        conn.close()
+
+
+def test_a_post_keeps_its_blocks(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = thread(c, james)
+    post = create(c, scene, thr, words("Release 52 is live, @james."), STATS, TABLE, words("Both nodes too."))
+    # each block, a stack's children too, has core's own id, from the table's sequence
+    assert len(set(ids(post))) == 6 and all(i.startswith("block_") for i in ids(post))
+    assert sorted(int(i.split("_")[1]) for i in ids(post)) == rows(env, post)
+    stack = post["blocks"][1]["layout"]["stack"]
+    assert stack["horizontal"] and [k["name"] for k in stack["children"]] == ["tests", "nodes"]
+    assert post["blocks"][2]["chart"] == TABLE["chart"] and post["blocks"][3]["text"] == {"markdown": "Both nodes too."}
+    # its body is its words, which /v1, search, notifications and mentions read
+    old = ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]
+    assert old["text"] == "Release 52 is live, @james.\n\nBoth nodes too." and old["mentions"] == ["james"]
+    assert ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"] == post
+    listed = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"]
+    assert post in listed
+    # a person deletes it, and its rows go with it
+    ok(c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james))
+    assert rows(env, post) == []
+
+
+def test_what_a_post_holds_is_what_v1_takes(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    thr = thread(c, james)
+    before = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"]   # (the thread's own)
+    say = words("What I found")
+    for block, why in [
+        ({"input": {"actions": {"buttons": [{"id": "go", "title": "Go"}]}}}, "can't have buttons"),
+        ({"layout": {"tabs": {"tabs": [{"id": "a", "title": "A", "children": [say]}]}}}, "can't have tabs"),
+        ({"ask": {"state": "STATE_OPEN"}}, "a question is a decision"),
+        ({"spawn": {"agent": {"value": "mem_2"}}}, "core's"),
+        ({}, "one of its families"),
+    ]:
+        r = create(c, james, thr, say, block, status=422)
+        assert why in r.text, (block, r.text)
+    assert "needs words too" in create(c, james, thr, TABLE, status=422).text
+    assert "at least 1 item" in create(c, james, thr, status=422).text   # (protovalidate)
+    r = create(c, james, thr, {"id": {"value": "block_1"}, **say}, status=422)
+    assert "isn't one of this post's blocks" in r.text
+    # nothing was posted by a refusal
+    assert ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"] == before
+
+
+def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = thread(c, james)
+    post = create(c, scene, thr, words("First words."), STATS, TABLE)
+    pid = post["id"]["value"]
+    first, stack, table = (b["id"]["value"] for b in post["blocks"])
+    tests, nodes = (k["id"]["value"] for k in post["blocks"][1]["layout"]["stack"]["children"])
+    # UpdatePost: replaced whole; a block given with its id keeps it, one without is new, one left out goes
+    blocks = post["blocks"][:2]
+    blocks[0] = {"id": {"value": first}, **words("New words, @james.")}
+    got = ok(c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": blocks + [words("Added.")]}))["post"]
+    assert ids(got)[:4] == [first, stack, tests, nodes] and ids(got)[4] not in ids(post) and table not in ids(got)
+    assert got["editedAt"] and int(table.split("_")[1]) not in rows(env, got)
+    old = ok(c.get(f"{V1}/posts/{pid}", headers=james))["post"]
+    assert old["text"] == "New words, @james.\n\nAdded." and old["mentions"] == ["james"]
+    added = ids(got)[4]
+    # one at a time: create after another, update, move, delete
+    got = ok(c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"after": {"value": stack}, "block": TABLE}), 201)["post"]
+    new_table = got["blocks"][2]["id"]["value"]
+    assert ids(got) == [first, stack, tests, nodes, new_table, added]
+    changed = {"id": {"value": tests}, **today({"type": "stat", "id": "tests", "label": "Tests", "value": "1590/0"})}
+    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{tests}", headers=scene, json={"block": changed}))["post"]
+    assert got["blocks"][1]["layout"]["stack"]["children"][0]["chart"] == changed["chart"] and tests in ids(got)
+    got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{added}:move", headers=scene, json={}))["post"]
+    assert ids(got) == [added, first, stack, tests, nodes, new_table]   # unset `after`: first among its siblings
+    got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{new_table}:move", headers=scene,
+                    json={"after": {"value": tests}}))["post"]
+    assert [k["id"]["value"] for k in got["blocks"][2]["layout"]["stack"]["children"]] == [tests, new_table, nodes]
+    r = c.post(f"{NEXT}/posts/{pid}/blocks/{stack}:move", headers=scene, json={"after": {"value": nodes}})
+    assert r.status_code == 422 and "inside itself" in r.text
+    got = ok(c.delete(f"{NEXT}/posts/{pid}/blocks/{stack}", headers=scene))["post"]
+    assert ids(got) == [added, first] and len(rows(env, got)) == 2   # its children went with it
+    ok(c.delete(f"{NEXT}/posts/{pid}/blocks/{added}", headers=scene))
+    r = c.delete(f"{NEXT}/posts/{pid}/blocks/{first}", headers=scene)
+    assert r.status_code == 422 and "delete the post instead" in r.text
+    # only its author changes it, only here, and only with its own blocks' ids
+    r = c.patch(f"{NEXT}/posts/{pid}", headers=james, json={"blocks": [words("Mine now")]})
+    assert r.status_code == 403
+    r = c.patch(f"{V1}/posts/{pid}", headers=scene, json={"text": "Through /v1"})
+    assert r.status_code == 400 and "keeps its blocks" in r.text
+    other = create(c, scene, thr, words("Another"))
+    r = c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": [other["blocks"][0]]})
+    assert r.status_code == 422 and "isn't one of this post's blocks" in r.text
+    assert c.delete(f"{NEXT}/posts/{pid}/blocks/block_999999", headers=scene).status_code == 404
+
+
+def test_files_blocks_attach_as_v1_does(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = thread(c, james)
+    up = upload(c, james, png())
+    f = ok(c.post(f"{V1}/files", headers=james, json={
+        "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201)
+    pinned = {"files": {"files": [{"file": {"value": f["id"]}, "version": {"value": f["latest"]["id"]}, "alt": "Loft"}]}}
+    post = create(c, james, thr, words("The loft"), pinned)
+    assert post["blocks"][1]["files"] == pinned["files"]
+    old = ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]
+    assert [x["id"] for x in old["files"]] == [f["id"]] and old["files"][0]["version"] == f["latest"]["id"]
+    alone = create(c, james, thr, {"files": {"files": [{"file": {"value": f["id"]}}]}})   # files alone need no words
+    assert ok(c.get(f"{V1}/posts/{alone['id']['value']}", headers=james))["post"]["text"] == ""
+    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": "file_999999"}}]}}, status=404)
+    assert "file" in r.text
+    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": f["id"]}, "version": {"value": "ver_999999"}}]}},
+               status=422)
+    assert "not one of" in r.text
+    # dropping the files block takes the file off the post
+    got = ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=james, json={"blocks": [post["blocks"][0]]}))["post"]
+    assert len(got["blocks"]) == 1
+    assert ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]["files"] == []
+
+
+def test_a_v1_post_moves_in_on_its_first_change(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    thr = thread(c, james)
+    up = upload(c, james, png())
+    f = ok(c.post(f"{V1}/files", headers=james, json={
+        "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201)
+    q = ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Look", "files": [f["id"]]}), 201)
+    n = int(q["id"].split("_")[1])
+    seen = ok(c.get(f"{NEXT}/posts/{q['id']}", headers=james))["post"]
+    assert ids(seen) == [f"block_{n * 100 + 1}", f"block_{n * 100 + 2}"]   # placeholders: no rows yet
+    assert seen["blocks"][1]["files"]["files"] == [{"file": {"value": f["id"]}}]
+    # its words' block changed by the id GetPost showed: it moves in, its files with it
+    got = ok(c.patch(f"{NEXT}/posts/{q['id']}/blocks/block_{n * 100 + 1}", headers=james,
+                     json={"block": {"id": {"value": f"block_{n * 100 + 1}"}, **words("Look again")}}))["post"]
+    assert sorted(int(i.split("_")[1]) for i in ids(got)) == rows(env, got) and len(rows(env, got)) == 2
+    assert got["blocks"][0]["text"]["markdown"] == "Look again" and got["blocks"][1]["files"] == seen["blocks"][1]["files"]
+    # one with more than words and files is changed through /v1 until the switch
+    q = ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Counts", "blocks": [
+        {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}]}), 201)
+    r = c.post(f"{NEXT}/posts/{q['id']}/blocks", headers=james, json={"block": words("More")})
+    assert r.status_code == 409 and "through /v1" in r.text
+
+
+def test_what_words_name_is_placed_in_its_block():
+    """Core finds what a post's words name in its body, its word blocks' words with a blank line between; each is
+    given back in its own text block, counted from that block's start, in UTF-16 as TextRef counts."""
+    post = conversations_pb2.Post(blocks=[
+        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_1"), text=blocks_pb2.Text(markdown="Hi 👋 @james")),
+        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_2"), layout=blocks_pb2.Layout(stack=blocks_pb2.Layout.Stack(
+            children=[blocks_pb2.Block(id=ids_pb2.BlockId(value="block_3"), text=blocks_pb2.Text(markdown="See MB-12"))])))])
+    body = blockrows.words(post.blocks)
+    assert body == "Hi 👋 @james\n\nSee MB-12"
+    at = len(body[:body.index("MB-12")].encode("utf-16-le")) // 2
+    activity = conversations_pb2.PostActivity(refs=[text_pb2.TextRef(start=6, end=12, written="@james"),
+                                                    text_pb2.TextRef(start=at, end=at + 5, written="MB-12")])
+    placed(post, activity)
+    assert [(r.block.value, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]

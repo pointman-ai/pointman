@@ -116,13 +116,14 @@ def spec(impls) -> dict:
                   "responses": {"201" if door["method"].startswith("Create") else "200": {
                       "description": door["response"],
                       "content": {"application/json": {"schema": ref(desc.output_type)}}}}}
-            in_path = re.findall(r"\{(\w+)", door["path"])
+            in_path = re.findall(r"\{([\w.]+)\}", door["path"])   # (a field's field, AIP-134's {block.id}, by its path)
             params = [{"name": v, "in": "path", "required": True, "schema": {"type": "string"}} for v in in_path]
             if door["where"] == "body":
                 op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(desc.input_type)}}}
             else:
                 params += [{"name": f["name"], "in": "query", "required": f["required"], "schema": {"type": "string"},
-                            "description": f["doc"]} for f in door["fields"] if f["name"] not in in_path]
+                            "description": f["doc"]} for f in door["fields"]
+                           if f["name"] not in in_path and f["name"] not in {v.split(".")[0] for v in in_path}]
             if params:
                 op["parameters"] = params
             paths.setdefault(door["path"], {})[door["http"].lower()] = op

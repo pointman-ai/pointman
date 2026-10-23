@@ -1,7 +1,7 @@
-"""posts_service.proto's PostService in core (TYPES-4, TYPES-5): each call is today's /v1 route underneath, answered as
-the .proto's messages, with what's around each post (PostActivity) and the summaries of what they link (Linked). A
-post's blocks: its words are its text block; the other block families come with TYPES-13, so a create that sends one
-is refused for now (422), and a post read back says what it holds beyond its words in an Empty block.
+"""posts_service.proto's PostService and BlockService in core (TYPES-4, TYPES-5, TYPES-13): each call is today's /v1
+route underneath, answered as the .proto's messages, with what's around each post (PostActivity) and the summaries of
+what they link (Linked). A post made here keeps its blocks as rows (blockrows.py), each with core's id; one made
+through /v1 reads as its words in one text block, with a placeholder id, and an Empty block saying what else it has.
 
 The calls agents get as MCP tools are this module's (typed/mcp.py registers IMPLS); PostService's others (UpdatePost,
 SearchPosts, PinPost, UnpinPost) are implemented beside the rest of their areas, so their tools come with step 4."""
@@ -13,18 +13,20 @@ from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, posts_service_pb
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError
 from ..server.v1.models import NewPost, PostOut
-from . import convert
+from .v1bits import checked
+from . import blockrows, convert
 from .convert import stamp  # noqa: F401  (posts.stamp, as step 1 had it)
 from .routes import Call
 
 
 def text_block(post_id: str) -> ids_pb2.BlockId:
-    """A post's words' block: a placeholder id until TYPES-13 keeps blocks with their own sequence (types.md)."""
-    return ids_pb2.BlockId(value=f"block_{convert.number(post_id) * 100 + 1}")
+    """A /v1 post's words' block: a placeholder id, until the switch moves its blocks into rows (types.md)."""
+    return blockrows.placeholder(convert.number(post_id), 1)
 
 
-def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None) -> conversations_pb2.Post:
-    """Today's PostOut as a Post: its ids, author, times, what it's about, and its words as one text block."""
+def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None) -> conversations_pb2.Post:
+    """Today's PostOut as a Post: its ids, author, times, what it's about, and its blocks: its `rows`, or for a post
+    made through /v1, its words as one text block."""
     out = conversations_pb2.Post(id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
                                  author=ids_pb2.MemberId(value=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
@@ -39,35 +41,55 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None) -> conversation
     for i in q.items if about else []:   # its own item first, then those its words name (MB-618)
         if convert.number(i.id) in about:
             out.about.append(about[convert.number(i.id)])
+    if rows is not None:
+        out.blocks.extend(rows)
+        return out
     number = convert.number(q.id)
-    if q.text:   # its words; the id is a placeholder until TYPES-13 keeps blocks with their own sequence (types.md)
+    if q.text:   # its words and files; the ids are placeholders until the switch moves its blocks into rows (types.md)
         out.blocks.append(blocks_pb2.Block(id=text_block(q.id), text=blocks_pb2.Text(markdown=q.text)))
+    if q.files:
+        out.blocks.append(blocks_pb2.Block(id=blockrows.placeholder(number, 2), files=blocks_pb2.Files(
+            files=[blocks_pb2.Files.FileRef(file=ids_pb2.FileId(value=f.id)) for f in q.files])))
     left = [k for k, here in (("blocks", q.blocks), ("a chart", q.chart), ("a decision", q.decision),
-                              ("files", q.files), ("a secret request", q.secret_request), ("an extension's answer", q.extension))
-            if here]
-    if left:     # what /v1 has of it and TYPES-13 brings: said, not dropped silently
-        out.blocks.append(blocks_pb2.Block(id=ids_pb2.BlockId(value=f"block_{number * 100 + 99}"), empty=blocks_pb2.Empty(
-            title="Not shown here yet", note=f"This post also has {', '.join(left)}, read through /v1 until TYPES-13.")))
+                              ("a secret request", q.secret_request), ("an extension's answer", q.extension)) if here]
+    if left:     # what /v1 has of it and the switch brings: said, not dropped silently
+        out.blocks.append(blocks_pb2.Block(id=blockrows.placeholder(number, 99), empty=blocks_pb2.Empty(
+            title="Not shown here yet", note=f"This post also has {', '.join(left)}, read through /v1 until the switch.")))
     return out
 
 
 def posts_pb(c, qs) -> tuple[list, list]:
-    """/v1's posts as Posts, and what's around each (PostActivity), in two lookups however many."""
+    """/v1's posts as Posts, and what's around each (PostActivity), in three lookups however many."""
     about = convert.items(c, convert.items_of(qs))
     by_handle = convert.members_by_handle(c, convert.handles_of(qs))
-    return ([post_pb(q, about) for q in qs],
-            [convert.activity_pb(q, by_handle, about, text_block(q.id) if q.text else None) for q in qs])
+    rows = blockrows.read(c, [convert.number(q.id) for q in qs])
+    posts = [post_pb(q, about, rows.get(convert.number(q.id))) for q in qs]
+    activity = [convert.activity_pb(q, by_handle, about, None if convert.number(q.id) in rows else
+                                    text_block(q.id) if q.text else None) for q in qs]
+    for q, post, a in zip(qs, posts, activity):
+        if convert.number(q.id) in rows:
+            placed(post, a)
+    return posts, activity
 
 
-def words(blocks) -> str:
-    """A new post's text from its blocks: each text block's words, in order. Other families come with TYPES-13."""
-    out = []
-    for i, b in enumerate(blocks):
-        family = b.WhichOneof("family")
-        if family != "text":
-            raise ApiError(422, "invalid_request", f"blocks[{i}]: only text blocks for now, not {family} (TYPES-13)")
-        out.append(b.text.markdown)
-    return "\n\n".join(out)
+def units(s: str) -> int:
+    """Its length in UTF-16 code units, as a TextRef counts."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivity) -> None:
+    """What a post's words name, each in the text block it's in and counted from that block's start: core finds them
+    in the post's body, its word blocks' words with a blank line between (blockrows.words)."""
+    spans, at = [], 0
+    for b, w in blockrows.word_blocks(post.blocks):
+        spans.append((b.id, at, at + units(w)))
+        at += units(w) + 2
+    for ref in activity.refs:
+        for block, start, end in spans:
+            if start <= ref.start < end:
+                ref.block.CopyFrom(block)
+                ref.start, ref.end = ref.start - start, ref.end - start
+                break
 
 
 def item_key(task) -> str:
@@ -77,13 +99,16 @@ def item_key(task) -> str:
 
 
 def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_service_pb2.CreatePostResponse:
-    body = NewPost(text=words(req.blocks), reply_to=req.reply_to.value if req.HasField("reply_to") else None,
+    """Its words and files as /v1 posts them (its words run as a command, as on every surface), and its blocks as rows
+    in the same transaction."""
+    text, attachments = blockrows.check(x, req.blocks)
+    body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
+                   reply_to=req.reply_to.value if req.HasField("reply_to") else None,
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
-                   also_in_thread=req.also_in_thread)
-    if req.HasField("task"):
-        body.item = item_key(req.task)
-    q = v1_conv.reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
-                      w=x.w, p=x.p, c=x.c, x=x.ctx)
+                   also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
+    q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
+                           x.w, x.p, x.c, x.ctx, attachments=attachments,
+                           then=lambda mid: blockrows.write(x.c, mid, req.blocks))
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
     return posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))
@@ -129,4 +154,68 @@ def DeletePost(req: posts_service_pb2.DeletePostRequest, x: Call) -> posts_servi
     return posts_service_pb2.DeletePostResponse()
 
 
-IMPLS = {f"PostService.{fn.__name__}": fn for fn in (CreatePost, ListPosts, GetPost, DeletePost)}
+# ---------------------------------------------------------------- a post's blocks, one at a time
+
+
+def changed(x: Call, post: str, tree: list[dict], mid: int, placeholders: set[str]):
+    """A post's blocks after one change: saved, and the post read back."""
+    blockrows.save(x, mid, blockrows.as_blocks(tree), placeholders)
+    q = v1_conv.get_post(post, w=x.w, p=x.p, c=x.c, x=x.ctx).post
+    [out], _ = posts_pb(x.c, [q])
+    return out, convert.linked(x, out)
+
+
+def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_service_pb2.CreateBlockResponse:
+    """A new block after another (in the same list: a stack's children, a post's own), or first in the post."""
+    if req.block.HasField("id"):
+        raise ApiError(422, "invalid_request", "block.id: a new block's id is core's: leave it out")
+    mid, blocks, placeholders = blockrows.current(x, req.post.value)
+    tree = blockrows.as_dicts(blocks)
+    where, at = blockrows.place(tree, req.after.value, "block to put it after") if req.HasField("after") else (tree, -1)
+    where.insert(at + 1, blockrows.as_dicts([req.block])[0])
+    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    return posts_service_pb2.CreateBlockResponse(post=post, linked=linked)
+
+
+def UpdateBlock(req: posts_service_pb2.UpdateBlockRequest, x: Call) -> posts_service_pb2.UpdateBlockResponse:
+    """A block replaced, its id saying which: its children given with their ids keep them."""
+    if not req.block.HasField("id"):
+        raise ApiError(422, "invalid_request", "block.id: which block: its id")
+    mid, blocks, placeholders = blockrows.current(x, req.post.value)
+    tree = blockrows.as_dicts(blocks)
+    where, at = blockrows.place(tree, req.block.id.value)
+    where[at] = blockrows.as_dicts([req.block])[0]
+    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    return posts_service_pb2.UpdateBlockResponse(post=post, linked=linked)
+
+
+def DeleteBlock(req: posts_service_pb2.DeleteBlockRequest, x: Call) -> posts_service_pb2.DeleteBlockResponse:
+    mid, blocks, placeholders = blockrows.current(x, req.post.value)
+    tree = blockrows.as_dicts(blocks)
+    where, at = blockrows.place(tree, req.block.value)
+    del where[at]
+    if not tree:
+        raise ApiError(422, "invalid_request", "block: it's the post's last: delete the post instead")
+    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    return posts_service_pb2.DeleteBlockResponse(post=post, linked=linked)
+
+
+def MoveBlock(req: posts_service_pb2.MoveBlockRequest, x: Call) -> posts_service_pb2.MoveBlockResponse:
+    """A block put after another (into that one's list), or first among its own."""
+    mid, blocks, placeholders = blockrows.current(x, req.post.value)
+    tree = blockrows.as_dicts(blocks)
+    where, at = blockrows.place(tree, req.block.value)
+    moving = where.pop(at)
+    if req.HasField("after"):
+        if req.after.value == req.block.value or blockrows.find([moving], req.after.value) is not None:
+            raise ApiError(422, "invalid_request", "after: a block can't go after itself or inside itself")
+        where, at = blockrows.place(tree, req.after.value, "block to put it after")
+        where.insert(at + 1, moving)
+    else:
+        where.insert(0, moving)
+    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    return posts_service_pb2.MoveBlockResponse(post=post, linked=linked)
+
+
+IMPLS = {**{f"PostService.{fn.__name__}": fn for fn in (CreatePost, ListPosts, GetPost, DeletePost)},
+         **{f"BlockService.{fn.__name__}": fn for fn in (CreateBlock, UpdateBlock, DeleteBlock, MoveBlock)}}

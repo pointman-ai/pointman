@@ -11,7 +11,7 @@ from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_
 
 from ..server.v1 import files as v1_files
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
-from .posts import post_pb
+from .posts import posts_pb
 from .routes import Call
 from .v1bits import link, checked, duration, json_value, members, page, paged, paged_in_order, seconds, stamp, word
 
@@ -178,10 +178,11 @@ def CreateFileVersion(req: files_service_pb2.CreateFileVersionRequest, x: Call):
 def ListFilePosts(req: files_service_pb2.ListFilePostsRequest, x: Call) -> files_service_pb2.ListFilePostsResponse:
     every = v1_files.file_posts(req.file.value, x.request, w=x.w, p=x.p, c=x.c)
     some, more = paged(every, lambda o: o.post.id, req.page, 50, 50, order=lambda i: -int(i.rsplit("_", 1)[1]))
+    posts, _ = posts_pb(x.c, [o.post for o in some])
     out = files_service_pb2.ListFilePostsResponse(file_posts=[files_pb2.FilePost(
-        post=post_pb(o.post), thread=conversations_pb2.ThreadSummary(
+        post=post, thread=conversations_pb2.ThreadSummary(
             id=ids_pb2.ThreadId(value=o.thread.id), title=o.thread.title or "",
-            channel=ids_pb2.ChannelId(value=o.thread.channel))) for o in some])
+            channel=ids_pb2.ChannelId(value=o.thread.channel))) for o, post in zip(some, posts)])
     if more:
         out.page.next = more
     return out

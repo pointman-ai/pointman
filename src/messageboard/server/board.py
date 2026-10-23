@@ -813,10 +813,14 @@ def message(conn, message_id: int) -> sqlite3.Row:
     return row
 
 
-def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = False) -> None:
+def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = False, blocks: bool = False) -> None:
+    """A post's new words. One that keeps its blocks as rows (TYPES-13) changes only through them (`blocks`: the
+    caller is typed/postblocks.py, which rewrites them in the same transaction)."""
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")
+    if not blocks and conn.execute("SELECT 1 FROM post_blocks WHERE message_id = ? LIMIT 1", (message_id,)).fetchone():
+        raise BoardError("this post keeps its blocks: change it with UpdatePost or the Blocks calls under /next")
     if body.strip() != m["body"]:
         _audit(conn, member_id, "post.edit", m, {"was": m["body"]})
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))
@@ -884,9 +888,18 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     _audit(conn, member_id, "post.delete", m, {"was": m["body"], "author": m["author_id"]})
     conn.execute("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?", (db.now(), message_id))
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
+    conn.execute("DELETE FROM post_blocks WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
     if m["side_of"] is not None:
         replies.recount(conn, m["side_of"])
+
+
+def reattach(conn, message_id: int, attachments: list[tuple[int, int | None]]) -> None:
+    """A post's files, replaced whole (asset, pinned version or None), as a typed edit changes them (TYPES-13)."""
+    conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
+    for i, (asset_id, version_id) in enumerate(attachments):
+        conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
+                     (message_id, i, asset_id, version_id))
 
 
 def _audit(conn, member_id: int, action: str, m: sqlite3.Row, detail: dict) -> None:

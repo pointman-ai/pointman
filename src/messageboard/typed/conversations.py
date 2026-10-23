@@ -9,11 +9,12 @@ from pointman.v1 import posts_service_pb2 as ps
 
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
-from ..server.v1.models import (Answer, ChannelChanges, CommandRun, EditPost, NewChannel, NewDM, NewThread, Settle,
+from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
                                 ThreadChanges, ThreadOut)
-from . import convert
+from . import blockrows, convert
+from .v1bits import checked
 from .convert import number, stamp
-from .posts import item_key, posts_pb, words
+from .posts import item_key, posts_pb
 from .routes import Call
 
 
@@ -147,10 +148,13 @@ def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
 
 
 def CreateThread(req: cs.CreateThreadRequest, x: Call) -> cs.CreateThreadResponse:
-    body = NewThread(title=req.title, text=words(req.blocks), item=item_key(req.task) if req.HasField("task") else None)
-    thread, linked = thread_out(x, v1_conv.new_thread(req.channel.value, body, x.request,
-                                                      req.request_id if req.HasField("request_id") else None,
-                                                      w=x.w, p=x.p, c=x.c, x=x.ctx))
+    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), as CreatePost's."""
+    text, attachments = blockrows.check(x, req.blocks) if req.blocks else ("", [])
+    body = checked(NewThread, title=req.title, text=text, files=[f"file_{a}" for a, _ in attachments],
+                   item=item_key(req.task) if req.HasField("task") else None)
+    thread, linked = thread_out(x, v1_conv.post_thread(
+        req.channel.value, body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p, x.c,
+        x.ctx, attachments=attachments, then=(lambda mid: blockrows.write(x.c, mid, req.blocks)) if req.blocks else None))
     return cs.CreateThreadResponse(thread=thread, linked=linked)
 
 
@@ -261,8 +265,10 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
 
 
 def UpdatePost(req: ps.UpdatePostRequest, x: Call) -> ps.UpdatePostResponse:
-    q = v1_conv.edit_post(req.post.value, EditPost(text=words(req.blocks)), w=x.w, p=x.p, c=x.c, x=x.ctx)
-    [post], _ = posts_pb(x.c, [q])
+    """Its blocks replaced whole (blockrows.save): a block given with its id keeps it."""
+    mid, _, placeholders = blockrows.current(x, req.post.value)
+    blockrows.save(x, mid, list(req.blocks), placeholders)
+    [post], _ = posts_pb(x.c, [v1_conv.get_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx).post])
     return ps.UpdatePostResponse(post=post, linked=convert.linked(x, post))
 
 

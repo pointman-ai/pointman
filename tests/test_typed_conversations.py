@@ -108,14 +108,14 @@ def test_threads(env):  # noqa: F811
     assert tid in {t["id"]["value"] for t in page["threads"] + more["threads"]}
     renamed = ok(c.patch(f"{NEXT}/threads/{tid}", headers=james, json={"title": "Step 2, typed"}))
     assert renamed["thread"]["title"] == "Step 2, typed"
-    # refusals: an agent renames only what it started; a title can't be empty; a block other than words waits
+    # refusals: an agent renames only what it started; a title can't be empty; blocks need words saying what they show
     r = c.patch(f"{NEXT}/threads/{tid}", headers=scene, json={"title": "Mine"})
     assert r.status_code == 400 and "only whoever started" in r.text   # (/v1's words and status)
     r = c.post(f"{NEXT}/threads", headers=james, json={"channel": {"value": general(c, james)}, "title": ""})
     assert r.status_code == 422 and "title" in r.text
     r = c.post(f"{NEXT}/threads", headers=james, json={"channel": {"value": general(c, james)}, "title": "x",
                                                        "blocks": [{"empty": {"title": "nothing"}}]})
-    assert r.status_code == 422 and "only text blocks" in r.text
+    assert r.status_code == 422 and "needs words too" in r.text
     assert c.get(f"{NEXT}/threads", headers=james).status_code == 422          # a channel or a project, one
     # a node reads a thread, and starts none
     assert ok(c.get(f"{NEXT}/threads/{tid}", headers=mac))["thread"]["id"]["value"] == tid
@@ -186,7 +186,8 @@ def test_edits_reactions_and_what_a_post_reads_with(env):  # noqa: F811
     pid = post["id"]["value"]
     edited = ok(c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": [{"text": {"markdown": "First"}}]}))
     assert edited["post"]["blocks"][0]["text"]["markdown"] == "First" and edited["post"]["editedAt"]
-    assert c.patch(f"{NEXT}/posts/{pid}", headers=james, json={"blocks": [{"text": {"markdown": "Mine"}}]}).status_code == 400
+    r = c.patch(f"{NEXT}/posts/{pid}", headers=james, json={"blocks": [{"text": {"markdown": "Mine"}}]})
+    assert r.status_code == 403 and "your own" in r.text
     assert c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": []}).status_code == 422
     # a reaction: twice is once, and it says who
     r = ok(c.post(f"{NEXT}/posts/{pid}/reactions", headers=james, json={"emoji": "👀"}), 201)
