@@ -147,8 +147,14 @@ def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
     # only its author changes it, only here, and only with its own blocks' ids
     r = c.patch(f"{NEXT}/posts/{pid}", headers=james, json={"blocks": [words("Mine now")]})
     assert r.status_code == 403
-    r = c.patch(f"{V1}/posts/{pid}", headers=scene, json={"text": "Through /v1"})
-    assert r.status_code == 400 and "keeps its blocks" in r.text
+    r = c.patch(f"{V1}/posts/{pid}", headers=scene, json={"text": "Through /v1"})    # a words edit: its words block
+    assert r.status_code == 200, r.text
+    got = ok(c.get(f"{NEXT}/posts/{pid}", headers=scene))["post"]
+    assert ids(got) == [first] and got["blocks"][0]["text"]["markdown"] == "Through /v1"
+    ok(c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"after": {"value": first}, "block": words("Two")}),
+       201)
+    r = c.patch(f"{V1}/posts/{pid}", headers=scene, json={"text": "One"})              # words in two blocks
+    assert r.status_code == 400 and "words are in 2 blocks" in r.text
     other = create(c, scene, thr, words("Another"))
     r = c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": [other["blocks"][0]]})
     assert r.status_code == 422 and "isn't one of this post's blocks" in r.text
