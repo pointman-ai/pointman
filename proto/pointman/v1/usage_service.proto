@@ -22,13 +22,23 @@ import "pointman/v1/usage.proto";
 service UsageService {
   // Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to whom, over the last
   // `days` days in your time zone.
-  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service TelemetryService {
   // The telemetry board: its panels in order, each with a size and a chart, and every panel there is, extensions'
   // among them.
-  rpc GetTelemetry(GetTelemetryRequest) returns (GetTelemetryResponse);
+  rpc GetTelemetry(GetTelemetryRequest) returns (GetTelemetryResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service TelemetryLayoutService {
@@ -39,7 +49,12 @@ service TelemetryLayoutService {
 service TelemetryEventService {
   // The events behind a telemetry panel's points (its drill): from one day to another, in your time zone, newest
   // first.
-  rpc ListTelemetryEvents(ListTelemetryEventsRequest) returns (ListTelemetryEventsResponse);
+  rpc ListTelemetryEvents(ListTelemetryEventsRequest) returns (ListTelemetryEventsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service TimingService {

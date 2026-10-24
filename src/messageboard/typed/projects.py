@@ -23,7 +23,7 @@ from pointman.v1 import common_pb2, ids_pb2, projects_pb2 as pr
 from pointman.v1 import projects_service_pb2 as ps
 from pointman.v1 import text_pb2
 
-from ..server import db as core_db
+from ..server import db as core_db, projects as pj
 from ..server.v1 import items as v1_items, project_files as v1_files
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.models import (ConnectProject, ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone,
@@ -92,6 +92,10 @@ def as_item(out) -> ItemOut:
 # ---------------------------------------------------------------- names in, as /v1 takes them
 
 
+# the level an id or ref of each type names (ids.proto); an ItemRef names any
+LEVEL_OF = {f"{name}{kind}": name.lower() for name in ("Task", "Epic", "Project", "Initiative") for kind in ("Id", "Ref")}
+
+
 @dataclass
 class Names:
     """What a request names, as /v1 names it: an item by `item_<n>` or its ref, a member by handle, a sprint by name,
@@ -100,12 +104,24 @@ class Names:
     workspace_id: int
 
     def item(self, ref) -> str:
-        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key."""
+        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key. One a level's type
+        names is that level's: a task's needs naming an epic, or a project's own item as an epic, isn't there (404),
+        as a level's call on another level's item isn't (found). An item that isn't there at all is /v1's to say."""
         if ref.DESCRIPTOR.name.endswith("Id"):
-            return f"item_{number(ref.value)}"
-        which = ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name)
-        got = getattr(ref, which)
-        return got if isinstance(got, str) else f"item_{number(got.value)}"
+            key = f"item_{number(ref.value)}"
+        else:
+            got = getattr(ref, ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name))
+            if not isinstance(got, str):
+                return self.item(got)               # an id: its own type names its level (an ItemRef's task, epic…)
+            key = got
+        level = LEVEL_OF.get(ref.DESCRIPTOR.name)
+        if level is not None:
+            try:
+                if pj.item(self.c, self.workspace_id, key)["level"] != level:
+                    raise not_found(level)
+            except LookupError:
+                pass
+        return key
 
     def handle(self, ref) -> str:
         """A MemberRef or MemberId as a handle."""

@@ -455,7 +455,8 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 
 ## Posts' blocks in their own table (TYPES-13)
 
-A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py):
+A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py). From the switch
+(TYPES-12) every post is its rows, and nothing reads or writes `messages.meta`'s display blocks:
 
 | Kept | How |
 |---|---|
@@ -463,7 +464,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 | Ids | never reused, kept through edits and moves: a block sent back with its id keeps its row, one without is new, one left out goes; nested blocks have their own |
 | `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
 | Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
-| `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
+| `messages.meta` blocks | gone at the switch (`blocks`, `blocks_version`, a chart post's `chart`): the move-in reads them once, then drops them |
 | Drawn blocks | an Ask (a decision, question, permission request or secret request), a Spawn card and an ExtensionAnswer: their row keeps its id, place and which record it follows (`{"ask":{"choice":{}}}`), and each read fills it in from that record |
 | Their records | `meta.decision`, `questions`, `permission_requests`, `meta.secret_request`, `meta.spawn` and `meta.extension`, where they are today, staying at the switch: they're records, not display blocks |
 
@@ -473,16 +474,28 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   attach). Its row keeps only the choice; the rest (state, who asked and decides, the answer) is the post's decision,
   read back into the block, and a change may move the block but not change, add or remove it. A /spawn card is
   core's. A post with other blocks needs words saying what they show, as /v1's does.
-- **Calls:** CreatePost and CreateThread write the rows in the post's own transaction (`post_reply` and
-  `post_thread`, /v1's with a `then`; a command's post gets none). UpdatePost replaces them whole; BlockService
+- **Every post gets its rows as it's made,** in its own transaction (`board.post` → `blockrows.made`): a typed post's
+  own blocks (CreatePost and CreateThread pass them through `post_reply` and `post_thread`, with a files block for any
+  file its words link that they don't name), or, for every post core makes, its words, its display blocks (a chart
+  post's chart, a v2 post's blocks, through `block_pb`), its drawn card and its files, in the order the apps draw
+  them (`blockrows.composed`). A card whose record is made after its post adds its row (`blockrows.carded`): a
+  decision (`decisions.attach`) and a secret request before the post's files, a question or permission request in
+  place of its words. A post whose words are a /command is those words alone: blocks beside them are refused (422),
+  as post_message refused them.
+- **Calls:** UpdatePost replaces a post's rows whole; BlockService
   creates after another block (or first), updates by `{block.id}`, deletes, and moves after another (into that one's
   list) or first among its siblings. Each saves the whole post through the same check, so its words, mentions,
   references, files and audit follow.
-- **Before the switch** (on `shipwright/types`): /v1 reads a /next post's words and files, not its other blocks, and
-  refuses to edit it (`board.edit`: it changes through its blocks). A post made through /v1 has no rows: /next shows
-  its words and files as blocks with placeholder ids (10^15 + its post's number × 100 + 1 and + 2, and + 99 for an
-  Empty saying what else it has: above every row's id, so none is ever both). One with only words and files moves in on its first change, those ids taken as new rows;
-  any other is changed through /v1 until the switch (409).
+- **What core changes after posting** rewrites the rows in the same write transaction, made again as a new post's
+  are, each keeping its row's id where it's the same block (`blockrows.rewrite`): a chart redrawn
+  (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
+  sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
+  rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
+  (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes
+  the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes through them.
+- **A chart redrawn alone isn't an edit** through BlockService either: a change to chart blocks and nothing else moves
+  the post's updated time (open apps reload it) without an edited mark or notice. A chart that doesn't check is a 422
+  saying where, as post_blocks says it (`blocks[1].spec.encoding.x: CHART_…: …`).
 - **What a post's words name** (PostActivity.refs) is found in its body, then given back in the text block it's in,
   counted from that block's start in UTF-16. A heading isn't in the body, so a mention or reference in one isn't
   found (yet).
@@ -501,25 +514,24 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
   question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
   answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
-- **At the switch:** every post moves in (`blockrows.move_in`, `move_all`), tested first on a copy of production's
-  posts with `move_all(c)`, a dry run that counts. Then the meta's display blocks are dropped, and only those.
+- **The move-in, a deploy step** (`python -m messageboard.typed.movein --db <url> [--dry-run] [--json FILE]`), run
+  once with core stopped: it refuses while core is up (a connection is listening to the board's change feed). Every
+  post made before the switch moves in, a batch a transaction, and then its meta's display blocks go, and only those.
+  It prints counts (by shape, Custom blocks, failures), is safe to run again (a post that has rows is skipped), and
+  `--dry-run` writes nothing. On production's copy before the switch: 19,853 of 19,881 moved, 0 failed, a rerun 0.
   - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their
     families through typed/blocks.py's `block_pb`, its decision or secret request an Ask after them, and its files a
-    files block, last, pinned versions kept: the order the apps draw them in.
+    files block, last, pinned versions kept: the order the apps draw them in, as a post made now (`composed`).
   - An extension's answer (`blocks_version` 1): its text, chart and actions blocks, the actions kept whole as Custom
     (a button runs one of its commands, which no family holds). Its words go first only when its text blocks don't
     say them. Then its ExtensionAnswer (running, done or failed, its problems, who tapped), drawn from
     `meta.extension`.
   - A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
     its writers keep in the body (a spawn's follow its state). A change through /next leaves that body as it is.
-  - A block `block_pb` can't hold is kept whole as Custom; `move_all` lists each with why. Its body stays as it was:
-    `move_all` lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
+  - A block `block_pb` can't hold is kept whole as Custom; the report lists each with why. Its body stays as it was:
+    the report lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
     summary beside its text blocks).
-  - A post that has rows is skipped, so it can run again; a deleted post isn't moved.
-- **Writers to move at the switch:** these change a post after it's posted, and must rewrite its stored rows then:
-  `board.update_chart` (its chart and caption), `ext_commands.on_done` (an answer's blocks and words), a sync's
-  update (`board.py`: its files and words), and a rename (`board.py`: `@old` in every body, already a gap for posts
-  made through /next).
+  - A deleted post isn't moved.
 
 ## Events (TYPES-6)
 

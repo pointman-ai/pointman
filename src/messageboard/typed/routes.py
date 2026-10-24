@@ -18,7 +18,7 @@ from datetime import date
 from typing import Callable
 
 import protovalidate
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from google.protobuf import json_format, symbol_database
 
@@ -173,7 +173,8 @@ def endpoint(desc, door: dict, fn: Callable):
     anyone = "anyone" in callers
     allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers if c != "anyone"}
 
-    async def handle(request: Request, p=Depends(nobody if anyone else caller), c: sqlite3.Connection = Depends(conn)):
+    async def handle(request: Request, response: Response, p=Depends(nobody if anyone else caller),
+                     c: sqlite3.Connection = Depends(conn)):
         if not anyone and kind_of(p) not in allowed:
             raise ApiError(403, "forbidden", f"{door['method']} is for {' and '.join(callers)}")
         if door["http"] in ("POST", "PATCH"):
@@ -211,7 +212,11 @@ def endpoint(desc, door: dict, fn: Callable):
         out = fn(req, Call(request, c, w, p))
         if inspect.isawaitable(out):   # an implementation may be async (a long poll)
             out = await out
-        return JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
+        answer = JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
+        for k, v in response.headers.items():   # what its dependencies set, as on /v1: caller's RateLimit-Limit, -Remaining
+            if k not in ("content-length", "content-type"):
+                answer.headers[k] = v
+        return answer
 
     handle.__name__ = door["method"]
     return handle

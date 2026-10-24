@@ -424,25 +424,27 @@ def png(color=(200, 40, 40), size=(64, 48)) -> bytes:
 
 
 def upload(c, headers, data: bytes, ws="ws_1", mime="image/png") -> dict:
-    """Bytes into a workspace through core, in two pieces (the way a resumed upload goes)."""
+    """Bytes into a workspace through core, in two pieces (the way a resumed upload goes): CreateUpload, then the
+    bytes through /v1's plain PUT. Answers with the bytes' `sha256` and `done`."""
     import hashlib
 
     sha = hashlib.sha256(data).hexdigest()
-    up = c.post(f"/v1/workspaces/{ws}/uploads", json={"sha256": sha, "size": len(data), "mime": mime},
-                headers=headers).json()
-    if up["done"]:
+    up = c.post(f"/v1/workspaces/{ws}/uploads", json={"sha256": sha, "size": str(len(data)), "mime": mime},
+                headers=headers).json()["upload"]
+    if up.get("done"):
         return up
-    assert up["via"] == "core" and up["received"] == 0 and up["id"].startswith("upl_")
+    assert up["via"] == "VIA_CORE" and "received" not in up and up["id"]["value"].startswith("upl_")
+    upl = up["id"]["value"]
     half = len(data) // 2
-    mid = c.put(f"/v1/workspaces/{ws}/uploads/{up['id']}", params={"offset": 0}, content=data[:half],
+    mid = c.put(f"/v1/workspaces/{ws}/uploads/{upl}", params={"offset": 0}, content=data[:half],
                 headers=headers).json()
     assert mid["received"] == half and not mid["done"]
     # starting again resumes where it was
-    assert c.post(f"/v1/workspaces/{ws}/uploads", json={"sha256": sha, "size": len(data)},
-                  headers=headers).json()["received"] == half
-    wrong = c.put(f"/v1/workspaces/{ws}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=headers)
+    assert c.post(f"/v1/workspaces/{ws}/uploads", json={"sha256": sha, "size": str(len(data))},
+                  headers=headers).json()["upload"]["received"] == str(half)
+    wrong = c.put(f"/v1/workspaces/{ws}/uploads/{upl}", params={"offset": 0}, content=data, headers=headers)
     assert wrong.status_code == 409 and f"offset={half}" in wrong.json()["error"]["message"]
-    last = c.put(f"/v1/workspaces/{ws}/uploads/{up['id']}", params={"offset": half}, content=data[half:],
+    last = c.put(f"/v1/workspaces/{ws}/uploads/{upl}", params={"offset": half}, content=data[half:],
                  headers=headers).json()
     assert last["done"] and last["sha256"] == sha
     return last
@@ -926,7 +928,9 @@ def test_what_the_apps_draw(env):
     scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
     board.post_chart(conn, int(general[3:]), scene_id, loss_spec(), thread_id=int(t["id"][4:]))
     last = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]
-    assert last["kind"] == "chart" and last["chart"]["title"] == "Loss by step"
+    assert last["kind"] == "chart"                                  # its chart is a block row (TYPES-12)
+    got = c.get(f"/next/v1/workspaces/ws_1/posts/{last['id']}", headers=james).json()["post"]
+    assert got["blocks"][1]["chart"]["title"] == "Loss by step"
 
 
 def test_the_agent_registry(env):

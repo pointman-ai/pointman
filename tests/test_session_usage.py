@@ -16,13 +16,14 @@ def test_a_sessions_usage_is_kept_and_listed_per_agent_biggest_first(world):  # 
          "top": [["node", 7911.6]], "scratch_mb": 3.0, "scratch_partial": True},
         {"session_id": "S3", "name": "old-node", "pid": 13}]})                 # a node from before: no usage
     assert r.status_code == 200, r.text
-    node = next(n for n in c.get("/v1/workspaces/ws_1/nodes", headers=james).json() if n["machine"] == "studio")
-    assert [(u["who"], u["agent"], u["ram_mb"], u["procs"]) for u in node["usage"]] == [
+    node = next(n for n in c.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
+                if n.get("machine") == {"value": "studio"})
+    assert [(u["who"], u.get("agent", False), u["ramMb"], u["procs"]) for u in node["usage"]] == [
         ("main-17", False, 8678.2, 7), ("scene", True, 812.5, 9)]
     scene = node["usage"][1]
-    assert scene["top"] == [["claude", 600.0], ["postgres", 200.1], ["zsh", 12.4]]
-    assert (scene["scratch_mb"], scene["scratch_partial"]) == (20480.0, False)
-    assert node["usage"][0]["scratch_partial"] is True
+    assert scene["top"] == [{"name": "claude", "mb": 600.0}, {"name": "postgres", "mb": 200.1}, {"name": "zsh", "mb": 12.4}]
+    assert (scene["scratchMb"], scene.get("scratchPartial", False)) == (20480.0, False)
+    assert node["usage"][0]["scratchPartial"] is True
 
 
 def test_what_a_node_says_it_uses_is_checked_and_anything_odd_left_out():

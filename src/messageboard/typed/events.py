@@ -117,6 +117,10 @@ class Events:
             body.post.CopyFrom(post)
             if "activity" in body.DESCRIPTOR.fields_by_name:
                 body.activity.CopyFrom(activity)
+        elif kind in WITH_POST and o.post_id:   # deleted since: which post it was, and nothing of it (as /v1's post_id)
+            body.post.id.value = o.post_id
+            if o.thread:
+                body.post.thread.value = o.thread
         if "counts" in body.DESCRIPTOR.fields_by_name and o.counts is not None:
             body.counts.CopyFrom(counts_pb(o.counts))
         getattr(self, kind, lambda o, body, subject: None)(o, body, subject)
@@ -253,10 +257,12 @@ class Events:
 
     def needs_you_changed(self, o, body, subject):
         from .attention import enum, record_pb
-        from .posts import post_pb
+        from .posts import posts_pb
 
-        for i in o.needs_you or []:
-            body.items.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post_pb(i.post))
+        needs = o.needs_you or []
+        posts, _ = posts_pb(self.c, [i.post for i in needs]) if needs else ([], [])   # each its block rows
+        for i, post in zip(needs, posts):
+            body.items.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post)
         records = o.needs_records or []
         handles = sorted({r.agent for r in records if r.agent})
         agents = {h: encode("member", n) for h, n in convert.members_by_handle(self.c, handles).items()}

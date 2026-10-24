@@ -11,12 +11,18 @@ import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
 
 service EventService {
   // What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what
   // you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are
   // `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
-  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 message ListEventsRequest {
