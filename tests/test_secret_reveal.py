@@ -35,10 +35,10 @@ def a_machine(core, name):
     public = base64.b64encode(X25519PrivateKey.generate().public_key().public_bytes_raw()).decode()
     assert c.put("/api/agent/machine-key", headers=token,
                  json={"machine": name, "public_key": public}).status_code == 200
-    fp = next(m["fingerprint"] for m in c.get("/v1/workspaces/ws_1/machines", headers=core["james"]).json()
-              if m["machine"] == name)
-    assert c.post(f"/v1/workspaces/ws_1/machines/{name}/approve", headers=core["james"],
-                  json={"fingerprint": fp}).status_code == 200
+    fp = next(m["fingerprint"] for m in c.get("/v1/workspaces/ws_1/machines", headers=core["james"]).json()["machines"]
+              if m["name"] == {"value": name})
+    r = c.post(f"/v1/workspaces/ws_1/machines/{name}:approve", headers=core["james"], json={"fingerprint": fp})
+    assert r.status_code == 200, r.text
     return token
 
 
@@ -48,16 +48,18 @@ def vault(core):
     phone's key pinned on studio (in)."""
     c, james = core["c"], core["james"]
     tokens = {m: a_machine(core, m) for m in ("studio", "laptop", "nixos")}
-    made = c.post("/v1/workspaces/ws_1/secrets", headers=james, json={"name": NAME})
+    made = c.post(f"/v1/workspaces/ws_1/secrets/{NAME}/versions", headers=james, json={})
     assert made.status_code == 201, made.text
-    seals = [{"machine": m, "sealed": f"sealed-for-{m}"} for m in ("studio", "laptop")]
-    assert c.put(f"/v1/workspaces/ws_1/secrets/{made.json()['id']}/seals", headers=james,
-                 json={"seals": seals}).status_code == 200
+    version = made.json()["secretVersion"]["id"]["value"]
+    seals = [{"machine": {"value": m}, "sealed": f"sealed-for-{m}"} for m in ("studio", "laptop")]
+    r = c.post(f"/v1/workspaces/ws_1/secrets/{NAME}/versions/{version}:seal", headers=james, json={"seals": seals})
+    assert r.status_code == 200, r.text
     k, public = device_key()
-    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}
-                ).json()["fingerprint"]
+    r = c.post("/v1/me/devices", headers=james, json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    assert r.status_code == 201, r.text
+    fp = r.json()["device"]["fingerprint"]
     pin(c, core["mac"], fp)
-    return {**core, "tokens": tokens, "k": k, "fp": fp, "secret": int(made.json()["id"][4:])}
+    return {**core, "tokens": tokens, "k": k, "fp": fp, "secret": int(version[4:])}
 
 
 def signed(v, **over):

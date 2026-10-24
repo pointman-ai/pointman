@@ -13,7 +13,7 @@ from tests.test_permissions import sql
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, pair_from, sign  # noqa: F401  (core: a fixture)
 
-ME = "/next/v1/me"
+ME = "/v1/me"
 
 
 def png() -> str:

@@ -12,7 +12,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_today import TZ, make_person, seeded, set_times
 
-NEXT = "/next/v1"
+NEXT = "/v1"
 TODAY = f"{NEXT}/workspaces/ws_1/today"
 
 
@@ -298,8 +298,8 @@ def test_an_extensions_section_is_the_pane_it_opens(core):  # noqa: F811
 
 
 def test_the_typed_today_doors(env):  # noqa: F811
-    """Each call's path and method, as /next/openapi.json gives them from the doors."""
-    d = env["client"].get("/next/openapi.json").json()["paths"]
+    """Each call's path and method, as /v1/openapi.json gives them from the doors."""
+    d = env["client"].get("/v1/openapi.json").json()["paths"]
     assert set(d["/v1/me/todos"]) == {"get", "post"} and set(d["/v1/me/todos/{todo}"]) == {"patch", "delete"}
     assert set(d["/v1/me/todoDays"]) == {"get"} and set(d["/v1/workspaces/{workspace}/today"]) == {"get"}
     assert set(d["/v1/workspaces/{workspace}/today/sections/{today_section}:input"]) == {"post"}

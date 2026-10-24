@@ -7,7 +7,7 @@ from tests.test_charts import loss_spec
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
 from tests.test_v1 import png, upload
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ok(r, status=200) -> dict:
@@ -254,7 +254,8 @@ def test_tapping_an_extensions_button(tally):  # noqa: F811
                                         {"title": "Reset", "command": "tally.reset"}]}]})
     r = ok(c.post(f"{NEXT}/posts/{p['id']}/actions/1:tap", headers=james))
     assert r["post"]["id"] == {"value": p["id"]}
-    assert r["post"]["blocks"][-1]["empty"]["title"] == "Not shown here yet"   # its buttons come with TYPES-13
+    answer = r["post"]["blocks"][-1]["extensionAnswer"]                      # how it's going: running again
+    assert answer["state"] == "STATE_RUNNING" and answer["tapped"] == "Reset"
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=james).status_code == 400   # still busy
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/-1:tap", headers=james).status_code == 422
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=tally["mac"]).status_code == 403
@@ -337,7 +338,7 @@ def test_commands(env):  # noqa: F811
 
 
 def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
-    d = env["client"].get("/next/openapi.json").json()
+    d = env["client"].get("/v1/openapi.json").json()
     for path, methods in {
         "/v1/workspaces/{workspace}/channels": {"get", "post"},
         "/v1/workspaces/{workspace}/channels/{channel}": {"get", "patch", "delete"},

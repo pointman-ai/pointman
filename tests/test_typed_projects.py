@@ -6,7 +6,7 @@ wherever an id is, and only each call's callers let through."""
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 V1 = "/v1/workspaces/ws_1"
 
 
@@ -258,6 +258,23 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
         "work": {"title": "x"}, "epic": {"value": "epic_" + ok(c.get(f"{NEXT}/epics/GTM-1", headers=james))[
             "epic"]["id"]["value"].split("_")[1]}}})
     assert r.status_code == 400 and "another project" in r.text
+    # an id names its level's item: a task's needs naming an epic, a project's own item as an epic (typesmcp, [20645])
+    epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"key": "MB"}, "epic": {"work": {"title": "m"}}}),
+              201)["epic"]["id"]["value"].split("_")[1]
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "needs": [{"task": {"value": f"task_{epic}"}}]}}})
+    assert r.status_code == 404 and "no such task" in r.text
+    pid = ok(c.get(f"{NEXT}/projects/MB", headers=james))["project"]["id"]["value"].split("_")[1]
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x"}, "epic": {"value": f"epic_{pid}"}}})
+    assert r.status_code == 404 and "no such epic" in r.text
+    ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "needs": [{"epic": {"value": f"epic_{epic}"}}]}, "epic": {"value": f"epic_{epic}"}}}), 201)
+    # a date that's no day on the calendar is a 422 naming it, never a project file that can't be written
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "target": {"year": 2026, "month": 13, "day": 1}}}})
+    assert r.status_code == 422 and "target: 2026-13-01 is no day" in r.text, r.text
+    assert c.get(f"{NEXT}/projects/MB/file", headers=james).status_code == 200
     # a node changes nothing; a guest reads but doesn't write
     assert c.post(f"{NEXT}/tasks", headers=env["mac"], json={"project": {"key": "MB"}, "task": {
         "work": {"title": "x"}}}).status_code == 403
@@ -273,7 +290,7 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
 
 
 def test_the_openapi_has_projects_calls(env):  # noqa: F811
-    d = env["client"].get("/next/openapi.json").json()
+    d = env["client"].get("/v1/openapi.json").json()
     assert {"/v1/workspaces/{workspace}/tasks/{task}:transition", "/v1/workspaces/{workspace}/moves/{move}:undo",
             "/v1/workspaces/{workspace}/projects/{project}/file", "/v1/workspaces/{workspace}/workspaceFile"} <= \
         set(d["paths"])
@@ -296,6 +313,24 @@ def test_a_task_moves_to_another_project(env):  # noqa: F811
     assert moved["epic"] == epic["id"] and moved["project"] == ok(c.get(f"{NEXT}/projects/GTM", headers=james))[
         "project"]["id"]
     assert ok(c.get(f"{NEXT}/tasks/MB-1", headers=james))["task"]["id"] == task["id"]
+    # its move says where it came from and went (v1people, thread 20439 [20820])
+    mb, gtm = (ok(c.get(f"{NEXT}/projects/{k}", headers=james))["project"]["id"] for k in ("MB", "GTM"))
+    move = next(m for m in ok(c.get(f"{NEXT}/moves", headers=james, params={"task": moved["ref"]}))["moves"]
+                if m.get("oldRef"))
+    assert (move["oldRef"], move["fromProject"], move["toProject"]) == ("MB-1", mb, gtm)
+    # a move with the revision it was read at: a stale one is refused, and nothing moves
+    r = c.post(f"{NEXT}/tasks/{moved['ref']}:move", headers=scene,
+               json={"to": {"key": "MB"}, "revision": task["work"]["revision"]})
+    assert r.status_code == 409, r.text
+    assert ok(c.get(f"{NEXT}/tasks/{moved['ref']}", headers=james))["task"]["project"] == gtm
+    # an epic moves with every task under it (MoveEpic)
+    held = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"key": "MB"},
+                                                           "epic": {"work": {"title": "Held"}}}), 201)["epic"]
+    under = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "Under it"}, "epic": held["id"]}}), 201)["task"]
+    went = ok(c.post(f"{NEXT}/epics/{held['ref']}:move", headers=scene, json={"to": {"key": "GTM"}}))["epic"]
+    assert went["id"] == held["id"] and went["ref"].startswith("GTM-") and went["project"] == gtm
+    assert ok(c.get(f"{NEXT}/tasks/{under['id']['value']}", headers=james))["task"]["project"] == gtm
 
 
 def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811

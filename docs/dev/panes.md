@@ -217,7 +217,7 @@ carry version 2's display blocks under its text, `stack`, `heading`, `text`, `st
 decision, `options=`). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
 in the post, a chart as post_chart's, an image an `asset_<id>` of the post's workspace or an https link, at most
 64 KB as JSON) and refuses the post saying where and why (`blocks[1].value: must be text or a number`). They're kept
-as the post's `blocks` with `blocks_version: 2`; extensions' answers stay at 1. The text stays required: it's what
+as the post's block rows after its words (types.md, TYPES-13). The text stays required: it's what
 notifications, search, previews, older apps and agents read, and read_thread adds `▦ blocks: heading, stat ×3,
 table` (get_message shows them as JSON).
 

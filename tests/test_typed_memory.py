@@ -3,7 +3,7 @@ protobuf's standard JSON, checked by protovalidate on the way in. A memory is it
 
 from tests.test_board import call, env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:

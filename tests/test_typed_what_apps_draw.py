@@ -7,7 +7,7 @@ from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
 from tests.test_v1 import png, upload
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ok(r, status=200) -> dict:

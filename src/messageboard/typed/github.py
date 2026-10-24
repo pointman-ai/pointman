@@ -3,26 +3,13 @@ GitHub's deliveries (POST /v1/hooks/github) stay a plain route: GitHub's signed 
 
 from __future__ import annotations
 
-from starlette.datastructures import URL
-
 from pointman.v1 import github_pb2, github_service_pb2 as svc, ids_pb2
 
 from ..server.v1 import github as v1_github
 from ..server.v1.github import AppIn, FollowIn, OpenIssue, RepoRenameIn
 from .agents import body, enum, member_id, page, paged, put
 from .convert import linked, stamp
-from .routes import PREFIX, Call
-
-
-class AtCore:
-    """The request as /v1's functions read it: core's own address (a hook's URL), not /next's beneath it."""
-
-    def __init__(self, request):
-        self._request = request
-        self.base_url = URL(str(request.base_url).removesuffix(PREFIX.strip("/") + "/"))
-
-    def __getattr__(self, name):
-        return getattr(self._request, name)
+from .routes import Call
 
 
 def app_pb(a) -> github_pb2.GithubApp:
@@ -33,7 +20,7 @@ def app_pb(a) -> github_pb2.GithubApp:
 
 
 def GetGithub(req: svc.GetGithubRequest, x: Call) -> svc.GetGithubResponse:
-    s = v1_github.github_status(AtCore(x.request), p=x.p)
+    s = v1_github.github_status(x.request, p=x.p)
     out = github_pb2.Github(connected=s.connected, hook_url=s.hook_url, events=s.events)
     if s.app is not None:
         out.app.CopyFrom(app_pb(s.app))
@@ -42,7 +29,7 @@ def GetGithub(req: svc.GetGithubRequest, x: Call) -> svc.GetGithubResponse:
 
 def OfferGithubApp(req: svc.OfferGithubAppRequest, x: Call) -> svc.OfferGithubAppResponse:
     given = {"org": req.org if req.HasField("org") else None, **({"name": req.name} if req.HasField("name") else {})}
-    o = v1_github.offer_app(AtCore(x.request), body(AppIn, **given), w=x.w, p=x.p, c=x.c)
+    o = v1_github.offer_app(x.request, body(AppIn, **given), w=x.w, p=x.p, c=x.c)
     out = svc.OfferGithubAppResponse(thread=ids_pb2.ThreadId(value="thr_" + o.message.removeprefix("msg_")))
     put(out, "sent_to", member_id(x.c, o.sent_to))
     out.linked.CopyFrom(linked(x, out))
@@ -117,7 +104,7 @@ def RenameGithubRepo(req: svc.RenameGithubRepoRequest, x: Call) -> svc.RenameGit
 
 def ConnectGithubInstallations(req: svc.ConnectGithubInstallationsRequest,
                                x: Call) -> svc.ConnectGithubInstallationsResponse:
-    got = v1_github.install_links(AtCore(x.request), w=x.w, p=x.p, c=x.c)
+    got = v1_github.install_links(x.request, w=x.w, p=x.p, c=x.c)
     return svc.ConnectGithubInstallationsResponse(
         links=github_pb2.GithubConnectLinks(install_url=got.url, connect_url=got.connect_url))
 

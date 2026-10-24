@@ -24,6 +24,25 @@ LINE = ("This session wasn't started by a Pointman node, so the board doesn't ta
 HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 
 
+W = "/v1/workspaces/ws_1"
+
+
+def register(c, headers, handle, **body):
+    """RegisterAgent: the agent where it runs (machine, folder, and the rest as the request has them)."""
+    return c.post(f"{W}/agents/{handle}:register", headers=headers, json=body)
+
+
+def requester(got: dict) -> str:
+    """Who asked for a job, by handle (from Linked)."""
+    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return handles[got["job"]["requestedBy"]["value"]]
+
+
+def audited(c, headers) -> list[dict]:
+    """The workspace's audit, newest first."""
+    return c.get(f"{W}/auditEvents", headers=headers, params={"limit": 200}).json()["auditEvents"]
+
+
 @pytest.fixture
 def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
@@ -206,31 +225,28 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     session's (the wrong pane), else kept as the agent's one session, which core's wakes resume."""
     c, conn, james = core["c"], core["conn"], core["james"]
     mid = named_session(conn, core["claude_id"])
-    url = "/v1/workspaces/ws_1/agents/spark-triage/registration"
-    body = {"machine": "studio", "folder": "/Users/j/spark", "client": "claude", "resident": True}
-    r = c.put(url, headers=james, json={**body, "session_id": "S-other"})
+    body = {"machine": {"value": "studio"}, "folder": "/Users/j/spark", "client": "CLIENT_CLAUDE", "resident": True}
+    r = register(c, james, "spark-triage", **body, sessionId="S-other")
     assert r.status_code == 409 and r.json()["error"]["message"] == "@spark-triage is session S-spark, not S-other"
     assert conn.execute("SELECT COUNT(*) FROM agent_settings WHERE member_id = ?", (mid,)).fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM agent_sessions").fetchone()[0] == 0
 
-    r = c.put(url, headers=james, json={**body, "session_id": "S-spark"})
+    r = register(c, james, "spark-triage", **body, sessionId="S-spark")
     assert r.status_code == 200, r.text
-    a = r.json()
+    a = r.json()["agent"]
     assert (a["handle"], a["machine"], a["folder"], a["client"], a["resident"]) == \
-        ("spark-triage", "studio", "/Users/j/spark", "claude", True)
-    assert {"model", "mcp", "mcp_servers", "permissions"} <= set(a)        # what move starts the session with
+        ("spark-triage", {"value": "studio"}, "/Users/j/spark", "CLIENT_CLAUDE", True)
     assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'spark-triage'").fetchone()[0] == "S-spark"
     detail = conn.execute("SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"
                           ).fetchone()[0]
     assert "S-spark" in detail
 
     # an agent with a token of its own is no session's member: its session is kept
-    r = c.put("/v1/workspaces/ws_1/agents/scene/registration", headers=james,
-              json={**body, "folder": "/Users/j/scene", "session_id": "S-scene"})
+    r = register(c, james, "scene", **{**body, "folder": "/Users/j/scene"}, sessionId="S-scene")
     assert r.status_code == 200, r.text
     assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == "S-scene"
     # with none, as before
-    assert c.put(url, headers=james, json=body).status_code == 200
+    assert register(c, james, "spark-triage", **body).status_code == 200
 
 
 @pytest.mark.parametrize("only", ["0", "1"])
@@ -303,8 +319,8 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
     general = channel_id(c, james, "general")
     board.post(conn, int(general), mid, "triaged")
 
-    r = c.put(f"/v1/workspaces/ws_1/agents/{who}/registration", headers=james, json={
-        "machine": "studio", "folder": "/Users/j/spark", "client": "claude", "resident": True, "session_id": sid})
+    r = register(c, james, who, machine={"value": "studio"}, folder="/Users/j/spark", client="CLIENT_CLAUDE",
+                 resident=True, sessionId=sid)
     assert r.status_code == 200, r.text
     before = members(conn)
     relay = {"Authorization": headers["Authorization"], "X-MB-Session": sid,
@@ -355,10 +371,10 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         james = make_token(tmp_path, "james", "member", "human")
         make_token(tmp_path, "movetest", "member", "agent")
         conn = db.connect(tmp_path / "board.db")
-        body = {"machine": "studio", "folder": "/Users/j/movetest", "client": "claude", "resident": True}
+        body = {"machine": {"value": "studio"}, "folder": "/Users/j/movetest", "client": "CLIENT_CLAUDE", "resident": True}
         if registered_with_session:
-            body["session_id"] = "S-move"
-        assert c.put("/v1/workspaces/ws_1/agents/movetest/registration", headers=james, json=body).status_code == 200
+            body["sessionId"] = "S-move"
+        assert register(c, james, "movetest", **body).status_code == 200
         kept = lambda: [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")]  # noqa: E731
         assert kept() == ([("movetest", "S-move")] if registered_with_session else [])
         general = channel_id(c, james, "general")
@@ -490,30 +506,38 @@ def test_an_agents_session_says_which_conversation_it_is_and_where(core):
     the registry, else the member, else where that session's machine reports it; and whether it's open now. Each
     is null when core doesn't know it; 404 only for a handle that isn't an agent of the workspace."""
     c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
-    url = "/v1/workspaces/ws_1/agents/{}/session"
-    session = lambda handle: c.get(url.format(handle), headers=james)    # noqa: E731
+    url = W + "/agents/{}/session"
+    asked = lambda handle: c.get(url.format(handle), headers=james)    # noqa: E731
+
+    def session(handle) -> dict:
+        """GetAgentSession's session, as the CLI reads it: its agent's handle, and each part or None."""
+        r = asked(handle)
+        assert r.status_code == 200, r.text
+        got = r.json()["session"]
+        (agent,) = r.json()["linked"]["members"]
+        assert agent["id"] == got["agent"]
+        return {"handle": agent["handle"], "session_id": got.get("sessionId"), "folder": got.get("folder"),
+                "machine": got.get("machine", {}).get("value"), "open": got.get("open")}
 
     # owners and admins, through an app
     olive = make_token(core["data"], "olive", "member", "human")
     for who in (core["scene"], mac, olive):
         assert c.get(url.format("scene"), headers=who).status_code == 403
-    assert session("nobody").status_code == 404
-    assert session("james").status_code == 404                       # a person, not an agent
+    assert asked("nobody").status_code == 404
+    assert asked("james").status_code == 404                         # a person, not an agent
 
     # an agent core knows nothing of yet: just its handle
-    assert session("scene").json() == {"handle": "scene", "session_id": None, "folder": None, "machine": None,
-                                       "open": None}
+    assert session("scene") == {"handle": "scene", "session_id": None, "folder": None, "machine": None, "open": None}
     # spark-triage: a session's member (not registered) is its own session, in its own folder, closed now
     named_session(conn, cid)
-    assert session("spark-triage").json() == {"handle": "spark-triage", "session_id": "S-spark",
-                                              "folder": "/Users/j/spark", "machine": "studio", "open": False}
+    assert session("spark-triage") == {"handle": "spark-triage", "session_id": "S-spark",
+                                       "folder": "/Users/j/spark", "machine": "studio", "open": False}
     # open while its machine reports it open; the registry's folder and machine first, once registered
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S-spark", "name": "nvim-5", "cwd": "/Users/j/spark", "status": "busy"}]})
-    assert session("spark-triage").json()["open"] is True
-    assert c.put(url.format("spark-triage").replace("/session", "/registration"), headers=james,
-                 json={"machine": "mini", "folder": "~/spark"}).status_code == 200
-    got = session("spark-triage").json()
+    assert session("spark-triage")["open"] is True
+    assert register(c, james, "spark-triage", machine={"value": "mini"}, folder="~/spark").status_code == 200
+    got = session("spark-triage")
     assert (got["session_id"], got["folder"], got["machine"], got["open"]) == ("S-spark", "~/spark", "mini", True)
 
     # an agent with a token of its own: its newest run's session, else the one core keeps for it
@@ -521,16 +545,16 @@ def test_an_agents_session_says_which_conversation_it_is_and_where(core):
     for n, sid in enumerate(("R-old", "R-new")):
         post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"@scene {n}"}).json()
         open_run(core["data"], "scene", post["id"], sid)
-    assert session("scene").json()["session_id"] == "R-new"
+    assert session("scene")["session_id"] == "R-new"
     conn.execute("INSERT INTO agent_sessions (handle, session_id, created_at) VALUES ('scene', 'S-kept', 0)")
     # where it runs, as its machine reports that session; open as its node's resident session too
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S-kept", "name": "scene", "cwd": "/Users/j/scene", "status": "closed"}]})
-    assert session("scene").json() == {"handle": "scene", "session_id": "S-kept", "folder": "/Users/j/scene",
-                                       "machine": "studio", "open": False}
+    assert session("scene") == {"handle": "scene", "session_id": "S-kept", "folder": "/Users/j/scene",
+                                "machine": "studio", "open": False}
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "idle", "session_id": "S-kept"}]})
-    assert session("scene").json()["open"] is True
+    assert session("scene")["open"] is True
 
 
 MOVER = {**HELLO, "kinds": ["agents.move"]}       # a node that moves agents in for core (#board-eng [9487])
@@ -549,7 +573,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     and that machine's node moves it in and registers it with the job. Refused when core knows no machine, or no
     node there takes `agents.move`; the CLI follows the job, which isn't hidden."""
     c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
-    url = "/v1/workspaces/ws_1/agents/{}/move"
+    url = W + "/agents/{}:move"
     move = lambda handle, **body: c.post(url.format(handle), headers=james, json=body)    # noqa: E731
     said = lambda r: r.json()["error"]["message"]                                         # noqa: E731
 
@@ -570,21 +594,22 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     with node(c, mac):
         assert said(move("spark-triage")) == gone
     with node(c, mac, MOVER) as ws:
-        assert said(move("spark-triage", **{"from": "nixos"})).startswith("nixos's node isn't connected")
+        assert said(move("spark-triage", fromMachine={"value": "nixos"})).startswith("nixos's node isn't connected")
         r = move("spark-triage")
-        assert r.status_code == 201, r.text
-        job = r.json()
-        assert (job["kind"], job["machine"], job["requested_by"]) == ("agents.move", "studio", "james")
+        assert r.status_code == 200, r.text
+        job = r.json()["job"]
+        assert (job["kind"], job["machine"], requester(r.json())) == ("agents.move", {"value": "studio"}, "james")
         # core's session and folder for it, and the defaults for the settings of one that isn't registered
-        assert job["params"] == {"handle": "spark-triage", "session_id": "S-spark", "folder": "/Users/j/spark",
-                                 "dry_run": False, "model": None, "mcp": "board", "mcp_servers": [],
-                                 "mcp_records": [], "permissions": [], "signed": None}
-        jid = int(job["id"].split("_")[1])
+        assert job["params"] == {"agentsMove": {"handle": "spark-triage", "sessionId": "S-spark",
+                                                "folder": "/Users/j/spark", "dryRun": False, "mcp": "TOOLS_BOARD"}}
+        jid = int(job["id"]["value"].split("_")[1])
         cmd = command(ws)
         assert (cmd["id"], cmd["kind"], cmd["params"]["handle"]) == (jid, "agents.move", "spark-triage")
-        # the CLI follows it
-        got = c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()
-        assert (got["kind"], got["status"], got["taken_by"]) == ("agents.move", "running", "mac")
+        # the CLI follows it: the node on the stream took it
+        got = c.get(f"{W}/jobs/{job['id']['value']}", headers=james).json()["job"]
+        assert (got["kind"], got["state"]) == ("agents.move", "STATE_RUNNING")
+        taker = next(n for n in c.get(f"{W}/nodes", headers=james).json()["nodes"] if n["id"] == got["takenBy"])
+        assert taker["machine"] == {"value": "studio"} and taker["via"] == "VIA_STREAM"
         # the node moved it in (in the folder it found) and registers it with the job, as james
         r = c.put("/v1/node/agents/spark-triage/registration", headers=mac,
                   json={"job": jid, "machine": "studio", "folder": "~/spark", "client": "claude", "resident": True,
@@ -592,28 +617,27 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         assert r.status_code == 200, r.text
         assert (r.json()["machine"], r.json()["folder"], r.json()["resident"], r.json()["updated_by"]) == \
             ("studio", "~/spark", True, "james")
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    audit = audited(c, james)
     assert [a["action"] for a in audit[:2]] == ["agent.settings", "agent.move"]
     assert audit[0]["detail"]["job"] == jid and audit[1]["detail"] == {"handle": "spark-triage", "machine": "studio",
                                                                        "job": jid, "dry_run": False}
 
     # scene, registered on mini with its settings, moved from the machine named; `signed` passes unchanged
-    assert c.put(url.format("scene").replace("/move", "/registration"), headers=james,
-                 json={"machine": "mini", "folder": "~/scene", "model": "opus"}).status_code == 200
-    assert c.patch("/v1/workspaces/ws_1/agents/scene", headers=james,
-                   json={"permissions": ["Bash(ls:*)"]}).status_code == 200
-    assert c.put("/v1/workspaces/ws_1/extensions/claude.ai Linear/agents/scene", headers=james).status_code == 204
+    assert register(c, james, "scene", machine={"value": "mini"}, folder="~/scene", model="opus").status_code == 200
+    assert c.patch(f"{W}/agents/scene", headers=james,
+                   json={"changes": {"permissions": ["Bash(ls:*)"]}}).status_code == 200
+    assert c.post(f"{W}/agents/scene/extensions:grant", headers=james, json={"name": "claude.ai Linear"}).status_code == 200
     signed = {"device": "1A2B-3C4D-5E6F-7A8B", "payload": '{"op":"agents.move"}', "signature": "c2ln"}
     with node(c, mac, MOVER):
-        r = move("scene", **{"from": "studio"}, dry_run=True, signed=signed)
-    assert r.status_code == 201, r.text
-    params = r.json()["params"]
-    assert r.json()["machine"] == "studio" and params["dry_run"] is True and params["signed"] == signed
-    assert (params["folder"], params["model"], params["mcp"], params["mcp_servers"], params["permissions"]) == \
-        ("~/scene", "opus", "board", ["claude.ai Linear"], ["Bash(ls:*)"])
+        r = move("scene", fromMachine={"value": "studio"}, dryRun=True, signed=signed)
+    assert r.status_code == 200, r.text
+    params = r.json()["job"]["params"]["agentsMove"]
+    assert r.json()["job"]["machine"] == {"value": "studio"} and params["dryRun"] is True and params["signed"] == signed
+    assert (params["folder"], params["model"], params["mcp"], params["mcpServers"], params["permissions"]) == \
+        ("~/scene", "opus", "TOOLS_BOARD", ["claude.ai Linear"], ["Bash(ls:*)"])
     # only this route makes one: not a member's job
-    r = c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "agents.move", "machine": "studio",
-                                                                "params": {"handle": "scene"}})
+    r = c.post(f"{W}/jobs", headers=james, json={"job": {"kind": "agents.move", "machine": {"value": "studio"},
+                                                        "params": {"agentsMove": {"handle": "scene"}}}})
     assert r.status_code == 400
 
 
@@ -685,31 +709,30 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
     c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
     nixos = make_token(core["data"], "nixos", "agent")
     named_session(conn, cid)
-    url = "/v1/workspaces/ws_1/agents/spark-triage/move"
+    url = f"{W}/agents/spark-triage:move"
     said = lambda r: (r.status_code, r.json()["error"]["message"])     # noqa: E731
+    nixos_ = {"toMachine": {"value": "nixos"}}
 
     with node(c, mac, MOVER) as studio:
         # nixos's node isn't there; then it is, but nixos has no approved key to seal to
-        assert said(c.post(url, headers=james, json={"to": "nixos"})) == (409, (
+        assert said(c.post(url, headers=james, json=nixos_)) == (409, (
             "nixos's node isn't connected, or doesn't take agents.move: update it (`pointman upgrade` there)"))
         with node(c, nixos, NIXOS):
-            assert said(c.post(url, headers=james, json={"to": "nixos"})) == (409, (
+            assert said(c.post(url, headers=james, json=nixos_)) == (409, (
                 "nixos has no approved key to seal the conversation to: approve it (`pointman machine approve "
                 "nixos`)"))
         # a folder is for another machine's: on its own, an agent stays in its folder
         assert c.post(url, headers=james, json={"folder": "~/spark"}).status_code == 400
         approved_key(conn)
         with node(c, nixos, NIXOS) as there:
-            r = c.post(url, headers=james, json={"to": "nixos", "folder": "~/spark"})
-            assert r.status_code == 201, r.text
-            one = r.json()
-            j1 = int(one["id"].split("_")[1])
-            assert (one["machine"], one["requested_by"]) == ("studio", "james")
-            assert one["params"] == {"handle": "spark-triage", "session_id": "S-spark", "folder": "/Users/j/spark",
-                                     "dry_run": False, "model": None, "mcp": "board", "mcp_servers": [],
-                                     "mcp_records": [], "permissions": [], "signed": None, "to": "nixos",
-                                     "to_key": NIXOS_KEY,
-                                     "to_folder": "~/spark"}
+            r = c.post(url, headers=james, json={**nixos_, "folder": "~/spark"})
+            assert r.status_code == 200, r.text
+            one = r.json()["job"]
+            j1 = int(one["id"]["value"].split("_")[1])
+            assert (one["machine"], requester(r.json())) == ({"value": "studio"}, "james")
+            assert one["params"] == {"agentsMove": {
+                "handle": "spark-triage", "sessionId": "S-spark", "folder": "/Users/j/spark", "dryRun": False,
+                "mcp": "TOOLS_BOARD", "to": {"value": "nixos"}, "toKey": NIXOS_KEY, "toFolder": "~/spark"}}
             assert command(studio)["id"] == j1
             assert agent_moves.moving(conn) == {"spark-triage"}         # no wakes from here on
             # job 1 never registers: nixos's node does, with job 2
@@ -735,9 +758,9 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                 "model": None, "mcp": "board", "mcp_servers": [], "mcp_records": [], "permissions": [],
                 "signed": None, "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
             # the CLI follows both
-            got = c.get(f"/v1/workspaces/ws_1/jobs/{one['id']}", headers=james).json()
-            assert got["result"]["next"] == f"job_{second['id']}"
-            assert c.get(f"/v1/workspaces/ws_1/jobs/job_{second['id']}", headers=james).json()["machine"] == "nixos"
+            got = c.get(f"{W}/jobs/{one['id']['value']}", headers=james).json()["job"]
+            assert got["result"]["agentsMove"]["next"] == {"value": f"job_{second['id']}"}
+            assert c.get(f"{W}/jobs/job_{second['id']}", headers=james).json()["job"]["machine"] == {"value": "nixos"}
             assert command(there)["id"] == second["id"]
             assert agent_moves.moving(conn) == {"spark-triage"}         # still none while job 2 runs
 
@@ -749,7 +772,7 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                                                                                        "james")
             finish(c, nixos, second["id"])
             assert agent_moves.moving(conn) == set()
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    audit = audited(c, james)
     move = next(a for a in audit if a["action"] == "agent.move")
     assert move["detail"] == {"handle": "spark-triage", "machine": "studio", "to": "nixos", "job": j1,
                               "dry_run": False}
@@ -763,13 +786,13 @@ def test_no_second_job_unless_the_first_sent_the_conversation(core):
     nixos = make_token(core["data"], "nixos", "agent")
     named_session(conn, cid)
     approved_key(conn)
-    url = "/v1/workspaces/ws_1/agents/spark-triage/move"
+    url = f"{W}/agents/spark-triage:move"
 
     def move(**body) -> int:
         with node(c, mac, MOVER), node(c, nixos, NIXOS):
-            r = c.post(url, headers=james, json={"to": "nixos", **body})
-        assert r.status_code == 201, r.text
-        return int(r.json()["id"].split("_")[1])
+            r = c.post(url, headers=james, json={"toMachine": {"value": "nixos"}, **body})
+        assert r.status_code == 200, r.text
+        return int(r.json()["job"]["id"]["value"].split("_")[1])
 
     failed = move()
     c.patch(f"/api/requests/{failed}", headers=mac, json={"status": "running"})
@@ -793,7 +816,7 @@ def test_no_second_job_unless_the_first_sent_the_conversation(core):
     assert said[sizeless] == "@spark-triage not moved to nixos: its result doesn't say the sealed conversation's size"
     assert agent_moves.moving(conn) == set()
 
-    dry = move(dry_run=True)
+    dry = move(dryRun=True)
     finish(c, mac, dry, folder="/Users/j/spark", home="/Users/j")
     second = jobs(conn)[-1]
     assert (second["machine"], second["params"]["dry_run"], second["params"]["conversation"],
@@ -812,12 +835,12 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
 
     def second_job(dry_run: bool = False) -> int:
         with node(c, mac, MOVER), node(c, nixos, NIXOS) as there:
-            r = c.post("/v1/workspaces/ws_1/agents/spark-triage/move", headers=james,
-                       json={"to": "nixos", "dry_run": dry_run})
-            assert r.status_code == 201, r.text
+            r = c.post(f"{W}/agents/spark-triage:move", headers=james,
+                       json={"toMachine": {"value": "nixos"}, "dryRun": dry_run})
+            assert r.status_code == 200, r.text
             sealed = f"the conversation {dry_run}".encode()
             sha = hashlib.sha256(sealed).hexdigest()
-            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
+            finish(c, mac, int(r.json()["job"]["id"]["value"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
                    folder="/Users/j/spark", home="/Users/j", session_id="S-spark")
             return command(there)["id"]
 
@@ -836,7 +859,7 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 
     j2 = second_job()                                                   # cancelled from the apps: the same
-    assert c.post(f"/v1/workspaces/ws_1/jobs/job_{j2}/cancel", headers=james).status_code == 200
+    assert c.post(f"{W}/jobs/job_{j2}:cancel", headers=james).status_code == 200
     assert jobs(conn)[-1]["params"].get("back_from") == j2
 
     j2 = second_job(dry_run=True)                                       # a dry run moved nothing: none
@@ -860,12 +883,12 @@ def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     def second_job(dry_run: bool = False) -> int:
         """scene moved from studio to nixos: job 1 done, and job 2 taken by nixos's node."""
         with node(c, mac, MOVER), node(c, nixos, NIXOS) as there:
-            r = c.post("/v1/workspaces/ws_1/agents/scene/move", headers=james,
-                       json={"from": "studio", "to": "nixos", "dry_run": dry_run})
-            assert r.status_code == 201, r.text
+            r = c.post(f"{W}/agents/scene:move", headers=james,
+                       json={"fromMachine": {"value": "studio"}, "toMachine": {"value": "nixos"}, "dryRun": dry_run})
+            assert r.status_code == 200, r.text
             sealed = f"scene's conversation {dry_run}".encode()
             sha = hashlib.sha256(sealed).hexdigest()
-            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
+            finish(c, mac, int(r.json()["job"]["id"]["value"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
                    folder="/Users/j/scene", home="/Users/j")
             return command(there)["id"]
 
@@ -881,7 +904,7 @@ def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     r = token(j2)
     assert r.status_code == 200, r.text
     fresh = r.json()["token"]
-    assert c.get("/v1/me", headers={"Authorization": f"Bearer {fresh}"}).json()["handle"] == "scene"
+    assert c.get("/v1/me", headers={"Authorization": f"Bearer {fresh}"}).json()["me"]["handle"] == "scene"
     assert token(j2).status_code == 409                                 # once
     assert tokens() == [*old, f"move-scene-{j2}"]                       # the old ones still work meanwhile
     assert c.put("/v1/node/agents/scene/registration", headers=nixos,
@@ -895,8 +918,7 @@ def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     finish(c, nixos, j2, "failed")
     assert tokens() == [f"move-scene-{jobs(conn)[1]['id']}"]
     # done without registering it there (back on studio first): the same
-    c.put("/v1/workspaces/ws_1/agents/scene/registration", headers=james,
-          json={"machine": "studio", "folder": "~/scene"})
+    assert register(c, james, "scene", machine={"value": "studio"}, folder="~/scene").status_code == 200
     j2 = second_job()
     assert token(j2).status_code == 200
     finish(c, nixos, j2)
@@ -904,7 +926,7 @@ def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     # cancelled from the apps: the same
     j2 = second_job()
     assert token(j2).status_code == 200
-    assert c.post(f"/v1/workspaces/ws_1/jobs/job_{j2}/cancel", headers=james).status_code == 200
+    assert c.post(f"{W}/jobs/job_{j2}:cancel", headers=james).status_code == 200
     assert tokens() == [f"move-scene-{jobs(conn)[1]['id']}"]
     # a dry run takes none
     assert token(second_job(dry_run=True)).status_code == 403

@@ -495,14 +495,14 @@ def _what(plan: list[dict]) -> str:
     """What a setup card's calls do, in words: 'add opendesign, install opendesign'."""
     words = []
     for step in plan:
-        tail = step["path"].rsplit("/", 1)[-1]
-        if step["method"] == "PUT":
-            words.append(f"give it {step['path'].split('/')[-3]}")
-        elif tail == "install":
-            words.append(f"install {step['path'].split('/')[-2]}")
+        name, _, verb = step["path"].rsplit("/", 1)[-1].partition(":")   # a typed call's verb (dependencies.plan)
+        if verb == "grant":
+            words.append(f"give it {step['body']['name']}")
+        elif verb == "install":
+            words.append(f"install {name}")
         else:
             words.append(f"add {step['body']['repo']}" + (" (an unverified publisher's)"
-                                                          if step["body"].get("allow_unverified") else ""))
+                                                          if step["body"].get("allowUnverified") else ""))
     return ", ".join(words)
 
 
