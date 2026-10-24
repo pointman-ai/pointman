@@ -14,7 +14,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -25,6 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
+from ..env import env
 from . import audit, board, db, ext_scope, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 
@@ -256,7 +256,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     # MB_STREAM_TYPED=<file>: each frame is also made and checked through stream.proto's classes (typed/stream.py,
     # TYPES-6), and noted there, beside the dicts that go on the wire; off unless set (tests and audits)
     typed = None
-    if path := os.environ.get("MB_STREAM_TYPED"):
+    if path := env("STREAM_TYPED"):
         from ..typed import stream as typed_stream
         typed = SimpleNamespace(note=lambda msg, way: typed_stream.note(path, msg, way),
                                 events=lambda *a: typed_stream.note_events(path, *a))

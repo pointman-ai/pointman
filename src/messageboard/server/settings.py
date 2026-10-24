@@ -100,6 +100,8 @@ SETTINGS: tuple[Setting, ...] = (
       "are.", "storage"),
     # feature switches
     S("STREAM", "bool", "", "Serves the nodes' WebSocket stream at /v1/stream. Compose turns it on.", "switches"),
+    S("STREAM_TYPED", "path", None, "A file where core notes every stream frame it sends or takes, each also made and "
+      "checked through stream.proto's classes (tests and audits, TYPES-6). Unset, frames aren't checked.", "switches"),
     S("CORE_WAKES", "bool", "", "Core wakes agents itself, over the stream, when their machine's node takes "
       "`agent.wake`.", "switches"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
