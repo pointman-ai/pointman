@@ -5,8 +5,10 @@ are addresses (w1:t2:p3)."""
 import json
 
 import pytest
+from google.protobuf import json_format
 
 from messageboard.server import board, db, pane_agents
+from messageboard.typed.panes import Layout, windows_dict
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -56,19 +58,30 @@ def woken(env):
 
 
 def saved(env):
-    r = env["client"].get("/v1/workspaces/ws_1/layout", headers=env["james"]).json()
-    return r["version"], r["windows"]
+    """GetPaneLayout: James's layout's version and windows (panes.proto's)."""
+    r = env["client"].get("/v1/workspaces/ws_1/layout", headers=env["james"])
+    assert r.status_code == 200, r.text
+    return r.json()["layout"].get("version", 0), r.json()["layout"].get("windows")
+
+
+def version_of(c, headers) -> int:
+    return c.get("/v1/workspaces/ws_1/layout", headers=headers).json()["layout"].get("version", 0)
+
+
+def kept(windows: list[dict]) -> dict:
+    """Typed windows as core keeps a layout, the form pane_agents reads (typed/panes.py's windows_dict)."""
+    return {"windows": windows_dict([json_format.ParseDict(w, Layout.Window()) for w in windows])}
 
 
 def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     thread = f"thr_{woken['root']}"
-    c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
     text, err = call(c, scene, "open_pane", extension="github", pane="view",
                      target={"url": "https://github.com/pointman-ai/pointman/pull/42"})
     assert not err and "w1:t1:p2" in text and "@james" in text, text      # beside the thread it works in
     version, windows = saved(woken)
-    gh = windows[0]["tabs"][0]["root"]["children"][1]["pane"]
+    gh = windows[0]["tabs"][0]["root"]["split"]["children"][1]["pane"]
     assert version == 2 and gh == {"extension": "github", "open": "view", "opened_by": "scene",
                                    "target": {"url": "https://github.com/pointman-ai/pointman/pull/42"}}
     text, err = call(c, scene, "open_pane", terminal_of="@scene", at="w1:t1:p2", split="v")
@@ -81,7 +94,7 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     text, err = call(c, scene, "move_pane", pane="w1:t1:p3", to="t2")      # the terminal into the board's tab
     assert not err, text
     _, windows = saved(woken)
-    assert [x["address"] + " " + (x.get("kind") or x.get("extension")) for x in pane_agents.places({"windows": windows})] \
+    assert [x["address"] + " " + (x.get("kind") or x.get("extension")) for x in pane_agents.places(kept(windows))] \
         == ["w1:t1:p1 thread", "w1:t1:p2 github", "w1:t2:p1 project", "w1:t2:p2 terminal"]
     text, err = call(c, scene, "close_pane", pane="w1:t1:p2")
     assert not err, text
@@ -97,7 +110,7 @@ def test_read_layout_names_the_roadmap(woken):
     """A Project pane on every project's plan reads as the Roadmap, not a project being picked (thread 2141 [16126])."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     roadmap = {"pane": {"kind": "project", "roadmap": True}}
-    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(roadmap)["windows"]})
+    r = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(roadmap)["windows"]})
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "read_layout")
     assert not err and "w1:t1:p1 (Tab 1, in front): the Roadmap (every project's plan)" in text and "picking" not in text, text
@@ -107,16 +120,16 @@ def test_an_agent_opens_a_web_page_by_its_link(woken):
     """A page an agent made (a Spacesheep page), beside the thread, as the apps' own page pane (thread 6914)."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     thread = f"thr_{woken['root']}"
-    c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
     text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
     assert not err and "w1:t1:p2" in text, text
     _, windows = saved(woken)
-    assert windows[0]["tabs"][0]["root"]["children"][1]["pane"] == {
+    assert windows[0]["tabs"][0]["root"]["split"]["children"][1]["pane"] == {
         "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "thread": thread, "opened_by": "scene"}
     text, err = call(c, scene, "open_pane", page="http://spacesheep.dev/@james/explainer")
     assert err and "https://" in text, text
     # James opens links in his browser (app.links.open, thread 5404 [7152]): no page, the link instead
-    c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}})
+    assert c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}}).status_code == 200
     version, _ = saved(woken)
     text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
     assert err and "browser" in text and "post the link" in text, text
@@ -132,17 +145,17 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     pane = saved(woken)[1][0]["tabs"][0]["root"]["pane"]
     assert pane["extension"] == "github" and pane["opened_by"] == "scene"
     olive = make_token(woken["data"], "olive", "member", "human")             # another person: untouched
-    assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
+    assert version_of(c, olive) == 0
     # off for scene only, then for every agent (their settings: app.panes.blocked, app.panes.agents)
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene"]}})
-    assert r.json()["values"]["app.panes.blocked"] == ["@Scene"]           # kept as it came: core reads it leniently
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene"]}})
+    assert r.json()["config"]["values"]["app.panes.blocked"] == ["@Scene"]   # kept as it came: core reads it leniently
     text, err = call(c, scene, "read_layout")
     assert err and "turned off" in text
-    c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False,
-                                                                           "app.panes.blocked": None}})
+    assert c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False,
+                                                                                   "app.panes.blocked": None}}).status_code == 200
     text, err = call(c, scene, "open_pane", project="MB")
     assert err and "turned off" in text
-    c.put("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": None}})
+    assert c.patch("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": None}}).status_code == 200
     # a shell isn't opened by an agent: it's put there as a request James approves on his device
     text, err = call(c, scene, "open_pane", terminal_of="scene", at="p1")
     assert not err
@@ -172,15 +185,16 @@ def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
 
 def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
     call(c, scene, "open_pane", extension="linear", pane="board", target={"project": "ALA"})
-    events = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=james).json()["items"]
-    [e] = [e for e in events if e["type"] == "layout.updated"]
-    assert e["layout"]["updated_by"] == "scene"
+    page = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=james).json()
+    [e] = [e["layoutUpdated"] for e in page["events"] if "layoutUpdated" in e]
+    by = {m["id"]["value"]: m["handle"] for m in page["linked"]["members"]}
+    assert by[e["layout"]["updatedBy"]["value"]] == "scene"
     assert json.dumps(e["layout"]["windows"]).count('"opened_by": "scene"') == 1
     olive = make_token(woken["data"], "olive", "member", "human")
-    theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json()["items"]
-    assert not [e for e in theirs if e["type"] == "layout.updated"]          # never someone else's
+    theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json().get("events", [])
+    assert not [e for e in theirs if "layoutUpdated" in e]                 # never someone else's
 
 
 def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
@@ -197,7 +211,7 @@ def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
     general = int(channel_id(c, woken["james"], "general"))
     board.post(conn, general, olive_id, "@scene put my board up")             # the newer mention wins
     assert pane_agents.person_for(conn, woken["ids"]["scene"]) == olive_id
-    assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
+    assert version_of(c, olive) == 0
     bot = make_token(woken["data"], "helper", "member", "agent")                # an agent's mention doesn't count
     helper_id = conn.execute("SELECT id FROM members WHERE handle = 'helper'").fetchone()[0]
     board.post(conn, general, helper_id, "@scene over to you")
@@ -221,7 +235,7 @@ def test_a_panes_state_goes_both_ways(woken):
     assert pane["state"] == {"view": "timeline", "item": "MB-388", "filter": {"status": ["In progress"]}}
     # the person opens another card on the board: their app saves it, and the agent reads where they are
     pane["state"] = {"view": "board", "item": "MB-12"}
-    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": version, "windows": windows})
+    r = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": version, "windows": windows})
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "read_layout")
     assert not err and "project MB · board · MB-12 open" in text, text
@@ -233,7 +247,7 @@ def test_a_panes_state_goes_both_ways(woken):
         assert err, (bad, text)
     windows = saved(woken)[1]
     windows[0]["tabs"][0]["root"]["pane"]["state"] = {"x": "y" * 5000}
-    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": saved(woken)[0], "windows": windows})
+    r = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": saved(woken)[0], "windows": windows})
     assert r.status_code == 400 and "state" in r.text
     audit = woken["conn"].execute("SELECT action FROM audit WHERE action = 'layout.updated'").fetchall()
     assert len(audit) == 2

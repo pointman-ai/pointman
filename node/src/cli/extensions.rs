@@ -30,9 +30,10 @@ use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
 
 use super::api::{self, Card, Core};
-use super::mcp_servers::{self, McpShape};
+use super::mcp_servers::{self, text, word, Catalogue, McpShape};
 use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
+use super::typed;
 use super::Board;
 use crate::config;
 use crate::extensions::manifest::Manifest;
@@ -180,29 +181,33 @@ impl<'a> Node<'a> {
         Ok((core, ws.as_str()))
     }
 
-    /// A call as this node; what core refused is said as RemoteAdmin's SystemExit says it.
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+    /// A typed call as this node, in its workspace; what core refused is said as RemoteAdmin's SystemExit says it
+    /// (`server: …`).
+    fn call(&self, method: &str, mut req: Value) -> Result<Value> {
         let (core, ws) = self.get()?;
-        let path = path.replace("{ws}", ws);
-        core.call(method, &path, body).map_err(|e| said(server_said(&e, method, &path)))
+        req["workspace"] = json!({"value": ws});
+        typed::call(core, method, req).map_err(|e| said(format!("{e:#}")))
     }
 
     /// The workspace's catalogue.
-    fn extensions(&self) -> Result<Vec<Value>> {
+    fn extensions(&self) -> Result<Catalogue> {
         let (core, ws) = self.get()?;
         mcp_servers::catalogue(core, ws)
     }
 
-    /// `POST …/extensions`: a repo's release into the workspace's catalogue. One the marketplace lists as a
-    /// community publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once
-    /// the person approves it on their device ([`add_unverified`]), since this node's token can't.
+    /// CreateExtension: a repo's release into the workspace's catalogue. One the marketplace lists as a community
+    /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once the
+    /// person approves it on their device ([`add_unverified`]), since this node's token can't.
     fn add_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
-        let (path, body) = (format!("/v1/workspaces/{ws}/extensions"), json!({"repo": repo, "tag": tag}));
+        let mut req = json!({"workspace": {"value": ws}, "repo": repo});
+        if let Some(t) = tag {
+            req["tag"] = json!(t);
+        }
         let (status, got) =
-            core.request("POST", &path, Some(&body), &[]).map_err(|e| said(server_said(&e, "POST", &path)))?;
+            typed::send(core, "ExtensionService.CreateExtension", req.clone()).map_err(|e| said(format!("{e:#}")))?;
         match status {
-            409 if got["code"] == "unverified_publisher" => add_unverified(self.board, &got, body),
+            409 if got["code"] == "unverified_publisher" => add_unverified(self.board, &got, req),
             400.. => Err(said(format!("server: {}", s(&got["message"])))),
             _ => Ok(got),
         }
@@ -218,33 +223,34 @@ impl<'a> Node<'a> {
         let mut open: Option<(Instant, Vec<Value>)> = None;
         let mut get = |job: &str| -> Result<Value> {
             if open.as_ref().is_none_or(|(at, _)| at.elapsed() >= FOLLOW_TICK / 2) {
-                let page = self.call("GET", "/v1/workspaces/{ws}/jobs?status=open&limit=200", None)?;
-                open = Some((Instant::now(), items(&page["items"]).to_vec()));
+                let page = self.call("JobService.ListJobs", json!({"open": true, "page": {"limit": 200}}))?;
+                open = Some((Instant::now(), items(&page["jobs"]).to_vec()));
             }
-            if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| j["id"] == job)) {
+            if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| text(&j["id"]) == job)) {
                 return Ok(j.clone());
             }
-            let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(job));
-            self.call("GET", &path, None)
+            Ok(self.call("JobService.GetJob", json!({"job": {"value": job}}))?["job"].take())
         };
         let mut out = std::io::stdout();
         nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out, done)
     }
 
-    /// A fresh report from `machine`'s node: a `health.check` job (`POST …/health/check`), waited for until it's
-    /// done, since a report from before core's last deploy says the node is up to date when it isn't (ttystay,
-    /// thread 9175 [13210]). Why there's none, when there isn't.
+    /// A fresh report from `machine`'s node: a `health.check` job (CheckHealth), waited for until it's done, since a
+    /// report from before core's last deploy says the node is up to date when it isn't (ttystay, thread 9175
+    /// [13210]). Why there's none, when there isn't.
     fn check(&self, machine: &str) -> std::result::Result<(), String> {
-        let asked = json!({"machine": machine});
-        let jobs = self.call("POST", "/v1/workspaces/{ws}/health/check", Some(&asked)).map_err(|e| format!("{e:#}"))?;
-        let job = items(&jobs).iter().find(|j| j["machine"] == machine).map(|j| py(&j["job"]));
-        let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(&job.ok_or("core sent it no check")?));
+        let asked = json!({"machine": {"value": machine}});
+        let jobs = self.call("HealthService.CheckHealth", asked).map_err(|e| format!("{e:#}"))?;
+        let job = items(&jobs["jobs"]).iter().find(|j| text(&j["machine"]) == machine).map(|j| text(&j["job"]));
+        let job = json!({"job": {"value": job.ok_or("core sent it no check")?}});
         let until = Instant::now() + CHECK_WAIT;
         loop {
-            let j = self.call("GET", &path, None).map_err(|e| format!("{e:#}"))?;
-            match j["status"].as_str().unwrap_or_default() {
-                "done" => return Ok(()),
-                "failed" | "cancelled" => return Err(format!("its check {}: {}", s(&j["status"]), s(&j["message"]))),
+            let j = self.call("JobService.GetJob", job.clone()).map_err(|e| format!("{e:#}"))?["job"].take();
+            match j["state"].as_str().unwrap_or_default() {
+                "STATE_DONE" => return Ok(()),
+                "STATE_FAILED" | "STATE_CANCELLED" => {
+                    return Err(format!("its check {}: {}", word(&j["state"], "STATE_"), s(&j["message"])))
+                }
                 _ if Instant::now() >= until => {
                     return Err(format!("it didn't check again within {} s", CHECK_WAIT.as_secs()))
                 }
@@ -253,26 +259,24 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
-    /// `nodes` (`"all"`, or names), as (node, job).
-    fn install(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
+    /// InstallExtension (thread 10562 [10804]): core's job for each node `nodes` names (none: every node), as
+    /// (node, job).
+    fn install(&self, ext: &str, nodes: &[String], want: Option<&str>) -> Result<Vec<(String, String)>> {
         Ok(jobs_of(&self.install_answer(ext, nodes, want)?))
     }
 
     /// [`Node::install`], core's answer whole: its `needs` too (AP4, MB-402), what the extension depends on.
-    fn install_answer(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Value> {
-        let mut body = json!({"nodes": nodes});
+    fn install_answer(&self, ext: &str, nodes: &[String], want: Option<&str>) -> Result<Value> {
+        let mut req = on_nodes(ext, nodes);
         if let Some(w) = want {
-            body["want"] = json!(w);
+            req["want"] = json!(w);
         }
-        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::api::part(ext));
-        self.call("POST", &path, Some(&body))
+        self.call("ExtensionService.InstallExtension", req)
     }
 
-    /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Node::install`].
-    fn uninstall(&self, ext: &str, nodes: &Value) -> Result<Vec<(String, String)>> {
-        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::api::part(ext));
-        Ok(jobs_of(&self.call("POST", &path, Some(&json!({"nodes": nodes})))?))
+    /// UninstallExtension: as [`Node::install`].
+    fn uninstall(&self, ext: &str, nodes: &[String]) -> Result<Vec<(String, String)>> {
+        Ok(jobs_of(&self.call("ExtensionService.UninstallExtension", on_nodes(ext, nodes))?))
     }
 
     /// Core's jobs as `Sent`s to follow, leaving out this node's (done here already).
@@ -294,19 +298,28 @@ fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
     Ok((core, ws))
 }
 
+/// A request for one extension on the nodes `nodes` names (none: every node, ones that join later too).
+fn on_nodes(ext: &str, nodes: &[String]) -> Value {
+    let mut req = json!({"extension": {"value": ext}});
+    if !nodes.is_empty() {
+        req["nodes"] = nodes.iter().map(|n| json!({"value": n})).collect();
+    }
+    req
+}
+
 /// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]):
 /// the marketplace's warning, then the "this acts as you" card on the person's device, so an agent running
 /// `pointman add` can't add one on its own, and core adds it with `allow_unverified` as them. Never without the card.
-fn add_unverified(board: &Board, refused: &Value, mut body: Value) -> Result<Value> {
+fn add_unverified(board: &Board, refused: &Value, mut req: Value) -> Result<Value> {
     let (publisher, repo) = (s(&refused["publisher"]), s(&refused["repo"]));
     eprintln!("{}", unverified_warning(publisher, repo));
     let card =
         Card::new(format!("Add {repo}, from {publisher}, an unverified publisher, to the workspace's extensions"), 1)
             .route("POST", "/v1/workspaces/{ws}/extensions");
     let (core, ws) = as_you(board, card, "adding an unverified publisher's extension")?;
-    body["allow_unverified"] = json!(true);
-    let path = format!("/v1/workspaces/{ws}/extensions");
-    core.call("POST", &path, Some(&body)).map_err(|e| said(server_said(&e, "POST", &path)))
+    req["workspace"] = json!({"value": ws});
+    req["allowUnverified"] = json!(true);
+    typed::call(&core, "ExtensionService.CreateExtension", req).map_err(|e| said(format!("{e:#}")))
 }
 
 /// What's said before a community publisher's extension is added: the marketplace's own warning.
@@ -335,25 +348,24 @@ fn reported(at: &Value) -> String {
     }
 }
 
-/// Core's answer to an install or uninstall, `{extension, jobs: [{machine, job}]}`: (node, job) each.
+/// Core's answer to an install or uninstall (its `jobs`, or a dependency's): (node, job) each.
 fn jobs_of(answer: &Value) -> Vec<(String, String)> {
-    items(&answer["jobs"]).iter().map(|j| (s(&j["machine"]).to_string(), py(&j["job"]))).collect()
+    items(&answer["jobs"]).iter().map(|j| (text(&j["machine"]).to_string(), text(&j["job"]).to_string())).collect()
 }
 
-/// The workspace's nodes (`GET …/nodes`, with this node's token), to pick `--nodes` from.
+/// The workspace's nodes (ListNodes, with this node's token), to pick `--nodes` from.
 fn workspace_nodes(here: &Here) -> Result<Vec<Value>> {
     let core = here.board.core(None)?;
     let ws = here.board.workspace()?;
-    Ok(items(&core.get(&format!("/v1/workspaces/{ws}/nodes"))?).to_vec())
+    typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"value": ws}}), "nodes")
 }
 
-/// Where a change reaches, from `--nodes` (thread 10562 [10776]): this machine's node, done here, and what core
-/// is asked to send jobs to, `"all"` or the other nodes named. A node named that's offline or that core doesn't
-/// know says so on its own line and counts against the command; with `all`, one that's offline gets nothing
-/// now and doesn't.
+/// Where a change reaches, from `--nodes` (thread 10562 [10776]): this machine's node, done here, and the nodes core
+/// is asked to send jobs to, none named for every node. A node named that's offline or that core doesn't know says
+/// so on its own line and counts against the command; with `all`, one that's offline gets nothing now and doesn't.
 struct Reach {
     here: bool,
-    send: Option<Value>,
+    send: Option<Vec<String>>,
     bad: usize,
 }
 
@@ -372,25 +384,11 @@ fn reach(here: &Here, pick: &Pick) -> Result<Reach> {
         }
     }
     r.send = match pick {
-        Pick::All => Some(json!(nodes::ALL)),
+        Pick::All => Some(vec![]),
         _ if others.is_empty() => None,
-        _ => Some(json!(others)),
+        _ => Some(others),
     };
     Ok(r)
-}
-
-/// What core refused, as RemoteAdmin says it: "server: <core's message>" (api::Core says "<method> <path>:
-/// <status> <message>"). Not reaching it is said as it is.
-fn server_said(e: &anyhow::Error, method: &str, path: &str) -> String {
-    let text = e.to_string();
-    let detail = text
-        .strip_prefix(&format!("{method} {path}: "))
-        .and_then(|rest| rest.split_once(' '))
-        .filter(|(status, _)| status.len() == 3 && status.parse::<u16>().is_ok());
-    match detail {
-        Some((_, d)) => format!("server: {d}"),
-        None => text,
-    }
 }
 
 // ------------------------------------------------------------------------------- core's bytes
@@ -421,6 +419,11 @@ impl Answer {
 
     fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+
+    /// Its JSON read as `method`'s typed answer.
+    fn typed(&self, method: &str) -> Result<Value> {
+        typed::answer(typed::door_of(method)?, &self.json())
     }
 
     /// Core's `{"error": {…}}` in it, or an empty object (extensions.py's `_error`).
@@ -466,24 +469,49 @@ impl Raw {
             if body { r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(unreachable)? } else { vec![] };
         Ok(Answer { status: r.status().as_u16(), headers: r.headers().clone(), body: bytes })
     }
+
+    /// A typed list call within `timeout`, `req` its path's fields: each page's `list`, every page, or core's answer
+    /// to the one it didn't give (a 404: not in the catalogue).
+    fn every(
+        &self,
+        method: &str,
+        req: &Value,
+        list: &str,
+        timeout: Duration,
+    ) -> Result<std::result::Result<Vec<Value>, Answer>> {
+        let (path, _) = typed::route(typed::door_of(method)?, req, &[])?;
+        let (mut out, mut after) = (vec![], None::<String>);
+        loop {
+            let query = api::query(&after.iter().map(|a| ("after", a.as_str())).collect::<Vec<_>>());
+            let r = self.get(&format!("{path}{query}"), timeout, true)?;
+            if r.status != 200 {
+                return Ok(Err(r));
+            }
+            let page = r.typed(method)?;
+            out.extend(items(&page[list]).iter().cloned());
+            match page["page"]["next"].as_str() {
+                Some(next) if after.as_deref() == Some(next) => bail!("{method}: core gave page {next} twice"),
+                Some(next) => after = Some(next.to_string()),
+                None => return Ok(Ok(out)),
+            }
+        }
+    }
 }
 
-/// Core's newest version of every extension this node may install, with its name (cli.py's `_catalogue`): {id:
-/// (name, version)}.
+/// Core's newest version of every extension this node may install (ListPackages), with its name (cli.py's
+/// `_catalogue`): {id: (name, version)}.
 fn catalogue(raw: &Raw) -> Result<BTreeMap<String, (String, String)>> {
-    let r = raw.get("/v1/extensions", Duration::from_secs(60), true)?;
-    if r.status != 200 {
-        return Err(Fail::Unreachable(format!(
-            "{} for /v1/extensions: {}",
-            r.status,
-            api::error_message(&r.text(300))
-        ))
-        .into());
-    }
-    Ok(items(&r.json())
+    let packages = match raw.every("PackageService.ListPackages", &json!({}), "packages", Duration::from_secs(60))? {
+        Ok(p) => p,
+        Err(r) => {
+            let why = api::error_message(&r.text(300));
+            return Err(Fail::Unreachable(format!("{} for core's packages: {why}", r.status)).into());
+        }
+    };
+    Ok(packages
         .iter()
         .filter_map(|e| {
-            let id = e["id"].as_str().filter(|s| !s.is_empty())?.to_string();
+            let id = Some(text(&e["id"])).filter(|s| !s.is_empty())?.to_string();
             let version = e["version"].as_str().filter(|v| !v.is_empty())?.to_string();
             let name = e["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_string();
             Some((id, (name, version)))
@@ -869,28 +897,33 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
     if !is_range(want) {
         bail!("bad version range {}", repr(want));
     }
-    let r = raw.get(&format!("/v1/extensions/{id}/versions"), Duration::from_secs(30), true)?;
-    if r.status == 404 {
-        return Err(Fail::NotInCatalogue(format!("{id} isn't in core's catalogue")).into());
-    }
-    if r.status != 200 {
-        bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200));
-    }
-    let answer = r.json();
-    let have: Vec<String> = strings(answer.get("versions")).into_iter().filter(|v| version::valid(v)).collect();
+    let versions = match package_versions(raw, id)? {
+        Ok(v) => v,
+        Err(r) if r.status == 404 => return Err(Fail::NotInCatalogue(format!("{id} isn't in core's catalogue")).into()),
+        Err(r) => bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200)),
+    };
+    let approved = versions.iter().filter(|v| v["state"] == "STATE_APPROVED").map(|v| s(&v["version"]));
+    let have: Vec<String> = approved.filter(|v| version::valid(v)).map(str::to_string).collect();
     if let Some(v) = have.iter().find(|v| in_range(v, want)) {
         return Ok(Some(v.clone()));
     }
     // only a version an owner hasn't allowed yet is in it (AP6, MB-404): said as it is, and never asked for again
-    if let Some(h) = held(&answer, Some(want), None) {
+    if let Some(h) = held(&versions, Some(want), None) {
         return Err(said(h.line(id)));
     }
     bail!("core has no {id} {want}: it has {}", if have.is_empty() { "none".into() } else { have.join(", ") })
 }
 
+/// A package's versions (ListPackageVersions), newest first: approved ones, and newer ones that wait for an owner's
+/// OK; or core's answer when it gave none (a 404: not in the catalogue).
+fn package_versions(raw: &Raw, id: &str) -> Result<std::result::Result<Vec<Value>, Answer>> {
+    let req = json!({"package": {"value": id}});
+    raw.every("PackageService.ListPackageVersions", &req, "versions", Duration::from_secs(30))
+}
+
 /// A newer version of a profile that core holds until an owner allows it, because it asks for more than the one
-/// approved (AP6, MB-404; thread 7431 [13456]): in `GET /v1/extensions/{id}/versions`' `pending`, beside the
-/// approved `versions`, which are all that's installed or upgraded to meanwhile.
+/// approved (AP6, MB-404; thread 7431 [13456]): a package's version that's `STATE_PENDING`, beside the approved
+/// ones, which are all that's installed or upgraded to meanwhile.
 #[derive(Debug, PartialEq)]
 struct Held {
     version: String,
@@ -911,23 +944,24 @@ impl Held {
     }
 }
 
-/// The newest held version in a versions answer within `want` (none, or "": any) and newer than `past`, if any.
-fn held(answer: &Value, want: Option<&str>, past: Option<&str>) -> Option<Held> {
+/// The newest held version among a package's `versions` within `want` (none, or "": any) and newer than `past`, if
+/// any.
+fn held(versions: &[Value], want: Option<&str>, past: Option<&str>) -> Option<Held> {
     let fits = |v: &str| {
         version::valid(v)
             && want.is_none_or(|w| w.is_empty() || in_range(v, w))
             && past.is_none_or(|p| version::cmp(v, p).is_gt())
     };
-    let p = items(&answer["pending"])
+    let p = versions
         .iter()
-        .filter(|p| fits(s(&p["version"])))
+        .filter(|p| p["state"] == "STATE_PENDING" && fits(s(&p["version"])))
         .max_by(|a, b| version::cmp(s(&a["version"]), s(&b["version"])))?;
     let added = &p["added"];
     let mut asks = vec![];
     for (key, what) in [("dependencies", "dependency"), ("rules", "rule"), ("capabilities", "capability")] {
         asks.extend(strings(added.get(key)).into_iter().map(|x| format!("{x} ({what})")));
     }
-    if p["persona_changed"] == true {
+    if p["personaChanged"] == true {
         asks.push("changes to its persona or skills".into());
     }
     Some(Held { version: s(&p["version"]).to_string(), asks })
@@ -935,11 +969,10 @@ fn held(answer: &Value, want: Option<&str>, past: Option<&str>) -> Option<Held> 
 
 /// The newest held version of `id` within `want` and newer than `past` (AP6, MB-404), from core.
 fn held_now(raw: &Raw, id: &str, want: Option<&str>, past: &str) -> Result<Option<Held>> {
-    let r = raw.get(&format!("/v1/extensions/{id}/versions"), Duration::from_secs(30), true)?;
-    match r.status {
-        200 => Ok(held(&r.json(), want, Some(past))),
-        404 => Ok(None),
-        status => bail!("core didn't say {id}'s versions: {status} {}", r.text(200)),
+    match package_versions(raw, id)? {
+        Ok(versions) => Ok(held(&versions, want, Some(past))),
+        Err(r) if r.status == 404 => Ok(None),
+        Err(r) => bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200)),
     }
 }
 
@@ -1308,8 +1341,8 @@ pub fn add(a: AddArgs) -> Result<()> {
         // an MCP server, an extension of kind `mcp` (thread 10562 [10785]): no --nodes keeps where it is
         let nodes = match asked {
             Pick::Here => None,
-            Pick::All => Some(json!(nodes::ALL)),
-            Pick::Named(n) => Some(json!(n)),
+            Pick::All => Some(vec![]),
+            Pick::Named(n) => Some(n),
         };
         mcp_servers::precheck(&a.mcp).unwrap_or_else(|e| exit(format!("pointman add: {e:#}")));
         return mcp_servers::add(&here.board, &a.spec, &a.mcp, nodes).or_else(|e| exit(said(e)));
@@ -1344,7 +1377,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     }
     let node = Node::new(&here.board);
     let (name, want) = match github(spec) {
-        Some((o, r)) => (s(&node.add_extension(&format!("{o}/{r}"), None)?["id"]).to_string(), None),
+        Some((o, r)) => (text(&node.add_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
     if crate::clients::named(&name).is_some() {
@@ -1356,8 +1389,8 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     let mut listed = catalogue(&raw)?;
     if !listed.contains_key(&name) {
         let known = node.extensions()?;
-        let entry = known.iter().find(|e| e["id"] == name.as_str());
-        if let Some(e) = entry.filter(|e| e["runs_in"] == "core") {
+        let entry = known.get(&name);
+        if let Some(e) = entry.filter(|e| e["runsIn"] == "RUNS_IN_CORE") {
             sign_in_in_core(&here.board, e)?;
             return Ok(false);
         }
@@ -1399,7 +1432,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     } else if let Some((got, _)) = local.as_ref().filter(|(got, _)| !got.dependencies.is_empty()) {
         // on this node alone, and it's here now: core says what its dependencies need here, and sees to the required
         // ones (AP4, MB-402). Its needs are its dependencies', so one with none isn't asked about.
-        match node.install_answer(got.id(), &json!([here.board.name]), want.as_deref()) {
+        match node.install_answer(got.id(), std::slice::from_ref(&here.board.name), want.as_deref()) {
             Ok(answer) => needs = items(&answer["needs"]).to_vec(),
             Err(e) => {
                 println!("{e}");
@@ -1446,10 +1479,10 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
     let mut bad = 0;
     let (mut also, mut optional, mut you) = (vec![], vec![], vec![]);
     for n in needs {
-        let (id, state) = (s(&n["id"]), s(&n["state"]));
+        let (id, state) = (text(&n["id"]), word(&n["state"], "STATE_"));
         let name = n["name"].as_str().filter(|x| !x.is_empty()).unwrap_or(id);
         let why = n["why"].as_str().filter(|x| !x.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default();
-        let machines: Vec<String> = items(&n["machines"]).iter().map(|m| s(m).to_string()).collect();
+        let machines: Vec<String> = items(&n["machines"]).iter().map(|m| text(m).to_string()).collect();
         // what `pointman add` takes for it: the marketplace's repo when core found one there, as its install line has
         let add = n["repo"].as_str().filter(|r| !r.is_empty()).unwrap_or(id);
         let jobs = jobs_of(n);
@@ -1467,7 +1500,7 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             also.push(format!("Also added to the workspace: {name}, which {title} needs{why}"));
         }
         let on = if machines.is_empty() { String::new() } else { format!(" on {}", and(&machines)) };
-        match state {
+        match state.as_str() {
             "ok" | "" => {}
             "unsupported" if n["required"] != true => optional.push(format!("Optional: {name}{why} doesn't run{on}")),
             _ if n["required"] != true => {
@@ -1624,24 +1657,24 @@ fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
     Ok(bad + node.follow(sent, None)? > 0)
 }
 
-/// `pointman add github`: it runs in core for the whole workspace, so adding it is signing it in, as you: that
-/// one asks on your device.
+/// `pointman add github`: it runs in core for the whole workspace, so adding it is signing it in (CreateSignIn), as
+/// you: that one asks on your device.
 fn sign_in_in_core(board: &Board, ext: &Value) -> Result<()> {
     let name = py(&ext["name"]);
-    if ext["state"] == "ready" {
+    if ext["state"] == "STATE_READY" {
         println!("{name} runs in core, for the whole workspace, and it's ready");
         return Ok(());
     }
-    let card = Card::new(format!("Sign {name} in, for the whole workspace"), 1)
-        .route("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in");
+    let card = Card::new(format!("Sign {name} in, for the whole workspace"), 1).route("POST", mcp_servers::SIGN_IN);
     let (core, ws) = as_you(board, card, "signing it in")?;
-    let path = format!("/v1/workspaces/{ws}/extensions/{}/sign-in", super::api::part(s(&ext["id"])));
-    let got = core.call("POST", &path, Some(&json!({}))).map_err(|e| said(server_said(&e, "POST", &path)))?;
+    let req = mcp_servers::sign_in_request(&ws, text(&ext["id"]), &[]);
+    let got = typed::call(&core, "ExtensionSignInService.CreateSignIn", req).map_err(|e| said(format!("{e:#}")))?;
+    let got = &got["signIn"];
     match got["url"].as_str().filter(|u| !u.is_empty()) {
         Some(url) => println!("{name} runs in core, for the whole workspace. Sign it in: {url}"),
         None => {
-            let error = got["error"].as_str().unwrap_or_default();
-            println!("{}", format!("{name} runs in core: its sign-in is {} {error}", py(&got["state"])).trim_end())
+            let (state, error) = (word(&got["state"], "STATE_"), got["error"].as_str().unwrap_or_default());
+            println!("{}", format!("{name} runs in core: its sign-in is {state} {error}").trim_end())
         }
     }
     Ok(())
@@ -1654,13 +1687,13 @@ fn sign_in_in_core(board: &Board, ext: &Value) -> Result<()> {
 /// that joins later. No `--nodes`: every node.
 pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
     let nodes = match nodes::pick_all(nodes_given).unwrap_or_else(|e| exit(format!("pointman sign-in: {e}"))) {
-        Pick::Named(n) => json!(n),
-        _ => json!(nodes::ALL),
+        Pick::Named(n) => n,
+        _ => vec![],
     };
     let board = super::board()?;
     let card = mcp_servers::sign_in_card(name, &nodes);
     let (core, ws) = as_you(&board, card, "`pointman sign-in`").unwrap_or_else(|e| exit(e));
-    mcp_servers::sign_in(&core, &ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
+    mcp_servers::sign_in(&core, &ws, name, &nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
 }
 
 // ------------------------------------------------------------------------------- pointman upgrade
@@ -1885,16 +1918,17 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
     } else {
         let mut runs: Vec<String> = core
             .extensions()?
+            .extensions
             .iter()
-            .filter(|e| items(&e["nodes"]).iter().any(|n| n["machine"] == node))
-            .map(|e| s(&e["id"]).to_string())
+            .filter(|e| items(&e["nodes"]).iter().any(|n| text(&n["machine"]) == node))
+            .map(|e| text(&e["id"]).to_string())
             .collect();
         runs.sort();
         runs
     };
     let mut sent = Vec::new();
     for name in &names {
-        let jobs = core.install(name, &json!([node]), None)?;
+        let jobs = core.install(name, &[node.to_string()], None)?;
         sent.extend(jobs.into_iter().map(|(n, job)| Sent { node: n, doing: format!("upgrading {name}"), job }));
     }
     if !asked.is_empty() {
@@ -1902,29 +1936,28 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
     }
     // whether its node is behind is the node's own call, so it's asked again now
     let fresh = core.check(node);
-    let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::api::part(node));
-    let health: Vec<Value> =
-        items(&core.call("GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
+    let health = core.call("HealthService.ListHealth", json!({"machine": {"value": node}}))?;
+    let health: Vec<&Value> = items(&health["health"]).iter().filter(|n| text(&n["machine"]) == node).collect();
     let part = health.iter().flat_map(|n| items(&n["parts"])).find(|p| p["id"] == "node");
     if health.is_empty() {
         println!("{node}: its node hasn't reported its health, so it isn't updated from here: pointman upgrade on it");
         return Ok(sent);
     }
-    let Some(part) = part.filter(|p| items(&p["needs"]).iter().any(|n| n == "update")) else {
+    let Some(part) = part.filter(|p| items(&p["needs"]).iter().any(|n| n == "ACTION_UPDATE")) else {
         match fresh {
             Ok(()) => println!("{node}: its node is up to date (it checked just now)"),
             Err(why) => println!(
                 "{node}: its node was up to date when it reported, at {} UTC, but {why}: pointman upgrade on it to be sure",
-                reported(&health[0]["reported_at"])
+                reported(&health[0]["reportedAt"])
             ),
         }
         return Ok(sent);
     };
-    let fix = json!({"items": [{"machine": node, "part": "node", "action": "update", "force": false}]});
-    let jobs = core.call("POST", "/v1/workspaces/{ws}/health/fix", Some(&fix))?;
-    let [job] = items(&jobs) else { bail!("core answered {} jobs for one fix", items(&jobs).len()) };
+    let fix = json!({"machine": {"value": node}, "part": "node", "action": "ACTION_UPDATE", "force": false});
+    let jobs = core.call("HealthService.FixHealth", json!({"fixes": [fix]}))?;
+    let [job] = items(&jobs["jobs"]) else { bail!("core answered {} jobs for one fix", items(&jobs["jobs"]).len()) };
     let doing = format!("updating its node {} → {}", first7(or_q(&part["version"])), first7(or_q(&part["latest"])));
-    sent.push(Sent { node: node.to_string(), doing, job: py(&job["job"]) });
+    sent.push(Sent { node: node.to_string(), doing, job: text(&job["job"]).to_string() });
     Ok(sent)
 }
 
@@ -1941,7 +1974,7 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
     let core = here.board.core(None)?;
     let ws = here.board.workspace()?;
     let catalogue = mcp_servers::catalogue(&core, &ws).unwrap_or_else(|e| exit(format!("pointman remove: {e:#}")));
-    if catalogue.iter().any(|e| e["id"] == name.as_str() && mcp_servers::is_mcp(e)) {
+    if catalogue.get(name).is_some_and(mcp_servers::is_mcp) {
         if !a.nodes.nodes.is_empty() {
             exit(format!(
                 "pointman remove {name}: an MCP server goes from every node. To narrow where it runs: pm add {name} \
@@ -2032,18 +2065,18 @@ pub fn list(a: ListArgs) -> Result<()> {
     let ws = here.board.workspace()?;
     let every = mcp_servers::catalogue(&core, &ws)?;
     if pick == Pick::All {
-        let (mcp, rest): (Vec<&Value>, Vec<&Value>) = every.iter().partition(|e| mcp_servers::is_mcp(e));
+        let (mcp, rest): (Vec<&Value>, Vec<&Value>) = every.extensions.iter().partition(|e| mcp_servers::is_mcp(e));
         let rest: Vec<Value> = rest.into_iter().cloned().collect();
-        let mut lines = super::admin::integration_lines(&rest);
-        lines.extend(mcp_servers::list_lines(&mcp));
+        let mut lines = super::admin::integration_lines(&rest, &|ids| every.agents(ids));
+        lines.extend(mcp_servers::list_lines(&mcp, &every));
         println!(
             "{}",
             if lines.is_empty() { "no extensions yet: pointman add <name>".to_string() } else { lines.join("\n") }
         );
         return Ok(());
     }
-    let listed = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
-    for n in nodes::targets(&pick, &here.board.name, items(&listed)) {
+    let listed = typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"value": ws}}), "nodes")?;
+    for n in nodes::targets(&pick, &here.board.name, &listed) {
         if n.here {
             println!("{}:", n.name);
             list_here(&here)?;
@@ -2057,7 +2090,7 @@ pub fn list(a: ListArgs) -> Result<()> {
             nodes::Reach::Offline => println!("{}: offline; as it last reported", n.name),
             nodes::Reach::Online => println!("{}:", n.name),
         }
-        for line in node_rows(&every, &n.name) {
+        for line in node_rows(&every.extensions, &n.name) {
             println!("{line}");
         }
     }
@@ -2068,9 +2101,9 @@ pub fn list(a: ListArgs) -> Result<()> {
 fn node_rows(every: &[Value], node: &str) -> Vec<String> {
     let mut rows = vec![];
     for e in every {
-        for n in items(&e["nodes"]).iter().filter(|n| n["machine"] == node || n["node"] == node) {
+        for n in items(&e["nodes"]).iter().filter(|n| text(&n["machine"]) == node) {
             let version = if mcp_servers::is_mcp(e) { "mcp" } else { or_q(&n["version"]) };
-            rows.push(format!("  {:<14} {:<10} {}", s(&e["id"]), version, or_q(&n["state"])));
+            rows.push(format!("  {:<14} {:<10} {}", text(&e["id"]), version, or_q(&n["state"])));
         }
     }
     if rows.is_empty() {
@@ -2811,29 +2844,32 @@ mod tests {
     /// `pending` within the range kept to and newer than the one it'd be on, said with what it asks for.
     #[test]
     fn a_held_version_and_what_it_asks_for() {
-        let answer = json!({"id": "loupe", "versions": ["0.3.0", "0.2.0"], "pending": [
-            {"version": "0.5.0", "added": {"dependencies": [], "rules": [], "capabilities": ["projects"]},
-             "persona_changed": true},
-            {"version": "0.4.0", "added": {"dependencies": ["penpot", "figma"], "rules": ["Bash(npm:*)"],
-                                           "capabilities": []}, "persona_changed": false},
-            {"version": "../x", "added": {}}]});
-        let h = held(&answer, None, Some("0.3.0")).unwrap();
+        // ListPackageVersions' `versions`: the pending ones first, newer than every approved one
+        let answer = json!([
+            {"version": "0.5.0", "state": "STATE_PENDING", "added": {"capabilities": ["projects"]},
+             "personaChanged": true},
+            {"version": "0.4.0", "state": "STATE_PENDING",
+             "added": {"dependencies": ["penpot", "figma"], "rules": ["Bash(npm:*)"]}},
+            {"version": "../x", "state": "STATE_PENDING", "added": {}},
+            {"version": "0.3.0", "state": "STATE_APPROVED"}, {"version": "0.2.0", "state": "STATE_APPROVED"}]);
+        let answer = answer.as_array().unwrap();
+        let h = held(answer, None, Some("0.3.0")).unwrap();
         assert_eq!(
             h.line("loupe"),
             "loupe 0.5.0 waits for approval: it asks for projects (capability), changes to its persona or skills"
         );
-        let h = held(&answer, Some(">=0.3,<0.5"), Some("0.3.0")).unwrap();
+        let h = held(answer, Some(">=0.3,<0.5"), Some("0.3.0")).unwrap();
         assert_eq!(
             h.line("loupe"),
             "loupe 0.4.0 waits for approval: it asks for penpot (dependency), figma (dependency), Bash(npm:*) (rule)"
         );
         assert_eq!(h.said(), h.line("loupe").strip_prefix("loupe ").unwrap());
-        // a range that leaves them out, one already as new, a core from before: none
-        assert_eq!(held(&answer, Some("==0.3.0"), Some("0.3.0")), None);
-        assert_eq!(held(&answer, None, Some("0.5.0")), None);
-        assert_eq!(held(&json!({"id": "loupe", "versions": ["0.3.0"]}), None, Some("0.3.0")), None);
+        // a range that leaves them out, one already as new, approved ones: none
+        assert_eq!(held(answer, Some("==0.3.0"), Some("0.3.0")), None);
+        assert_eq!(held(answer, None, Some("0.5.0")), None);
+        assert_eq!(held(&answer[3..], None, Some("0.2.0")), None);
         // @latest is any range; nothing it asks for that's named: the plain line
-        let bare = json!({"pending": [{"version": "0.4.0"}]});
+        let bare = [json!({"version": "0.4.0", "state": "STATE_PENDING"})];
         assert_eq!(held(&bare, Some(""), None).unwrap().line("loupe"), "loupe 0.4.0 waits for approval");
     }
 
@@ -2997,13 +3033,6 @@ mod tests {
 
     #[test]
     fn small_things_as_python_says_them() {
-        let refused = anyhow::anyhow!("POST /v1/workspaces/ws_1/extensions/github/sign-in: 503 no GitHub App");
-        assert_eq!(
-            server_said(&refused, "POST", "/v1/workspaces/ws_1/extensions/github/sign-in"),
-            "server: no GitHub App"
-        );
-        let away = anyhow::anyhow!("can't reach http://x: connection refused");
-        assert_eq!(server_said(&away, "GET", "/v1/me"), "can't reach http://x: connection refused");
         assert_eq!(repr("a'b\"c\\"), "'a\\'b\"c\\\\'");
         assert_eq!(first7("ccccccccccc"), "ccccccc");
         assert_eq!(first7("?"), "?");

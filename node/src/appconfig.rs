@@ -638,8 +638,8 @@ fn place(key: &str) -> (&str, &str) {
     }
 }
 
-/// The file for core's config (`GET /v1/me/config`): every key of the list, set ones as values, the rest
-/// commented out with their defaults (from the list: core gives only what's set), each with its doc.
+/// The file for core's config (GetConfig, or `GET /v1/node/config`): every key of the list, set ones as values,
+/// the rest commented out with their defaults (from the list: core gives only what's set), each with its doc.
 pub fn render(keys: &[Key], config: &Value) -> String {
     let mut out = format!(
         "# Your Pointman app settings. Core keeps them and every app follows them; this file is a copy kept\n\
@@ -2126,7 +2126,7 @@ pub mod tests {
         follow(stream.clone(), d.clone(), d.clone(), stop);
         let call = tokio::time::timeout(Duration::from_millis(1500), async {
             loop {
-                let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+                let f: Value = crate::stream::Stream::today_for_test(&frames.recv().await.unwrap());
                 if f["t"] == "call" {
                     return f;
                 }
@@ -2151,7 +2151,7 @@ pub mod tests {
         while gets < 2 {
             let frame =
                 tokio::time::timeout_at(until, frames.recv()).await.expect("not tried again within 5 s").unwrap();
-            let f: Value = serde_json::from_str(&frame).unwrap();
+            let f: Value = crate::stream::Stream::today_for_test(&frame);
             if f["t"] == "call" && f["path"] == "/v1/node/config" {
                 gets += 1;
                 stream.answer_for_test(f["id"].as_u64().unwrap(), 500, &json!({"error": {"message": "down"}}));

@@ -1,5 +1,5 @@
-"""A device adds a machine (machines.py, POST /v1/me/nodes; platformer, thread 9927 [11657]): the Mac app's node
-gets a token of its own, bound to a machine core makes for the person, never one someone else has."""
+"""A device adds a machine (machines.py, POST /v1/me/machines, MyMachineService; platformer, thread 9927 [11657]): the
+Mac app's node gets a token of its own, bound to a machine core makes for the person, never one someone else has."""
 
 from messageboard.server import db
 from tests import sealing
@@ -7,8 +7,26 @@ from tests.test_server import make_token
 from tests.test_terminals import core, device, device_key, pair_from, rows  # noqa: F401  (core: a fixture)
 
 
+ME = "/v1/me"
+WS = "/v1/workspaces/ws_1"
+
+
 def add(c, headers, name):
-    return c.post("/v1/me/nodes", headers=headers, json={"name": name})
+    return c.post(f"{ME}/machines", headers=headers, json={"myMachine": {"machine": {"value": name}}})
+
+
+def mine(c, headers) -> list[str]:
+    """The machines `headers`' person added, by name, oldest first."""
+    r = c.get(f"{ME}/machines", headers=headers)
+    assert r.status_code == 200, r.text
+    return [m["machine"]["value"] for m in r.json().get("myMachines", [])]
+
+
+def audited(c, headers, action) -> list[dict]:
+    """The workspace's audit events of this action, each with `by` as its member's handle (from Linked)."""
+    got = c.get(f"{WS}/auditEvents", headers=headers, params={"limit": 200}).json()
+    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**a, "by": handles.get(a.get("by", {}).get("value"))} for a in got["auditEvents"] if a["action"] == action]
 
 
 def made(c, headers, name) -> dict:
@@ -35,7 +53,8 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     r = add(c, james, "james-mbp")
     assert r.status_code == 201, r.text
     out = r.json()
-    assert out["machine"] == "james-mbp" and out["token"].startswith("mb_") and set(out) == {"token", "machine"}
+    assert out["myMachine"]["machine"] == {"value": "james-mbp"} and out["token"].startswith("mb_")
+    assert set(out) == {"token", "myMachine"}
     node = {"Authorization": f"Bearer {out['token']}"}
     # a node's token (role daemon, kind node) of the machine's own member, bound to it from the start
     t = rows(core, """SELECT t.id, t.role, t.kind, t.name, m.handle, m.kind AS member_kind, n.machine
@@ -43,18 +62,17 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
                       WHERE t.name = 'james-mbp'""")
     assert [(x["role"], x["kind"], x["handle"], x["member_kind"], x["machine"]) for x in t] == \
         [("daemon", "node", "james-mbp", "agent", "james-mbp")]
-    me = c.get("/v1/me", headers=node).json()
-    assert me["handle"] == "james-mbp" and me["kind"] == "agent" and me["workspaces"][0]["role"] == "agent"
+    me = c.get(ME, headers=node).json()["me"]
+    assert me["handle"] == "james-mbp" and me["kind"] == "KIND_AGENT" and me["workspaces"][0]["role"] == "ROLE_AGENT"
     # the machine is James's: listed with the app that added it
-    app = c.get("/v1/me", headers=james).json()["app"]["id"]
-    listed = c.get("/v1/me/nodes", headers=james).json()
-    assert [(m["machine"], m["app"]) for m in listed] == [("james-mbp", app)] and listed[0]["created_at"]
-    assert c.get("/v1/me/nodes", headers=core["editor"]).json() == []
+    app = c.get(ME, headers=james).json()["me"]["app"]["id"]
+    listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]
+    assert [(m["machine"], m["app"]) for m in listed] == [({"value": "james-mbp"}, app)] and listed[0]["createdAt"]
+    assert mine(c, core["editor"]) == []
     # audited, with the app that asked
-    audit = [a for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-             if a["action"] == "node.token.create"]
+    audit = audited(c, james, "node.token.create")
     assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == app
-    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app
+    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app["value"]
     # it does a node's work for its machine
     assert c.post("/v1/node/agent/resident", headers=node, json={"machine": "james-mbp", "sessions": []}).status_code == 200
     assert c.post("/v1/node/agent/heartbeat", headers=node, json={"info": {"hostname": "james-mbp"}}).status_code == 200
@@ -114,7 +132,7 @@ def test_a_name_any_machine_has_is_refused(core):
     # names a node can't have
     for name in ("all", "ALL", "has space", "x" * 33, "", "café", "a/b"):
         assert code(add(c, james, name)) == (422, "invalid_request"), name
-    assert [m["machine"] for m in c.get("/v1/me/nodes", headers=james).json()] == []
+    assert mine(c, james) == []
     assert rows(core, "SELECT machine FROM owned_machines") == [{"machine": "editor-pc"}]
 
 
@@ -122,29 +140,34 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     c, james = core["c"], core["james"]
     node = made(c, james, "james-mbp")
     thread = core["thread"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    dm = c.post("/v1/workspaces/ws_1/dms", headers=james, json={"with": ["editor"]})
-    assert dm.status_code in (200, 201), dm.text
-    secret = c.post(f"/v1/workspaces/ws_1/channels/{dm.json()['id']}/threads", headers=james,
-                    json={"title": "Pay", "text": "between us"})
+    general = next(ch["id"] for ch in c.get(f"{WS}/channels", headers=james).json()["channels"]
+                   if ch.get("name") == "general")
+    dm = c.post(f"{WS}/dms:open", headers=james, json={"members": [{"handle": "editor"}]})
+    assert dm.status_code == 200, dm.text
+    dm_id = dm.json()["channel"]["id"]
+    secret = c.post(f"{WS}/threads", headers=james,
+                    json={"channel": dm_id, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
     assert secret.status_code == 201, secret.text
-    secret_n = int(secret.json()["id"].split("_")[1])
+    secret_id = secret.json()["thread"]["id"]["value"]
+    secret_n = int(secret_id.split("_")[1])
     # the apps' routes: it reads them as its machine (MB-549), never as James, so his DM isn't there; it writes none
-    chans = c.get("/v1/workspaces/ws_1/channels", headers=node)
-    assert chans.status_code == 200 and dm.json()["id"] not in {ch["id"] for ch in chans.json()}
-    assert c.get(f"/v1/workspaces/ws_1/threads/{thread}/posts", headers=node).status_code == 200
-    assert c.get(f"/v1/workspaces/ws_1/threads/{secret.json()['id']}/posts", headers=node).status_code == 404
-    for method, path, body in (("POST", f"/v1/workspaces/ws_1/threads/{thread}/posts", {"text": "as James?"}),
-                               ("POST", f"/v1/workspaces/ws_1/channels/{general}/threads", {"title": "x", "text": "y"}),
-                               ("POST", "/v1/me/pairings", {"name": "a phone"}),
-                               ("POST", "/v1/me/devices", {"name": "x", "key": device_key()[1], "kind": "desktop"}),
-                               ("GET", "/v1/me/nodes", None), ("GET", "/v1/apps", None)):
+    chans = c.get(f"{WS}/channels", headers=node)
+    assert chans.status_code == 200 and dm_id not in [ch["id"] for ch in chans.json()["channels"]]
+    assert c.get(f"{WS}/posts", headers=node, params={"thread": thread}).status_code == 200
+    assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
+    words = [{"text": {"markdown": "as James?"}}]
+    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"value": thread}, "blocks": words}),
+                               ("POST", f"{WS}/threads", {"channel": general, "title": "x", "blocks": words}),
+                               ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
+                               ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],
+                                                                     "kind": "KIND_DESKTOP"}}),
+                               ("GET", f"{ME}/machines", None), ("GET", f"{ME}/apps", None)):
         r = c.request(method, path, headers=node, json=body)
         assert r.status_code == 403, (method, path, r.text)
     # a node's own routes answer only as its machine: James's DM isn't there, and what it posts is the machine's
     assert c.get(f"/v1/node/messages/{secret_n}", headers=node).status_code == 404
-    posted = c.post(f"/v1/node/channels/{int(general.split('_')[1])}/messages", headers=node, json={"body": "rendered"})
+    posted = c.post(f"/v1/node/channels/{int(general['value'].split('_')[1])}/messages", headers=node,
+                    json={"body": "rendered"})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "james-mbp"
     assert not rows(core, """SELECT 1 FROM messages m JOIN members a ON a.id = m.author_id
                              WHERE a.handle = 'james' AND m.body IN ('as James?', 'rendered')""")
@@ -168,25 +191,25 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
 
     # only from a device's app, and only your own
     device(core["data"], "editor")
-    assert c.delete("/v1/me/nodes/james-mbp", headers=core["editor"]).status_code == 404
+    assert c.delete(f"{ME}/machines/james-mbp", headers=core["editor"]).status_code == 404
     admin = make_token(core["data"], "agent-toml", "admin", "human")
     write(core, "UPDATE tokens SET member_id = (SELECT id FROM members WHERE handle = 'james') WHERE name = 'agent-toml'")
-    assert code(c.delete("/v1/me/nodes/james-mbp", headers=admin)) == (403, "forbidden")
-    assert c.get("/v1/me", headers=node).status_code == 200
+    assert code(c.delete(f"{ME}/machines/james-mbp", headers=admin)) == (403, "forbidden")
+    assert c.get(ME, headers=node).status_code == 200
 
-    assert c.delete("/v1/me/nodes/james-mbp", headers=james).status_code == 204
+    r = c.delete(f"{ME}/machines/james-mbp", headers=james)
+    assert r.status_code == 200 and r.json() == {}, r.text
     # the token stops at once, and what it made the machine's goes with it
-    assert c.get("/v1/me", headers=node).status_code == 401
+    assert c.get(ME, headers=node).status_code == 401
     assert c.post("/v1/node/agent/heartbeat", headers=node, json={"info": {}}).status_code == 401
     assert not rows(core, "SELECT 1 FROM tokens WHERE id = ?", (token_id,))
     assert not rows(core, "SELECT 1 FROM node_machines WHERE token_id = ?", (token_id,))
     assert not rows(core, "SELECT 1 FROM devices WHERE kind = 'machine' AND name = 'james-mbp'")
     for table in ("machine_keys", "machine_devices"):
         assert not rows(core, f"SELECT 1 FROM {table} WHERE machine = 'james-mbp'"), table
-    assert c.get("/v1/me/nodes", headers=james).json() == []
-    assert c.delete("/v1/me/nodes/james-mbp", headers=james).status_code == 404
-    audit = [a for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-             if a["action"] == "node.token.revoke"]
+    assert mine(c, james) == []
+    assert c.delete(f"{ME}/machines/james-mbp", headers=james).status_code == 404
+    audit = audited(c, james, "node.token.revoke")
     assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["by"] == "james"
 
     # its name stays James's: nobody else takes it, and he can add it again (the same Mac, set up again)
@@ -194,7 +217,7 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
     again = made(c, james, "james-mbp")
     assert c.post("/v1/node/agent/resident", headers=again, json={"machine": "james-mbp", "sessions": []}).status_code == 200
     assert len(rows(core, "SELECT 1 FROM members WHERE handle = 'james-mbp'")) == 1
-    assert [m["machine"] for m in c.get("/v1/me/nodes", headers=james).json()] == ["james-mbp"]
+    assert mine(c, james) == ["james-mbp"]
 
 
 def test_five_machines_each_at_most(core):
@@ -204,11 +227,11 @@ def test_five_machines_each_at_most(core):
     r = add(c, james, "box-5")
     assert code(r) == (409, "machine_limit"), r.text
     # one removed makes room; someone else has their own five
-    assert c.delete("/v1/me/nodes/box-0", headers=james).status_code == 204
+    assert c.delete(f"{ME}/machines/box-0", headers=james).status_code == 200
     made(c, james, "box-5")
     device(core["data"], "editor")
     made(c, core["editor"], "editor-pc")
-    assert len(c.get("/v1/me/nodes", headers=james).json()) == 5
+    assert len(mine(c, james)) == 5
 
 
 def test_adding_machines_is_rate_limited(core):
@@ -219,7 +242,7 @@ def test_adding_machines_is_rate_limited(core):
 
 def test_the_routes_are_in_the_spec(core):
     paths = core["c"].get("/v1/openapi.json").json()["paths"]
-    assert set(paths["/me/nodes"]) == {"post", "get"} and set(paths["/me/nodes/{machine}"]) == {"delete"}
+    assert set(paths["/v1/me/machines"]) == {"post", "get"} and set(paths["/v1/me/machines/{machine}"]) == {"delete"}
 
 
 def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
@@ -231,13 +254,15 @@ def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
     node = made(c, core["editor"], "editor-pc")
     assert c.put("/v1/node/agent/machine-key", headers=node,
                  json={"machine": "editor-pc", "public_key": sealing.public_key(sealing.new_key())}).status_code == 200
-    fp = next(k["fingerprint"] for k in c.get("/v1/workspaces/ws_1/machines", headers=james).json()
-              if k["machine"] == "editor-pc")
-    r = c.post("/v1/workspaces/ws_1/machines/editor-pc/approve", headers=james, json={"fingerprint": fp})
-    assert r.status_code == 200 and r.json()["approved_by"] == "james", r.text
-    assert c.put("/v1/me/config", headers=core["editor"], json={"version": 0, "values": {on_exit: "retry"}}
-                 ).status_code == 200
+    fp = next(k["fingerprint"] for k in c.get(f"{WS}/machines", headers=james).json()["machines"]
+              if k["name"] == {"value": "editor-pc"})
+    r = c.post(f"{WS}/machines/editor-pc:approve", headers=james, json={"fingerprint": fp})
+    assert r.status_code == 200, r.text
+    (approver,) = r.json()["linked"]["members"]
+    assert approver["handle"] == "james" and r.json()["machine"]["approvedBy"] == approver["id"]
+    assert c.patch(f"{ME}/config", headers=core["editor"], json={"version": 0, "values": {on_exit: "retry"}}
+                   ).status_code == 200
     assert c.get("/v1/node/config", headers=node).json()["values"][on_exit] == "retry"
     r = c.put("/v1/node/config", headers=node, json={"version": 1, "values": {on_exit: "close"}})
     assert r.status_code == 200 and r.json()["updated_by"] == "editor", r.text
-    assert on_exit not in c.get("/v1/me/config", headers=james).json()["values"]
+    assert on_exit not in c.get(f"{ME}/config", headers=james).json()["config"].get("values", {})

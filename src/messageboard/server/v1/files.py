@@ -534,6 +534,8 @@ def delete_file(file: str, request: Request, w: Workspace = Depends(workspace), 
     with core_db.transaction(c):
         c.execute("DELETE FROM notes WHERE asset_id = ?", (a["id"],))
         c.execute("DELETE FROM message_attachments WHERE asset_id = ?", (a["id"],))
+        from ...typed import blockrows   # (it imports this module) the posts' files blocks drop it too
+        blockrows.unfiled(c, a["id"])
         c.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)", (a["id"],))
         c.execute("UPDATE assets SET latest_version_id = NULL WHERE id = ?", (a["id"],))
         c.execute("DELETE FROM versions WHERE asset_id = ?", (a["id"],))

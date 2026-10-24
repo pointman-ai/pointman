@@ -173,7 +173,10 @@ mod tests {
         Command {
             id,
             kind: KIND.into(),
-            params: json!({"name": name, "secret": "sec_412", "version": 3, "sealed": sealed, "signed": signed}),
+            params: crate::jobs::wire(
+                KIND,
+                &json!({"name": name, "secret": "sec_412", "version": 3, "sealed": sealed, "signed": signed}),
+            ),
             machine: Some("studio".into()),
             created_at: None,
             created_by: None,
@@ -264,14 +267,13 @@ mod tests {
     #[test]
     fn secret_ids_as_core_sends_them() {
         // through the job's message, as perform reads them
-        let secret_id = |v: &Value| {
-            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": v})).unwrap().secret.value)
+        let secret_id = |v: &str| {
+            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": {"value": v}})).unwrap().secret.value)
         };
-        assert_eq!(secret_id(&json!("sec_412")), Some(412));
-        assert_eq!(secret_id(&json!(412)), Some(412));
-        assert_eq!(secret_id(&json!("sec_0")), None);
-        assert_eq!(secret_id(&json!("sec_x")), None);
-        assert_eq!(secret_id(&Value::Null), None);
+        assert_eq!(secret_id("sec_412"), Some(412));
+        assert_eq!(secret_id("sec_0"), None);
+        assert_eq!(secret_id("sec_x"), None);
+        assert_eq!(secret_id(""), None);
     }
 
     /// The fixture's job (core's, as the apps sign it) reaches the signature check: its fields read through
@@ -280,12 +282,19 @@ mod tests {
     async fn the_fixtures_job_is_read_to_its_signature() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/secret.reveal.json");
         let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let p: SecretRevealParams = jobparams::params(&job["params"]).unwrap();
+        let p: SecretRevealParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
         assert_eq!((p.name.as_str(), secret_id(&p.secret.value), p.version), ("openai_key", Some(415), Some(3)));
         assert_eq!(jobparams::value(p.signed.as_option().unwrap()), job["params"]["signed"]);
         let (_, d) = device(24);
         let f = fixture("fixture", &[d]);
-        let cmd = Command { id: 1, kind: KIND.into(), params: job["params"].clone(), machine: None, created_at: None, created_by: None };
+        let cmd = Command {
+            id: 1,
+            kind: KIND.into(),
+            params: crate::jobs::fixture_params(KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
         let out = f.reveals.perform(&cmd).await;
         assert_eq!(out.status, "failed");
         assert!(
@@ -303,6 +312,7 @@ mod tests {
         // params of the wrong type fail the job, saying which
         let bad = Command { params: json!({"name": 7}), ..cmd };
         let out = f.reveals.perform(&bad).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", "name: 7 isn't text"));
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("SecretRevealParams: "), "{}", out.message);
     }
 }

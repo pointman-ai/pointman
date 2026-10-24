@@ -28,9 +28,19 @@ import "pointman/v1/options.proto";
 
 service FileService {
   // Files you can see in the workspace, the most recently changed first, each with its latest version.
-  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One file and every version, newest first, with signed links to each rendition.
-  rpc GetFile(GetFileRequest) returns (GetFileResponse);
+  rpc GetFile(GetFileRequest) returns (GetFileResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A file from uploaded bytes, to attach to a post. Until it's posted, only you see it.
   rpc CreateFile(CreateFileRequest) returns (CreateFileResponse);
   // Delete a file, every version and note, and its place in posts: whoever uploaded it, or the workspace's owners
@@ -47,7 +57,12 @@ service FileVersionService {
 
 service FilePostService {
   // The posts a file is on that you can see, newest first, each with its thread.
-  rpc ListFilePosts(ListFilePostsRequest) returns (ListFilePostsResponse);
+  rpc ListFilePosts(ListFilePostsRequest) returns (ListFilePostsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service UploadService {
@@ -59,7 +74,12 @@ service UploadService {
 
 service NoteService {
   // A file's notes, in time order (those without a timecode last).
-  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse);
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A note on a file, at a moment and a spot if you give them. The machine with the project applies it (a marker
   // in Resolve); a mention in it is a post.
   rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse);

@@ -97,7 +97,7 @@ use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::termkeep::{self, FromKeeper};
 use crate::types::pointman::v1::{
-    __buffa::oneof::job_params, terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalId,
+    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalId,
     TerminalOpenParams, TerminalOpenResult,
 };
 use crate::wakes::{self, Allow};
@@ -356,7 +356,7 @@ pub fn valid_terminal_id(id: &str) -> bool {
 /// A `terminal.open`'s params as today's JSON has them: read through its message, then checked field by field.
 #[cfg(test)]
 pub fn parse_open(p: &Value) -> Result<Open, String> {
-    open_of(&jobparams::params(p)?)
+    open_of(&jobparams::v1(p)?)
 }
 
 /// A `terminal.open`'s message, checked field by field.
@@ -2406,10 +2406,7 @@ impl Terminals {
                 // the terminal it names, as the params have it, even those that don't read whole
                 let named = match p {
                     Ok(p) => p.terminal.into_option(),
-                    Err(_) => match jobparams::params_pb(&cmd.kind, &cmd.params).ok().and_then(|p| p.kind) {
-                        Some(job_params::Kind::TerminalOpen(p)) => p.terminal.clone().into_option(),
-                        _ => None,
-                    },
+                    Err(_) => jobparams::params::<TerminalId>(&cmd.params["terminal"]).ok(),
                 };
                 if let Some(id) = named.map(|t| t.value).filter(|i| valid_terminal_id(i)) {
                     if !self.open.lock().unwrap().contains_key(&id) {
@@ -3274,20 +3271,20 @@ mod tests {
         );
         assert_eq!((o.open_id.as_deref(), o.command.as_deref()), (Some("a1B2c3D4e5F6g7H8"), Some("htop")));
         assert_eq!(o.driver, Some(("scene".into(), Some(1_792_753_860), Mode::Type)));
-        let p: TerminalOpenParams = jobparams::params(&job["params"]).unwrap();
+        let p: TerminalOpenParams = jobparams::params(&crate::jobs::fixture_params("terminal.open")).unwrap();
         let asked = jobparams::value(&p);
         for k in ["kind", "handle", "folder", "open_id", "driver", "driver_until", "driver_mode", "command"] {
             assert_eq!(asked.get(k).unwrap_or(&Value::Null), &job["params"][k], "{k}");
         }
-        let drive: TerminalDriveParams = jobparams::params(&crate::jobs::fixture("terminal.drive")["params"]).unwrap();
+        let drive: TerminalDriveParams = jobparams::params(&crate::jobs::fixture_params("terminal.drive")).unwrap();
         assert_eq!(drive.op, terminal_drive_params::Op::OP_WAIT);
         assert_eq!(
             (drive.pattern.as_deref(), drive.timeout.seconds, drive.handle.as_str()),
             (Some("\\$ $"), 20, "scene")
         );
-        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": "term_88", "op": "scroll"}))
+        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"value": "term_88"}, "op": "OP_SCROLL"}))
             .unwrap_err()
-            .contains("op"));
+            .starts_with("TerminalDriveParams: "));
     }
 
     #[test]

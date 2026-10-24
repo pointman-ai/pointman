@@ -21,11 +21,12 @@ from tests.test_panes_per_device import app_token
 from tests.test_server import make_token
 from tests.test_terminals import device_key
 
-STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 SIN = "https://sin1.relay.pointman.network"
 NODE_ID, APP_ID, CELL_ID, STRANGER = "5e" * 32, "a7" * 32, "c3" * 32, "99" * 32
 SECRET = "cells-secret-for-tests-0123456789"
 ACCESS = "relays-access-token-0123456789"
+REGISTER = "/v1/workspaces/ws_1/relays:register"
 
 
 class Answer:
@@ -75,10 +76,11 @@ def core(tmp_path, monkeypatch, cloud):
         studio = make_token(tmp_path, "studio", "agent")             # a node's token
         james = make_token(tmp_path, "james", "admin")               # the CLI: an app with no device
         mac = app_token(tmp_path, "james", "Mac")
-        r = c.post("/v1/me/devices", headers=mac, json={"name": "James's Mac", "key": device_key()[1], "kind": "desktop"})
+        r = c.post("/v1/me/devices", headers=mac,
+                   json={"device": {"name": "James's Mac", "key": device_key()[1], "kind": "KIND_DESKTOP"}})
         assert r.status_code == 201, r.text
         conn = db.connect(tmp_path / "board.db")
-        mac_id = decode("device", r.json()["id"])
+        mac_id = decode("device", r.json()["device"]["id"]["value"])
         yield {"c": c, "conn": conn, "studio": studio, "james": james, "mac": mac, "mac_id": mac_id, "calls": calls,
                "cloud": cloud}
         conn.close()
@@ -124,17 +126,17 @@ def test_a_node_registers_for_its_machine_and_gets_the_cloud_s_relays(core):
 
 def test_an_app_registers_for_its_device_and_only_a_device_can(core):
     c, conn, cloud = core["c"], core["conn"], core["cloud"]
-    r = c.post("/v1/workspaces/ws_1/relays", headers=core["mac"], json={"endpoint_id": APP_ID})
+    r = c.post(REGISTER, headers=core["mac"], json={"endpointId": APP_ID})
     assert r.status_code == 200, r.text
-    assert r.json() == {"relays": [{"url": SIN + "/", "quic_port": 7842}]}
+    assert r.json() == {"relays": [{"url": SIN + "/", "quicPort": 7842}]}
     assert rows(conn) == [{"endpoint_id": APP_ID, "workspace_id": 1, "machine": None, "device_id": core["mac_id"]}]
     assert in_cloud(cloud) == [{"endpoint_id": APP_ID, "core": "james", "kind": "device", "owner": str(core["mac_id"])}]
     # an app with no device (the CLI), and a node, are refused here
-    r = c.post("/v1/workspaces/ws_1/relays", headers=core["james"], json={"endpoint_id": "11" * 32})
+    r = c.post(REGISTER, headers=core["james"], json={"endpointId": "11" * 32})
     assert r.status_code == 403 and "pair the app" in r.text, r.text
-    r = c.post("/v1/workspaces/ws_1/relays", headers=core["studio"], json={"endpoint_id": "11" * 32})
+    r = c.post(REGISTER, headers=core["studio"], json={"endpointId": "11" * 32})
     assert r.status_code == 403, r.text
-    assert c.post("/v1/workspaces/ws_1/relays", headers=core["mac"], json={"endpoint_id": "x"}).status_code == 422
+    assert c.post(REGISTER, headers=core["mac"], json={"endpointId": "x"}).status_code == 422
     assert len(rows(conn)) == 1 and len(in_cloud(cloud)) == 1
 
 
@@ -161,7 +163,8 @@ def test_without_a_cloud_token_a_core_has_no_relays(core, monkeypatch):
     with node(c, studio, STUDIO):
         r = c.post("/v1/node/relays", headers=studio, json={"endpoint_id": NODE_ID})
         assert (r.status_code, r.json()) == (200, {"relays": []})
-    assert c.post("/v1/workspaces/ws_1/relays", headers=core["mac"], json={"endpoint_id": APP_ID}).json() == {"relays": []}
+    r = c.post(REGISTER, headers=core["mac"], json={"endpointId": APP_ID})
+    assert (r.status_code, r.json()) == (200, {}), r.text                    # no relays (proto3 JSON leaves [] out)
     assert core["calls"] == [] and in_cloud(core["cloud"]) == []
     assert len(rows(core["conn"])) == 2, "still recorded here"
 
@@ -172,7 +175,7 @@ def test_a_cloud_that_refuses_or_doesn_t_answer_is_said(core, monkeypatch):
     with node(c, studio, STUDIO):
         r = c.post("/v1/node/relays", headers=studio, json={"endpoint_id": NODE_ID})
         assert r.status_code == 502 and "doesn't take this core's token (MB_CLOUD_TOKEN)" in r.text, r.text
-        r = c.post("/v1/workspaces/ws_1/relays", headers=core["mac"], json={"endpoint_id": APP_ID})
+        r = c.post(REGISTER, headers=core["mac"], json={"endpointId": APP_ID})
         assert r.status_code == 502 and r.json()["error"]["code"] == "upstream", r.text
 
         def down(req, timeout):

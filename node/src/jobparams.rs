@@ -1,7 +1,10 @@
-//! Each built-in job kind's params and result as its message in jobs.proto (TYPES-6), from and to today's JSON: what
-//! core stores and the stream carries until the switch (TYPES-12). The twin of core's messageboard/typed/jobparams.py,
-//! the same rules over buffa's descriptors; proto/fixtures/jobs/ holds one job of each kind both ways, and both sides'
-//! tests read it.
+//! Each built-in job kind's params and result as its message in jobs.proto (TYPES-6), and today's JSON for them. The
+//! stream carries a job's params as JobParams in the standard JSON (TYPES-12): [`params_of`] gives a command its kind's
+//! message from them, and [`params`] reads that. Today's JSON stays where /v1/node keeps its shapes: a job's result
+//! (`PATCH /v1/node/requests/{id}`, [`value`]), core's answers there and the local socket's lines ([`v1`]); and
+//! [`params_pb`] turns a test's job in today's JSON into the wire's, for the tests' stand-in core. The twin of core's
+//! messageboard/typed/jobparams.py, the same rules over buffa's descriptors; proto/fixtures/jobs/ holds one job of each
+//! kind both ways, and both sides' tests read it.
 //!
 //! A kind's message is JobParams' (or JobResult's) member named for it, dots as underscores (secret.reveal is
 //! secret_reveal); any other kind is an extension's command, kept whole in `extension`. Today's JSON has the same
@@ -371,7 +374,8 @@ fn holder_value<T: Serialize + MessageName>(msg: &T) -> Value {
     }
 }
 
-/// A job's params as today's JSON has them, typed: its kind's message, or an extension's own, whole.
+/// A job's params as today's JSON has them, typed: its kind's message, or an extension's own, whole. What isn't its
+/// type is left out, never refused. The tests' stand-in core sends their jobs through it (`pointman frames typed`).
 pub fn params_pb(kind: &str, today: &Value) -> Result<JobParams, String> {
     holder_pb::<JobParams>(kind, today).map(Option::unwrap_or_default)
 }
@@ -391,19 +395,37 @@ pub fn result_value(r: &JobResult) -> Value {
     holder_value(r)
 }
 
-/// One kind's own message from today's JSON (a job's params, or what it gives back): `params::<SpawnParams>(&p)`.
-/// Strict about what's there, as the node's readers have been: a value of the wrong type, or a word its enum hasn't
-/// got, is refused, naming the field (`mcp: "none" isn't one of board, all`). Unknown fields are skipped; so is a list
-/// item of the wrong type.
-pub fn params<T: DeserializeOwned + MessageName>(today: &Value) -> Result<T, String> {
-    let standard = standard_in(message(T::FULL_NAME), today, "", true)?;
-    serde_json::from_value(standard).map_err(|e| format!("{}: {e}", T::NAME))
+/// A job's params as its kind's reader takes them: the member of CommandFrame's JobParams that's set, in the standard
+/// JSON (an extension's own kind, its Struct's object with whole numbers as integers, as its extension has always been
+/// given them); `{}` when none is.
+pub fn params_of(p: &JobParams) -> Value {
+    let Ok(Value::Object(o)) = serde_json::to_value(p) else { return json!({}) };
+    match o.into_iter().next() {
+        Some((k, v)) if k == EXTENSION => ints(v),
+        Some((_, v)) => v,
+        None => json!({}),
+    }
 }
 
-/// One kind's own message from today's JSON, read as a whole job is: what isn't its type left out, never refused. For
-/// a reader that has always skipped what it can't read (node_ping's delay).
-pub fn lenient<T: DeserializeOwned + MessageName + Default>(today: &Value) -> T {
-    serde_json::from_value(standard(message(T::FULL_NAME), today)).unwrap_or_default()
+/// One kind's own message from a job's params ([`params_of`]): `params::<SpawnParams>(&cmd.params)`. One that isn't its
+/// message is refused, naming it.
+pub fn params<T: DeserializeOwned + MessageName>(standard: &Value) -> Result<T, String> {
+    serde_json::from_value(standard.clone()).map_err(|e| format!("{}: {e}", T::NAME))
+}
+
+/// The same, never refused: one that isn't its message reads as an empty one. For a reader that has always skipped
+/// what it can't read (node_ping's delay).
+pub fn lenient<T: DeserializeOwned + MessageName + Default>(standard: &Value) -> T {
+    serde_json::from_value(standard.clone()).unwrap_or_default()
+}
+
+/// One message from today's JSON, as /v1/node has it (core's answers there, a job's result), and the local socket and
+/// extensions say it: `v1::<McpRecord>(&item)`. Strict about what's there, as the node's readers have been: a value of
+/// the wrong type, or a word its enum hasn't got, is refused, naming the field (`mcp: "none" isn't one of board,
+/// all`). Unknown fields are skipped; so is a list item of the wrong type.
+pub fn v1<T: DeserializeOwned + MessageName>(today: &Value) -> Result<T, String> {
+    let standard = standard_in(message(T::FULL_NAME), today, "", true)?;
+    serde_json::from_value(standard).map_err(|e| format!("{}: {e}", T::NAME))
 }
 
 /// One kind's own message as today's JSON: a result to report, or params to send on.
@@ -471,29 +493,56 @@ mod tests {
         }
     }
 
+    /// What the stream carries (each fixture's typed JobParams) is what a kind's reader takes: its member, read as its
+    /// message; an extension's own kind is its Struct's object, whole numbers as integers.
+    #[test]
+    fn a_commands_params_are_its_kinds_member_on_the_wire() {
+        for (kind, job) in fixtures() {
+            let wire: JobParams = serde_json::from_value(job["typed"].clone()).unwrap();
+            let member = params_of(&wire);
+            let (k, want) = job["typed"].as_object().unwrap().iter().next().unwrap();
+            assert_eq!(&member, want, "{kind}: {k}");
+        }
+        let wake: AgentWakeParams =
+            params(&params_of(&params_pb("agent.wake", &fixture_params("agent.wake")).unwrap())).unwrap();
+        assert_eq!(wake.run_id.value, "run_3301");
+        let ext = params_pb("rota.status", &json!({"week": 43, "who": ["scene"]})).unwrap();
+        assert_eq!(params_of(&ext), json!({"week": 43, "who": ["scene"]}));
+        assert_eq!(params_of(&JobParams::default()), json!({}));
+        // one that isn't its message is refused, naming it; lenient reads it as none
+        let e = params::<SpawnParams>(&json!({"handle": 7})).unwrap_err();
+        assert!(e.starts_with("SpawnParams: "), "{e}");
+        assert_eq!(lenient::<NodePingParams>(&json!({"delayMs": 7})), NodePingParams::default());
+        assert_eq!(lenient::<NodePingParams>(&json!({"delayMs": "1.500s"})).delay_ms.nanos, 500_000_000);
+    }
+
+    fn fixture_params(kind: &str) -> Value {
+        fixtures().into_iter().find(|j| j.0 == kind).unwrap().1["params"].clone()
+    }
+
     #[test]
     fn one_kinds_message_and_the_forms_today_has() {
         let wake: AgentWakeParams =
-            params(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"]).unwrap();
+            v1(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"]).unwrap();
         assert_eq!((wake.run_id.value.as_str(), wake.thread.value.as_str()), ("run_3301", "thr_18120"));
         assert_eq!(wake.session.how, Some(agent_wake_params::session::How::HOW_RESUME.into()));
         let seal = &wake.mcp_records[0].secrets;
         assert_eq!(seal["docs_token"].secret_id.value, "sec_77");
         assert!(seal["spare"].sealed.is_none(), "null: no seal here");
-        let ping: NodePingParams = params(&json!({"delay_ms": 1500})).unwrap();
+        let ping: NodePingParams = v1(&json!({"delay_ms": 1500})).unwrap();
         assert_eq!((ping.delay_ms.seconds, ping.delay_ms.nanos), (1, 500_000_000));
         assert_eq!(value(&ping), json!({"delay_ms": 1500}));
         let open: TerminalOpenParams =
-            params(&json!({"terminal": "term_8", "kind": "shell", "driver_until": 1792753860, "rows": 40})).unwrap();
+            v1(&json!({"terminal": "term_8", "kind": "shell", "driver_until": 1792753860, "rows": 40})).unwrap();
         assert_eq!((open.driver_until.seconds, open.rows), (1_792_753_860, Some(40)));
         assert_eq!(
             value(&open),
             json!({"terminal": "term_8", "kind": "shell", "rows": 40, "driver_until": 1792753860})
         );
         // the node takes a secret's text too, and the apps' ids come as doubles
-        let reveal: SecretRevealParams = params(&json!({"secret": "sec_9"})).unwrap();
+        let reveal: SecretRevealParams = v1(&json!({"secret": "sec_9"})).unwrap();
         assert_eq!(reveal.secret.value, "sec_9");
-        let publish: PublishParams = params(&json!({"path": "a", "channel_id": 61.0})).unwrap();
+        let publish: PublishParams = v1(&json!({"path": "a", "channel_id": 61.0})).unwrap();
         assert_eq!(publish.channel_id.value, "ch_61");
         assert_eq!(value(&publish), json!({"path": "a", "channel_id": 61}));
     }
@@ -502,7 +551,7 @@ mod tests {
     /// items of the wrong type are left out, as their `filter_map(as_str)` did.
     #[test]
     fn a_kinds_reader_names_what_isnt_its_type() {
-        let refused = |p: Value| params::<AgentWakeParams>(&p).unwrap_err();
+        let refused = |p: Value| v1::<AgentWakeParams>(&p).unwrap_err();
         assert_eq!(refused(json!({"mcp": "none"})), r#"mcp: "none" isn't one of board, all"#);
         assert_eq!(
             refused(json!({"session": {"id": "x", "how": "fork"}})),
@@ -512,10 +561,9 @@ mod tests {
         assert_eq!(refused(json!({"notes": 4})), "notes: 4 isn't text");
         assert_eq!(refused(json!({"mcp_servers": "x"})), r#"mcp_servers: "x" isn't a list"#);
         assert_eq!(refused(json!({"thread": "five", "run_id": true})), r#"run_id: true isn't an id"#);
-        let wake: AgentWakeParams =
-            params(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
+        let wake: AgentWakeParams = v1(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
         assert_eq!(wake.behaviors, ["karpathy"]);
-        let open = |p: Value| params::<TerminalOpenParams>(&p).unwrap_err();
+        let open = |p: Value| v1::<TerminalOpenParams>(&p).unwrap_err();
         assert_eq!(open(json!({"driver_mode": "root"})), r#"driver_mode: "root" isn't one of read, type"#);
         assert_eq!(open(json!({"command": ["nvim"]})), r#"command: ["nvim"] isn't text"#);
         assert_eq!(open(json!({"cols": "wide"})), r#"cols: "wide" isn't a number"#);
@@ -536,6 +584,6 @@ mod tests {
             params_pb("terminal.drive", &json!({"terminal": "term_1", "op": "scroll", "lines": 5, "x": 1})).unwrap();
         assert_eq!(params_value(&got), json!({"terminal": "term_1", "lines": 5}));
         // a value of the wrong type isn't the kind's
-        assert!(params::<SpawnParams>(&json!({"handle": 7})).is_err());
+        assert!(v1::<SpawnParams>(&json!({"handle": 7})).is_err());
     }
 }

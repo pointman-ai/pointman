@@ -319,6 +319,13 @@ enum Cmd {
     /// (tests/cli_mirror.rs) each command and its verbs, as JSON, to check against the slash commands
     #[command(hide = true, name = "cli-tree")]
     CliTree,
+    /// (The tests' stand-in core, node/tests/mock) frames on stdin, one a line, written the other way: `typed` reads
+    /// today's `{"t": …}` objects and writes stream.proto's Frames, `today` the reverse; `null` for one that isn't one.
+    #[command(hide = true)]
+    Frames {
+        #[arg(value_parser = ["typed", "today"])]
+        way: String,
+    },
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -818,6 +825,7 @@ fn main() -> Result<()> {
             println!("{}", cli::tree::of(&cli::typed::with_commands(<Cli as clap::CommandFactory>::command())));
             Ok(())
         }
+        Cmd::Frames { way } => frames::convert(way == "typed"),
         // P2 (MB-331): setup and sessions (cli/setup.rs)
         Cmd::Init(a) => {
             let token = match a.token.as_deref() {

@@ -209,7 +209,7 @@ pub fn parse_missing(v: Option<&Value>) -> Result<(Vec<Missing>, Vec<String>), S
     };
     Ok(checked(
         items.iter().map(|item| {
-            crate::jobparams::params(item).map(|m| missing(&m)).map_err(|e| format!("missing {item}: {e}"))
+            crate::jobparams::v1(item).map(|m| missing(&m)).map_err(|e| format!("missing {item}: {e}"))
         }),
     ))
 }

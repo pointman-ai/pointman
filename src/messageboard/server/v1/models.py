@@ -297,7 +297,7 @@ class PostOut(BaseModel):
     text: str
     created_at: str
     edited_at: str | None = None
-    kind: str = Field("message", description="message | chart | … (the apps draw a chart from `chart`)")
+    kind: str = Field("message", description="message | chart | spawn | question | …: what made it")
     files: list[AttachedFileOut] = Field([], description="the files attached, in order")
     reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
@@ -307,21 +307,12 @@ class PostOut(BaseModel):
     secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
                                                           "why, by, status: open | stored, stored_by}; the apps "
                                                           "draw it as a card with Add it")
-    chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "
                                                      "pane? {open, at}: the pane its answer opened, at that address "
                                                      "on that device (EXT-16)}")
-    blocks: list[dict] | None = Field(None, description="version 1, an extension's answer, drawn in place of `text` "
-                                                        "(MB-276): text {markdown}, chart {spec: chart/v1}, actions "
-                                                        "{buttons: [{title, command, params, confirm?}]}; a button is "
-                                                        "POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost."
-                                                        "blocks): display blocks v2 (docs/dev/panes.md), drawn under "
-                                                        "`text`, with no buttons or other input")
-    blocks_version: int | None = Field(None, description="the blocks' version, 1 or 2: an app that doesn't know it draws "
-                                                         "`text` alone")
     question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
                                                            "question): the apps draw it as a card with its options")
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "

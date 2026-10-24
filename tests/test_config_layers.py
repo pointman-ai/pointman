@@ -13,19 +13,26 @@ def devices(env):
     """James's iPhone (`iphone`, mobile) and Mac mini (`mac-mini`, desktop), each an app paired as a device."""
     c = env["client"]
     out = {}
-    for name, kind, label in (("James's iPhone", "mobile", "phone"), ("James's Mac mini", "desktop", "mac")):
+    for name, kind, label in (("James's iPhone", "KIND_MOBILE", "phone"), ("James's Mac mini", "KIND_DESKTOP", "mac")):
         headers = app_token(env["data"], "james", label)
-        r = c.post("/v1/me/devices", headers=headers, json={"name": name, "key": device_key()[1], "kind": kind})
+        r = c.post("/v1/me/devices", headers=headers, json={"device": {"name": name, "key": device_key()[1],
+                                                                       "kind": kind}})
         assert r.status_code == 201, r.text
         out[label] = headers
     return out
 
 
+def config(c, headers, **params) -> dict:
+    r = c.get("/v1/me/config", headers=headers, params=params)
+    assert r.status_code == 200, r.text
+    return r.json()["config"]
+
+
 def put(c, headers, values, on=None, version=None):
     if version is None:
-        version = c.get("/v1/me/config", headers=headers).json()["version"]
+        version = config(c, headers).get("version", 0)
     body = {"version": version, "values": values, **({"on": on} if on is not None else {})}
-    return c.put("/v1/me/config", headers=headers, json=body)
+    return c.patch("/v1/me/config", headers=headers, json=body)
 
 
 def test_a_device_reads_app_toml_then_its_kind_then_its_own(env):  # noqa: F811
@@ -35,36 +42,37 @@ def test_a_device_reads_app_toml_then_its_kind_then_its_own(env):  # noqa: F811
     assert put(c, james, {SECTIONS: ["needs_you"]}, on="mobile").status_code == 200
     r = put(c, d["phone"], {"app.vignette": 0.5}, on="iphone")
     assert r.status_code == 200, r.text
-    assert r.json()["device"] == "iphone" and r.json()["values"]["app.vignette"] == 0.5     # the answer is its view
+    got = r.json()["config"]
+    assert got["device"] == "iphone" and got["values"]["app.vignette"] == 0.5     # the answer is its view
 
-    phone = c.get("/v1/me/config", headers=d["phone"]).json()
+    phone = config(c, d["phone"])
     assert phone["device"] == "iphone"
     assert phone["values"] == {SECTIONS: ["needs_you"], "app.vignette": 0.5}
-    assert phone["from"] == {SECTIONS: "app.mobile.toml", "app.vignette": "app.iphone.toml"}
-    mac = c.get("/v1/me/config", headers=d["mac"]).json()
+    assert phone["sources"] == {SECTIONS: "app.mobile.toml", "app.vignette": "app.iphone.toml"}
+    mac = config(c, d["mac"])
     assert mac["device"] == "mac-mini" and mac["values"][SECTIONS] == ["needs_you", "todos", "runs"]
-    assert mac["from"] == {SECTIONS: "app.toml", "app.vignette": "app.toml"}
-    cli = c.get("/v1/me/config", headers=james).json()                      # no device: app.toml's view
-    assert cli["device"] is None and cli["values"]["app.vignette"] == 0.1
+    assert mac["sources"] == {SECTIONS: "app.toml", "app.vignette": "app.toml"}
+    cli = config(c, james)                                                  # no device: app.toml's view
+    assert "device" not in cli and cli["values"]["app.vignette"] == 0.1
 
     # another device's or a group's view, for the CLI's --on
-    assert c.get("/v1/me/config?on=iphone", headers=james).json()["values"] == phone["values"]
-    mobile = c.get("/v1/me/config?on=mobile", headers=james).json()
+    assert config(c, james, on="iphone")["values"] == phone["values"]
+    mobile = config(c, james, on="mobile")
     assert mobile["values"] == {SECTIONS: ["needs_you"], "app.vignette": 0.1}
-    assert c.get("/v1/me/config?on=nowhere", headers=james).status_code == 400
+    assert c.get("/v1/me/config", params={"on": "nowhere"}, headers=james).status_code == 400
 
     # every layer as kept, and the devices, for the node's files
-    layers = c.get("/v1/me/config?layers=1", headers=james).json()
-    assert layers["layers"] == [{"on": None, "values": {SECTIONS: ["needs_you", "todos", "runs"], "app.vignette": 0.1}},
+    layers = config(c, james, layers="true")
+    assert layers["layers"] == [{"values": {SECTIONS: ["needs_you", "todos", "runs"], "app.vignette": 0.1}},
                                 {"on": "mobile", "values": {SECTIONS: ["needs_you"]}},
                                 {"on": "iphone", "values": {"app.vignette": 0.5}}]
-    assert layers["devices"] == [{"name": "iphone", "kind": "mobile"}, {"name": "mac-mini", "kind": "desktop"}]
+    assert layers["devices"] == [{"name": "iphone", "kind": "KIND_MOBILE"}, {"name": "mac-mini", "kind": "KIND_DESKTOP"}]
 
     # null takes a key off its layer; an empty layer is gone
     assert put(c, james, {"app.vignette": None}, on="iphone").status_code == 200
-    after = c.get("/v1/me/config?layers=1", headers=james).json()
-    assert [layer["on"] for layer in after["layers"]] == [None, "mobile"]
-    assert c.get("/v1/me/config", headers=d["phone"]).json()["from"]["app.vignette"] == "app.toml"
+    after = config(c, james, layers="true")
+    assert [layer.get("on") for layer in after["layers"]] == [None, "mobile"]
+    assert config(c, d["phone"])["sources"]["app.vignette"] == "app.toml"
 
 
 def test_your_groups_in_their_order(env):  # noqa: F811
@@ -73,14 +81,14 @@ def test_your_groups_in_their_order(env):  # noqa: F811
     groups = [{"name": "work", "devices": ["mac-mini", "nixos"]}, {"name": "studio", "devices": ["mac-mini", "iphone"]}]
     r = put(c, james, {"groups": groups})
     assert r.status_code == 200, r.text
-    assert r.json()["groups"] == groups
+    assert r.json()["config"]["groups"] == groups
     assert put(c, james, {"app.vignette": 0.2}, on="work").status_code == 200
     assert put(c, james, {"app.vignette": 0.3}, on="studio").status_code == 200
-    mac = c.get("/v1/me/config", headers=d["mac"]).json()
-    assert mac["values"]["app.vignette"] == 0.3 and mac["from"]["app.vignette"] == "app.studio.toml"   # studio is later
+    mac = config(c, d["mac"])
+    assert mac["values"]["app.vignette"] == 0.3 and mac["sources"]["app.vignette"] == "app.studio.toml"   # studio is later
     assert put(c, james, {"groups": list(reversed(groups))}).status_code == 200
-    assert c.get("/v1/me/config", headers=d["mac"]).json()["from"]["app.vignette"] == "app.work.toml"
-    phone = c.get("/v1/me/config", headers=d["phone"]).json()                 # in studio, not work
+    assert config(c, d["mac"])["sources"]["app.vignette"] == "app.work.toml"
+    phone = config(c, d["phone"])                                            # in studio, not work
     assert phone["values"]["app.vignette"] == 0.3
 
     for bad, says in (({"groups": [{"name": "mobile", "devices": []}]}, "built-in"),
@@ -98,35 +106,41 @@ def test_your_groups_in_their_order(env):  # noqa: F811
 
     # a group taken out of [groups] takes its layer with it (layernode, [8176]): nothing reads it any more
     assert put(c, james, {"groups": [g for g in groups if g["name"] == "studio"]}).status_code == 200
-    kept = c.get("/v1/me/config?layers=1", headers=james).json()["layers"]
-    assert [layer["on"] for layer in kept] == [None, "studio"]
+    kept = config(c, james, layers="true")["layers"]
+    assert [layer.get("on") for layer in kept] == [None, "studio"]
 
 
 def test_each_app_hears_its_own_view(env):  # noqa: F811
     c, james = env["client"], env["james"]
     d = devices(env)
-    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"] for k, h in d.items()}
+    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["value"] for k, h in d.items()}
     assert put(c, james, {SECTIONS: ["needs_you"]}, on="mobile").status_code == 200
     seen = {}
     for k, h in d.items():
-        items = c.get(f"/v1/workspaces/ws_1/events?after={cursors[k]}", headers=h).json()["items"]
-        [e] = [e for e in items if e["type"] == "config.updated"]
-        seen[k] = e["config"]
-    assert seen["phone"]["values"] == {SECTIONS: ["needs_you"]} and seen["phone"]["from"][SECTIONS] == "app.mobile.toml"
-    assert seen["phone"]["device"] == "iphone"
-    assert seen["mac"]["values"] == {} and seen["mac"]["device"] == "mac-mini"
+        events = c.get("/v1/workspaces/ws_1/events", params={"after": cursors[k]}, headers=h).json()["events"]
+        [e] = [e for e in events if "configUpdated" in e]
+        seen[k] = e["configUpdated"]["config"]
+    assert seen["phone"]["values"] == {SECTIONS: ["needs_you"]}
+    assert seen["phone"]["sources"][SECTIONS] == "app.mobile.toml" and seen["phone"]["device"] == "iphone"
+    assert "values" not in seen["mac"] and seen["mac"]["device"] == "mac-mini"
 
 
 def test_a_device_says_its_kind(env):  # noqa: F811
     c = env["client"]
     phone = app_token(env["data"], "james", "phone")
     key = device_key()[1]
-    r = c.post("/v1/me/devices", headers=phone, json={"name": "Studio", "key": key})
-    assert r.status_code == 400 and "kind" in r.json()["error"]["message"]
-    assert c.post("/v1/me/devices", headers=phone, json={"name": "Studio", "key": key, "kind": "mobile"}).status_code == 201
-    assert c.post("/v1/me/devices", headers=phone, json={"name": "Studio", "key": key}).status_code == 200   # again: kept
+
+    def create(**kind):
+        return c.post("/v1/me/devices", headers=phone, json={"device": {"name": "Studio", "key": key, **kind}})
+
+    r = create()
+    assert r.status_code == 400 and "kind" in r.json()["error"]["message"], r.text
+    r = create(kind="KIND_MOBILE")
+    assert r.status_code == 201 and not r.json().get("existed"), r.text
+    r = create()
+    assert r.status_code == 201 and r.json()["existed"], r.text                           # again: kept
     james = env["james"]
-    assert c.get("/v1/me/config?layers=1", headers=james).json()["devices"] == [{"name": "studio", "kind": "mobile"}]
-    assert c.post("/v1/me/devices", headers=phone, json={"name": "Studio", "key": key, "kind": "desktop"}).status_code == 200
-    assert c.get("/v1/me/config?layers=1", headers=james).json()["devices"] == [{"name": "studio", "kind": "desktop"}]
-    assert c.post("/v1/me/devices", headers=phone, json={"name": "Studio", "key": key, "kind": "watch"}).status_code == 422
+    assert config(c, james, layers="true")["devices"] == [{"name": "studio", "kind": "KIND_MOBILE"}]
+    assert create(kind="KIND_DESKTOP").json()["existed"]
+    assert config(c, james, layers="true")["devices"] == [{"name": "studio", "kind": "KIND_DESKTOP"}]
+    assert create(kind="KIND_WATCH").status_code == 400

@@ -412,7 +412,7 @@ mod tests {
         let job = |kind: &str| Command {
             id: 9,
             kind: kind.into(),
-            params: crate::jobs::fixture(kind)["params"].clone(),
+            params: crate::jobs::fixture_params(kind),
             machine: None,
             created_at: None,
             created_by: None,
@@ -428,7 +428,8 @@ mod tests {
         assert_eq!((out.status, out.message.as_str()), ("done", "no @typesjob on this node"));
         // a handle that isn't text isn't the kind's
         let bad = Command { params: serde_json::json!({"handle": 7}), ..job("despawn") };
-        assert_eq!(s.perform(&bad).await.message, "despawn's params: handle: 7 isn't text");
+        let message = s.perform(&bad).await.message;
+        assert!(message.starts_with("despawn's params: DespawnParams: "), "{message}");
         std::fs::remove_dir_all(&d).ok();
     }
 

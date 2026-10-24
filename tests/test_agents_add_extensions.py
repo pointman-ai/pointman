@@ -14,7 +14,9 @@ WS = "/v1/workspaces/ws_1"
 
 
 def slash(c, headers, text):
-    return c.post(f"{WS}/commands/run", json={"text": text}, headers=headers)
+    """A slash command as typed (RunCommand): its name, and the rest of the line."""
+    name, _, args = text.removeprefix("/").partition(" ")
+    return c.post(f"{WS}/commands/{name}:run", json={"args": args}, headers=headers)
 
 
 def changes(data, extension: str) -> list[tuple]:
@@ -31,7 +33,7 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     scene = board["scene"]
     node_token(data, "studio")
-    cursor = c.get(f"{WS}/events", headers=james).json()["next"]
+    cursor = c.get(f"{WS}/events", headers=james).json()["next"]["value"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
     text, err = call(c, scene, "add_extension", name="rota", nodes=["studio"])
@@ -52,9 +54,10 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     assert set(audited(data, "extension.install")) == {"scene"}
     assert set(audited(data, "extension.remove")) == {"scene"}
     assert changes(data, "rota")[-1] == ("uninstalled", "scene") and ("installed", "scene") in changes(data, "rota")
-    events = c.get(f"{WS}/events", params={"after": cursor}, headers=james).json()["items"]
-    assert {"id": "rota", "change": "installed", "by": "scene"} in [e["extension"] for e in events
-                                                                    if e["type"] == "extension.updated"]
+    page = c.get(f"{WS}/events", params={"after": cursor}, headers=james).json()
+    ids = {m["handle"]: m["id"]["value"] for m in page.get("linked", {}).get("members", [])}
+    assert {"extension": {"value": "rota"}, "change": "CHANGE_INSTALLED", "by": {"value": ids["scene"]}} in [
+        e["extensionUpdated"] for e in page.get("events", []) if "extensionUpdated" in e]
     # and a catalogue it can't change
     assert c.delete(f"{WS}/extensions/rota", headers=scene).status_code == 403
     assert "rota" in catalogue(c, james)
@@ -70,7 +73,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     r = slash(c, scene, "/add rota")
     assert r.status_code == 403 and "ask an owner or admin" in r.json()["error"]["message"]
     r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=scene)
-    assert r.status_code == 403 and "a person's" in r.json()["error"]["message"]
+    assert r.status_code == 403 and "people and nodes" in r.json()["error"]["message"]     # CreateExtension's callers
     r = slash(c, scene, "/add linear --url https://mcp.linear.app/mcp")
     assert r.status_code == 403 and "request_access" in r.json()["error"]["message"]
     assert "rota" not in catalogue(c, james)
@@ -89,7 +92,7 @@ def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh)
     finally:
         conn.close()
     for path in ("install", "uninstall"):
-        assert c.post(f"{WS}/extensions/rota/{path}", json={}, headers=board["scene"]).status_code == 403
+        assert c.post(f"{WS}/extensions/rota:{path}", json={}, headers=board["scene"]).status_code == 403
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=board["scene"]).status_code == 403
     text, err = call(c, board["scene"], "add_extension", name="rota")
     assert err, text
@@ -104,6 +107,9 @@ def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh)
     finally:
         conn.close()
     for path in ("install", "uninstall"):
-        assert c.post(f"{WS}/extensions/rota/{path}", json={}, headers=acme).status_code == 404
-    assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=acme).status_code == 404
+        assert c.post(f"{WS}/extensions/rota:{path}", json={}, headers=acme).status_code == 404
+    # CreateExtension is never an agent's: the same 403 as for a workspace that isn't there, so it tells nothing
+    r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=acme)
+    assert r.status_code == 403 and r.json() == c.post("/v1/workspaces/ws_99/extensions", json={"repo": "rota"},
+                                                       headers=acme).json(), r.text
     assert "rota" in catalogue(c, james)

@@ -3,7 +3,7 @@ by people and agents, cancelled by whoever asked or a person, read by a node onl
 
 from tests.test_board import env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ask(c, who, **more):
@@ -21,8 +21,6 @@ def test_a_job_through_the_typed_routes(env):  # noqa: F811
     assert job["params"] == {"nodePing": {"delayMs": "1.500s"}} and job["machine"] == {"value": "studio"}
     assert job["requestedBy"]["value"].startswith("mem_") and job["createdAt"].endswith("Z")
     assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"], "scene")]
-    v1 = c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james).json()
-    assert v1["kind"] == "node_ping" and v1["params"] == {"delay_ms": 1500}          # today's JSON, until the switch
     assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=james).json()["job"] == job
     # the same request_id makes the job once
     once = ask(c, james, requestId="retry-1").json()["job"]
@@ -75,8 +73,9 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": f"thr_{root['id']}"}})
     assert r.status_code == 201, r.text
     assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
-    v1 = c.get(f"/v1/workspaces/ws_1/jobs/{r.json()['job']['id']['value']}", headers=james).json()
-    assert v1["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}            # as run_on_machine sends it
+    taken = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
+    assert taken["id"] == int(r.json()["job"]["id"]["value"].removeprefix("job_"))
+    assert taken["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}         # as run_on_machine sends it
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": "thr_999999"}})
     assert r.status_code == 404
     r = c.post(f"{NEXT}/jobs", headers=james,

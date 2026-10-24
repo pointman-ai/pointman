@@ -7,8 +7,9 @@ from fastapi.testclient import TestClient
 from messageboard.server import db
 from messageboard.server.app import create_app
 from tests.test_server import make_token
+from tests.stream_wire import opened
 
-HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 
 
 @pytest.fixture
@@ -48,11 +49,11 @@ def test_a_node_speaks_for_one_machine(core, monkeypatch):
     assert r.status_code == 403 and "studio" in r.json()["detail"]
     assert c.post("/api/agent/resident", json={"machine": "studio", "sessions": []}, headers=mac).status_code == 200
     # on the stream too: a hello naming another machine is refused
-    with c.websocket_connect("/v1/stream", headers=mac) as ws:
+    with opened(c, mac) as ws:
         ws.send_json({**HELLO, "machine": "laptop"})
         err = ws.receive_json()
         assert err["t"] == "error" and "studio" in err["error"]
-    with c.websocket_connect("/v1/stream", headers=mac) as ws:
+    with opened(c, mac) as ws:
         ws.send_json(HELLO)
         assert ws.receive_json()["t"] == "welcome"
 

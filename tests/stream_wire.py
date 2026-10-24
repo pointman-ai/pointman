@@ -3,13 +3,12 @@
 or an app's do. A frame core sends that isn't a Frame fails the test.
 
 An event has no dict form, so it comes back as {"t": "event", "cursor", "type", "event", "linked"}: `type` its /v1
-kind (post.created), `cursor` its id, and `event` and `linked` the EventFrame's own JSON."""
+kind (post.created), `cursor` its id, and `event` and `linked` the EventFrame's own JSON, as core wrote it."""
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
-
-from google.protobuf import json_format
 
 from messageboard.typed import events as typed_events
 from messageboard.typed import stream as wire
@@ -22,10 +21,10 @@ def read(text: str) -> dict:
     f = wire.loads(text)
     assert f is not None and f.WhichOneof("kind"), f"not one of stream.proto's frames: {text[:300]}"
     if f.WhichOneof("kind") == "event":
-        e = f.event.event
-        payload = e.WhichOneof("payload")
-        return {"t": "event", "cursor": e.id.value, "type": typed_events.KINDS.get(payload, payload),
-                "event": json_format.MessageToDict(e), "linked": json_format.MessageToDict(f.event.linked)}
+        payload = f.event.event.WhichOneof("payload")
+        raw = json.loads(text)["event"]                    # as core wrote it
+        return {"t": "event", "cursor": f.event.event.id.value, "type": typed_events.KINDS.get(payload, payload),
+                "event": raw.get("event", {}), "linked": raw.get("linked", {})}
     out = wire.frame_dict(f)
     assert out is not None, text[:300]
     return out
@@ -36,6 +35,18 @@ def text(d: dict) -> str:
     f = wire.frame_pb(d)
     assert f is not None, f"not a frame of stream.proto's: {d}"
     return wire.dumps(f)
+
+
+def text_with(d: dict, at: str, value) -> str:
+    """A frame dict on the wire with `value` put as it is at `at`, a dotted path in the standard JSON
+    (paneCtl.opened.call): what a node with a bug might send, for a value no Frame holds (a count of -1)."""
+    out = json.loads(text(d))
+    *path, last = at.split(".")
+    into = out
+    for k in path:
+        into = into.setdefault(k, {})
+    into[last] = value
+    return json.dumps(out)
 
 
 class Typed:

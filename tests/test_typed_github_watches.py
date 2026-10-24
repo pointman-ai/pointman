@@ -6,7 +6,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_github_app import connect, fake, made  # noqa: F401  (fixtures)
 from tests.test_github_watch import PASSED, PR_URL, RUNNING, thread
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
@@ -24,8 +24,8 @@ def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
     assert w["id"]["value"].startswith("ghw_") and w["thread"] == {"value": thr}
     assert (w["repo"], w["number"], w["sha"]) == ("pointman-ai/message-board", 42, "abc1234")
     assert w["askedBy"]["value"] in {m["id"]["value"] for m in r.json()["linked"]["members"]}
-    note = c.get(f"/v1/workspaces/ws_1/posts/{r.json()['post']['value']}", headers=james).json()["post"]
-    assert note["text"].startswith(f"👀 Watching CI on {PR_URL} at `abc1234`")
+    note = c.get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=james).json()["post"]
+    assert note["blocks"][0]["text"]["markdown"].startswith(f"👀 Watching CI on {PR_URL} at `abc1234`")
     # an agent watches the same PR from here too; the same person twice is once (/v1's words)
     r = c.post(watches, headers=scene, json={"pr": "pointman-ai/message-board#42"})
     assert r.status_code == 201, r.text

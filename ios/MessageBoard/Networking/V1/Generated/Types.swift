@@ -386,6 +386,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:discuss/post(discussEpic)`.
     func discussEpic(_ input: Operations.DiscussEpic.Input) async throws -> Operations.DiscussEpic.Output
+    /// Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:move/post(moveEpic)`.
+    func moveEpic(_ input: Operations.MoveEpic.Input) async throws -> Operations.MoveEpic.Output
     /// Put a epic just before or after another, in the one manual order boards and backlogs use.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:rank`.
@@ -2381,6 +2386,21 @@ extension APIProtocol {
         body: Operations.DiscussEpic.Input.Body
     ) async throws -> Operations.DiscussEpic.Output {
         try await discussEpic(Operations.DiscussEpic.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:move/post(moveEpic)`.
+    internal func moveEpic(
+        path: Operations.MoveEpic.Input.Path,
+        headers: Operations.MoveEpic.Input.Headers = .init(),
+        body: Operations.MoveEpic.Input.Body
+    ) async throws -> Operations.MoveEpic.Output {
+        try await moveEpic(Operations.MoveEpic.Input(
             path: path,
             headers: headers,
             body: body
@@ -5202,7 +5222,7 @@ internal enum Servers {
     internal enum Server1 {
         internal static func url() throws -> Foundation.URL {
             try Foundation.URL(
-                validatingOpenAPIServerURL: "/next",
+                validatingOpenAPIServerURL: "/",
                 variables: []
             )
         }
@@ -5210,7 +5230,7 @@ internal enum Servers {
     @available(*, deprecated, renamed: "Servers.Server1.url")
     internal static func server1() throws -> Foundation.URL {
         try Foundation.URL(
-            validatingOpenAPIServerURL: "/next",
+            validatingOpenAPIServerURL: "/",
             variables: []
         )
     }

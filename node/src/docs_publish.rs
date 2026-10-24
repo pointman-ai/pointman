@@ -503,7 +503,7 @@ mod tests {
     fn the_fixtures_job() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/docs.publish.json");
         let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let p: DocsPublishParams = crate::jobparams::params(&job["params"]).unwrap();
+        let p: DocsPublishParams = crate::jobparams::params(&crate::jobs::fixture_params("docs.publish")).unwrap();
         assert_eq!((p.repo.as_str(), p.commit.as_str(), p.person.as_str()), ("pointman-ai/pointman", "main", "james"));
         let (types, stream) = (&p.pages["types"], &p.pages["stream"]);
         assert_eq!((types.space.as_deref(), types.sha.as_ref().map(String::len)), (Some("5c1e9f0a"), Some(64)));

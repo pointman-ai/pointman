@@ -261,7 +261,7 @@ mod tests {
     /// back, as today's JSON.
     #[test]
     fn the_fixtures_as_the_vault_takes_them() {
-        let read = vault_params("secret_read", &fixture("secret_read")["params"]).unwrap();
+        let read = vault_params("secret_read", &crate::jobs::fixture_params("secret_read")).unwrap();
         let want = jobs::Params {
             secret_id: Some(412),
             path: ".env".into(),
@@ -271,10 +271,10 @@ mod tests {
             overwrite: false,
         };
         assert_eq!(read, want);
-        let save = vault_params("secret_save", &fixture("secret_save")["params"]).unwrap();
+        let save = vault_params("secret_save", &crate::jobs::fixture_params("secret_save")).unwrap();
         let want = jobs::Params { secret_id: Some(413), path: "~/agents/scene/.env".into(), ..Default::default() };
         assert_eq!(save, want);
-        let reseal = vault_params("secret_reseal", &fixture("secret_reseal")["params"]).unwrap();
+        let reseal = vault_params("secret_reseal", &crate::jobs::fixture_params("secret_reseal")).unwrap();
         let want = jobs::Params { secret_id: Some(414), machines: vec!["nixos".into()], ..Default::default() };
         assert_eq!(reseal, want);
 
@@ -293,11 +293,12 @@ mod tests {
     #[test]
     fn a_job_without_a_secret_or_of_the_wrong_shape() {
         // no id: the vault says so; an id that isn't a number (0, -1) reaches its check below 1
-        assert_eq!(vault_params("secret_save", &json!({"path": "~/x"})).unwrap().secret_id, None);
-        assert_eq!(vault_params("secret_save", &json!({"secret_id": 0, "path": "~/x"})).unwrap().secret_id, Some(0));
-        assert_eq!(vault_params("secret_reseal", &json!({"secret_id": -1})).unwrap().secret_id, Some(-1));
-        let e = vault_params("secret_read", &json!({"secret_id": 5, "path": "a", "keys": "OPENAI_API_KEY"}));
-        assert_eq!(e.unwrap_err(), r#"keys: "OPENAI_API_KEY" isn't a list"#);
+        let wire = |kind: &str, today: Value| vault_params(kind, &crate::jobs::wire(kind, &today));
+        assert_eq!(wire("secret_save", json!({"path": "~/x"})).unwrap().secret_id, None);
+        assert_eq!(wire("secret_save", json!({"secret_id": 0, "path": "~/x"})).unwrap().secret_id, Some(0));
+        assert_eq!(wire("secret_reseal", json!({"secret_id": -1})).unwrap().secret_id, Some(-1));
+        let e = vault_params("secret_read", &json!({"secretId": {"value": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
+        assert!(e.unwrap_err().starts_with("SecretReadParams: "));
     }
 
     #[test]

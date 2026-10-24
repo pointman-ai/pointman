@@ -2,11 +2,14 @@
 own sequence, so a block keeps its id through edits and moves; a layout's children (each tab's) and a custom block's
 fallback are rows under it, each with its own id.
 
+Every post is its rows, from the switch (TYPES-12): a new one gets them as it's made (board.post: made), a card its
+record makes later adds its own (carded), and what core changes after posting rewrites them in the same transaction
+(rewrite: a chart redrawn, an extension's answer, a sync's new files; renamed, unfiled). The posts made before the
+switch moved in at it (typed/movein.py). Nothing reads or writes messages.meta's display blocks.
+
 A post holds what a /v1 post may: its words (text blocks), its files (files blocks, each one the author can see,
 attached as /v1 attaches them) and the display blocks /v1's post_blocks.check takes, checked by that same check. Its
-body is its words, every text block's that isn't a heading, in order: what search, notifications and agents read
-until the switch. A post made through /v1 has no rows. One with only words and files moves in on its first change
-here; any other is changed through /v1 until the switch moves every post in (move_in, move_all).
+body is its words, every text block's that isn't a heading, in order: what search, notifications and agents read.
 
 Three families are drawn from their records when read, never stored whole (DRAWN; shipwright, 5918 [19928]): an Ask
 (a decision, a question, a permission request, a secret request), a Spawn card and an ExtensionAnswer (how an
@@ -18,9 +21,7 @@ choice, checked as post_message's options are (asked), which becomes the post's 
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
-from contextlib import nullcontext
-from dataclasses import dataclass, field
+from collections import defaultdict
 
 from google.protobuf import json_format
 
@@ -109,6 +110,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         raise ApiError(422, "invalid_request", "blocks: a post is at least one block")
     if new:
         asked(blocks)
+        commanded(blocks)
     shown = [B.Block() for _ in blocks]
     for copy, b in zip(shown, blocks):
         copy.CopyFrom(b)
@@ -143,6 +145,8 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         raise ApiError(422, "invalid_request", f"blocks: a post can't hold this yet: {e}") from None
     except post_blocks.Refused as e:
         raise ApiError(422, "invalid_request", str(e)) from None
+    except charts.ChartError:
+        raise ApiError(422, "invalid_request", chart_wrong(shown)) from None
     text = words(blocks)
     says = any(kind in CARD_WORDS for kind in kept.values())
     if not text and not says and any(b.WhichOneof("family") not in ("files", "text") for b, _ in walk(blocks)):
@@ -164,6 +168,30 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
     if len(attachments) > MAX_FILES:
         raise ApiError(422, "invalid_request", f"blocks: {len(attachments)} files, over the {MAX_FILES} a post may have")
     return text, attachments
+
+
+def commanded(blocks) -> None:
+    """A new post whose words are a /command is those words alone: the command runs and its blocks would be lost, so
+    a post with others is refused, as post_message refused it."""
+    from ..server import ext_commands   # (it imports this module's importers)
+
+    text = words(blocks)
+    if text and ext_commands.parse(text) is not None and (
+            len(blocks) > 1 or blocks[0].WhichOneof("family") != "text"):
+        raise ApiError(422, "invalid_request", "blocks: a /command runs as its words alone, so blocks beside it "
+                                               "would be lost: post the command without them")
+
+
+def chart_wrong(shown) -> str:
+    """Where a post's chart is wrong and why, as post_blocks says it: `blocks[1].spec.encoding.x: CODE: message`."""
+    for b, where in walk(shown):
+        if b.WhichOneof("family") != "chart":
+            continue
+        try:
+            block_dict(b)
+        except charts.ChartError as e:
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
+    return "blocks: a chart doesn't check"
 
 
 def stored(b: blocks_pb2.Block) -> str:
@@ -235,36 +263,15 @@ def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
 # ---------------------------------------------------------------- changing a post's blocks
 
 
-PLACEHOLDERS = 10**15   # above every row's id, which post_blocks' sequence gives (cairn, 5918 [19877])
-
-
-def placeholder(mid: int, k: int) -> ids_pb2.BlockId:
-    """A /v1 post's block, read here before the switch moves it into rows: its words are 1, its files 2, and an
-    Empty saying what else it has 99, counted from PLACEHOLDERS so no row's id is ever one. They go at the switch,
-    and rows keep their short ids."""
-    return ids_pb2.BlockId(value=f"block_{PLACEHOLDERS + mid * 100 + k}")
-
-
-def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block], set[str]]:
-    """A post of yours to change, its blocks, and which of their ids are placeholders: its rows, or for one made
-    through /v1 with only words and files, those as blocks with the ids GetPost shows (the change moves it in)."""
+def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
+    """A post of yours to change, and its blocks as GetPost shows them (its drawn ones filled in)."""
     q = v1_conv.get_post(post, w=x.w, p=x.p, c=x.c, x=x.ctx).post
     mid = convert.number(q.id)
     if q.author.id != f"mem_{x.p.member_id}":
         raise ApiError(403, "forbidden", "you can only change your own posts")
-    if (rows := read(x.c, [mid]).get(mid)) is not None:
-        draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))   # as GetPost shows them
-        return mid, rows, set()
-    if q.kind != "message" or q.blocks or q.chart or q.decision or q.secret_request or q.extension:
-        raise ApiError(409, "conflict", "this post was made through /v1 with more than words and files: change it "
-                                        "there until the switch moves its blocks in (TYPES-13)")
-    out = [B.Block(id=placeholder(mid, 1), text=B.Text(markdown=q.text))] if q.text else []
-    attached = x.c.execute("SELECT asset_id, version_id FROM message_attachments WHERE message_id = ? ORDER BY position",
-                           (mid,)).fetchall()
-    if attached:
-        out.append(files_block(attached))
-        out[-1].id.CopyFrom(placeholder(mid, 2))
-    return mid, out, {b.id.value for b in out}
+    rows = read(x.c, [mid]).get(mid, [])
+    draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))
+    return mid, rows
 
 
 def files_block(attached) -> blocks_pb2.Block:
@@ -277,29 +284,40 @@ def files_block(attached) -> blocks_pb2.Block:
 
 
 def change(x: Call, post: str, edit) -> None:
-    """One change to a post of yours: its blocks read, changed by `edit(blocks, placeholders) -> blocks` and saved, in
-    one write transaction. Those run one at a time (db.transaction's writer lock), so two changes at once can't lose
-    either (cairn, 5918 [19877])."""
+    """One change to a post of yours: its blocks read, changed by `edit(blocks) -> blocks` and saved, in one write
+    transaction. Those run one at a time (db.transaction's writer lock), so two changes at once can't lose either
+    (cairn, 5918 [19877])."""
     with core_db.transaction(x.c):
-        mid, blocks, placeholders = current(x, post)
+        mid, blocks = current(x, post)
         was = [B.Block.FromString(b.SerializeToString()) for b in blocks]
-        save(x, mid, edit(blocks, placeholders), placeholders, was)
+        save(x, mid, edit(blocks), was)
 
 
-def save(x: Call, mid: int, blocks, placeholders: set[str] = frozenset(), was=()) -> None:
+def save(x: Call, mid: int, blocks, was=()) -> None:
     """A post's blocks, changed, inside change()'s transaction: checked as a new post's are, its words through
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
-    rewritten. The `placeholders` given back are new rows; the drawn blocks it `was` stay as they were (keep_drawn).
-    A card's post with no words of its own keeps its card's words as its body."""
-    for b, _ in walk(blocks):
-        if b.id.value in placeholders:
-            b.ClearField("id")
+    rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
+    its card's words as its body. A chart redrawn, and nothing else changed, isn't an edit (no edited mark, mentions
+    or audit), as board.update_chart's isn't: the post's updated time moves, so open apps reload it."""
     kept = keep_drawn(was, blocks)
     text, attachments = check(x, blocks, kept)
-    if text or not any(kind in CARD_WORDS for kind in kept.values()):
+    if redrawn(was, blocks):
+        x.c.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (core_db.now(), mid))
+    elif text or not any(kind in CARD_WORDS for kind in kept.values()):
         board.edit(x.c, mid, x.p.member_id, text, blocks=True)
     board.reattach(x.c, mid, attachments)
     write(x.c, mid, blocks)
+
+
+def redrawn(was, blocks) -> bool:
+    """A change to chart blocks alone: the same blocks in the same places, and the only ones that differ charts."""
+    old = {b.id.value: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
+    new = {b.id.value if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
+           for b, where in walk(blocks)}
+    if set(old) != set(new) or any(old[k][0] != new[k][0] for k in old):
+        return False
+    changed = [k for k in old if old[k][1] != new[k][1]]
+    return bool(changed) and all(old[k][2] == new[k][2] == "chart" for k in changed)
 
 
 def as_dicts(blocks) -> list[dict]:
@@ -450,8 +468,6 @@ def record_handles(qs) -> set[str]:
 def draw(blocks, q, by_handle: dict[str, int]) -> None:
     """A post's drawn blocks filled in from its records, as /v1's PostOut `q` carries them (record_handles' members
     looked up in `by_handle`), each keeping its row's id. One whose record has gone reads as gone."""
-    from .posts import extension_answer
-
     for b, _ in walk(blocks):
         kind = drawn(b)
         if kind == "spawn":
@@ -460,6 +476,33 @@ def draw(blocks, q, by_handle: dict[str, int]) -> None:
             b.extension_answer.CopyFrom(extension_answer(q.extension or {}, by_handle))
         elif kind is not None:
             b.ask.CopyFrom(ask_of(kind, q, by_handle))
+
+
+ANSWER_STATES = {"running": B.ExtensionAnswer.STATE_RUNNING, "done": B.ExtensionAnswer.STATE_DONE,
+                 "failed": B.ExtensionAnswer.STATE_FAILED}
+
+
+def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.ExtensionAnswer:
+    """A post's extension answer as ext_commands.py keeps it (meta's `extension`) as its block."""
+    out = B.ExtensionAnswer(extension=ids_pb2.ExtensionId(value=e.get("id") or ""), name=e.get("name") or "",
+                            command=e.get("command") or "", state=ANSWER_STATES.get(e.get("status"), 0),
+                            problems=[str(p) for p in e.get("problems") or []])
+    if e.get("machine"):
+        out.machine.value = e["machine"]
+    for name, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
+        if handle and handle.lower() in by_handle:
+            getattr(out, name).value = f"mem_{by_handle[handle.lower()]}"
+    if e.get("error"):
+        out.error = str(e["error"])
+    if e.get("job"):
+        out.job.value = f"job_{e['job']}"
+    if e.get("tapped"):
+        out.tapped = str(e["tapped"])
+    if e.get("asked_on"):
+        out.asked_on.value = f"dev_{e['asked_on']}"
+    if isinstance(e.get("pane"), dict):
+        out.pane.open, out.pane.at = str(e["pane"].get("open") or ""), str(e["pane"].get("at") or "")
+    return out
 
 
 def ask_of(kind: str, q, by_handle) -> blocks_pb2.Ask:
@@ -568,194 +611,242 @@ def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
     return out
 
 
-# ---------------------------------------------------------------- the switch: every /v1 post moves in
 
 
-@dataclass
-class Moved:
-    """One /v1 post as its blocks: what it was (`shape`: its words, files, chart, …), the blocks, each block kept
-    whole as Custom (where, its type, why), whether its body isn't its blocks' words (it stays as it was), and what
-    went wrong if it couldn't move (nothing is written for it)."""
-    post: int
-    shape: str
-    blocks: list = field(default_factory=list)
-    kept_whole: list[tuple[str, str, str]] = field(default_factory=list)
-    words_differ: bool = False
-    error: str | None = None
+# ---------------------------------------------------------------- every post is its rows (TYPES-12)
 
 
-def has_rows(c, mids) -> set[int]:
-    mids = sorted(set(mids))
-    return {r[0] for r in c.execute(f"SELECT DISTINCT message_id FROM post_blocks WHERE message_id IN "
-                                    f"({','.join('?' * len(mids))})", mids)} if mids else set()
-
-
-def move_in(c, mid: int, dry_run: bool = False) -> Moved | None:
-    """One /v1 post of any kind as its blocks, written as rows (write()). Its words become its first text block, its
-    display blocks (or an extension's version 1 answer, or a chart post's chart) their families through
-    typed/blocks.py's block_pb, kept whole as Custom where they don't fit, an extension's answer how its command is
-    going (ExtensionAnswer), its decision or secret request an Ask and its files a files block, pinned versions kept.
+def composed(r, meta: dict, attached, card: str | None, shown, shown_as: str | None = None
+             ) -> tuple[list[blocks_pb2.Block], list[str]]:
+    """A post's blocks in the order the apps draw them, and what they are (words, chart, decision, …): from its
+    messages row `r` (kind, body), its records in `meta` (an extension's answer, a spawn card, its decision and secret
+    request), its files (`attached`: asset_id, version_id), the card a table keeps for it (`card`: question or
+    permission) and its display blocks (`shown`: a chart, its own, or an extension's answer, `shown_as` saying which).
     A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
-    its writers keep in the body. Its body stays as it was.
-    None for a post that has rows already, is deleted or isn't there; `dry_run` writes nothing."""
-    r = c.execute("SELECT id, kind, body, meta, deleted FROM messages WHERE id = ?", (mid,)).fetchone()
-    if r is None or r["deleted"] or has_rows(c, [mid]):
-        return None
-    [moved] = moving(c, [r])
-    if moved.blocks and not moved.error and not dry_run:
-        write(c, mid, moved.blocks)
-    return moved
-
-
-def move_all(c, dry_run: bool = True, batch: int = 500) -> dict:
-    """Every /v1 post moved in, `batch` at a time (each its own transaction), and what moved: posts by kind
-    (messages.kind) and by shape (what each held), blocks by family, every block kept whole as Custom and why, and
-    the posts whose body isn't their blocks' words. A post that has rows is skipped, so it can run again; one that
-    can't move is listed with why, and the rest go on. `dry_run` (the default) only counts."""
-    out = {"posts": 0, "moved": 0, "skipped": Counter(), "kinds": Counter(), "shapes": Counter(),
-           "families": Counter(), "kept_whole": [], "words_differ": [], "failed": []}
-    after = 0
-    while rows := c.execute("SELECT id, kind, body, meta, deleted FROM messages WHERE id > ? ORDER BY id LIMIT ?",
-                            (after, batch)).fetchall():
-        after = rows[-1]["id"]
-        with nullcontext() if dry_run else core_db.transaction(c):
-            have = has_rows(c, [r["id"] for r in rows])
-            todo = []
-            for r in rows:
-                out["posts"] += 1
-                if r["deleted"]:
-                    out["skipped"]["deleted"] += 1
-                elif r["id"] in have:
-                    out["skipped"]["has rows"] += 1
-                else:
-                    todo.append(r)
-            kinds = {r["id"]: r["kind"] for r in todo}
-            for m in moving(c, todo):
-                if m.error:
-                    out["failed"].append({"post": f"post_{m.post}", "why": m.error})
-                    continue
-                if not m.blocks:
-                    out["skipped"]["nothing to move"] += 1
-                    continue
-                out["moved"] += 1
-                out["kinds"][kinds[m.post]] += 1
-                out["shapes"][m.shape] += 1
-                out["families"].update(b.WhichOneof("family") for b, _ in walk(m.blocks))
-                out["kept_whole"].extend({"post": f"post_{m.post}", "where": where, "type": kind, "why": why}
-                                         for where, kind, why in m.kept_whole)
-                if m.words_differ:
-                    out["words_differ"].append(f"post_{m.post}")
-                if not dry_run:
-                    write(c, m.post, m.blocks)
-    return out
-
-
-def moving(c, rows) -> list[Moved]:
-    """/v1 posts (messages rows) as their blocks, not written: their files, cards and the members their blocks name
-    read once for all of them."""
-    mids = [r["id"] for r in rows]
-    if not mids:
-        return []
-    marks = ",".join("?" * len(mids))
-    files = defaultdict(list)
-    for a in c.execute(f"SELECT message_id, asset_id, version_id FROM message_attachments "
-                       f"WHERE message_id IN ({marks}) ORDER BY message_id, position", mids):
-        files[a["message_id"]].append(a)
-    cards = {r[0]: "question" for r in c.execute(
-        f"SELECT message_id FROM questions WHERE message_id IN ({marks})", mids)}
-    cards |= {r[0]: "permission" for r in c.execute(
-        f"SELECT message_id FROM permission_requests WHERE message_id IN ({marks})", mids)}
-    metas = {r["id"]: m if isinstance(m := core_db.loads(r["meta"], {}), dict) else {} for r in rows}
-    named = typed_blocks.handles([b for m in metas.values() if isinstance(m.get("blocks"), list) for b in m["blocks"]])
-    by = convert.members_by_handle(c, named)
-    who = {h: convert.member(by[h.lstrip("@").lower()]) for h in named if h.lstrip("@").lower() in by}
-    out = []
-    for r in rows:
-        try:
-            out.append(moved(r, metas[r["id"]], files[r["id"]], cards.get(r["id"]), who))
-        except Exception as e:  # noqa: BLE001 - one post that can't move is said, and the rest go on
-            out.append(Moved(post=r["id"], shape="", error=f"{type(e).__name__}: {e}"))
-    return out
-
-
-def moved(r, meta: dict, attached, card: str | None, who: dict) -> Moved:
+    its writers keep in the body. An extension's words go first only when its answer's text blocks don't say them."""
     from ..server.v1.conversations import spawn_out
 
-    out = Moved(post=r["id"], shape="")
-    body, parts = (r["body"] or "").strip(), []
+    shown, out, parts = list(shown), [], []
+    body = (r["body"] or "").strip()
     if r["kind"] == "spawn" and spawn_out(meta) is not None:
         card = "spawn"
     elif r["kind"] not in ("question", "permission"):
         card = None
-    if card is not None:   # the card says it all, its words too: the apps draw it alone
-        out.blocks.append(marker(card))
+    if card is not None:
+        out.append(marker(card))
         parts.append(card)
-    elif isinstance(meta.get("extension"), dict):   # an extension's answer: its version 1 blocks, drawn for its words
-        answer = [d for d in meta.get("blocks") or [] if isinstance(d, dict)] if meta.get("blocks_version") == 1 else []
-        shown = [family_of(d, f"blocks[{i}]", who, out) for i, d in enumerate(answer)]
-        said = {"\n\n".join(d["markdown"] for d in answer
-                            if d.get("type") == "text" and isinstance(d.get("markdown"), str)), words(shown)}
+    elif isinstance(meta.get("extension"), dict):
+        said = {"\n\n".join(b.text.markdown for b in shown
+                            if b.WhichOneof("family") == "text" and not b.text.HasField("heading")).strip(),
+                words(shown)}
         if body and body not in said:   # the words agents read, when its text blocks don't say them
-            out.blocks.append(B.Block(text=B.Text(markdown=body)))
+            out.append(B.Block(text=B.Text(markdown=body)))
             parts.append("words")
-        out.blocks.extend(shown)
-        out.blocks.append(marker("extension_answer"))   # running, done or failed, and who tapped: its record's
+        out.extend(shown)
+        out.append(marker("extension_answer"))   # running, done or failed, and who tapped: its record's
         parts.append("extension answer")
     else:
         if body:
-            out.blocks.append(B.Block(text=B.Text(markdown=body)))
+            out.append(B.Block(text=B.Text(markdown=body)))
             parts.append("words")
-        if r["kind"] == "chart" and isinstance(meta.get("chart"), dict):
-            out.blocks.append(family_of({"type": "chart", "spec": meta["chart"]}, "chart", who, out))
-            parts.append("chart")
-        if meta.get("blocks_version") == 2 and isinstance(meta.get("blocks"), list) and meta["blocks"]:
-            out.blocks.extend(family_of(d, f"blocks[{i}]", who, out) for i, d in enumerate(meta["blocks"]))
-            parts.append("display blocks")
+        out.extend(shown)
+        if shown and shown_as:
+            parts.append(shown_as)
     if card is None and meta.get("decision"):
-        out.blocks.append(marker("choice"))
+        out.append(marker("choice"))
         parts.append("decision")
     if card is None and meta.get("secret_request"):
-        out.blocks.append(marker("secret"))
+        out.append(marker("secret"))
         parts.append("secret request")
     if attached:
-        out.blocks.append(files_block(attached))
+        out.append(files_block(attached))
         parts.append("files")
-    out.shape = " + ".join(parts) or "empty"
-    out.words_differ = card is None and words(out.blocks) != body
+    return out, parts
+
+
+def post_row(c, mid: int):
+    r = c.execute("SELECT id, kind, body, meta FROM messages WHERE id = ?", (mid,)).fetchone()
+    meta = core_db.loads(r["meta"], {})
+    attached = c.execute("SELECT asset_id, version_id FROM message_attachments WHERE message_id = ? ORDER BY position",
+                         (mid,)).fetchall()
+    return r, meta if isinstance(meta, dict) else {}, attached
+
+
+def own_files(b: blocks_pb2.Block) -> bool:
+    """A post's own files block, its attachments: a files block without a name (a display block's image has one)."""
+    return b.WhichOneof("family") == "files" and not b.HasField("name")
+
+
+def made(c, mid: int, shown=(), given=None) -> None:
+    """A new post's rows, in the transaction that makes it (board.post): `given`, a typed post's own blocks (checked),
+    with a files block for any file its words link and its blocks don't name; else made from the post as it is
+    (composed), with `shown` its display blocks. A card a record makes after the post adds its own (carded)."""
+    r, meta, attached = post_row(c, mid)
+    if given is None:
+        blocks, _ = composed(r, meta, attached, None, shown)
+    else:
+        blocks = [B.Block.FromString(b.SerializeToString()) for b in given]
+        named = {convert.number(f.file.value) for b, _ in walk(blocks) if b.WhichOneof("family") == "files"
+                 for f in b.files.files}
+        if linked := [a for a in attached if a["asset_id"] not in named]:
+            blocks.append(files_block(linked))
+    if blocks:
+        write(c, mid, blocks)
+
+
+def carded(c, mid: int, kind: str) -> None:
+    """The card a record makes after its post (a decision, a secret request, a question or a permission request) as
+    its row, in its place: before the post's files, or for a question or permission request in place of its words
+    (its card says them). Once: a post that has it already is left as it is."""
+    blocks = read(c, [mid]).get(mid, [])
+    if any(drawn(b) == kind for b, _ in walk(blocks)):
+        return
+    if kind in CARD_WORDS:
+        blocks = [marker(kind), *(b for b in blocks if own_files(b))]
+    else:
+        at = next((i for i, b in enumerate(blocks) if own_files(b)), len(blocks))
+        blocks.insert(at, marker(kind))
+    write(c, mid, blocks)
+
+
+def rewrite(c, mid: int, shown) -> None:
+    """A post's rows after core changed it (a chart redrawn, an extension's answer, a sync's new files), inside the
+    caller's write transaction, which reads them: made again as a new post's are (composed), with `shown` its display
+    blocks now. Each keeps its row's id where it's the same block: a drawn card by its record, its files block, and
+    its words and display blocks by place and family. It isn't a person's edit: no edited time, audit or mentions."""
+    r, meta, attached = post_row(c, mid)
+    card = "question" if c.execute("SELECT 1 FROM questions WHERE message_id = ?", (mid,)).fetchone() else \
+        "permission" if c.execute("SELECT 1 FROM permission_requests WHERE message_id = ?", (mid,)).fetchone() else None
+    new, _ = composed(r, meta, attached, card, shown)
+    old = read(c, [mid]).get(mid, [])
+    used = {b.id.value for b, _ in walk(new) if b.HasField("id")}
+
+    def slot(b) -> str | None:
+        return drawn(b) or ("files" if own_files(b) else None)
+
+    spare = {}
+    for b in old:
+        if slot(b) is not None:
+            spare.setdefault(slot(b), b)
+    for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
+        if not n.HasField("id") and o.WhichOneof("family") == n.WhichOneof("family") and o.id.value not in used:
+            n.id.CopyFrom(o.id)
+            used.add(o.id.value)
+    for n in new:
+        if slot(n) in spare and not n.HasField("id") and spare[slot(n)].id.value not in used:
+            n.id.CopyFrom(spare.pop(slot(n)).id)
+            used.add(n.id.value)
+    write(c, mid, new)
+
+
+def displayed(c, dicts) -> list[blocks_pb2.Block]:
+    """Display blocks as /v1 has them (post_blocks.check's, a chart's {type: chart, spec}) as their families
+    (typed/blocks.py's block_pb, Custom where they don't fit), the members they name looked up."""
+    named = typed_blocks.handles(list(dicts))
+    by = convert.members_by_handle(c, named)
+    who = {h: convert.member(by[h.lstrip("@").lower()]) for h in named if h.lstrip("@").lower() in by}
+    return [block_pb(d, who) for d in dicts]
+
+
+def chart_of(shown) -> tuple[int, dict | None]:
+    """Where a post's chart is among its display blocks, and its spec (chart/v1, as checked)."""
+    for i, b in enumerate(shown):
+        try:
+            d = block_dict(b)
+        except (NoHome, KeyError):
+            continue
+        if d.get("type") == "chart" and isinstance(d.get("spec"), dict):
+            return i, d["spec"]
+    return -1, None
+
+
+def shown_of(c, mid: int) -> list[blocks_pb2.Block]:
+    """A post's display blocks as its rows keep them, with their ids: not its words, cards or files."""
+    blocks = read(c, [mid]).get(mid, [])
+    r = c.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()
+    if blocks and blocks[0].WhichOneof("family") == "text" and not blocks[0].text.HasField("heading") and \
+            blocks[0].text.markdown.strip() == (r["body"] or "").strip():
+        blocks = blocks[1:]   # its words
+    return [b for b in blocks if not drawn(b) and not own_files(b)]
+
+
+def shown_today(c, rows) -> dict[int, list[dict]]:
+    """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body), for the text
+    agents read (mcp_tools' read_thread and get_message)."""
+    mids = [r["id"] for r in rows]
+    blocks = read(c, mids)
+    named = {i.who.value for bs in blocks.values() for b, _ in walk(bs) if b.WhichOneof("family") == "list"
+             for i in b.list.items if i.HasField("who")}   # a list item's avatar, a timeline event's who
+    ids = sorted(convert.number(m) for m in named if m)
+    handles = {f"mem_{r[0]}": r[1] for r in c.execute(
+        f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+    out = {}
+    for r in rows:
+        bs = blocks.get(r["id"], [])
+        if bs and bs[0].WhichOneof("family") == "text" and not bs[0].text.HasField("heading") and \
+                bs[0].text.markdown.strip() == (r["body"] or "").strip():
+            bs = bs[1:]
+        dicts = []
+        for b in bs:
+            if drawn(b) or own_files(b):
+                continue
+            try:
+                dicts.append(block_dict(b, handles))
+            except (NoHome, KeyError):
+                dicts.append({"type": b.WhichOneof("family")})
+        out[r["id"]] = dicts
     return out
 
 
-def family_of(d, where: str, who: dict, out: Moved) -> blocks_pb2.Block:
-    """One of a /v1 post's blocks as its family (block_pb), noting each block in it kept whole as Custom, and why."""
-    if not isinstance(d, dict):
-        d = {"type": "", "value": d}
-    b = block_pb(d, who)
-    out.kept_whole.extend((at, x.custom.type, why_whole(block_dict(x), who)) for x, at in customs(b, where))
-    return b
+def buttons(c, mid: int) -> list[dict]:
+    """An extension's answer's buttons, in order: each actions block's, kept whole (Custom) as the answer gave them."""
+    return [x for b, _ in walk(read(c, [mid]).get(mid, []))
+            if b.WhichOneof("family") == "custom" and b.custom.type == "actions"
+            for x in block_dict(b).get("buttons") or []]
 
 
-def customs(b: blocks_pb2.Block, at: str):
-    if b.WhichOneof("family") == "custom":
-        yield b, at
-        return
-    for _, children, path in kids(b):
-        for i, child in enumerate(children):
-            yield from customs(child, f"{at}.{path}[{i}]")
+def reworded(c, mid: int, text: str) -> None:
+    """A words edit from outside the blocks (board.edit: /v1's and /api's edits): its words block takes the new
+    words, its other blocks stay as they are, and a post with none gets one, first. A post whose words are in several
+    blocks changes through them."""
+    blocks = read(c, [mid]).get(mid, [])
+    said = word_blocks(blocks)
+    if len(said) > 1:
+        raise board.BoardError(f"this post's words are in {len(said)} blocks: change them with UpdatePost or "
+                               "UpdateBlock")
+    if said:
+        said[0][0].text.markdown = text.strip()
+    else:
+        blocks.insert(0, B.Block(text=B.Text(markdown=text.strip())))
+    write(c, mid, blocks)
 
 
-def why_whole(d: dict, who: dict) -> str:
-    """Why typed/blocks.py kept a block whole: what its family has no place for, or what came back different."""
-    if d.get("type") == "actions" and any(isinstance(b, dict) and "command" in b for b in d.get("buttons") or []):
-        return "an extension's buttons run its commands, which no family holds (Input's buttons are a panel's)"
-    try:
-        out = typed_blocks.typed(d, who)
-    except NoHome as e:
-        return str(e)
-    except KeyError as e:
-        key = e.args[0] if e.args else "?"
-        return f"it names {key}, who isn't a member" if key in typed_blocks.handles([d]) else f"it has no {key!r}"
-    except (TypeError, ValueError, AttributeError, charts.ChartError) as e:
-        return f"{type(e).__name__}: {e}"
-    back, want = block_dict(out, {v.value: k for k, v in who.items()}), typed_blocks.canonical(d)
-    off = sorted(k for k in set(back) | set(want) if not typed_blocks.same(back.get(k), want.get(k), k))
-    return f"it comes back different: {', '.join(off)}" if off else "it comes back different"
+def renamed(c, mention, new: str, like: str) -> None:
+    """A member renamed: @old becomes @new in every text block's words, as board.rename does in the posts' bodies
+    (`mention` finds @old, `like` is its LIKE pattern)."""
+    for r in c.execute(f"SELECT id, body FROM post_blocks WHERE family = 'text' AND {core_db.contains('body')}",
+                       (like,)).fetchall():
+        block = core_db.loads(r["body"], {})
+        text = block.get("text") or {}
+        written = mention.sub(f"@{new}", text.get("markdown") or "")
+        if written != (text.get("markdown") or ""):
+            text["markdown"] = written
+            c.execute("UPDATE post_blocks SET body = ? WHERE id = ?", (core_db.dumps(block), r["id"]))
+
+
+def unfiled(c, asset_id: int) -> None:
+    """A file deleted: it goes from every post's files blocks, as from their attachments, and a block left with none
+    goes too."""
+    name = f"file_{asset_id}"
+    for r in c.execute(f"SELECT id, body FROM post_blocks WHERE family = 'files' AND {core_db.contains('body')}",
+                       (f'%"{core_db.like_escape(name)}"%',)).fetchall():
+        b = json_format.ParseDict(json.loads(r["body"]), B.Block())
+        kept = [f for f in b.files.files if f.file.value != name]
+        if len(kept) == len(b.files.files):
+            continue
+        if kept:
+            del b.files.files[:]
+            b.files.files.extend(kept)
+            c.execute("UPDATE post_blocks SET body = ? WHERE id = ?", (stored(b), r["id"]))
+        else:
+            c.execute("DELETE FROM post_blocks WHERE id = ?", (r["id"],))
