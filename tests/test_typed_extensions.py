@@ -105,7 +105,7 @@ def test_mcp_servers_are_their_own(catalogue):
     r = c.post(f"{NEXT}/mcp-servers", headers=james, json=made)
     assert r.status_code == 201, r.text
     assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
-                                     "url": "https://mcp.linear.app/mcp"}
+                                     "url": "https://mcp.linear.app/mcp", "scope": {"all": True}}
     assert c.post(f"{NEXT}/mcp-servers", headers=james, json=made).status_code == 409
     listed = extensions(c, james)["linear"]
     assert listed["kind"] == "KIND_MCP" and listed["mcpServer"]["url"] == "https://mcp.linear.app/mcp"
@@ -126,7 +126,13 @@ def test_mcp_servers_are_their_own(catalogue):
                                                             "args": ["-y", "linear-mcp"]}})
     assert r.status_code == 200, r.text
     assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_STDIO", "command": "npx",
-                                     "args": ["-y", "linear-mcp"]}
+                                     "args": ["-y", "linear-mcp"], "scope": {"all": True}}
+    # where it is, a scope: every node, these machines, or none of them (on no machine), which a list alone
+    # couldn't say, since [] is unset in proto's JSON (v1ext, thread 20439 [20893])
+    for scope in ({"machines": [{"value": "studio"}]}, {}, {"all": True}):
+        r = c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"changes": {"scope": scope},
+                                                                        "updateMask": "scope"})
+        assert r.status_code == 200 and r.json()["mcpServer"]["scope"] == scope, (scope, r.text)
     assert c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"updateMask": "agents"}).status_code == 400
     assert c.patch(f"{NEXT}/mcp-servers/nothere", headers=james, json={}).status_code == 404
 
