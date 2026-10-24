@@ -239,8 +239,8 @@ struct ThreadStatusFold: View {
                 if open {
                     UpTo(most: Self.tallest, withinOffer: true) {   // as tall as the rows, up to a point; then they scroll
                         ViewThatFits(in: .vertical) {
-                            rows
-                            ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+                            rows.simultaneousGesture(swipeDown(open))               // rows that fit fold on a swipe down,
+                            ScrollView { rows }.scrollBounceBehavior(.basedOnSize)  // rows that scroll keep the drag to scroll
                         }
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -249,9 +249,6 @@ struct ThreadStatusFold: View {
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
-        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in      // pushed back down into the pill
-            if open, drag.translation.height > 30 { fold() }
-        })
         .onChange(of: set.key) { old, new in
             StatusPills.shared.changed(here, to: new)
             if set.folds, ThreadStatusSet.lights(old, new) { lights += 1 }
@@ -298,6 +295,7 @@ struct ThreadStatusFold: View {
             .padding(.horizontal, inset)
         }
         .buttonStyle(.plain).clickable()
+        .simultaneousGesture(swipeDown(open))
         #if os(macOS)
         .help(open ? "Hide them" : "Show each, with Stop")
         #endif
@@ -333,6 +331,14 @@ struct ThreadStatusFold: View {
             #else
             Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
             #endif
+        }
+    }
+
+    /// A swipe down pushes the open rows back into the pill: on the pill, and on rows that fit. Not on rows that scroll, where
+    /// a drag back up their list is the same finger moving down (loupe, 649 [20377]).
+    private func swipeDown(_ open: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { drag in
+            if open, drag.translation.height > 30 { fold() }
         }
     }
 
