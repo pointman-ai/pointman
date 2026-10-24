@@ -173,7 +173,10 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     assert {k: rota["source"][k] for k in ("repo", "tag", "commit")} == \
         {"repo": "pointman-ai/mb-rota", "tag": "v0.6.0", "commit": SHA}
     assert {"resolve", "blender"} <= set(catalogue(c, james))          # core's own are still there
-    # its commands are jobs as core's own are (MB-276: the apps' Swap now was refused as an unknown kind)
+    # its commands are jobs as core's own are (MB-276: the apps' Swap now was refused as an unknown kind), for a
+    # machine whose node says it runs the extension (CreateJob checks: typed/jobs.py)
+    beat = {"hostname": "studio", "extensions": [{"id": "rota", "version": "0.6.0", "state": "running"}]}
+    assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=gh["env"]["mac"]).status_code == 200
     job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"value": "studio"}}},
                  headers=james)
     assert job.status_code == 201, job.text

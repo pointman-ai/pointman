@@ -119,7 +119,11 @@ def test_a_node_sees_only_the_jobs_it_asked_for(gh):  # noqa: F811
     with stream_node(c, studio, node="studio", machine="studio", kinds=KINDS):
         mine = c.post(f"{W}/extensions/blender:install", json={"nodes": on("studio")},
                       headers=studio).json()["jobs"][0]["job"]["value"]
-    theirs = c.post(f"{W}/jobs", json={"job": {"kind": "blender.render", "machine": {"value": "studio"}}}, headers=james)
+    # a render for studio, which now runs Blender (its heartbeat says so), with the file it takes (CreateJob checks both)
+    beat = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
+    assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=studio).status_code == 200
+    theirs = c.post(f"{W}/jobs", json={"job": {"kind": "blender.render", "machine": {"value": "studio"},
+                                               "params": {"extension": {"file": "/loft/shot.blend"}}}}, headers=james)
     assert theirs.status_code == 201, theirs.text
     theirs = theirs.json()["job"]["id"]["value"]
     ids = lambda h: [j["id"]["value"] for j in c.get(f"{W}/jobs", headers=h).json().get("jobs", [])]  # noqa: E731
