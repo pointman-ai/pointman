@@ -34,7 +34,7 @@ final class ProjectPaneTests: XCTestCase {
 
     /// The workspace's extensions as ListExtensions answers them: a board pane with targets, on a node that runs it.
     func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
-        let extensions = try AgentProfilesTests.extensions("""
+        let json = """
         {"extensions": [
           {"id": {"value": "linear"}, "name": "Linear", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},
@@ -43,7 +43,8 @@ final class ProjectPaneTests: XCTestCase {
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "targets": "jira.projects"}]},
           {"id": {"value": "github"}, "name": "GitHub", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "view", "title": "View", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}]}
-        """)
+        """
+        let extensions = BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
         let offers = ProjectOffer.offers(in: extensions)
         XCTAssertEqual(offers, [ProjectOffer(ext: "linear", title: "Linear", pane: "board", command: "linear.teams",
                                              machines: ["mac-m4"])])

@@ -27,7 +27,7 @@ final class LinkPanesTests: XCTestCase {
           {"id": {"value": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "accounts", "title": "Claude accounts", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}, {"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "via": "VIA_STREAM", "state": "running"}]},
           {"id": {"value": "clock"}, "name": "Clock", "version": "0.1.0", "panes": [{"id": "clock", "title": "Clock", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_2"}, "via": "VIA_STREAM", "state": "off"}]}]}
         """#
-        let list = try AgentProfilesTests.extensions(json)
+        let list = BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
         let before = (ExtensionPanes.onLink, ExtensionPanes.menu)
         defer { (ExtensionPanes.onLink, ExtensionPanes.menu) = before }
         ExtensionPanes.learn(from: list)
