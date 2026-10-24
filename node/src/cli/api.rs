@@ -21,7 +21,6 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 /// Every (method, path) the CLI calls, with `{x}` for a part that varies, but for the methods' routes from the .proto
 /// files, which their doors give (typed.rs).
 pub const PATHS: &[(&str, &str)] = &[
-    ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
     ("GET", "/v1/node/devices"),
@@ -30,8 +29,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
-    // P2 (MB-331): an agent's behaviours, for one opened here
-    ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
     // and the profile it's spawned from (AP1, MB-399; thread 7431 [13122])
     ("GET", "/v1/node/agent/mcp-servers"),
@@ -62,8 +59,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("DELETE", "/v1/node/themes/{id}"),
     // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
-    // `member list`, with the node's token, since the admin routes never go on a card ([11241])
-    ("GET", "/v1/workspaces/{ws}/members"),
     // MB-366: your app settings (`pointman config`) with this machine's own token
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
@@ -343,7 +338,8 @@ impl Person {
             }
             bail!("{method} {path}: {e}");
         }
-        let said: SocketPersonCallAnswer = socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
+        let said: SocketPersonCallAnswer =
+            socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
         let status = said.status.and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
         let body = said.body.filter(|b| b != "null");
         Ok((status, body.unwrap_or_default()))
