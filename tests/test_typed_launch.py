@@ -4,7 +4,7 @@ costing the others."""
 
 from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; scene; mac, a node)
 
-LAUNCH = "/next/v1/workspaces/ws_1/launch"
+LAUNCH = "/v1/workspaces/ws_1/launch"
 
 
 def test_the_first_screen_in_one_answer(core):  # noqa: F811
@@ -16,7 +16,7 @@ def test_the_first_screen_in_one_answer(core):  # noqa: F811
     assert got["cursor"]["value"].startswith("evt_") and int(got["cursor"]["value"][4:]) >= int(v1["cursor"][4:]) - 5
     assert "errors" not in got, got.get("errors")
     # each part is its own call's answer, as that call gives it through /next
-    assert got["me"] == c.get("/next/v1/me", headers=james).json()
+    assert got["me"] == c.get("/v1/me", headers=james).json()
     assert got["status"]["workspaceStatus"]["version"] == v1["status"]["version"]
     assert [m["id"]["value"] for m in got["members"]["members"]] == [m["id"] for m in v1["members"]]
     assert [ch["id"]["value"] for ch in got["channels"]["channels"]] == [ch["id"] for ch in v1["channels"]]

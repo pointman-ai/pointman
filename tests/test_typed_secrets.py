@@ -13,7 +13,7 @@ from tests.test_sign_ins import claim, finish, setup
 from tests.test_terminals import core, next_of, stream  # noqa: F401  (core: a fixture)
 from tests.test_v1 import app_token
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def machines(env):
@@ -191,7 +191,7 @@ def test_an_agent_gives_up_access_and_revokes_what_it_stored(env):  # noqa: F811
     assert r.status_code == 200 and r.json() == {}, r.text
     assert access(env, "GRAFANA_API_KEY") == ["james", "scene"]
     assert c.post(url, headers=editor, json={"member": {"handle": "scene"}}).status_code == 404   # it can't see it now
-    scene_id = c.get("/next/v1/me", headers=scene).json()["me"]["id"]
+    scene_id = c.get("/v1/me", headers=scene).json()["me"]["id"]
     assert c.post(url, headers=scene, json={"member": {"id": scene_id}}).status_code == 200
     assert access(env, "GRAFANA_API_KEY") == ["james"]
 

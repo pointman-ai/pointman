@@ -20,7 +20,7 @@ from tests.test_typed_conversations import ok
 from tests.test_typed_permissions import ask as permission
 from tests.test_v1 import png, upload
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 V1 = "/v1/workspaces/ws_1"
 
 

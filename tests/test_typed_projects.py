@@ -6,7 +6,7 @@ wherever an id is, and only each call's callers let through."""
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 V1 = "/v1/workspaces/ws_1"
 
 

@@ -5,7 +5,7 @@ are typed, each pane in it how to open it."""
 from tests.test_panes import APP, BLOCKS, NODE, PR, core, stream  # noqa: F401  (core: a fixture)
 from tests.test_terminals import next_of
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 BODY = {"extension": "github", "open": "view", "target": PR,
         "context": {"thread": {"value": "thr_4815"}, "item": "MB-339", "agent": {"handle": "scene"}}}
 

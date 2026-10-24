@@ -3784,15 +3784,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
-    # the calls from the .proto files (TYPES-4, docs/dev/types.md), under /next until the switch (TYPES-12)
-    from ..typed import routes as typed_routes
-    next_app = typed_routes.build(ctx, typed_routes.all_impls())
-    # and their MCP tools at /next/mcp (TYPES-7): its one route, not a mount of everything, so a /next route asked with
-    # the wrong method still answers 405
+    # the calls' MCP tools at /next/mcp (TYPES-7) until typesmcp's switch moves them to /mcp (TYPES-12)
+    next_app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     next_app.router.routes.extend(mcp_server.typed.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False)).routes)
-    app.mount(typed_routes.PREFIX, next_app)
+    app.mount("/next", next_app)
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
@@ -3829,8 +3826,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                         "last_seen": r["last_seen"]})
         return out
 
-    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until everything has moved
-    v1_app = v1.build(ctx)
+    # /v1 (v1/, docs/dev/api-v1.md): the calls from the .proto files (TYPES-12) and the plain routes beside them
+    from ..typed import routes as typed_routes
+    v1_app = v1.build(ctx, typed_routes.all_impls())
     app.mount("/v1", v1_app)
 
     # /v1/node: every route a node uses, served by the same handlers under /v1, so a node moves off

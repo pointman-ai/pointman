@@ -4,7 +4,7 @@ only the method's callers through (deleting a post is a person's)."""
 
 from tests.test_board import env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def thread(c, who) -> str:

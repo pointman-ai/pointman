@@ -13,7 +13,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import general, ok
 from tests.test_v1 import png, upload
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 V1 = "/v1/workspaces/ws_1"
 
 

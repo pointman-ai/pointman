@@ -12,7 +12,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_today import TZ, make_person, seeded, set_times
 
-NEXT = "/next/v1"
+NEXT = "/v1"
 TODAY = f"{NEXT}/workspaces/ws_1/today"
 
 

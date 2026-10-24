@@ -224,7 +224,7 @@ def test_a_typed_panes_edits_are_passed_on_and_kept_all_or_none(soon, core):
     eventually(lambda: kept() and len(kept()["blocks"]) == 2)
     assert kept()["blocks"][0] == {"name": "h", "text": {"markdown": "PR 42 · merged"}}
     assert [b["name"] for b in kept()["blocks"]] == ["h", "t"]
-    away = c.post("/next/v1/workspaces/ws_1/panes", headers=james,
+    away = c.post("/v1/workspaces/ws_1/panes", headers=james,
                   json={"extension": "github", "open": "view", "target": PR})
     assert away.status_code in (200, 201), away.text
     snap = away.json()["pane"]["snapshot"]

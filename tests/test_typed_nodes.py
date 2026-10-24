@@ -6,7 +6,7 @@ from tests import sealing
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
          {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.2", "latest": "2.1.4",
           "state": "ok", "needs": ["update"], "why": "2.1.2 → 2.1.4"}]

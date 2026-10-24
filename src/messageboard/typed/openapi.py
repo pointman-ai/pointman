@@ -49,8 +49,8 @@ def schema_name(full: str) -> str:
     return "".join(full.removeprefix(".pointman.v1.").split("."))
 
 
-def spec(impls) -> dict:
-    """The OpenAPI document of the calls in `impls`."""
+def spec(impls, version: str) -> dict:
+    """The OpenAPI document of the calls in `impls`, at this version of the API."""
     fds = descriptors()
     messages, enums, notes = {}, {}, {}
 
@@ -156,6 +156,6 @@ def spec(impls) -> dict:
             if params:
                 op["parameters"] = params
             paths.setdefault(door["path"], {})[door["http"].lower()] = op
-    return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": "next"},
-            "servers": [{"url": "/next"}], "paths": paths,
+    return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": version},
+            "servers": [{"url": "/"}], "paths": paths,
             "components": {"schemas": dict(sorted(wanted.items()))}}

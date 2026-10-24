@@ -8,7 +8,7 @@ from messageboard.server.admin import hash_token
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def some_usage(env):
