@@ -64,7 +64,7 @@ def test_a_post_carries_every_display_block(env):
     assert [b["id"] for b in p["blocks"]] == [b["id"] for b in EVERY]
     assert p["blocks"][1]["children"][0] == EVERY[1]["children"][0] and p["blocks"][2] == EVERY[2]
     chart = p["blocks"][3]["spec"]
-    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as post_chart's
+    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as board.post_chart's
     assert p["kind"] == "message" and p["chart"] is None                                # older apps draw the text
     # the thread's posts and the post itself say the same
     got = c.get(f"{W}/posts/{p['id']}", headers=james).json()["post"]
@@ -122,7 +122,7 @@ def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     assert "not a column" in refused(c, scene, thr, [{**table, "rows": [{"id": "r", "c": 1}]}])
     assert "3 cells for 2 columns" in refused(c, scene, thr, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
     assert "two rows with the id 'r'" in refused(c, scene, thr, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
-    # a chart's spec as post_chart's, with its path
+    # a chart's spec as board.post_chart's, with its path
     bad = json.loads(json.dumps(REPORT[3]))
     bad["spec"]["encoding"]["x"]["field"] = "suit"
     why = refused(c, scene, thr, [bad])
