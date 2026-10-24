@@ -27,6 +27,15 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
+def at(text: str) -> float:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def text_of(post) -> str:
+    """A post's words: its text blocks' markdown."""
+    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+
+
 def server(name: str, url: str) -> dict:
     """CreateMcpServer's body for an http server."""
     return {"name": name, "mcpServer": {"transport": "TRANSPORT_HTTP", "url": url}}
@@ -136,7 +145,8 @@ def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("POST", "/v1/me/devices"), ("POST", "/v1/me/devices/{device}/join"), ("POST", "/v1/me/pairings"),
+    ("POST", "/v1/me/devices"), ("POST", "/v1/me/devices/{device}/join"), ("POST", "/v1/me/devices/{device}:join"),
+    ("POST", "/v1/me/pairings"),
     ("POST", "/v1/me/tokens"), ("POST", "/v1/me/nodes"), ("DELETE", "/v1/me/nodes/studio"),
     ("POST", "/v1/workspaces/ws_1/tokens"), ("POST", "/v1/admin/tokens"),
     ("GET", "/v1/admin/members"), ("POST", "/v1/node/approvals"), ("PUT", "/v1/me/*"),
@@ -223,9 +233,9 @@ def test_the_push_keeps_its_alert_with_a_category():
 
 READ = {"machine": "studio", "command": "pm", "kind": "read",
         "summary": "Let pm on studio read your Needs you and DMs until you quit (read-only, 12 h at most)",
-        "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"},
-                   {"method": "GET", "path": "/v1/workspaces/ws_1/events"},
-                   {"method": "GET", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}]}
+        "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needsYou"},        # ListNeedsYou
+                   {"method": "GET", "path": "/v1/workspaces/ws_1/events"},          # ListEvents
+                   {"method": "GET", "path": "/v1/workspaces/ws_1/posts"}]}          # ListPosts, a thread's
 
 
 def approved_read(core, **ask) -> dict:
@@ -244,16 +254,18 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
     he isn't stamped seen. It never writes, on the card or with its token, and done ends it at once."""
     c, mac, james = core["c"], core["mac"], core["james"]
     from messageboard.server import decisions
-    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
-    private = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", headers=james,
-                     json={"title": "Just us", "text": "between us"}).json()
-    asked = c.post(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", json={"text": "@james which model?"},
-                   headers=core["scene"]).json()
+    dm = ok(c.post(f"{V1}/dms:open", json={"members": [{"handle": "scene"}]}, headers=james))["channel"]
+    private = ok(c.post(f"{V1}/threads", headers=james, json={
+        "channel": dm["id"], "title": "Just us", "blocks": [{"text": {"markdown": "between us"}}]}), 201)["thread"]
+    thr = private["id"]["value"]
+    asked = ok(c.post(f"{V1}/posts", headers=core["scene"], json={
+        "thread": {"value": core["thread"]}, "blocks": [{"text": {"markdown": "@james which model?"}}]}), 201)["post"]
+    asked_id = asked["id"]["value"]
     cx = db.connect(core["data"] / "board.db")
-    decisions.attach(cx, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
+    decisions.attach(cx, int(asked_id[5:]), ["SDXL", "FLUX"], 2)
     # the node's own token reads neither (test_node_reads)
-    assert c.get("/v1/workspaces/ws_1/needs-you", headers=mac).json() == []
-    assert c.get(f"/v1/workspaces/ws_1/threads/{private['id']}/posts", headers=mac).status_code == 404
+    assert ok(c.get(f"{V1}/needsYou", headers=mac)).get("items", []) == []
+    assert c.get(f"{V1}/posts", params={"thread": thr}, headers=mac).status_code == 404
 
     k, fp = james_device(core)
     r = c.post("/v1/node/approvals", headers=mac, json=READ)
@@ -263,14 +275,13 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
     card = {"command": "pm", "routes": a["routes"], "limit": 0, "machine": "studio", "expires_at": a["expires_at"]}
     assert a["request_sha256"] == approvals.canonical_sha256({**card, "kind": "read", "lasts": 43200})
     # an app that doesn't know read cards hashes it without `kind` and `lasts`: what it signs is refused
-    approve = f"/v1/workspaces/ws_1/approvals/{a['id']}/approve"
+    approve = f"{V1}/approvals/{a['id']}:approve"
     assert c.post(approve, headers=james,
                   json=signed(k, fp, a, request_sha256=approvals.canonical_sha256(card))).status_code == 400
-    assert c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=james).json()["state"] == "pending"
-    a = c.post(approve, headers=james, json=signed(k, fp, a)).json()
-    assert a["state"] == "approved"
-    assert datetime.fromisoformat(a["ends_at"]).timestamp() - datetime.fromisoformat(a["approved_at"]).timestamp() \
-        == pytest.approx(43200, abs=1)
+    assert ok(c.get(f"{V1}/approvals/{a['id']}", headers=james))["approval"]["state"] == "STATE_PENDING"
+    got = ok(c.post(approve, headers=james, json=signed(k, fp, a)))["approval"]
+    assert (got["state"], got["lasts"]) == ("STATE_APPROVED", "43200s")
+    assert at(got["endsAt"]) - at(got["approvedAt"]) == pytest.approx(43200, abs=1)
 
     def as_written():
         return {"seen": cx.execute("SELECT last_seen FROM members WHERE handle = 'james'").fetchone()[0],
@@ -279,62 +290,63 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
                 "audit": cx.execute("SELECT count(*) FROM audit").fetchone()[0],
                 "card": cx.execute("SELECT calls FROM approvals WHERE id = ?", (int(a["id"][4:]),)).fetchone()[0]}
     before = as_written()
-    got = call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()
-    assert got["status"] == 200 and [x["post"]["id"] for x in got["body"]] == [asked["id"]], got
-    got = call(c, mac, a, "GET", f"/v1/workspaces/ws_1/threads/{private['id']}/posts").json()
-    assert got["status"] == 200 and [p["text"] for p in got["body"]["items"]] == ["between us"], got
-    cursor = call(c, mac, a, "GET", "/v1/workspaces/ws_1/events").json()["body"]["next"]
-    assert call(c, mac, a, "GET", f"/v1/workspaces/ws_1/events?after={cursor}").json()["status"] == 200
+    got = call(c, mac, a, "GET", f"{V1}/needsYou").json()
+    assert got["status"] == 200 and [x["post"]["id"]["value"] for x in got["body"]["items"]] == [asked_id], got
+    got = call(c, mac, a, "GET", f"{V1}/posts?thread={thr}").json()
+    assert got["status"] == 200 and [text_of(p) for p in got["body"]["posts"]] == ["between us"], got
+    cursor = call(c, mac, a, "GET", f"{V1}/events").json()["body"]["next"]["value"]
+    assert call(c, mac, a, "GET", f"{V1}/events?after={cursor}").json()["status"] == 200
     assert as_written() == before
-    assert c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=james).json()["calls"] == []
+    assert ok(c.get(f"{V1}/approvals/{a['id']}", headers=james))["approval"].get("calls", []) == []
     # it only reads, its routes
-    r = call(c, mac, a, "POST", f"/v1/workspaces/ws_1/threads/{private['id']}/posts", {"text": "hi"})
+    r = call(c, mac, a, "POST", f"{V1}/posts", {"thread": {"value": thr}, "blocks": [{"text": {"markdown": "hi"}}]})
     assert r.status_code == 403 and r.json()["error"]["code"] == "not_on_card"
-    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/channels").json()["error"]["code"] == "not_on_card"
+    assert call(c, mac, a, "GET", f"{V1}/channels").json()["error"]["code"] == "not_on_card"
     # and its token of his only reads, wherever it's sent
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
-    assert c.get("/v1/workspaces/ws_1/needs-you", headers=token).status_code == 200
-    for method, path in (("POST", f"/v1/workspaces/ws_1/threads/{private['id']}/posts"),
-                         ("POST", f"/v1/workspaces/ws_1/threads/{private['id']}/read"), ("PUT", "/v1/me/config"),
-                         ("POST", f"/v1/workspaces/ws_1/needs-you/{asked['id']}/done")):
-        r = c.request(method, path, headers=token, json={"text": "hi"})
+    assert c.get(f"{V1}/needsYou", headers=token).status_code == 200
+    for method, path, body in (
+            ("POST", f"{V1}/posts", {"thread": {"value": thr}, "blocks": [{"text": {"markdown": "hi"}}]}),
+            ("PATCH", f"{V1}/threads/{thr}/readState", {}), ("PATCH", "/v1/me/config", {"values": {}}),
+            ("POST", f"{V1}/needsYou:clear", {"post": {"value": asked_id}})):
+        r = c.request(method, path, headers=token, json=body)
         assert (r.status_code, r.json()["error"]["message"]) == (403, "a read-only approval only reads"), (method, path)
     # nor through /api, nor MCP's tools (PT-11: they once posted as him)
     general = channel_id(c, james, "general")
     r = c.post(f"/api/channels/{general}/messages", json={"body": "as James"}, headers=token)
     assert r.status_code == 403 and "only reads" in r.text
-    text, err = mcp_call(c, token, "post_message", thread_id=int(private["id"][4:]), text="as James")
+    text, err = mcp_call(c, token, "post_message", thread_id=int(thr[4:]), text="as James")
     assert err and "only reads" in text, text
     text, err = mcp_call(c, token, "check_inbox")
     assert err and "only reads" in text, text
     assert as_written() == before
     # done: refused at once, its token gone
     assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204
-    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["error"]["code"] == "expired"
-    assert c.get("/v1/workspaces/ws_1/needs-you", headers=token).status_code == 401
-    actions = [x["action"] for x in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]]
+    assert call(c, mac, a, "GET", f"{V1}/needsYou").json()["error"]["code"] == "expired"
+    assert c.get(f"{V1}/needsYou", headers=token).status_code == 401
+    actions = [x["action"] for x in audit(c, james)]
     assert "approval.asked" in actions and "approval.approved" in actions and "approval.call" not in actions
     cx.close()
 
 
 def test_a_read_card_ends_after_lasts(core):
     c, mac = core["c"], core["mac"]
-    a = approved_read(core, lasts=600)
-    assert a["lasts"] == 600
-    assert datetime.fromisoformat(a["ends_at"]).timestamp() - datetime.fromisoformat(a["approved_at"]).timestamp() \
-        == pytest.approx(600, abs=1)
-    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["status"] == 200
+    got = approved_read(core, lasts=600)
+    assert got["lasts"] == "600s"
+    assert at(got["endsAt"]) - at(got["approvedAt"]) == pytest.approx(600, abs=1)
+    a = {"id": got["id"]["value"]}         # as its node names it
+    assert call(c, mac, a, "GET", f"{V1}/needsYou").json()["status"] == 200
     cx = db.connect(core["data"] / "board.db")
     try:
         cx.execute("UPDATE approvals SET ends_at = ? WHERE id = ?", (db.now() - 1, int(a["id"][4:])))
     finally:
         cx.close()
-    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["error"]["code"] == "expired"
+    assert call(c, mac, a, "GET", f"{V1}/needsYou").json()["error"]["code"] == "expired"
     assert c.get(f"/v1/node/approvals/{a['id']}?machine=studio", headers=mac).json()["state"] == "done"
 
 
 @pytest.mark.parametrize("change,why", [
-    ({"routes": [*READ["routes"], {"method": "POST", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}]}, "GET only"),
+    ({"routes": [*READ["routes"], {"method": "POST", "path": "/v1/workspaces/ws_1/posts"}]}, "GET only"),
     ({"limit": 5}, "leave it out"), ({"lasts": 43201}, "60 to 43200"), ({"lasts": 59}, "60 to 43200"),
     ({"kind": "command", "lasts": 600, "limit": 5}, "only a read card's")])
 def test_what_a_read_card_cant_ask_for(core, change, why):
@@ -350,8 +362,8 @@ def test_a_read_card_says_what_asked_one_is_live_per_machine_and_each_step_is_on
     the wall. The card carries what asked, signed with it; one read card is live per machine; and each approval and
     ending is on his Needs you, quietly (done), so one he didn't mean to approve stands out."""
     c, mac, james = core["c"], core["mac"], core["james"]
-    records = lambda: [r for r in c.get("/v1/workspaces/ws_1/needs-you/records", headers=james).json()  # noqa: E731
-                       if r["id"].startswith("core/read-cards/")]
+    records = lambda: [r for r in ok(c.get(f"{V1}/needRecords", headers=james)).get("needRecords", [])  # noqa: E731
+                       if r["id"]["value"].startswith("core/read-cards/")]
     k, fp = james_device(core)
     r = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER})
     assert r.status_code == 201, r.text
@@ -364,11 +376,11 @@ def test_a_read_card_says_what_asked_one_is_live_per_machine_and_each_step_is_on
     r = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER})
     assert r.status_code == 409 and "live already" in r.json()["error"]["message"], r.text
     assert records() == [], "nothing on Needs you before it's decided"
-    a = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james, json=signed(k, fp, a)).json()
-    assert a["state"] == "approved"
+    assert ok(c.post(f"{V1}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)))["approval"]["state"] \
+        == "STATE_APPROVED"
     assert c.post("/v1/node/approvals", headers=mac, json=READ).status_code == 409
     [rec] = records()
-    assert (rec["id"], rec["state"], rec["alert"]) == ("core/read-cards/studio", "done", False)
+    assert (rec["id"]["value"], rec["state"], rec.get("alert", False)) == ("core/read-cards/studio", "STATE_DONE", False)
     assert rec["title"] == "pm on ttys004 (pid 4242) on studio reads your Needs you and DMs", rec
     assert "read-only until" in rec["msg"], rec
     # done: the same record says so, and another card may be asked for
@@ -377,7 +389,7 @@ def test_a_read_card_says_what_asked_one_is_live_per_machine_and_each_step_is_on
     assert rec["title"] == "pm on ttys004 (pid 4242) on studio stopped reading your Needs you and DMs", rec
     b = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER}).json()
     assert b["state"] == "pending"
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{b['id']}/deny", headers=james).status_code == 200
+    assert c.post(f"{V1}/approvals/{b['id']}:deny", headers=james).status_code == 200
     [rec] = records()
     assert rec["title"].startswith("You denied pm on ttys004"), rec
 
