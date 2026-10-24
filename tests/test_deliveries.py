@@ -161,8 +161,8 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert c.get("/api/status", headers=james).json()["counts"]["stored_bytes"] == 0
     assert c.get("/v1/workspaces/ws_1/status", headers=james).json()["counts"]["bytes_stored"] == 0
     text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
-    print("GOT", text)
-    assert not err and f"file: not on the board, delivered node to node: it's on mac-m4:{LANDED}, studio:{SENT}" in text
+    assert not err and ("      held_on:\n        - machine: mac-m4\n          path: " + LANDED + "\n"
+                        "        - machine: studio\n          path: " + SENT + "\n") in text, text
 
 
 def test_the_offers_key_is_only_for_its_jobs_own_node(core):
