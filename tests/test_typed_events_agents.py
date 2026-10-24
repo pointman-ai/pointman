@@ -15,8 +15,6 @@ from tests.test_typed_events import NEXT, cursor, general, new_thread, of, ok, s
 from tests.test_typed_extensions import TERSE
 from tests.test_video_panes import APP, NODE, URL, core, opened  # noqa: F401  (core is a fixture)
 
-V1 = "/v1/workspaces/ws_1"
-
 
 def members(body) -> dict[str, str]:
     """Who the page's events name, by handle: their ids (convert.linked)."""
@@ -57,9 +55,8 @@ def test_an_agents_settings(env):  # noqa: F811
     c, james = env["client"], env["james"]
     on_node(env["data"], "scene", "studio", "/Users/j/scene", model="opus")
     start = cursor(c, james)
-    r = c.patch(f"{V1}/agents/scene", headers=james,
-                json={"resident": True, "limits": {"max_minutes": 30}, "voice": "af_heart", "voice_speed": 1.2})
-    assert r.status_code == 200, r.text
+    ok(c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {
+        "resident": True, "limits": {"maxDuration": "1800s"}, "voice": "af_heart", "voiceSpeed": 1.2}}))
     page = since(c, james, start)
     [e] = of(page, "agentUpdated")
     assert "channel" not in e and "thread" not in e                       # the workspace's, not a channel's
@@ -84,10 +81,9 @@ def test_a_jobs_queue_progress_and_cancel(env):  # noqa: F811
         assert "channel" not in e
         return e["jobUpdated"]["job"], page
 
-    r = c.post(f"{V1}/jobs", json={"kind": "node_ping", "params": {"delay_ms": 1500}, "machine": "studio"},
-               headers=scene)
-    assert r.status_code == 201, r.text
-    jid = r.json()["id"]
+    jid = ok(c.post(f"{NEXT}/jobs", headers=scene, json={"job": {
+        "kind": "node_ping", "params": {"nodePing": {"delayMs": "1.500s"}}, "machine": {"value": "studio"}}}),
+        201)["job"]["id"]["value"]
     asked, page = job(start)
     assert asked["id"] == {"value": jid} and (asked["kind"], asked["state"]) == ("node_ping", "STATE_QUEUED")
     assert asked["params"] == {"nodePing": {"delayMs": "1.500s"}} and asked["machine"] == {"value": "studio"}
@@ -110,8 +106,10 @@ def test_a_jobs_queue_progress_and_cancel(env):  # noqa: F811
 
 def test_who_is_at_work(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
-    c.post(f"{V1}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    c.post(f"{V1}/items", json={"level": "task", "title": "At work", "parent": "MB"}, headers=james)          # MB-1
+    ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}),
+       201)
+    ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {"work": {"title": "At work"}}}),
+       201)                                                                                             # MB-1
     thr = new_thread(c, james, "Work", "@scene MB-1 please")
     start = cursor(c, james)
     rid = open_run(env["data"], "scene", int(thr["id"]["value"][4:]))
@@ -198,7 +196,7 @@ def test_an_approval_asked_and_denied(env):  # noqa: F811
     assert len(a["requestSha256"]) == 64 and a["createdAt"].endswith("Z") and a["expiresAt"].endswith("Z")
     assert not of(since(c, editor, start), "approvalCreated")             # his card alone
     # denied from his app: the card as it is now
-    ok(c.post(f"{V1}/approvals/{aid}/deny", headers=james))
+    ok(c.post(f"{NEXT}/approvals/{aid}:deny", headers=james, json={}))
     later = since(c, james, page["next"])
     updated = [e["approvalUpdated"]["approval"] for e in of(later, "approvalUpdated")]
     assert updated and all(x["id"] == {"value": aid} and x["state"] == "STATE_DENIED" for x in updated)
@@ -224,7 +222,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
         assert said["by"] == {"value": members(page)["james"]} and said["device"] == "iPhone"
         assert said["until"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) and "reason" not in said
         # it closes: nobody controls it now, and why
-        assert c.delete(f"{URL}/{pid}", headers=james).status_code == 204
+        assert ok(c.delete(f"{URL}/{pid}", headers=james)) == {}
         eventually(lambda: of(since(c, james, page["next"]), "paneControlled"))
         [e] = of(since(c, james, page["next"]), "paneControlled")
         said = e["paneControlled"]
@@ -235,13 +233,12 @@ def test_who_controls_a_pane(core):  # noqa: F811
 
 def test_a_layout_saved(env):  # noqa: F811
     c, james, editor = env["client"], env["james"], env["editor"]
-    root = {"split": "h", "ratio": 0.6, "children": [
+    root = {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
         {"pane": {"kind": "thread", "thread": "thr_4815"}},
-        {"pane": {"kind": "project", "project": "MB"}}]}
+        {"pane": {"kind": "project", "project": "MB"}}]}}
     start = cursor(c, james)
     windows = [{"tabs": [{"title": "Loft", "root": root}], "tab": 0}]
-    saved = c.put(f"{V1}/layout", headers=james, json={"version": 0, "windows": windows})
-    assert saved.status_code == 200, saved.text
+    ok(c.patch(f"{NEXT}/layout", headers=james, json={"version": 0, "windows": windows}))
     page = since(c, james, start)
     [e] = of(page, "layoutUpdated")
     layout = e["layoutUpdated"]["layout"]
@@ -251,6 +248,6 @@ def test_a_layout_saved(env):  # noqa: F811
     assert tab["title"] == "Loft" and "tab" not in layout["windows"][0]           # (0 left out)
     split = tab["root"]["split"]
     assert (split["axis"], split["ratio"]) == ("AXIS_H", 0.6)
-    assert [n["pane"] for n in split["children"]] == [r["pane"] for r in root["children"]]
+    assert split["children"] == root["split"]["children"]
     assert layout == ok(c.get(f"{NEXT}/layout", headers=james))["layout"]          # as GetLayout has it
     assert not of(since(c, editor, start), "layoutUpdated")                         # his alone

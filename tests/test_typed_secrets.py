@@ -11,7 +11,8 @@ from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
 from tests.test_sign_ins import claim, finish, setup
 from tests.test_terminals import core, next_of, stream  # noqa: F401  (core: a fixture)
-from tests.test_v1 import app_token
+from tests.test_typed_permissions import ask_of, newest
+from tests.test_v1 import app_token, text_of
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -136,16 +137,18 @@ def test_an_item_revealed_to_the_app_through_the_typed_route(vault):  # noqa: F8
 def test_a_sign_in_read_and_answered_through_the_typed_routes(env):  # noqa: F811
     c, mac = env["client"], env["mac"]
     _, app = setup(env)
-    s = c.post("/v1/workspaces/ws_1/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "claude"},
-               headers=app).json()
+    r = c.post(f"{NEXT}/signIns", json={"extension": {"value": "rota"}, "nodes": [{"value": "studio"}], "form": "claude"},
+               headers=app)
+    assert r.status_code == 201, r.text
+    s = r.json()["signIn"]["id"]["value"]
     start = claim(c, mac, "credential.sign_in")
     finish(c, mac, start, {"url": "https://claude.ai/oauth?x=1", "prompt": "Paste the code", "item": "rota.work"})
-    r = c.get(f"{NEXT}/signIns/{s['id']}", headers=app)
+    r = c.get(f"{NEXT}/signIns/{s}", headers=app)
     assert r.status_code == 200, r.text
     got = r.json()["signIn"]
-    assert got["id"] == {"value": s["id"]} and got["state"] == "STATE_CODE" and got["secret"] == "rota.work"
+    assert got["id"] == {"value": s} and got["state"] == "STATE_CODE" and got["secret"] == "rota.work"
     assert got["url"] == "https://claude.ai/oauth?x=1" and got["job"]["value"].startswith("job_")
-    url = f"{NEXT}/signIns/{s['id']}:answer"
+    url = f"{NEXT}/signIns/{s}:answer"
     assert c.post(url, headers=env["scene"], json={"code": "abc-123"}).status_code == 403    # a person's
     assert c.post(url, headers=app, json={"code": ""}).status_code == 422
     r = c.post(url, headers=app, json={"code": "abc-123"})
@@ -154,7 +157,7 @@ def test_a_sign_in_read_and_answered_through_the_typed_routes(env):  # noqa: F81
     assert c.get(f"{NEXT}/signIns/sgn_99999", headers=app).status_code == 404
     # its node takes the code, once, so none outlives this test (core keeps them in memory: typespeople, [19825])
     claim(c, mac, "credential.code")
-    assert c.get(f"/v1/node/sign-ins/{s['id']}/code", params={"machine": "studio"}, headers=mac).json() == {
+    assert c.get(f"/v1/node/sign-ins/{s}/code", params={"machine": "studio"}, headers=mac).json() == {
         "code": "abc-123"}
 
 
@@ -220,15 +223,14 @@ def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     assert r.status_code == 200, r.text
     post = r.json()["post"]["value"]
     assert r.json() == {"post": {"value": post}}                         # (not in the vault yet)
-    card = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
-    assert card["id"] == post and card["author"]["handle"] == "scene"
-    assert card["secret_request"]["name"] == "GRAFANA_API_KEY" and card["secret_request"]["status"] == "open"
+    card = newest(c, james, f"thr_{root}")
+    assert card["id"] == {"value": post} and card["author"] == c.get("/v1/me", headers=scene).json()["me"]["id"]
+    assert ask_of(card)["secret"]["name"] == "GRAFANA_API_KEY" and ask_of(card)["state"] == "STATE_OPEN"
     # one in the vault already asks whoever stored it to let it use it; one it has is refused
     app = stored(env, "DEER_API_KEY")
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 200 and r.json()["stored"] is True, r.text
-    card = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
-    assert card["text"].startswith("@james may I use **DEER_API_KEY**?")
+    assert text_of(newest(c, james, f"thr_{root}")).startswith("@james may I use **DEER_API_KEY**?")
     c.patch(f"{NEXT}/secrets/DEER_API_KEY", headers=app, json={"accessAdd": [{"handle": "scene"}]})
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 400 and "you have DEER_API_KEY already" in r.json()["error"]["message"]

@@ -5,8 +5,21 @@ request_permission does (TYPES-7)."""
 
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
 from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (core: a fixture)
+from tests.test_v1 import text_of
 
 NEXT = "/v1/workspaces/ws_1"
+
+
+def newest(c, who, thread) -> dict:
+    """A thread's newest post (ListPosts, newest first)."""
+    r = c.get(f"{NEXT}/posts", headers=who, params={"thread": thread, "order": "ORDER_NEWEST", "limit": 1})
+    assert r.status_code == 200, r.text
+    return r.json()["posts"][0]
+
+
+def ask_of(post) -> dict:
+    """A card's ask block."""
+    return next(b["ask"] for b in post["blocks"] if "ask" in b)
 
 
 def ask(core, who=None, **over):
@@ -24,21 +37,20 @@ def test_a_rule_asked_approved_signed_and_declined_through_the_typed_routes(core
     r = ask(core)
     assert r.status_code == 201, r.text
     perm = r.json()["permission"]
-    card = c.get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=james).json()["items"][-1]
-    assert r.json()["post"] == {"value": card["id"]} and card["permission"]["id"] == perm["id"]["value"]
+    card = newest(c, james, core["thread"])
+    assert r.json()["post"] == card["id"] and ask_of(card)["permission"]["id"] == perm["id"]
     assert perm["id"]["value"].startswith("perm_")
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
     assert {k_: v for k_, v in perm.items() if k_ != "id"} == {
         "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": {"value": "studio"}, "file": FILE,
         "why": "the Mac's key stops asking", "askedBy": asker["id"], "state": "STATE_OPEN"}
-    # the same card through today's /v1, and again through /next
-    assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']['value']}", headers=scene).json()["rule"] == RULE
+    # the same card asked again, and read
     assert ask(core).json()["permission"]["id"] == perm["id"]
     got = c.get(f"{NEXT}/permissions/{perm['id']['value']}", headers=scene)
     assert got.status_code == 200 and got.json()["permission"] == perm
 
     url = f"{NEXT}/permissions/{perm['id']['value']}:approve"
-    v1_perm = c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']['value']}", headers=james).json()
+    v1_perm = {**ask_of(card)["permission"], "id": perm["id"]["value"]}   # what the device signs: the card's words
     with stream(c, core["mac"], NODE) as node:
         # an agent never approves (a person's), nor a person unsigned
         assert c.post(url, headers=scene, json={"signed": sign(k, fp, **payload(v1_perm))}).status_code == 403
@@ -103,9 +115,9 @@ def test_an_agent_asks_for_its_own_sessions_rule(core):  # noqa: F811
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
     assert r.json()["permission"] == {"rule": "Bash(gh pr view:*)", "machine": {"value": "studio"},
                                       "why": "to read the PR's checks", "askedBy": asker["id"], "state": "STATE_OPEN"}
-    card = c.get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=james).json()["items"][-1]
-    assert r.json()["post"] == {"value": card["id"]} and card["author"]["handle"] == "scene"
-    assert card["decision"]["options"] == ["Allow for @scene", "Not now"] and "`Bash(gh pr view:*)`" in card["text"]
+    card = newest(c, james, core["thread"])
+    assert r.json()["post"] == card["id"] and card["author"] == asker["id"]
+    assert ask_of(card)["choice"]["options"] == ["Allow for @scene", "Not now"] and "`Bash(gh pr view:*)`" in text_of(card)
     # request_permission's checks: a bare command, the board's own tools; a machine is only for a settings file
     r = ask(core, rule="Bash(ffmpeg)", list=None)
     assert r.status_code == 400 and "Bash(ffmpeg:*)" in r.json()["error"]["message"]
