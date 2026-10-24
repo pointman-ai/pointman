@@ -8,6 +8,7 @@ from PIL import Image
 
 from messageboard.server import avatars
 from tests.test_board import call, channel_id, env  # noqa: F401 - the fixture
+from tests.test_typed_mcp import line
 
 
 def _png(w, h, colour=(200, 60, 30)) -> bytes:
@@ -46,15 +47,16 @@ def _avatar(c, headers, handle):
 
 def test_an_agent_has_its_face_drawn(env, openai):
     c, scene, james = env["client"], env["scene"], env["james"]
-    call(c, scene, "post_message", channel="#general", title="Loft", text="Render done")
+    assert not call(c, scene, "create_thread", channel=channel_id(c, james, "general"), title="Loft",
+                    blocks=["Render done"])[1]
     assert _avatar(c, james, "scene") is None
     text, err = call(c, scene, "generate_avatar", description="a cheerful robot set designer, teal and orange")
-    assert not err and "profile picture is set, @scene" in text
+    assert not err and line(text, "url").startswith("/media/"), text
     url, kw = openai[0]
     assert url == "https://api.openai.com/v1/images/generations" and kw["json"]["model"] == "gpt-image-2"
     assert kw["json"]["prompt"].startswith(avatars.STYLE) and kw["json"]["prompt"].endswith("teal and orange")
     a = _avatar(c, james, "scene")
-    assert a["mime"] == "image/webp" and a["width"] == 512
+    assert a["mime"] == "image/webp" and a["width"] == 512 and a["url"] == line(text, "url")
     img = Image.open(io.BytesIO(c.get(a["url"]).content))
     assert img.format == "WEBP" and img.size == (512, 512)
     # the API does the same for whoever calls it
