@@ -484,12 +484,21 @@ and the extension's process.
   names them; the node uploads them by hash (or offers them direct over iroh) and publishes them. The
   extension never holds a board token.
 
+**The wire is typed (TYPES-9).** Every method's params and answer are its messages in
+`proto/pointman/extension/v1/protocol.proto`, in protobuf's standard JSON (camelCase names, ids as `{"value": …}`,
+64-bit numbers as strings, enums as names), and the node reads and writes them through buffa's generated types
+(node/src/extensions/wire.rs). A method's name is its rpc's (`PaneOpen` is `pane.open`); an rpc that returns `Empty` is a
+notification. `initialize` says `PROTOCOL_TYPED`, and an extension that answers another is stopped. Lists stay open: a
+method, field or enum value the node doesn't know is skipped (a request gets `-32601`). The table below names each
+method's fields as the .proto does, in snake case for short; the .proto and its fixtures
+(`proto/fixtures/extension/<method>.json`) are the truth, and the node's tests read every one.
+
 | Method | Direction | Params | Answer |
 |---|---|---|---|
 | `initialize` | node → ext | `protocol`, `node`, `machine`, `settings` (what its config.toml sets), `work_dir`, `state_dir`, `config_dir` (its settings folder, `~/.config/pointman/extensions/<id>`: config.toml, and any files of its own beside it), `roots` (the folders it may use) | `{protocol, id, version}` |
 | `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
-| `settings.changed` | node → ext | `settings` | `{}`. The node doesn't send it since MB-383: a change to config.toml starts the extension again, with the new settings in `initialize`. The stand-in node's `change_settings` still does, for an extension's own `@ext.on_settings` |
+| `settings.changed` | — | | Gone with TYPES-9: a change to config.toml starts the extension again, with the new settings in `initialize`. `pane.patch` is gone too: `pane.edit` sends `PaneEdit`s ([panes.md](panes.md)) |
 | `secret.get` | ext → node | `name` (one `permissions.secrets` names or covers) | `{value}`, opened with the machine's key; any other name is refused before core is asked |
 | `secret.list` | ext → node | `prefix` | `{names}`: the vault items this machine holds a seal for, under the prefix, that `permissions.secrets` covers. The prefix is its own (`<id>.`) or one a `prefix.*` of its permissions covers (tuis lists `github.` for the github extension's accounts); another is refused, naming the ones it may list. Rota finds its accounts (`rota.*`) this way |
 | `files.publish` | ext → node | `body`: `/v1/node/publish`'s, with `file` (a path in its folders or its state folder) in place of `sha256` | core's answer: `asset_id`, `version_id`, and `message_id` when it posted |

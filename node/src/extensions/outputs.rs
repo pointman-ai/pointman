@@ -38,7 +38,7 @@ pub async fn publish(
     node: &str,
 ) -> Result<Option<Value>> {
     let mut first = None;
-    for out in done.outputs.iter().filter(|o| o.role == "main") {
+    for out in done.outputs.iter().filter(|o| o.is_main()) {
         if !within(&out.path, &roots) {
             bail!("{} isn't in a folder the extension may publish from", out.path.display());
         }
@@ -70,7 +70,7 @@ pub fn build(
     let quiet = |_: &str, _: Option<f64>| {};
     let meta = out.meta.as_object().cloned().unwrap_or_default();
     let said = |k: &str| meta.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-    let poster = outputs.iter().find(|o| o.role == "poster" && o.kind == "image").map(|o| o.path.as_path());
+    let poster = outputs.iter().find(|o| o.role == super::host::Role::ROLE_POSTER && o.kind == "image").map(|o| o.path.as_path());
     let name = name_of(&out.path);
     let (mut build, at, title) = match out.kind.as_str() {
         "sequence" => {
