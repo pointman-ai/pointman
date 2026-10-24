@@ -11,15 +11,24 @@ import XCTest
 @MainActor
 final class PaneBlocksViewTests: XCTestCase {
     func content(selected: String) throws -> [PaneBlock] {
-        let ops = PaneFixture.json("""
-        [{"op": "replace", "path": "/b/shot/file", "value": "https://example.invalid/shot.png"},
-         {"op": "replace", "path": "/b/tabs/selected", "value": "\(selected)"}]
-        """)                                                        // a web image: drawing it asks no board
-        let content = JSONValue.object(["blocks": try PaneFixture.everyType(Bundle(for: Self.self))])   // as core keeps it
-        let (blocks, problems) = PaneBlocks.decode(try PanePatch.apply(ops, to: content))
+        var content = try PaneFixture.everyType(Bundle(for: Self.self))
+        content = Self.set(content, block: "shot", "file", .string("https://example.invalid/shot.png"))  // a web image: drawing it asks no board
+        content = Self.set(content, block: "tabs", "selected", .string(selected))
+        let (blocks, problems) = PaneBlocks.decode(content)
         XCTAssertEqual(problems, [])
         XCTAssertEqual(blocks.count, 13)
         return blocks
+    }
+
+    /// `content` with one field of the block with that id set, wherever the block is.
+    static func set(_ content: JSONValue, block id: String, _ key: String, _ value: JSONValue) -> JSONValue {
+        switch content {
+        case .array(let a): return .array(a.map { set($0, block: id, key, value) })
+        case .object(var o):
+            if o["id"] == .string(id), o["type"] != nil { o[key] = value; return .object(o) }
+            return .object(o.mapValues { set($0, block: id, key, value) })
+        default: return content
+        }
     }
 
     func testEveryTypeDraws() throws {
