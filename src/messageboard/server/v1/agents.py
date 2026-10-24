@@ -70,6 +70,10 @@ def run_items(c: sqlite3.Connection, rows) -> dict[int, RunItemOut]:
         known = {(i["workspace_id"], i["ref"]): i["id"] for i in c.execute(
             f"SELECT id, workspace_id, ref FROM items WHERE workspace_id IN ({marks(spaces)}) AND ref IN ({marks(refs)})",
             [*spaces, *refs])} if refs else {}
+        if refs:   # a ref an item had before (it moved, MB-625), after the live ones
+            for i in c.execute(f"""SELECT item_id, workspace_id, ref FROM item_refs WHERE workspace_id IN
+                                   ({marks(spaces)}) AND ref IN ({marks(refs)})""", [*spaces, *refs]):
+                known.setdefault((i["workspace_id"], i["ref"]), i["item_id"])
         for rid, r in woke.items():
             iid = next((known[(r["run_workspace"], ref)] for ref in named[rid] if (r["run_workspace"], ref) in known),
                        None)

@@ -42,8 +42,7 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/secrets"),
     ("POST", "/v1/workspaces/{ws}/secrets"),
     ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
-    // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
+    // P2 (MB-331): an agent's behaviours, for one opened here
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
     // and the profile it's spawned from (AP1, MB-399; thread 7431 [13122])
@@ -83,7 +82,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
     // MB-382: what the node calls over its stream to keep ~/.config/pointman/themes/ in step (themes.rs),
     // here so core's test checks it serves them
     ("GET", "/v1/node/themes"),
@@ -107,8 +105,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/node/config"),
     // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)
     ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
-    // thread 7431 [13755]: an extension's own slash commands, from core's table (`pointman rota usage`)
-    ("GET", "/v1/workspaces/{ws}/commands"),
     // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
     // so core's test checks it serves them
     ("POST", "/v1/node/approvals"),

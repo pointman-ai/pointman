@@ -21,6 +21,7 @@ highlight = "#FF8A3D"
 alert = "#FF5A5F"
 warm = "#FFC24D"
 done = "#5BE38F"
+pinned = "#FFF2A8"
 ink = "#00040A"
 series = ["#3FE6EE", "#FF8A3D", "#6E86FF", "#E070D0", "#FFC24D", "#5BE38F"]
 

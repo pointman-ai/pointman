@@ -435,7 +435,7 @@ class ExtensionJob(_message.Message):
     def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
 
 class Dependency(_message.Message):
-    __slots__ = ("id", "kind", "required", "why", "version", "state", "tier", "action", "name", "machines", "added", "jobs", "error")
+    __slots__ = ("id", "kind", "required", "why", "version", "state", "tier", "action", "name", "machines", "added", "jobs", "error", "repo")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Dependency.State]
@@ -479,6 +479,7 @@ class Dependency(_message.Message):
     ADDED_FIELD_NUMBER: _ClassVar[int]
     JOBS_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    REPO_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.ExtensionId
     kind: str
     required: bool
@@ -492,4 +493,5 @@ class Dependency(_message.Message):
     added: bool
     jobs: _containers.RepeatedCompositeFieldContainer[ExtensionJob]
     error: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., kind: _Optional[str] = ..., required: _Optional[bool] = ..., why: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[_Union[Dependency.State, str]] = ..., tier: _Optional[str] = ..., action: _Optional[_Union[Dependency.Action, str]] = ..., name: _Optional[str] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., added: _Optional[bool] = ..., jobs: _Optional[_Iterable[_Union[ExtensionJob, _Mapping]]] = ..., error: _Optional[str] = ...) -> None: ...
+    repo: str
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., kind: _Optional[str] = ..., required: _Optional[bool] = ..., why: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[_Union[Dependency.State, str]] = ..., tier: _Optional[str] = ..., action: _Optional[_Union[Dependency.Action, str]] = ..., name: _Optional[str] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., added: _Optional[bool] = ..., jobs: _Optional[_Iterable[_Union[ExtensionJob, _Mapping]]] = ..., error: _Optional[str] = ..., repo: _Optional[str] = ...) -> None: ...

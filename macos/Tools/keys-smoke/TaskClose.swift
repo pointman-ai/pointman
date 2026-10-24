@@ -230,7 +230,8 @@ private struct TaskCloseTransport: ClientTransport {
     await shoot("refused")
 
     // the card's ⋯ (beside its state) and the cards' menus are one menu, TaskCloseItems: built as AppKit builds it
-    // (NSHostingMenu), it has Close as › Done / Not needed / Duplicate of…, then Delete… for an owner; Done there closes it
+    // (NSHostingMenu), it has Move to Project… (MB-627, MoveTaskKeys.swift), Close as › Done / Not needed / Duplicate of…,
+    // then Delete… for an owner; Done there closes it
     model.notice = nil
     await press("enter", window: window, gap: 1.2)                       // PFE-15's card beside the board, its ⋯ drawn
     guard let pfe15 = card(15) else { check("taskclose: PFE-15 on the board", false, said()); return }
@@ -242,8 +243,8 @@ private struct TaskCloseTransport: ClientTransport {
     closeAs?.update()
     await settle(0.2)
     let closeTitles = closeAs?.items.map(\.title) ?? []
-    check("a task's menu (its card's ⋯, a card's long-press) has Close as › Done / Not needed / Duplicate of…, then Delete…",
-          titles == ["Close as", "Delete…"] && closeTitles == ["Done", "Not needed", "Duplicate of…"],
+    check("a task's menu (its card's ⋯, a card's long-press) has Move to Project…, Close as › Done / Not needed / Duplicate of…, then Delete…",
+          titles == ["Move to Project…", "Close as", "Delete…"] && closeTitles == ["Done", "Not needed", "Duplicate of…"],
           "menu \(titles), Close as \(closeTitles); \(said())")
     await shoot("card-more")
     if let closeAs, let done = closeAs.items.firstIndex(where: { $0.title == "Done" }) {

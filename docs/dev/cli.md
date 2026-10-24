@@ -83,6 +83,7 @@ you may use it (James, thread 649 [15747]; it was `/secrets get` until the typed
 | See what's installed | `pointman list` |
 | Start an agent, or bring one back | `pointman spawn scene` |
 | Find a task | `pointman tasks list --query 'thread paging'`, or `pointman tasks get MB-28` |
+| Move a task to another project | `pointman tasks move MB-12 --to VOICE` |
 | Store a secret for agents to use | `pointman secrets add GRAFANA_API_KEY` |
 | Give agents an MCP server | `pointman add linear --url https://mcp.linear.app/mcp --oauth`, then `pointman agent scene add linear` |
 | Pin a link to a thread | `pointman pin https://x.dev/docs Dev docs --thread 812` |

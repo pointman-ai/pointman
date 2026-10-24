@@ -216,7 +216,7 @@ def dependency_pb(n: dict) -> extensions_pb2.Dependency:
             added=bool(n.get("added")), jobs=[extensions_pb2.ExtensionJob(machine=ids_pb2.MachineId(value=j["machine"]),
                                                                           job=ids_pb2.JobId(value=j["job"]))
                                               for j in n.get("jobs") or []])
-    for f in ("why", "version", "tier", "name", "error"):
+    for f in ("why", "version", "tier", "name", "error", "repo"):
         put(out, f, n.get(f))
     if n.get("action"):
         out.action = enum(D.Action, n["action"])

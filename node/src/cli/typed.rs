@@ -257,6 +257,21 @@ pub fn door_of(method: &str) -> Result<&'static Door> {
         .with_context(|| format!("no {method} in the API's descriptors"))
 }
 
+/// A list method's `list` across all its pages, as [`call`] gets each: its `page.next` asked for as `page.after`
+/// until there's none.
+pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Vec<Value>> {
+    let mut out = vec![];
+    loop {
+        let got = call(core, method, req.clone())?;
+        out.extend(got[list].as_array().cloned().unwrap_or_default());
+        match got["page"]["next"].as_str() {
+            Some(next) if req["page"]["after"] == next => bail!("{method}: core gave page {next} twice"),
+            Some(next) => req["page"] = json!({"after": next}),
+            None => return Ok(out),
+        }
+    }
+}
+
 /// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
 pub fn routed(method: &str, path: &str) -> bool {
     services().iter().flat_map(|s| &s.methods).any(|d| {

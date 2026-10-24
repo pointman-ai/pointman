@@ -9,8 +9,10 @@ undoable), a manual order (rank), and dated groups (sprints, milestones).
   CATEGORIES, and when they count as done. The built-in ones are KINDS; a workspace can add or change
   kinds (the `kinds` table).
 - **Refs** are global keys: a project's key (`MB`), and `MB-14` for what's in it (or a leading tool's
-  own id, `ALA-1893`). Ids (`item_412`) never change; refs can.
-- **Moves** are the only way state changes, by hand or on evidence, and each is in `item_moves`.
+  own id, `ALA-1893`). Ids (`item_412`) never change; refs can, and a ref an item had stays in `item_refs`, so it
+  still opens it after a live ref (MB-625). A ref is handed out once.
+- **Moves** are the only way state changes, by hand or on evidence, and each is in `item_moves`. A task or epic
+  moved to another project (`transfer`) is in it too, with its refs before and after, its state unchanged.
 """
 
 from __future__ import annotations
@@ -174,17 +176,48 @@ FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "start", 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def item(conn, workspace_id: int, key: str | int) -> dict:
-    """An item by id (int, or `item_412`) or by ref (`MB-14`, a project's key `MB`)."""
+def item(conn, workspace_id: int, key: str | int, *, past: bool = True) -> dict:
+    """An item by id (int, or `item_412`) or by ref (`MB-14`, a project's key `MB`). A ref it had before
+    (item_refs: it moved to another project, or Linear renamed it, MB-625) finds it too, after live refs, so a
+    project key used again wins with its own tasks; `past=False` reads live refs only."""
     if isinstance(key, int) or (isinstance(key, str) and key.startswith("item_") and key[5:].isdigit()):
         row = conn.execute("SELECT * FROM items WHERE id = ? AND workspace_id = ?",
                            (int(key) if isinstance(key, int) else int(key[5:]), workspace_id)).fetchone()
     else:
-        row = conn.execute("SELECT * FROM items WHERE ref = ? AND workspace_id = ?",
-                           (str(key).upper(), workspace_id)).fetchone()
+        ref = str(key).upper()
+        row = conn.execute("SELECT * FROM items WHERE ref = ? AND workspace_id = ?", (ref, workspace_id)).fetchone()
+        if row is None and past:
+            row = conn.execute("""SELECT i.* FROM item_refs r JOIN items i ON i.id = r.item_id
+                                  WHERE r.workspace_id = ? AND r.ref = ?""", (workspace_id, ref)).fetchone()
     if row is None:
         raise LookupError(f"no item {key}")
     return dict(row)
+
+
+def ref_item(conn, workspace_id: int, ref: str) -> int | None:
+    """The item a ref names, by its live ref, else by one it had before (item_refs, MB-625); None if neither."""
+    row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?", (workspace_id, ref)).fetchone() or \
+        conn.execute("SELECT item_id FROM item_refs WHERE workspace_id = ? AND ref = ?", (workspace_id, ref)).fetchone()
+    return row[0] if row else None
+
+
+def retire_ref(conn, workspace_id: int, ref: str | None, item_id: int) -> None:
+    """Keep a ref an item no longer has (it moved, or Linear renamed it), so text and links written with it still
+    open it (MB-625). Inside the caller's transaction."""
+    if ref:
+        conn.execute("""INSERT INTO item_refs (workspace_id, ref, item_id, until) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (workspace_id, ref) DO UPDATE SET item_id = excluded.item_id, until = excluded.until""",
+                     (workspace_id, ref, item_id, db.now()))
+
+
+def _next_ref(conn, project: dict) -> str:
+    """The project's next ref (GTM-8), past any an item has or had: a ref is handed out once (MB-625)."""
+    while True:
+        n = conn.execute("UPDATE items SET counter = counter + 1 WHERE id = ? RETURNING counter",
+                         (project["id"],)).fetchone()[0]
+        ref = f"{project['ref']}-{n}"
+        if ref_item(conn, project["workspace_id"], ref) is None:
+            return ref
 
 
 def _taken(conn, workspace_id: int, level: str, project_id: int | None, slug: str, but: int | None = None) -> bool:
@@ -263,9 +296,8 @@ def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, k
             if not REF.match(ref):
                 raise ProjectError("ref: like ALA-1893")
         else:
-            proj = conn.execute("SELECT ref, counter FROM items WHERE id = ?", (project_id,)).fetchone()
-            conn.execute("UPDATE items SET counter = counter + 1 WHERE id = ?", (project_id,))
-            ref = f"{proj['ref']}-{proj['counter'] + 1}"
+            ref = _next_ref(conn, dict(conn.execute("SELECT id, workspace_id, ref FROM items WHERE id = ?",
+                                                    (project_id,)).fetchone()))
     if ref and conn.execute("SELECT 1 FROM items WHERE workspace_id = ? AND ref = ?", (workspace_id, ref)).fetchone():
         raise ProjectError(f"{ref} is taken")
     if slug is not None:
@@ -421,6 +453,61 @@ def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, 
     return mid
 
 
+def transfer(conn, it: dict, to: dict, by: int | None, *, parent: dict | None = None) -> list[dict]:
+    """Move a task or an epic to another project, with everything under it (MB-625). Each keeps its id, and so its
+    history, posts, people, links and needs, and its state (kinds are the workspace's). Each gets the next ref
+    there, and its old one stays in item_refs, so MB-12 still opens what's now GTM-7. Its parent is `parent` (an
+    epic or task there) or the project; a sprint or milestone is the old project's, so it's cleared; a slug taken
+    there gets -2. A mirror of the old project lets it go (mirror_released), and one of the new picks it up as
+    new. Each one's history gets a move with its refs before and after. Inside the caller's transaction; returns
+    [{id, from_ref, to_ref}], the item first."""
+    if it["level"] not in ("epic", "task"):
+        raise ProjectError("only a task or an epic moves to another project")
+    if to["level"] != "project" or to["workspace_id"] != it["workspace_id"]:
+        raise ProjectError(f"{to['ref']} isn't a project here")
+    if to["id"] == it["project_id"]:
+        raise ProjectError(f"it's in {to['ref']} already")
+    if to.get("archived_at") is not None:
+        raise ProjectError(f"{to['ref']} is archived: restore it first")
+    if parent is not None:
+        if parent["project_id"] != to["id"] or parent["level"] == "project":
+            raise ProjectError(f"{parent['ref']} isn't an epic or task in {to['ref']}")
+        if parent["level"] not in PARENTS[it["level"]]:
+            raise ProjectError(f"a {it['level']} goes under " + " or ".join(PARENTS[it["level"]]))
+    ws, t = it["workspace_id"], db.now()
+    old = conn.execute("SELECT ref FROM items WHERE id = ?", (it["project_id"],)).fetchone()
+    reason = f"Moved from {old[0] if old else '?'} to {to['ref']}"[:1000]
+    under = [r[0] for r in conn.execute(
+        """WITH RECURSIVE under(id, depth) AS (
+               SELECT CAST(? AS BIGINT), 0
+               UNION ALL SELECT i.id, u.depth + 1 FROM items i JOIN under u ON i.parent_id = u.id WHERE u.depth < 100)
+           SELECT id FROM under ORDER BY depth, id""", (it["id"],))]
+    moved = []
+    for iid in under:
+        row = dict(conn.execute("SELECT * FROM items WHERE id = ? FOR UPDATE", (iid,)).fetchone())
+        ref, slug, n = _next_ref(conn, to), row["slug"], 1
+        while _taken(conn, ws, row["level"], to["id"], slug, but=iid):
+            n += 1
+            slug = f"{row['slug']}-{n}"
+        retire_ref(conn, ws, row["ref"], iid)
+        top = iid == it["id"]
+        conn.execute("""UPDATE items SET project_id = ?, ref = ?, slug = ?, parent_id = ?, sprint_id = NULL,
+                        milestone_id = NULL, revision = revision + 1, updated_at = ? WHERE id = ?""",
+                     (to["id"], ref, slug, (parent["id"] if parent else to["id"]) if top else row["parent_id"], t, iid))
+        for m in conn.execute("SELECT tool, remote_id FROM mirror_items WHERE item_id = ?", (iid,)).fetchall():
+            conn.execute("""INSERT INTO mirror_released (tool, remote_id, item_id, at) VALUES (?, ?, ?, ?)
+                            ON CONFLICT (tool, remote_id) DO NOTHING""", (m["tool"], m["remote_id"], iid, t))
+        conn.execute("DELETE FROM mirror_items WHERE item_id = ?", (iid,))
+        conn.execute("DELETE FROM mirror_pending WHERE item_id = ?", (iid,))
+        conn.execute("""INSERT INTO item_moves (workspace_id, item_id, from_state, to_state, from_category, to_category,
+                                                by_id, reason, at, from_ref, to_ref)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     (ws, iid, row["state"], row["state"], row["category"], row["category"], by, reason, t, row["ref"],
+                      ref))
+        moved.append({"id": iid, "from_ref": row["ref"], "to_ref": ref})
+    return moved
+
+
 def undo(conn, workspace_id: int, move_id: int, by: int | None) -> int:
     """Put an item back where a move took it from, if nothing has moved it since. Logged as a move."""
     m = conn.execute("SELECT * FROM item_moves WHERE id = ? AND workspace_id = ?", (move_id, workspace_id)).fetchone()
@@ -428,6 +515,8 @@ def undo(conn, workspace_id: int, move_id: int, by: int | None) -> int:
         raise LookupError("no such move")
     if m["undone_at"] is not None:
         raise ProjectError("that move was undone already")
+    if m["to_ref"] is not None:
+        raise ProjectError("a move to another project is undone by moving it back")
     it = item(conn, workspace_id, m["item_id"])
     if it["state"] != m["to_state"]:
         raise ProjectError(f"it's moved on since (it's {it['state']} now)")

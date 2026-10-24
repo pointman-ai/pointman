@@ -282,10 +282,7 @@ def test_the_openapi_has_projects_calls(env):  # noqa: F811
 
 
 def test_a_task_moves_to_another_project(env):  # noqa: F811
-    """MoveTask is /v1's item PATCH with `project` (MB-625): the same id, a ref there, the old one still opening it.
-    Until this branch has MB-625 from main, it says so (501)."""
-    from messageboard.typed.projects import MOVES
-
+    """MoveTask is /v1's item PATCH with `project` (MB-625): the same id, a ref there, the old one still opening it."""
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james)
     project(c, james, key="GTM")
@@ -294,9 +291,6 @@ def test_a_task_moves_to_another_project(env):  # noqa: F811
     epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"key": "GTM"},
                                                            "epic": {"work": {"title": "Launch"}}}), 201)["epic"]
     r = c.post(f"{NEXT}/tasks/{task['ref']}:move", headers=scene, json={"to": {"key": "GTM"}, "epic": {"ref": "GTM-1"}})
-    if not MOVES:
-        assert r.status_code == 501 and "MB-625" in r.text
-        return
     moved = ok(r)["task"]
     assert moved["id"] == task["id"] and moved["ref"].startswith("GTM-") and moved["pastRefs"] == ["MB-1"]
     assert moved["epic"] == epic["id"] and moved["project"] == ok(c.get(f"{NEXT}/projects/GTM", headers=james))[

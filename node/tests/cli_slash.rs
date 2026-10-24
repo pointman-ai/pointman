@@ -1,8 +1,9 @@
 //! The slash commands from the command line, in the same words (James, thread 7431 [13755]: "CLI and slash
 //! commands must always mirror each other"): `pointman pin|unpin|agent|machine rename` and an extension's verbs
-//! (`pointman rota usage`, `pointman github add`), the real binary against a stand-in core, as tests/cli_secrets.rs does. Each sends
-//! the slash command's text to `POST …/commands/run` as you, once the card your device is shown (tests/approver) is
-//! approved; an extension's verbs come from core's table at run time. /token, /member add|remove and /pair make a
+//! (`pointman rota usage`, `pointman github add`), the real binary against a stand-in core, as tests/cli_secrets.rs does. Each runs
+//! the slash command through CommandService.RunCommand (`POST …/commands/{command}:run`) as you, once the card your
+//! device is shown (tests/approver) is approved; an extension's verbs come from core's table (ListCommands) at run
+//! time. /token, /member add|remove and /pair make a
 //! token or a pairing, which only the apps do, so they have no `pointman` form (James, thread 7431 [13870]).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -137,6 +138,11 @@ fn each_slash_command_as_you_in_the_same_words() {
         (vec!["machine", "rename", "James's Mac", "studio"], "/machine rename 'James'\\''s Mac' studio", None),
         (vec!["secrets", "share", "DEER_API_KEY", "--thread", "812"], "/secrets share DEER_API_KEY", Some("thr_812")),
     ];
+    // RunCommand's own words: the command's name, and the rest of the line
+    let words = |slash: &str| {
+        let (name, args) = slash[1..].split_once(' ').unwrap_or((&slash[1..], ""));
+        (name.to_string(), args.to_string())
+    };
     let mut answers = vec![];
     for (i, _) in cases.iter().enumerate() {
         answers.push(me());
@@ -155,15 +161,17 @@ fn each_slash_command_as_you_in_the_same_words() {
     for (i, (args, slash, thread)) in cases.iter().enumerate() {
         let (asked, run) = (&got[2 * i], &got[2 * i + 1]);
         assert_eq!((asked.path.as_str(), asked.auth.as_str()), ("/v1/me", "Bearer machine-token"), "the workspace");
-        assert_eq!((run.method.as_str(), run.path.as_str()), ("POST", "/v1/workspaces/ws_1/commands/run"));
+        let (name, rest) = words(slash);
+        let route = format!("/v1/workspaces/ws_1/commands/{name}:run");
+        assert_eq!((run.method.as_str(), run.path.as_str()), ("POST", route.as_str()));
         assert_eq!(run.auth, format!("Bearer {PERSON}"), "{args:?}: as you, not the machine");
-        let mut want = json!({"text": slash});
+        let mut want = json!({"workspace": {"value": "ws_1"}, "command": name, "args": rest});
         if let Some(t) = thread {
-            want["thread"] = json!(t);
+            want["thread"] = json!({"value": t});
         }
         assert_eq!(run.body, want, "{args:?}");
         assert_eq!(cards[i]["summary"], json!(format!("Run {slash}")));
-        assert_eq!(cards[i]["routes"], json!([{"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}]));
+        assert_eq!(cards[i]["routes"], json!([{"method": "POST", "path": route}]));
         assert_eq!(cards[i]["limit"], 1);
     }
 }
@@ -215,7 +223,7 @@ fn denied_on_your_device_nothing_runs() {
 /// add|remove and /pair have no `pointman` form (James, thread 7431 [13870]): nothing of yours is asked.
 #[test]
 fn what_makes_a_token_isnt_a_command_here() {
-    let none = || (200, json!([{"id": "rota", "adds": ["commands"]}]));
+    let none = || (200, json!({"extensions": [{"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS"]}]}));
     let core = Core::start(vec![me(), none()]);
     let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["token", "create", "ci"]);
@@ -236,8 +244,9 @@ fn what_makes_a_token_isnt_a_command_here() {
 fn extensions() -> (u16, Value) {
     (
         200,
-        json!([{"id": "rota", "adds": ["commands", "events"]}, {"id": "github", "adds": ["commands"]},
-               {"id": "spacesheep", "adds": ["mcp"]}]),
+        json!({"extensions": [{"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]},
+                              {"id": {"value": "github"}, "adds": ["ADDS_COMMANDS"]},
+                              {"id": {"value": "spacesheep"}, "adds": ["ADDS_MCP"]}]}),
     )
 }
 
@@ -245,13 +254,13 @@ fn extensions() -> (u16, Value) {
 fn table() -> (u16, Value) {
     (
         200,
-        json!([
+        json!({"commands": [
             {"name": "spawn", "usage": "/spawn …", "summary": "Start a new agent"},
             {"name": "github", "extension": "github", "usage": "/github …",
              "verbs": [{"name": "watch"}, {"name": "unwatch"}, {"name": "watching"}, {"name": "add", "summary": "Add a repo"}]},
             {"name": "rota", "extension": "rota", "usage": "/rota <usage|add> …",
              "verbs": [{"name": "usage", "summary": "Usage by account"}, {"name": "add", "summary": "Add an account", "form": "account"}]},
-        ]),
+        ]}),
     )
 }
 
@@ -262,7 +271,7 @@ fn an_extensions_verbs_from_cores_table() {
         me(),
         extensions(),
         table(),
-        (200, json!({"reply": "", "post": "post_901"})),
+        (200, json!({"post": {"value": "pst_901"}})),
         // pointman rota: its verbs
         me(),
         extensions(),
@@ -285,7 +294,7 @@ fn an_extensions_verbs_from_cores_table() {
     let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["rota", "usage", "week", "--machine", "mac-m4", "--thread", "812"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "Posted (post_901)\n");
+    assert_eq!(text(&out.stdout), "Posted (pst_901)\n");
     let out = pointman(&dir, &["rota"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
@@ -319,13 +328,16 @@ fn an_extensions_verbs_from_cores_table() {
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/workspaces/ws_1/commands",
-            "POST /v1/workspaces/ws_1/commands/run"
+            "POST /v1/workspaces/ws_1/commands/rota:run"
         ]
     );
     assert_eq!(got[1].auth, format!("Bearer {TOKEN}"), "whether it's an extension: the node's own token");
     assert!(got[2].auth == format!("Bearer {PERSON}") && got[3].auth == format!("Bearer {PERSON}"), "the rest as you");
-    assert_eq!(got[3].body, json!({"text": "/rota usage week mac-m4", "thread": "thr_812"}));
-    assert_eq!(got[13].body, json!({"text": "/github add owner/repo", "thread": "thr_3"}));
+    let run = |command: &str, args: &str, thread: &str| {
+        json!({"workspace": {"value": "ws_1"}, "command": command, "args": args, "thread": {"value": thread}})
+    };
+    assert_eq!(got[3].body, run("rota", "usage week mac-m4", "thr_812"));
+    assert_eq!(got[13].body, run("github", "add owner/repo", "thr_3"));
     assert_eq!(got.len(), 18, "{:?}", core.calls());
     let cards = node.cards();
     assert_eq!(cards.len(), 4, "the unknown command and the one without a thread asked nobody");
@@ -333,7 +345,7 @@ fn an_extensions_verbs_from_cores_table() {
     assert_eq!(
         cards[0]["routes"],
         json!([{"method": "GET", "path": "/v1/workspaces/ws_1/commands"},
-               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}])
+               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/rota:run"}])
     );
     assert_eq!((cards[1]["summary"].clone(), cards[1]["limit"].clone()), (json!("List the verbs of /rota"), json!(1)));
     assert_eq!(cards[2]["calls"], json!(["GET /v1/workspaces/ws_1/commands"]), "a verb it hasn't: never run");

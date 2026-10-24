@@ -280,6 +280,8 @@ struct AnswerBar: View {
                 Toggle("Also post in the thread", isOn: alsoInThread)
                     #if os(macOS)
                     .toggleStyle(.checkbox)
+                    #else
+                    .toggleStyle(CheckToggle())
                     #endif
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("also-in-thread")
@@ -287,6 +289,28 @@ struct AnswerBar: View {
         }
     }
 }
+
+#if os(iOS)
+/// A toggle as a check box before its words, as on the Mac: a line high, where a switch's row over the reply box took room
+/// from the posts (James, thread 649 [20276]). The whole line toggles it.
+struct CheckToggle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                configuration.label
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+#endif
 
 // MARK: - following
 

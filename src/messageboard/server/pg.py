@@ -1089,6 +1089,15 @@ CREATE TABLE IF NOT EXISTS identities (
     PRIMARY KEY (workspace_id, tool, remote_id)
 );
 CREATE INDEX IF NOT EXISTS identities_member ON identities(member_id, tool);
+-- a remote copy let go: its item moved out of the project the tool leads (projects.transfer, MB-625), so a pull
+-- leaves the remote one alone rather than bringing it back as a new item
+CREATE TABLE IF NOT EXISTS mirror_released (
+    tool text NOT NULL,
+    remote_id text NOT NULL,
+    item_id bigint NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (tool, remote_id)
+);
 CREATE TABLE IF NOT EXISTS mirror_pending (
     item_id bigint NOT NULL,
     tool text NOT NULL,
@@ -1990,6 +1999,19 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS ready_at double precision;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS todo_at double precision;
 -- when a project was archived (projects.archive, MB-537): out of the lists, task search and auto mode, read by its key
 ALTER TABLE items ADD COLUMN IF NOT EXISTS archived_at double precision;
+-- refs an item had before its live one (projects.retire_ref, MB-625): it moved to another project, or Linear renamed
+-- it. MB-12 still opens what's now GTM-7, read after live refs, so a project key used again wins with its own tasks
+CREATE TABLE IF NOT EXISTS item_refs (
+    workspace_id bigint NOT NULL,
+    ref text NOT NULL,
+    item_id bigint NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    until double precision NOT NULL,
+    PRIMARY KEY (workspace_id, ref)
+);
+CREATE INDEX IF NOT EXISTS item_refs_item ON item_refs(item_id);
+-- a move to another project in an item's history (projects.transfer, MB-625): its refs before and after
+ALTER TABLE item_moves ADD COLUMN IF NOT EXISTS from_ref text;
+ALTER TABLE item_moves ADD COLUMN IF NOT EXISTS to_ref text;
 CREATE INDEX IF NOT EXISTS items_thread ON items(thread_id) WHERE thread_id IS NOT NULL;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
