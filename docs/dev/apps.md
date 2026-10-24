@@ -775,6 +775,10 @@ they take /v1's place and it becomes `""`.
   adds reads as its word instead of failing the answer; a payload or block family this app doesn't know is skipped.
 - **Protobuf's empty fields:** a false, a zero or an empty list is left out of the JSON, so a missing list is empty
   (Needs you's lists on `needs_you.changed`) and a missing flag false.
+- **Linked holds only what an answer doesn't carry whole** (core's convert.linked): GetThread's own thread, a search's
+  threads and a page's own posts aren't in it, though a post names its thread and a reply the post it answers.
+  `Linked.holding(threads:posts:)` adds them; stand-ins that link everything hide this, so check a new read against a
+  local core too.
 - **Tests' stand-ins** answer the typed JSON: `Typed` in MessageBoardTests/TypedFixtures.swift (posts, threads, Linked,
   events), `TypedJSON` in keys-smoke.
 - **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
