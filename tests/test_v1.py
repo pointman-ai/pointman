@@ -1988,10 +1988,12 @@ def test_projects_items_moves_and_rank(env):
                                                    "finish": day("2026-10-18")}}, headers=james)
     s = ok(s, 201)["sprint"]
     # dates the apps can draw a burn-up for (iobugs, thread 7376): real days, within 10 years, in order
-    for start, finish in (("0001-01-01", "9999-12-31"), ("2026-10-18", "2026-10-05"), ("2026-02-30", "2026-03-04")):
+    # (a date that's no day on the calendar is its field's 422, as every typed date is)
+    for start, finish, status in (("0001-01-01", "9999-12-31", 400), ("2026-10-18", "2026-10-05", 400),
+                                  ("2026-02-30", "2026-03-04", 422)):
         bad = c.post(f"{base}/sprints", json={"sprint": {"team": "board", "name": "S2", "start": day(start),
                                                          "finish": day(finish)}}, headers=james)
-        assert bad.status_code == 400 and "sprint" in bad.json()["error"]["message"], (start, finish, bad.text)
+        assert bad.status_code == status and "sprint" in bad.json()["error"]["message"], (start, finish, bad.text)
     m = c.post(f"{base}/milestones", json={"project": {"key": "MB"}, "milestone": {
         "slug": "v1", "title": "v1", "target": day("2026-11-01")}}, headers=james)
     m = ok(m, 201)["milestone"]
