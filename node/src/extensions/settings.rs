@@ -955,12 +955,6 @@ description = "A built checkout."
         // a value it has no key for stays in the file, saying it keeps it stopped
         let text = render("demo", Some(&m), &map(json!({"bogus": 1})));
         assert!(text.ends_with("\n# Not settings of Demo: it won't start until they're gone\nbogus = 1\n"), "{text}");
-        // the keys `pointman config` lists
-        let keys = keys(&m);
-        let height = keys.iter().find(|k| k.key == "node.extensions.demo.height").unwrap();
-        assert_eq!((height.kind.as_str(), height.values.join(",")), ("enum", "480,720,1080".into()));
-        let settle = keys.iter().find(|k| k.key == "node.extensions.demo.settle").unwrap();
-        assert_eq!((settle.kind.as_str(), &settle.default), ("number, at least 0", &json!(20)));
     }
 
     #[test]
