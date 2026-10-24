@@ -75,7 +75,7 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
 | `2` | node → app | Sound: the agents' voices (as video's sound) |
 | `3` | app → node | Sound: the mic |
 | `4` | node → app | Events, as JSON: `flush`, and the call's own (joined, speaking, caption, block, floor…) |
-| `5` | app → node | Controls, as JSON: `mute`, `hand` |
+| `5` | app → node | Controls, as JSON: `{"kind": "mute", "on"}`, `{"kind": "hand", "up"}` |
 
 - **A sound frame** seals `u64 captured_ms ‖ u64 seq ‖ one Opus packet`, as video's does.
 - **The app seals each mic frame once** and sends those bytes on every attached path. The node takes each
@@ -128,8 +128,8 @@ node's challenge bytes 16…31 and the app's 32…47, the app's proof is
 
 Each event is a JSON object with a `kind`, sealed as one frame. The extension sends them (`pane.event`)
 and the node passes them on unchanged, except `flush`, which is the node's own. The call view draws these
-five (loupe, [17576]; the engine's fields, voicelab, [17578], [17581]). More kinds (a block, the floor)
-come later: an app ignores a kind or a field it doesn't know.
+five (loupe, [17576]; the engine's fields, voicelab, [17578], [17581]), and `block` and `floor` (callview and
+voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 
 | `kind` | Fields | The engine sends it | The app shows |
 |---|---|---|---|
@@ -138,6 +138,8 @@ come later: an app ignores a kind or a field it doesn't know.
 | `caption` | `id`, `handle`, `text`, `final` (bool) | People: a partial about every second, final when the turn ends. Agents: each sentence as its sound starts | A live caption, replaced until final |
 | `flush` | `through` (optional) | The node, at a barge-in | Nothing: it drops buffered sound |
 | `ended` | `reason`: `ended`, `error` or `shutdown`; `by` (a handle, with `ended`) | Once, before the node closes the pane | Why the call ended |
+| `block` | `handle`, `block`: one blocks-v2 block ([panes.md](panes.md#blocks-version-2)) with an `id` | An agent shows something mid-call, under 64 KiB | The block, under who showed it; the same `id` replaces it |
+| `floor` | `hands`: the handles with a hand up | A hand goes up or down, the person's own too | A hand on each of those faces; a person left out has theirs lowered |
 
 - **`id`** is a string, unique within the call. A caption with the same `id` replaces the last one; after
   `final: true` that `id` gets nothing more.
@@ -146,6 +148,8 @@ come later: an app ignores a kind or a field it doesn't know.
   partial. That's the text the transcript keeps.
 - **`ended`'s `reason`:** `ended` when someone ended it for everyone (`by` says who), `error`, or
   `shutdown` (the node or the extension stopping).
+- **`handle`** is the person's as core gives it in `pane.open`'s `viewer.person`, which the app matches to draw "you".
+- **A device that attaches late** hears a replay first: `joined` for everyone, the blocks showing, and `floor`.
 
 ## Counts
 
