@@ -138,6 +138,7 @@ extension TileTitles {
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { return "opened by @\(by)" }
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             if let video = open?.video { return video.line }        // direct or via relay, fps, age (docs/dev/video.md)
+            if let call = open?.call { return call.line() }         // how long, direct or via relay (docs/dev/call.md)
             return open?.machine
         case .project: return content.project.flatMap { model.connectedProjects.subtitle($0) }
         default: return nil
@@ -221,6 +222,7 @@ struct NewPaneMenu: View {
 /// layout: TouchTiles' panesLeft), not with this view.
 struct PaneTile: View {
     @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     @State private var problem: String?
 
@@ -230,6 +232,9 @@ struct PaneTile: View {
         Group {
             if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
+                    .environment(\.paneLeave, { [tiles, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { tiles.close(id) } })
+                    // a call on the iPhone has the screen: no tab bar under it (the strip still goes back to the Board)
+                    .toolbar(session.format == .call && tiles.stacked ? .hidden : .automatic, for: .tabBar)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let by = session.openedBy, by != model.me?.handle {
                             Text("opened by @\(by)").font(.caption).foregroundStyle(.secondary)

@@ -6,6 +6,7 @@ import SwiftUI
 
 struct PanePanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     let panel: Panel
     @State private var problem: String?
     @Environment(\.panelFocused) private var panelFocused
@@ -25,6 +26,7 @@ struct PanePanel: View {
         Group {
             if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
+                    .environment(\.paneLeave, { [nav, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { nav.panels.close(id) } })
             } else if let problem {
                 ContentUnavailableView {
                     Label("Couldn't open this pane", systemImage: "exclamationmark.triangle")

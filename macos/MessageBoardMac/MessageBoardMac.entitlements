@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- None: no App Sandbox (James, thread 1018 [13712], [13731]). macOS refuses a sandboxed app's SMAppService
-     register of a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents
-     and terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none.
-     See macos/project.yml, and LeftTheSandbox for the settings the old container kept. -->
 <plist version="1.0">
 <dict/>
 </plist>

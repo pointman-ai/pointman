@@ -322,7 +322,8 @@ targets:
         # this Mac's node, inside the app (macos/Node, thread 9927 [11581]): macOS asks for what agents and terminals
         # there use in the app's name, with these words (the node's entitlements are in macos/Node/node.entitlements)
         NSCameraUsageDescription: Agents and terminals on this Mac run in Pointman, so a camera one of them uses is asked for here.
-        NSMicrophoneUsageDescription: Agents and terminals on this Mac run in Pointman, so a microphone one of them uses is asked for here.
+        # and a voice call's mic (docs/dev/call.md, VOICE-10), the app's own: the entitlements give it audio input
+        NSMicrophoneUsageDescription: Pointman uses the microphone in voice calls with your agents, and for agents and terminals on this Mac that use one.
         NSAppleEventsUsageDescription: Agents and terminals on this Mac run in Pointman, so another app one of them scripts is asked for here.
         # a thread dragged onto a panel (Tiles): its own type, so the reply box and file drops leave it alone
         UTExportedTypeDeclarations:
@@ -332,7 +333,8 @@ targets:
     # no App Sandbox (James, thread 1018 [13712], [13731]): macOS refuses a sandboxed app's SMAppService register of
     # a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents and
     # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. The
-    # file is an empty one, kept by hand (no `properties`); LeftTheSandbox carries the old container's settings over
+    # file is kept by hand (no `properties`): only audio input, the hardened runtime's for a call's mic (VOICE-10);
+    # LeftTheSandbox carries the old container's settings over
     entitlements:
       path: MessageBoardMac/MessageBoardMac.entitlements
   MessageBoardMacTests:

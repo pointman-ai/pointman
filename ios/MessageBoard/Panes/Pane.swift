@@ -16,6 +16,8 @@ enum PaneFormat: String, Codable, Hashable {
     case blocks, board, terminal, page
     /// live frames on a direct path only (docs/dev/video.md; Panes/PaneVideo.swift)
     case video
+    /// sound both ways on a direct path only: a voice call (docs/dev/call.md; Panes/PaneCall.swift)
+    case call
 }
 
 /// Something done in a pane's content, sent to its node as `{"t": "pane", "op": "input", "event": …}`.

@@ -566,7 +566,7 @@ final class SoundSink: @unchecked Sendable {
     }
 }
 
-/// A video pane's key, carried from its open to its session: core's answer never has it.
+/// A video or call pane's key, carried from its open to its session: core's answer never has it.
 struct VideoKey: Hashable {
     let raw: Data
     let machine: String
@@ -582,15 +582,18 @@ extension AppModel {
             let v1 = BoardV1(api)
             guard let ws = try await self.workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
             return try await v1.extensions(in: ws)
-        }, plain: { try await api.openPane(r) }, video: { try await self.openVideoPane(r, api: api) })
+        }, plain: { try await api.openPane(r) }, video: { try await self.openDirectPane(r, api: api, kind: .video) },
+           call: { try await self.openCallPane(r, api: api) })
     }
 
     /// By the format a pane's manifest gives it, as last learned from the extensions list (`list`), which is asked
     /// for when it's not known (a layout restored before the list came); a list that doesn't come says why. A plain
     /// open that fails learns the formats again, since the ones kept here can be stale (James's iPad sent Screen
-    /// plain, thread 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands.
+    /// plain, thread 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands. A
+    /// call pane (docs/dev/call.md) opens as a video one does, its key sealed with kind `call`.
     static func openPane(_ r: PaneRequest, list: () async throws -> [BoardV1.Extension],
-                         plain: () async throws -> PaneOpened, video: () async throws -> PaneOpened) async throws -> PaneOpened {
+                         plain: () async throws -> PaneOpened, video: () async throws -> PaneOpened,
+                         call: () async throws -> PaneOpened = { throw TerminalProblem("This app can't open a call here.") }) async throws -> PaneOpened {
         func learned() async throws -> PaneFormat? {
             do { ExtensionPanes.learn(from: try await list()) } catch is CancellationError { throw CancellationError() } catch {
                 throw TerminalProblem("Couldn't tell whether it's a video pane: \(LoadFailure(error).message)")
@@ -601,16 +604,23 @@ extension AppModel {
         let kept = format != nil
         if !kept { format = try await learned() }
         if format == .video { return try await video() }
+        if format == .call { return try await call() }
         do { return try await plain() } catch is CancellationError { throw CancellationError() } catch {
-            guard kept, (try? await learned()) == .video else { throw error }
-            return try await video()
+            guard kept else { throw error }
+            switch try? await learned() {
+            case .video?: return try await video()
+            case .call?: return try await call()
+            default: throw error
+            }
         }
     }
 
     /// A video pane (docs/dev/video.md, "Opening one"): its machine (the one asked for, else the one that runs
     /// the extension), a fresh 32-byte key sealed to that machine's confirmed key as a terminal's is with kind
     /// `video`, and the open signed by this device with `open_id`. The key goes on with the answer, to its session.
-    private func openVideoPane(_ r: PaneRequest, api: API) async throws -> PaneOpened {
+    /// A call pane's the same, with kind `call` (docs/dev/call.md).
+    func openDirectPane(_ r: PaneRequest, api: API, kind: PaneFormat) async throws -> PaneOpened {
+        let what = kind == .call ? "a call" : "video"
         let v1 = BoardV1(api)
         guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
         IrohPaths.registering(v1, ws: ws)                      // away from home: our relays, as this device
@@ -618,13 +628,13 @@ extension AppModel {
             throw TerminalProblem("No machine runs the \(r.ext) extension now.")
         }
         guard DeviceKey.available else {
-            throw TerminalProblem("This device has no key of its own to sign with, so it can't open video.")
+            throw TerminalProblem("This device has no key of its own to sign with, so it can't open \(what).")
         }
         guard let machineKey = try await sealingKey(machine, v1: v1, ws: ws) else {
             throw TerminalProblem("Not opened: \(machine)'s key wasn't confirmed on this device.")
         }
         let cipher = TermCipher()
-        let sealed = try cipher.sealed(to: machineKey, machine: machine, kind: "video")
+        let sealed = try cipher.sealed(to: machineKey, machine: machine, kind: kind.rawValue)
         let openID = TerminalSigning.openID()
         let target = PaneJSON.any(r.target) as? [String: Any] ?? [:]
         let signed = try TerminalSigning.sign(try TerminalSigning.paneOpenPayload(
@@ -632,7 +642,8 @@ extension AppModel {
         var opened = try await api.openPane(r, adding: [
             "machine": machine, "target": target, "sealed_key": sealed, "open_id": openID,
             "signed": ["device": signed.device, "payload": signed.payload, "signature": signed.signature]])
-        opened.video = VideoKey(raw: cipher.raw, machine: opened.machine ?? machine)
+        let key = VideoKey(raw: cipher.raw, machine: opened.machine ?? machine)
+        if kind == .call { opened.call = key } else { opened.video = key }
         return opened
     }
 }
