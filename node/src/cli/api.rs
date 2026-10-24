@@ -30,10 +30,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
-    ("GET", "/v1/workspaces/{ws}/health"),
-    ("GET", "/v1/workspaces/{ws}/extensions"),
-    ("POST", "/v1/workspaces/{ws}/health/check"),
-    ("POST", "/v1/workspaces/{ws}/health/fix"), // `upgrade`'s restarts (cli/extensions.rs)
     // P2 (MB-331): an agent's behaviours, for one opened here
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
@@ -53,20 +49,12 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/uploads/{id}/complete"),
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
-    // MB-379: `core ext remove`, as you
-    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
-    // P1: extensions (extensions.rs): core's catalogue and packages with the node's token, the node's own
-    // builds, and what only an owner asks
-    ("GET", "/v1/extensions"),
-    ("GET", "/v1/extensions/{ext}/versions"),
+    // P1: extensions (extensions.rs): a package's bytes with the node's token (its catalogue is ListPackages), and
+    // the node's own builds
     ("GET", "/v1/extensions/{ext}/package"),
     ("GET", "/v1/node/binary/{platform}"),
-    ("POST", "/v1/workspaces/{ws}/extensions"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
     // MB-382: what the node calls over its stream to keep ~/.config/pointman/themes/ in step (themes.rs),
     // here so core's test checks it serves them
     ("GET", "/v1/node/themes"),
@@ -74,17 +62,11 @@ pub const PATHS: &[(&str, &str)] = &[
     ("DELETE", "/v1/node/themes/{id}"),
     // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
-    // a job core runs on a node (an extension's install, a health check), followed until it's done
-    ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
-    // thread 10562 [11221]: jobs followed through a card, a look at the open ones each round
-    ("GET", "/v1/workspaces/{ws}/jobs"),
     // `member list`, with the node's token, since the admin routes never go on a card ([11241])
     ("GET", "/v1/workspaces/{ws}/members"),
     // MB-366: your app settings (`pointman config`) with this machine's own token
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
-    // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)
-    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
     // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
     // so core's test checks it serves them
     ("POST", "/v1/node/approvals"),
