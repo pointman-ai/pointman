@@ -261,13 +261,24 @@ def test_an_extensions_answer_moves_in_as_its_families(tally):  # noqa: F811
                                                  "extension answer"]
     assert moved[answer].kept_whole == [("blocks[2]", "actions", "an extension's buttons run its commands, which "
                                                                   "no family holds (Input's buttons are a panel's)")]
-    # its words (what agents read) first where its text blocks don't say them, then each block as /v1 had it
-    assert as_today(data, got(c, james, answer)) == [{"type": "text", "markdown": "Counted 3."},
-                                                     *before[answer]["blocks"]]
-    assert [b.WhichOneof("family") for b in blockrows.as_blocks(got(c, james, answer)["blocks"])] == [
-        "text", "text", "chart", "custom"]
-    assert as_today(data, got(c, james, running)) == [{"type": "text", "markdown": before[running]["text"]}]
-    assert as_today(data, got(c, james, plain)) == before[plain]["blocks"]          # its text block is its words
+    # its words (what agents read) first where its text blocks don't say them, then each block as /v1 had it, then
+    # how its command is going, drawn from its record
+    shown = got(c, james, answer)["blocks"]
+    assert as_today(data, {"blocks": shown[:-1]}) == [{"type": "text", "markdown": "Counted 3."},
+                                                      *before[answer]["blocks"]]
+    assert [b.WhichOneof("family") for b in blockrows.as_blocks(shown)] == [
+        "text", "text", "chart", "custom", "extension_answer"]
+    assert shown[-1]["extensionAnswer"]["state"] == "STATE_DONE" and shown[-1]["extensionAnswer"]["name"] == "Tally"
+    assert as_today(data, {"blocks": got(c, james, running)["blocks"][:-1]}) == [
+        {"type": "text", "markdown": before[running]["text"]}]
+    assert got(c, james, running)["blocks"][-1]["extensionAnswer"]["state"] == "STATE_RUNNING"
+    assert as_today(data, {"blocks": got(c, james, plain)["blocks"][:-1]}) == before[plain]["blocks"]   # its words
+    # a tap runs it again: the answer follows its job, keeping its id
+    ok(c.post(f"{V1}/posts/{answer}/actions/0", headers=james))
+    tapped = got(c, james, answer)["blocks"][-1]
+    assert tapped["id"] == shown[-1]["id"] and tapped["extensionAnswer"]["state"] == "STATE_RUNNING"
+    assert tapped["extensionAnswer"]["tapped"] == "Again" and tapped["extensionAnswer"]["tappedBy"] == {
+        "value": f"mem_{_member(data, 'james')}"}
 
 
 def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core):  # noqa: F811

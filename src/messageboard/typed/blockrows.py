@@ -8,10 +8,11 @@ body is its words, every text block's that isn't a heading, in order: what searc
 until the switch. A post made through /v1 has no rows. One with only words and files moves in on its first change
 here; any other is changed through /v1 until the switch moves every post in (move_in, move_all).
 
-Two families are drawn from their records when read, never stored whole (DRAWN; shipwright, 5918 [19928]): an Ask (a
-decision, a question, a permission request, a secret request) and a Spawn card. Their state changes after posting, so
-their rows keep only their place, id and which record they follow, and each read fills them in from it. They're core's:
-a change may move one, never make, change or delete one."""
+Three families are drawn from their records when read, never stored whole (DRAWN; shipwright, 5918 [19928]): an Ask
+(a decision, a question, a permission request, a secret request), a Spawn card and an ExtensionAnswer (how an
+extension's command is going). Their state changes after posting, so their rows keep only their place, id and which
+record they follow, and each read fills them in from it. They're core's: a change may move one, never make, change or
+delete one."""
 
 from __future__ import annotations
 
@@ -321,13 +322,14 @@ def place(tree: list[dict], block: str, what: str = "block") -> tuple[list, int]
 # ---------------------------------------------------------------- blocks drawn from their records
 
 
-DRAWN = ("ask", "spawn")   # the families drawn from their records when read, never stored whole
+DRAWN = ("ask", "spawn", "extension_answer")   # the families drawn from their records when read, never stored whole
 # what each drawn block follows, and how it changes instead
 THROUGH = {"choice": "a decision changes through DecisionService",
            "question": "a question changes when it's answered (QuestionService)",
            "permission": "a permission request changes when it's approved or declined (PermissionService)",
            "secret": "a secret request changes when its secret is stored",
-           "spawn": "a /spawn card follows its agent"}
+           "spawn": "a /spawn card follows its agent",
+           "extension_answer": "an extension's answer follows its command's job (TapAction runs it again)"}
 CARD_WORDS = {"question", "permission", "spawn"}   # their card says it all: the apps draw it alone, without the words
 DECISION = {"open": B.Ask.STATE_OPEN, "answered": B.Ask.STATE_ANSWERED, "settled": B.Ask.STATE_SETTLED}
 QUESTION = {"open": B.Ask.STATE_OPEN, "answered": B.Ask.STATE_ANSWERED, "gone": B.Ask.STATE_GONE}
@@ -342,10 +344,11 @@ SPAWN = {"spawning": B.Spawn.STATE_SPAWNING, "ready": B.Spawn.STATE_READY, "fail
 
 
 def drawn(b: blocks_pb2.Block) -> str | None:
-    """The record a drawn block follows (choice, question, permission, secret or spawn); None for a stored one."""
+    """The record a drawn block follows (choice, question, permission, secret, spawn or extension_answer); None for a
+    stored one."""
     family = b.WhichOneof("family")
-    if family == "spawn":
-        return "spawn"
+    if family in ("spawn", "extension_answer"):
+        return family
     if family == "ask":
         return b.ask.WhichOneof("kind") or "choice"
     return None
@@ -355,6 +358,8 @@ def marker(kind: str) -> blocks_pb2.Block:
     """A drawn block as its row keeps it: which record it follows, nothing of its state."""
     if kind == "spawn":
         return B.Block(spawn=B.Spawn())
+    if kind == "extension_answer":
+        return B.Block(extension_answer=B.ExtensionAnswer())
     out = B.Block()
     getattr(out.ask, kind).SetInParent()
     return out
@@ -392,7 +397,8 @@ def member_of(by_handle: dict[str, int], handle: str | None) -> ids_pb2.MemberId
 
 
 def record_handles(qs) -> set[str]:
-    """The handles /v1's posts' records name (who asked, answered, decided, stored or was spawned), to look up once."""
+    """The handles /v1's posts' records name (who asked, answered, decided, stored, tapped or was spawned), to look up
+    once."""
     out: set[str | None] = set()
     for q in qs:
         if q.decision:
@@ -405,16 +411,22 @@ def record_handles(qs) -> set[str]:
             out |= {q.secret_request.get("by"), q.secret_request.get("stored_by")}
         if q.spawn:
             out.add(q.spawn.handle)
+        if q.extension:
+            out |= {q.extension.get("asked_by"), q.extension.get("tapped_by")}
     return {h for h in out if h}
 
 
 def draw(blocks, q, by_handle: dict[str, int]) -> None:
     """A post's drawn blocks filled in from its records, as /v1's PostOut `q` carries them (record_handles' members
     looked up in `by_handle`), each keeping its row's id. One whose record has gone reads as gone."""
+    from .posts import extension_answer
+
     for b, _ in walk(blocks):
         kind = drawn(b)
         if kind == "spawn":
             b.spawn.CopyFrom(spawn_pb(q.spawn, by_handle))
+        elif kind == "extension_answer":
+            b.extension_answer.CopyFrom(extension_answer(q.extension or {}, by_handle))
         elif kind is not None:
             b.ask.CopyFrom(ask_of(kind, q, by_handle))
 
@@ -550,9 +562,10 @@ def has_rows(c, mids) -> set[int]:
 def move_in(c, mid: int, dry_run: bool = False) -> Moved | None:
     """One /v1 post of any kind as its blocks, written as rows (write()). Its words become its first text block, its
     display blocks (or an extension's version 1 answer, or a chart post's chart) their families through
-    typed/blocks.py's block_pb, kept whole as Custom where they don't fit, its decision or secret request an Ask
-    and its files a files block, pinned versions kept. A question, permission or /spawn card is its drawn block
-    alone: the apps draw that card without the words, which its writers keep in the body. Its body stays as it was.
+    typed/blocks.py's block_pb, kept whole as Custom where they don't fit, an extension's answer how its command is
+    going (ExtensionAnswer), its decision or secret request an Ask and its files a files block, pinned versions kept.
+    A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
+    its writers keep in the body. Its body stays as it was.
     None for a post that has rows already, is deleted or isn't there; `dry_run` writes nothing."""
     r = c.execute("SELECT id, kind, body, meta, deleted FROM messages WHERE id = ?", (mid,)).fetchone()
     if r is None or r["deleted"] or has_rows(c, [mid]):
@@ -655,6 +668,7 @@ def moved(r, meta: dict, attached, card: str | None, who: dict) -> Moved:
             out.blocks.append(B.Block(text=B.Text(markdown=body)))
             parts.append("words")
         out.blocks.extend(shown)
+        out.blocks.append(marker("extension_answer"))   # running, done or failed, and who tapped: its record's
         parts.append("extension answer")
     else:
         if body:
