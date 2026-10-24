@@ -147,8 +147,9 @@ private final class MicWork: @unchecked Sendable {
     func measure(_ buffer: AVAudioPCMBuffer, packets: Int) {
         guard buffer.frameLength != frames, buffer.format.sampleRate > 0 else { return }
         frames = buffer.frameLength
-        let ms = Int((Double(frames) / buffer.format.sampleRate * 1000).rounded())
-        Self.log.notice("CALL mic \(frames, privacy: .public)-frame buffers (\(ms, privacy: .public) ms) at \(Int(buffer.format.sampleRate), privacy: .public) Hz: \(packets, privacy: .public) packets went up together")
+        let n = Int(buffer.frameLength), rate = Int(buffer.format.sampleRate)
+        let ms = Int((Double(n) / buffer.format.sampleRate * 1000).rounded())
+        Self.log.notice("CALL mic \(n, privacy: .public)-frame buffers (\(ms, privacy: .public) ms) at \(rate, privacy: .public) Hz: \(packets, privacy: .public) packets went up together")
     }
 }
 
