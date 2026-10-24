@@ -485,7 +485,8 @@ fn config_edit_with_your_token_calls_config_service() {
             .env_clear()
             .env("HOME", dir.path("home"))
             .env("XDG_CONFIG_HOME", dir.path("xdg"))
-            .env("PATH", "/usr/bin:/bin")
+            // the editors' sed: NixOS keeps it outside /usr/bin, on the caller's PATH
+            .env("PATH", format!("/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default()))
             .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
             .env("POINTMAN_AGENT_STATE", dir.path("state"))
             .env("POINTMAN_TOKEN", "person")
