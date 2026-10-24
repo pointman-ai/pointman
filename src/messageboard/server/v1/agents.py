@@ -531,7 +531,7 @@ def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(
                    c: sqlite3.Connection = Depends(conn)):
     """Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
     machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
-    member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
+    member too (one that chose a name with update_me). Owners and admins, through an app (`pointman agents
     register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")

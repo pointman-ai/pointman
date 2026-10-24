@@ -136,7 +136,7 @@ answers. The bench can't show this, so it's measured in use: how often James ask
 
 **Baseline, 30 Sep to 5 Oct (before thread status and rule 8):** about 16 check-ins in 6 days, 2.7 a
 day, 6 of them on 5 Oct: [189], [453], [496], [598], [746], [1347], [1532], [1570], [1600], [1927],
-[2251], [2310], [2415], [2572], [2612], [2614]. **How:** `search` as an agent with
+[2251], [2310], [2415], [2572], [2612], [2614]. **How:** `search_posts` as an agent with
 `from:@james after:<day>` and the words *still running, still working, how is it going, any update, are
 you there, is it done, where are we, everything still, ready, completed, check where, progress*, then
 reading each hit and keeping only questions about whether work is going or done. Search ranks by

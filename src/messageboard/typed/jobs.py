@@ -3,6 +3,7 @@ params and result are its kind's messages (TYPES-6), from and to today's JSON th
 
 from __future__ import annotations
 
+from jsonschema import Draft202012Validator
 from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
 from ..server import ext_commands, splits
@@ -63,10 +64,12 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind} takes {want}, not {given}")
     params = jobparams.params_dict(req.job.params)
     if req.HasField("thread"):
-        # where an extension's command posts its result: a thread the caller sees, as run_on_machine's thread_id
+        # where an extension's command posts its result: a thread the caller sees, as /v1's thread_id
         if jobparams.built_in(req.job.kind):
             raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
         params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.value)["id"]
+    if not jobparams.built_in(req.job.kind):
+        checked(req, params, x)
     if req.split:
         j = job_pb(x.c, split(req, params, x))
         return svc.CreateJobResponse(job=j, linked=linked(x, j))
@@ -77,8 +80,28 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
     return svc.CreateJobResponse(job=j, linked=linked(x, j))
 
 
+def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
+    """An extension's command as its machines would take it, refused now rather than queued for nobody: params its
+    JSON Schema allows, for a machine running the extension."""
+    found = {c.kind: (m, c) for m in ext_commands.manifests(x.ctx.registry, x.c, x.w.id).values() for c in m.commands}
+    if req.job.kind not in found:
+        if req.job.kind in x.ctx.request_kinds:
+            return                                                      # core's own: /v1 says what it takes
+        raise ApiError(400, "invalid_request", f"unknown kind {req.job.kind!r}. Extensions' commands: "
+                                               f"{', '.join(sorted(found)) or 'none'}")
+    m, c = found[req.job.kind]
+    problem = next(Draft202012Validator(c.params).iter_errors(params), None)
+    if problem is not None:
+        raise ApiError(422, "invalid_request", f"job.params: {req.job.kind}: {problem.message}")
+    where = ext_commands.machines_running(x.c, m.extension.id)
+    if req.job.HasField("machine") and req.job.machine.value not in where:
+        raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.value} isn't running "
+                                               f"{m.extension.name} right now. Machines that are: "
+                                               f"{', '.join(where) or 'none'}")
+
+
 def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
-    """A render shared by every machine running its extension, as run_on_machine's split (splits.py): the render,
+    """A render shared by every machine running its extension, as /v1's split (splits.py): the render,
     its parts queued."""
     if req.job.HasField("machine"):
         raise ApiError(422, "invalid_request", "split: a split render goes to every machine running it; leave out "

@@ -9,6 +9,7 @@ import time
 from messageboard.server import db
 from tests.test_core_wakes import command, core, general, node, queue, thread  # noqa: F401  (core is a fixture)
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_mcp import line
 from tests.test_server import make_token, publish, upload
 from tests.test_splits import ask, claim, farm, report  # noqa: F401  (farm is a fixture)
 
@@ -54,8 +55,13 @@ def done(c, mac, cmd):
     c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
 
 
+def job_id(text: str) -> int:
+    """The job create_job answers with, as a number: its `id: job_<n>` line."""
+    return int(line(text, "id").removeprefix("job_"))
+
+
 def online(c, mac):
-    """The Mac's node says it's up and runs Blender (run_on_machine and share_file need one that is)."""
+    """The Mac's node says it's up and runs Blender (create_job and share_file need one that is)."""
     hb = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=mac).status_code == 200
 
@@ -158,7 +164,7 @@ def test_a_delivery_wakes_its_receiver_with_its_files(core):
 
 
 def test_a_finished_job_wakes_the_agent_that_asked(core):
-    """A render an agent asked a machine for (run_on_machine) wakes it as it lands: its result is posted as the
+    """A render an agent asked a machine for (create_job) wakes it as it lands: its result is posted as the
     agent where it asked (as before), and that post is the agent's to wake for (`job`), with its file. A job that
     ends with nothing posted (failed, or no thread to post in) is said by the machine that ran it, naming the agent:
     in the job's thread, else in a DM. One a person asked for is theirs to follow, as before."""
@@ -167,10 +173,10 @@ def test_a_finished_job_wakes_the_agent_that_asked(core):
     online(c, mac)
 
     def render(**more) -> int:
-        text, err = call(c, scene, "run_on_machine", command="blender.render",
-                         params={"file": "pointman://asset/5", "frames": "1-10"}, **more)
+        text, err = call(c, scene, "create_job", kind="blender.render",
+                         params={"extension": {"file": "pointman://asset/5", "frames": "1-10"}}, **more)
         assert not err, text
-        rid = int(text.split("Request ")[1].split(":")[0])
+        rid = job_id(text)
         assert c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "studio"},
                       headers=mac).json()["id"] == rid
         return rid
@@ -180,7 +186,7 @@ def test_a_finished_job_wakes_the_agent_that_asked(core):
         root = thread(c, james, ch, "Loft", "the whole shot")["id"]
         time.sleep(0.5)
         # done, with its file: posted as scene in the thread it asked in (as the Rust node's outputs.rs does)
-        rid = render(thread_id=root)
+        rid = render(thread=root)
         sha = upload(c, mac, b"the loft, rendered")
         out = publish(c, mac, "blender/loft/loft.mp4", [{"role": "video", "sha256": sha, "name": "loft.mp4"}],
                       kind="video", post={"request_id": rid}, by="scene", caption="Rendered 10 frames")
@@ -197,7 +203,7 @@ def test_a_finished_job_wakes_the_agent_that_asked(core):
         time.sleep(0.5)
         assert len(posts(core, root)) == before and len(wakes(core)) == 1      # said already: nothing more
         # failed: the machine says so in the thread, naming scene, which wakes it
-        bad = render(thread_id=root)
+        bad = render(thread=root)
         c.patch(f"/api/requests/{bad}", headers=mac, json={"status": "failed", "message": "Blender exited with 1"})
         assert posts(core, root)[-1] == ("mac", f"@scene blender.render (job {bad}) failed: Blender exited with 1")
         wake = woken(core, ws)
@@ -241,10 +247,10 @@ def test_a_jobs_result_wakes_its_agent_in_a_dm_and_a_side_thread_too(core):
         root = c.post(f"/api/channels/{dm}/messages", headers=james, json={"body": "@scene render the loft?",
                                                                            "title": "Loft"}).json()["id"]
         done(c, mac, woken(core, ws))
-        text, err = call(c, scene, "run_on_machine", command="blender.render", thread_id=root,
-                         params={"file": "pointman://asset/5", "frames": "1-10"})
+        text, err = call(c, scene, "create_job", kind="blender.render", thread=root,
+                         params={"extension": {"file": "pointman://asset/5", "frames": "1-10"}})
         assert not err, text
-        rid = int(text.split("Request ")[1].split(":")[0])
+        rid = job_id(text)
         sha = upload(c, mac, b"the loft, for the DM")
         out = publish(c, mac, "blender/loft/dm.mp4", [{"role": "video", "sha256": sha, "name": "dm.mp4"}],
                       kind="video", post={"request_id": rid}, by="scene", caption="Rendered 10 frames")
@@ -328,7 +334,7 @@ def test_a_jobs_end_quotes_its_result(core):
     """PFE-31 (cairn, 13661 [14070]): job 6461's end said "rota.status (job 6461) is done: rota.status", its kind
     and nothing else, so the agent had to look the result up. The machine's word quotes a short form of the result
     (its own words, else its JSON), in a code block nothing in it can @mention anyone from; a long one is cut, and
-    says request_status has all of it, which it does."""
+    says get_job has all of it, which it does."""
     from messageboard.server import waking
 
     c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
@@ -337,10 +343,10 @@ def test_a_jobs_end_quotes_its_result(core):
     online(c, mac)
 
     def render() -> int:
-        text, err = call(c, scene, "run_on_machine", command="blender.render", thread_id=root,
-                         params={"file": "pointman://asset/5", "frames": "1-10"})
+        text, err = call(c, scene, "create_job", kind="blender.render", thread=root,
+                         params={"extension": {"file": "pointman://asset/5", "frames": "1-10"}})
         assert not err, text
-        return int(text.split("Request ")[1].split(":")[0])
+        return job_id(text)
 
     with node(c, mac) as ws:
         warm(c, james, ch)
@@ -371,10 +377,10 @@ def test_a_jobs_end_quotes_its_result(core):
                                                           "result": {"text": long, "accounts": [1, 2, 3]}})
         body = posts(core, root)[-1][1]
         assert body.startswith(f"@scene blender.render (job {rid}) is done\n\n```\naccounts: aurelio-max 5h 26%")
-        assert body.endswith(f"…\n```\n(cut short: request_status({rid}) has all of it)")
+        assert body.endswith(f"…\n```\n(cut short: get_job({rid}) has all of it)")
         assert len(body.split("```\n")[1]) == waking.JOB_QUOTE + len("…\n")
-        text, err = call(c, scene, "request_status", request_id=rid)
-        assert not err and json.dumps(long)[1:-1] in text          # all of it, not 800 characters
+        text, err = call(c, scene, "get_job", job=rid)
+        assert not err and long in text          # all of it, not 800 characters
     assert waking.job_quote(1, {"text": "a ``` b"}) == "````\na ``` b\n````"
 
 
@@ -390,7 +396,7 @@ def test_a_persons_side_thread_reply_naming_the_agent_wakes_it(core):
     with node(c, mac) as ws:
         warm(c, james, ch)
         root = thread(c, james, ch, "Resolve", "the markers PR")["id"]
-        text, err = call(c, scene, "post_message", thread_id=root, text="Pushed, and the PR is open.")
+        text, err = call(c, scene, "create_post", thread=root, blocks=["Pushed, and the PR is open."])
         assert not err, text
         conn = db.connect(core["data"] / "board.db")
         try:
@@ -409,7 +415,7 @@ def test_a_persons_side_thread_reply_naming_the_agent_wakes_it(core):
 def test_a_given_back_post_that_names_the_agent_stays_with_it_past_a_busy_backlog(core):
     """PFE-40: James's go-ahead [14209] was given back five times, each prompt refused while resolvedoc's run lived on
     past its turn. Once the given-back posts outgrew a prompt's 10 (a busy thread it was in), the oldest dropped out of
-    its inbox, his among them, and its own check_inbox never showed it. What names the agent stays: in each prompt,
+    its inbox, his among them, and its own inbox never showed it. What names the agent stays: in each prompt,
     and in its inbox."""
     from messageboard.server import board
 
@@ -426,7 +432,7 @@ def test_a_given_back_post_that_names_the_agent_stays_with_it_past_a_busy_backlo
         wake = woken(core, ws)
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
         busy = thread(c, james, ch, "Busy", "the cut")["id"]
-        assert not call(c, scene, "post_message", thread_id=busy, text="On the cut.")[1]
+        assert not call(c, scene, "create_post", thread=busy, blocks=["On the cut."])[1]
         # its run's turn is over (it lives on with a background task): every prompt into it is refused
         go = c.post(f"/api/channels/{ch}/messages", headers=james,
                     json={"body": "it's fine you merge @scene", "thread_id": loft}).json()
