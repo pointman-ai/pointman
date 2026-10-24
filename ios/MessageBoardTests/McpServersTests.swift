@@ -336,7 +336,7 @@ final class McpServersTests: XCTestCase {
         d.nodes = ["mac-m4"]
         _ = try await api.saveMcpServer(d, adding: false)
         XCTAssertEqual(core.asked.last?.line, "PATCH \(Typed.v1("/workspaces/ws_7/mcp-servers/linear"))")
-        XCTAssertEqual((core.asked.last?.body as? [String: Any])?["updateMask"] as? String, "transport,url,command,args,oauth,headers,env,nodes")
+        XCTAssertEqual((core.asked.last?.body as? [String: Any])?["updateMask"] as? String, "transport,url,command,args,oauth,headers,env,scope")
         await model.refreshExtensions()
         XCTAssertEqual(model.mcpServers.first?.nodes, .some(["mac-m4"]))
         XCTAssertEqual(model.mcpServers.first?.agents, ["cairn"])

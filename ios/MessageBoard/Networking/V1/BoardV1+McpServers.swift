@@ -117,11 +117,12 @@ enum McpScope: Hashable {
         }
     }
 
-    /// as an MCP server's `scope` (Extension.Scope): `all` every node, else these machines, none of them on no machine
+    /// as an MCP server's `scope` (Extension.Scope): `all` every node, else these machines; none of them is `{}`, on no
+    /// machine
     var scope: Components.Schemas.ExtensionScope {
         switch self {
         case .all: .init(all: true)
-        case .some(let names): .init(machines: names.map { .init($0) })
+        case .some(let names): .init(machines: names.isEmpty ? nil : names.map { .init($0) })
         }
     }
 
