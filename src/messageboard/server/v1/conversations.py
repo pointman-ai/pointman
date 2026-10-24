@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -311,17 +311,20 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
     return [(file_row(c, request.app.state.ctx, w, p, f)["id"], None) for f in dict.fromkeys(files)]
 
 
-def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int,
-            asked: dict | None = None, *, registry=None, workspace_id: int | None = None, ctx=None) -> int | None:
+def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int, *, registry=None,
+            workspace_id: int | None = None, ctx=None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
-    (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow`, a
-    sealed `/secrets add` and `/secrets get` (secret_access.py), `/agent` (agent_extensions.py), an extension's verb
-    (ext_commands.py).
-    The commands the table marks private (/health, /member…) are run, not posted (v1/commands.py): one posted is
-    refused. Returns the post it makes, or None for an ordinary post. Inside the caller's transaction."""
-    first = (text or "").strip().split(maxsplit=1)[:1]
+    (spawning.py), `/pin` and `/unpin` (pins.py), a sealed `/secrets add` and `/secrets share` (secret_access.py),
+    `/agent` (agent_extensions.py), an extension's verb (ext_commands.py).
+    The commands the table marks private (/member, /tasks…) and the .proto's verbs (/github get: typed/slash.py) are
+    run, not posted (v1/commands.py): one posted is refused. A name core shares with an extension (/github) refuses
+    only its typed verbs, so the extension's are posted (/github add). Returns the post it makes, or None for an
+    ordinary post. Inside the caller's transaction."""
+    first = (text or "").strip().split(maxsplit=2)[:2]
     name = first[0][1:].lower() if first and first[0].startswith("/") else ""
-    if name != "secrets" and table.BY_NAME.get(name, {}).get("private"):
+    typed = name in table.TYPED and len(first) > 1 and first[1].lower() in table.TYPED[name]["verbs"]
+    shared = name in ext_commands.CORE_VERBS or name == "secrets"     # (/secrets: its sealed add and share are posts)
+    if typed or not shared and table.BY_NAME.get(name, {}).get("private"):
         raise ApiError(400, "invalid_request", f"/{name} is run, not posted: the apps run it from the \"/\" menu, "
                                                f"and `pointman {table.BY_NAME[name].get('cli', name)}` is the same")
     if spawning.parse_quietly(text) is not None:
@@ -330,9 +333,7 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
         if thread_id is None:
             raise ApiError(400, "invalid_request", "/pin and /unpin go in a thread: reply with them")
         return pins.run(c, p.member_id, text, thread_id=thread_id)
-    if github_watch.parse(text) is not None:          # GitHub was asked before the transaction (asked)
-        return github_watch.run(c, p.member_id, text, thread_id=thread_id, asked=asked)
-    if secret_access.parse(text) is not None:         # /secrets allow|disallow, a sealed add, get
+    if secret_access.parse(text) is not None:         # /secrets: a sealed add, share
         return secret_access.run(c, p, text, thread_id=thread_id)
     if workspace_id is not None and agent_extensions.parse(text) is not None:     # /agent <name> add|remove <ext>
         return agent_extensions.run(c, registry, p, text, thread_id=thread_id, workspace_id=workspace_id)
@@ -714,13 +715,12 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
     writes its blocks in the same transaction once an ordinary post is made (not a command's)."""
     root = thread_row(c, w, p, thr)
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
-    asked = github_watch.ask(c, body.text, thread_id=root["id"])    # GitHub, before the transaction
     reply_to = decode("post", body.reply_to) if body.reply_to else None
     side_of = decode("post", body.side_of) if body.side_of else None
     item = task(c, w, body.item)
 
     def make():
-        mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
+        mid = command(c, p, body.text, root["id"], root["channel_id"], registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx)
         if mid is None:
             mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],

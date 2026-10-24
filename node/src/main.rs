@@ -278,7 +278,8 @@ enum Cmd {
         #[arg(long)]
         thread: String,
     },
-    /// Same as /github: watch a PR's CI from a thread, and the result comes there with an @mention of you (as you)
+    /// GitHub: the github extension's own verbs (`github add`), beside the API's (`github get`; a PR's CI watched from a
+    /// thread is `github-watches create`)
     Github(GithubArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
@@ -463,27 +464,6 @@ struct GithubArgs {
 
 #[derive(Subcommand)]
 enum GithubCmd {
-    /// When every check of the PR has finished, the result comes to the thread with an @mention of you
-    Watch {
-        /// The PR's link, owner/repo#123, or #123 in a PR's thread
-        pr: String,
-        /// The thread's number
-        #[arg(long)]
-        thread: String,
-    },
-    /// Stop watching a PR from the thread (none named: the one it watches)
-    Unwatch {
-        pr: Option<String>,
-        /// The thread's number
-        #[arg(long)]
-        thread: String,
-    },
-    /// The PRs watched from the thread
-    Watching {
-        /// The thread's number
-        #[arg(long)]
-        thread: String,
-    },
     /// The github extension's own verbs (`/github add`), from core's table
     #[command(external_subcommand)]
     Other(Vec<String>),
@@ -761,11 +741,14 @@ fn main() -> Result<()> {
     }
     // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
-    // TYPES-4: beside clap's own, the commands read from the .proto files (`pointman posts …`, cli/typed.rs), read
-    // only when the first word isn't one of clap's own, so `pointman mcp` and hooks start as fast as before
+    // TYPES-4, TYPES-8: beside clap's own, the commands read from the .proto files (`pointman tasks list`, cli/typed.rs),
+    // read only when the first word isn't clap's alone, so `pointman mcp` and hooks start as fast as before
     let argv = cli::setup::argv(std::env::args_os().collect(), &here)?;
     let own = <Cli as clap::CommandFactory>::command();
-    let mine = argv.get(1).and_then(|w| w.to_str()).is_some_and(|w| own.find_subcommand(w).is_some());
+    let mine = argv
+        .get(1)
+        .and_then(|w| w.to_str())
+        .is_some_and(|w| own.find_subcommand(w).is_some() && !cli::typed::SHARED.contains(&w));
     let mut tree = if mine { own } else { cli::typed::with_commands(own) };
     let matches = tree.try_get_matches_from_mut(argv).unwrap_or_else(|e| e.exit());
     if let Some((door, args)) = cli::typed::matched(&matches) {
@@ -825,14 +808,9 @@ fn main() -> Result<()> {
         Cmd::Agent { name, verb, rest } => cli::slash::run_here(cli::slash::agent(&name, verb.as_deref(), &rest)),
         Cmd::Pin { link, title, thread } => cli::slash::run_here(cli::slash::pin(&link, &title, &thread)),
         Cmd::Unpin { pin, thread } => cli::slash::run_here(cli::slash::unpin(&pin, &thread)),
-        Cmd::Github(GithubArgs { cmd }) => match cmd {
-            GithubCmd::Watch { pr, thread } => cli::slash::run_here(cli::slash::github("watch", Some(&pr), &thread)),
-            GithubCmd::Unwatch { pr, thread } => {
-                cli::slash::run_here(cli::slash::github("unwatch", pr.as_deref(), &thread))
-            }
-            GithubCmd::Watching { thread } => cli::slash::run_here(cli::slash::github("watching", None, &thread)),
-            GithubCmd::Other(args) => cli::slash::extension_here(&[vec!["github".to_string()], args].concat()),
-        },
+        Cmd::Github(GithubArgs { cmd: GithubCmd::Other(args) }) => {
+            cli::slash::extension_here(&[vec!["github".to_string()], args].concat())
+        }
         Cmd::CliTree => {
             println!("{}", cli::tree::of(&cli::typed::with_commands(<Cli as clap::CommandFactory>::command())));
             Ok(())

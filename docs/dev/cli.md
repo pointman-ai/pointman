@@ -18,10 +18,19 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 
 What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
 `allow`, `channel`, `machine fingerprint|key`, `devices list|add|remove`, `import-mcp` (this machine's ~/.claude.json),
-`push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it), `agents …` (this
-node's sessions and wake.toml), `secrets run` (a ticket, used here), `permissions add|remove` (this machine's settings
-file), `config edit` and `themes check` (files here), `config set|unset` (this machine's `node.*` settings),
-`projects export|apply|check` and `workflows edit` (TOML files here), and plain `pm` (the view, on this terminal).
+`push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
+`agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
+`permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
+`config set|unset` (this machine's `node.*` keys, which core never sees), `projects export|apply|check` and
+`workflows edit` (TOML files here), and plain `pm` (the view, on this terminal).
+
+**Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
+`/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
+agents (`field: value` lines, flat lists as tables; `--json` prints the JSON as it is), and a slash reply is its
+JSON. Their reference is the calls' own comments: `pointman <group> <verb> --help`, `/next/openapi.json`, and the
+generated surfaces page (proto/tools/surfaces_page.py); [types.md](types.md) says how they're made. A group that shares a name below
+(`secrets`, `themes`) has its typed verbs and these hand-written ones; `/github` has the API's `get` and the github
+extension's own verbs (`/github add`).
 
 **One table** (`src/messageboard/server/commands.py`): every board command's name, usage and verbs. The "/" menu
 reads it, and `docs/dev/commands.json` is written from it (`uv run python -m messageboard.server.commands --json`; a
@@ -35,7 +44,7 @@ on the CLI.
 | `spawn <name> [type] [node] [~/folder] [--profile P]` | `/spawn <name> [type] [machine] [~/folder] [--profile P]` | A new agent, or one brought back |
 | `despawn <name>` | `/despawn <name>` | No more sessions; its posts stay |
 | `pin <link> [title] --thread N` · `unpin <link or title> --thread N` | `/pin <link> [title]` · `/unpin <link or title>` | A thread's pinned links |
-| `github watch\|unwatch\|watching [PR] --thread N` | `/github watch\|unwatch\|watching [PR]` | A PR's CI, reported in the thread |
+| `github-watches create <PR> --thread N` · `list` · `delete` | `/github-watches create <PR>` · `list` · `delete` | A PR's CI watched from a thread, the result reported there (the .proto's GithubWatchService) |
 | `agent <name> [add\|remove <ext> \| notes <text> \| profile <id\|none>]` | `/agent <name> …` | An agent's extensions, notes and profile (owners, admins) |
 | `member list` · `machine list\|approve\|reject\|rename` | `/member list` · `/machine …` | People and agents; machines' keys (owners, admins) |
 | (none: in an app only) | `/member add\|remove` · `/token …` · `/pair` | A new member's or device's token, or a pairing: never made from a machine (James, thread 7431 [13870]) |
@@ -43,19 +52,19 @@ on the CLI.
 | `remove <ext> [--nodes a,b]` (tool `remove_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
-| `secrets add` · `secrets share <name> --thread N` | `/secrets add` · `/secrets get <name>` | Store a secret, sealed where it's typed, so only `pointman://secret/NAME` is sent; its chip in a thread (`share`, since `secrets get` is the API's call) |
-| `themes new <id> [--from T]` | `/themes new <id> [--from T]` | One of yours, copied from another |
-| `status [--nodes a,b\|all]` | `/status [--nodes a,b\|all]` | Each node's state |
-| `<service> <verb> …` from the .proto files: `posts create`, `tasks list`, `health list`, `secrets get` and every other call | `/<service> <verb> …` | The API's calls, their words, arguments and help the .proto's (TYPES-4, TYPES-8; "The API's calls", below) |
+| `secrets add\|share` | `/secrets add\|share` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent (its typed list, get, update, revoke beside them) |
+| `themes new <id> [--from T]` | `/themes new <id> [--from T]` | A theme of yours, copied from another (its typed list, update, delete beside it) |
+| `status [--nodes a,b\|all]` | `/status [--nodes a,b\|all]` | Each node's state: connected, its sessions, its jobs |
+| `tasks list --query <words>` · `posts create <blocks>…` · `health list` · … | `/tasks list --query <words>` · `/posts create <blocks>…` · `/health list` · … | Every call of the .proto's, as above |
 | `rota usage` (an extension's verb) | `/rota usage` | From the extension's manifest, as a job on its machine |
 
 **A secret's value is never posted** (James, thread 7431 [13773]). `/secrets add NAME` opens the apps' form, and
 `pointman secrets add NAME` asks for it in the terminal: either seals it on that device, stores the sealed copies, and
 sends `/secrets add NAME pointman://secret/NAME`, which stays in the thread as a pointer to it (agents `use_secret`
 it; the apps draw it as a hidden chip that a tap reveals). Core refuses any other value with `400 a secret's value
-goes in the vault, not a post: …`, and never repeats it. `/secrets get NAME` in a thread (`pointman secrets share NAME
---thread N`) posts the chip again for one that's stored already, `/secrets get NAME pointman://secret/NAME`, if you may
-use it (James, thread 649 [15747]).
+goes in the vault, not a post: …`, and never repeats it. `/secrets share NAME` in a thread (`pointman secrets share
+NAME --thread N`) posts the chip again for one that's stored already, `/secrets share NAME pointman://secret/NAME`, if
+you may use it (James, thread 649 [15747]; it was `/secrets get` until the typed get took the name).
 
 ## Day to day
 
@@ -110,7 +119,7 @@ Posting and publishing
   pointman post · push
   pointman projects export|apply|check · workflows edit   TOML files here
   pointman pin | unpin … --thread N     as /pin and /unpin
-  pointman github watch|unwatch|watching [PR] --thread N   as /github
+  pointman github-watches create <PR> --thread N   a PR's CI, reported in the thread
 
 Secrets and settings
   pointman secrets add|share|run
@@ -740,16 +749,17 @@ pointman workflows edit canary canary.toml    # or a file (- for stdin), its rev
   and keeps your edit in a file to send again with `pointman workflows edit <name> <file>`. `--force` saves over a
   change.
 
-### `pointman pin`, `unpin`, `github`
+### `pointman pin`, `unpin`, `github-watches`
 
-The same as `/pin`, `/unpin` and `/github` in the thread `--thread` names, as you.
+`pin` and `unpin` are the same as `/pin` and `/unpin` in the thread `--thread` names, as you. A PR's CI is watched
+from a thread with the .proto's GithubWatchService.
 
 ```bash
 pointman pin https://x.dev/docs Dev docs --thread 812     # a link pinned to the thread's title bar
 pointman unpin Dev docs --thread 812                      # by its link or its title
-pointman github watch https://github.com/o/r/pull/12 --thread 812   # the CI result comes there, @mentioning you
-pointman github unwatch --thread 812
-pointman github watching --thread 812
+pointman github-watches create https://github.com/o/r/pull/12 --thread thr_812   # the CI result comes there, @mentioning you
+pointman github-watches list --thread thr_812
+pointman github-watches delete --thread thr_812 --github-watch ghw_3
 ```
 
 ### An extension's own: `pointman rota usage`
@@ -1017,7 +1027,7 @@ pointman core token revoke iphone-old
 ### Acting as you
 
 Some commands act as you, not as the machine: `secrets add|share`, `machine list|approve|reject|rename`, `spawn`
-and `despawn`, `agent`, `pin`, `unpin`, `github`, an extension's own (`rota usage`), `core ext remove`, `import-mcp`
+and `despawn`, `agent`, `pin`, `unpin`, an extension's own (`rota usage`), `core ext remove`, `import-mcp`
 and `sign-in` (and `add github`, which signs it in), and the API's calls only people may make (`posts delete`). `add`, `remove` and `upgrade` don't: this machine's node does them with its own token
 (James, thread 649 [12177]). Agents run as you on your machines, so no token of
 yours is kept on one (James, thread 10562 [11200]). Instead each such command is approved on your device, once

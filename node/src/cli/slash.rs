@@ -61,11 +61,6 @@ pub fn unpin(pin: &[String], thread: &str) -> Result<Slash> {
     Slash::new(format!("/unpin {}", pin.join(" ")), Some(thread))
 }
 
-/// `/github watch <PR>`, `/github unwatch [PR]`, `/github watching`.
-pub fn github(verb: &str, pr: Option<&str>, thread: &str) -> Result<Slash> {
-    Slash::new(line(&format!("/github {verb}"), pr.unwrap_or_default()), Some(thread))
-}
-
 /// `/agent <name> [add|remove <extension> | notes <text> | profile <id|none>]`: alone, what it has; notes with no
 /// text clears them.
 pub fn agent(name: &str, verb: Option<&str>, rest: &[String]) -> Result<Slash> {
@@ -306,13 +301,11 @@ mod tests {
     }
 
     #[test]
-    fn pins_and_github_as_the_slash_commands_say_them() {
+    fn pins_as_the_slash_commands_say_them() {
         let p = pin("https://x.dev/docs", &s(&["Dev", "docs"]), "812").unwrap();
         assert_eq!(p, Slash { text: "/pin https://x.dev/docs Dev docs".into(), thread: Some("thr_812".into()) });
         assert_eq!(pin("pointman://thread/3", &[], "[812]").unwrap().text, "/pin pointman://thread/3");
         assert_eq!(unpin(&s(&["Dev", "docs"]), "thr_812").unwrap().text, "/unpin Dev docs");
-        assert_eq!(github("watch", Some("#12"), "812").unwrap().text, "/github watch #12");
-        assert_eq!(github("watching", None, "812").unwrap().text, "/github watching");
         assert!(pin("https://x.dev", &[], "eight").unwrap_err().to_string().contains("a thread's number"));
     }
 
