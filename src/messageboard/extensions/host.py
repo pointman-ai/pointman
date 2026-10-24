@@ -3,7 +3,9 @@ process, speak JSON-RPC to it over stdio, run commands, keep its latest events, 
 if it dies.
 
 The Rust node (node/src/extensions/) runs extensions on machines; this, the Python node's host before it
-went (MB-355), runs them in the extensions' own tests, over the same protocol.
+went (MB-355), runs them in the extensions' own tests, over the same protocol: protocol 2 (TYPES-9), each
+method's messages (proto/pointman/extension/v1/protocol.proto) in protobuf's standard JSON, read and written
+here with core's own classes (messageboard.extensions.protocol).
 """
 
 from __future__ import annotations
@@ -21,13 +23,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from google.protobuf import json_format, message
 from jsonschema import Draft202012Validator
 
+from pointman.extension.v1 import protocol_pb2 as pb
+from pointman.v1 import ids_pb2
+
+from ..typed.jsonout import as_json
 from .manifest import Manifest, load
+from .protocol import METHODS, PROTOCOL, read
 
 log = logging.getLogger(__name__)
 
-PROTOCOL = 1
 SDK = Path(__file__).with_name("sdk")
 # what an extension's process inherits from the node; never the board's tokens
 ENV_KEEP = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8")
@@ -35,10 +42,19 @@ LOG_MAX = 5 << 20
 
 
 class ExtensionError(RuntimeError):
-    def __init__(self, message: str, *, retry: bool = False, cancelled: bool = False):
+    def __init__(self, message: str, *, retry: bool = False, cancelled: bool = False, code: str | None = None):
         super().__init__(message)
         self.retry = retry
         self.cancelled = cancelled
+        self.code = code
+
+
+def role_name(role: int) -> str:
+    """An OutputRequest.Role as the host has it: main, proxy, poster, thumb, contact_sheet."""
+    if role in (pb.OutputRequest.ROLE_UNSPECIFIED, pb.OutputRequest.ROLE_MAIN):
+        return "main"
+    name = pb.OutputRequest.Role.Name(role) if role in pb.OutputRequest.Role.values() else "ROLE_MAIN"
+    return name.removeprefix("ROLE_").lower()
 
 
 @dataclass
@@ -101,7 +117,7 @@ class ExtensionHost:
     def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
                  env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
                  secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0",
-                 methods: dict[str, Callable[[dict], Any]] | None = None, roots: list[Path] | None = None,
+                 methods: dict[str, Callable[[Any], Any]] | None = None, roots: list[Path] | None = None,
                  secret_names: Callable[[str], list[str]] | None = None):
         self.root = Path(root)
         # the folders it may read and write files in, besides its own work and state folders: the
@@ -121,7 +137,9 @@ class ExtensionHost:
         self.on_event = on_event
         self.secrets = secrets           # opens a vault secret by name (the node's vault)
         self.secret_names = secret_names  # the vault names this machine holds, under a prefix
-        self.methods = methods or {}     # more the extension may ask the node (an mcp extension's oauth.load)
+        # more the extension may ask the node (an mcp extension's oauth.load): each gets its request message and
+        # returns its response message (or that as a dict)
+        self.methods = methods or {}
         self.events: dict[str, dict] = {}
         self.state = "off"           # off | starting | running | failed
         self.error: str | None = None
@@ -176,14 +194,15 @@ class ExtensionHost:
         self._proc = proc
         self._reader = threading.Thread(target=self._read, args=(proc,), name=f"ext-{self.id}-read", daemon=True)
         self._reader.start()
-        info = self._request("initialize", {
-            "protocol": PROTOCOL, "node": self.node, "machine": self.machine, "settings": self.settings,
-            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir), "roots": self.roots}, timeout=20)
-        if info.get("protocol") != PROTOCOL:
-            raise ExtensionError(f"{self.id} speaks protocol {info.get('protocol')}, the node {PROTOCOL}")
+        req = pb.InitializeRequest(protocol=PROTOCOL, node=self.node, machine=ids_pb2.MachineId(value=self.machine),
+                                   work_dir=str(self.work_dir), state_dir=str(self.state_dir), roots=self.roots)
+        req.settings.update(self.settings)
+        info = self._request(req, timeout=20)
+        if info.protocol != PROTOCOL:
+            raise ExtensionError(f"{self.id} speaks protocol {info.protocol}, the node {PROTOCOL}")
         self.state, self.error = "running", None
         self._started.set()
-        log.info("extension %s %s running (pid %s)", self.id, info.get("version"), proc.pid)
+        log.info("extension %s %s running (pid %s)", self.id, info.version, proc.pid)
         return proc
 
     def _supervise(self) -> None:
@@ -214,7 +233,7 @@ class ExtensionHost:
         proc = self._proc
         if proc and proc.poll() is None:
             try:
-                self._request("shutdown", {}, timeout=2)
+                self._request(pb.ShutdownRequest(), timeout=2)
             except ExtensionError:
                 pass
             try:
@@ -238,7 +257,12 @@ class ExtensionHost:
             except OSError as e:
                 raise ExtensionError(f"{self.id} isn't running: {e}", retry=True) from None
 
-    def _request(self, method: str, params: dict, timeout: float = 30) -> Any:
+    def _request(self, params: message.Message, timeout: float = 30) -> message.Message:
+        """A request to the extension, by its params' message; its answer's message."""
+        m = next(m for m in METHODS.values() if m.params is type(params))
+        return read(m.result, self._raw_request(m.name, as_json(params), timeout))
+
+    def _raw_request(self, method: str, params: dict, timeout: float = 30) -> Any:
         rid = next(self._ids)
         slot = self._pending[rid] = [threading.Event(), None, None, False]
         try:
@@ -284,26 +308,31 @@ class ExtensionHost:
 
     def _answer(self, msg: dict) -> None:
         method, p = msg["method"], msg.get("params") or {}
+        m = METHODS.get(method)
         try:
+            if m is None or m.answers != "node" or m.result is None:
+                raise ExtensionError(f"no method {method}")
+            req = read(m.params, p)
             if method in self.methods:
-                reply = {"result": self.methods[method](p)}
+                got = self.methods[method](req)
+                got = m.result() if got is None else read(m.result, got) if isinstance(got, dict) else got
+                reply = {"result": as_json(got)}
             elif method == "secret.list":
                 # only the names its permissions cover, so it learns nothing of the rest of the vault
                 if self.secret_names is None:
                     raise ExtensionError("this node can't list secrets for extensions")
-                prefix = str(p.get("prefix") or "")
-                names = [n for n in self.secret_names(prefix) if n.startswith(prefix)
+                names = [n for n in self.secret_names(req.prefix) if n.startswith(req.prefix)
                          and self.manifest.permissions.allows_secret(n)]
-                reply = {"result": {"names": sorted(set(names))}}
+                reply = {"result": as_json(pb.SecretListResponse(names=sorted(set(names))))}
             elif method != "secret.get":
                 raise ExtensionError(f"no method {method}")
             else:
-                name = str(p.get("name", ""))
+                name = req.name
                 if not self.manifest.permissions.allows_secret(name):
                     raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
                 if self.secrets is None:
                     raise ExtensionError("this node can't open secrets for extensions")
-                reply = {"result": {"value": self.secrets(name)}}
+                reply = {"result": as_json(pb.SecretGetResponse(value=self.secrets(name)))}
                 log.info("extension %s used the secret %s", self.id, name)
         except Exception as e:  # noqa: BLE001 - the extension gets the reason, never a value
             reply = {"error": {"code": -32000, "message": str(e)}}
@@ -313,33 +342,39 @@ class ExtensionHost:
             pass
 
     def _notification(self, method: str, p: dict) -> None:
+        m = METHODS.get(method)
+        if m is None or m.answers != "node" or m.result is not None:
+            return                      # open: a notification this host doesn't know is skipped
+        n = read(m.params, p)
         if method == "event":
-            name = str(p.get("name", ""))
-            if not name.startswith(f"{self.id}."):
+            if not n.name.startswith(f"{self.id}."):
                 return
-            self.events[name] = p.get("data") or {}
+            self.events[n.name] = as_json(n.data)
             if self.on_event:
-                self.on_event(name, self.events[name])
+                self.on_event(n.name, self.events[n.name])
             return
         if method == "checkpoint":      # kept even if no one's waiting: the command resumes from it
-            self._save_checkpoint(str(p.get("id")), p.get("state"))
+            self._save_checkpoint(n.id.value, as_json(n).get("state"))
             return
-        run = self._runs.get(str(p.get("id")))
+        if method not in ("progress", "output", "done", "failed"):
+            return
+        run = self._runs.get(n.id.value)
         if run is None:
             return
         if method == "progress":
             now = time.monotonic()
             if run.progress and now - run.last_progress >= 1.0:
                 run.last_progress = now
-                run.progress(p.get("fraction"), p.get("stage"), p.get("detail") or {})
+                run.progress(n.fraction if n.HasField("fraction") else None, n.stage if n.HasField("stage") else None,
+                             as_json(n.detail))
         elif method == "output":
-            run.outputs.append(Output(Path(p["path"]), p["kind"], p.get("role") or "main", p.get("meta") or {}))
+            run.outputs.append(Output(Path(n.path), n.kind, role_name(n.role), as_json(n.meta)))
         elif method == "done":
-            run.result = p.get("result")
+            run.result = as_json(n).get("result")
             run.done.set()
         elif method == "failed":
-            run.error = ExtensionError(p.get("error") or "failed", retry=bool(p.get("retry")),
-                                       cancelled=bool(p.get("cancelled")))
+            run.error = ExtensionError(n.error or "failed", retry=n.retry, cancelled=n.cancelled,
+                                       code=n.code if n.HasField("code") else None)
             run.done.set()
 
     def _fail_all(self, error: ExtensionError) -> None:
@@ -388,10 +423,15 @@ class ExtensionHost:
         run = self._runs[cid] = _Run(cid, progress)
         checkpoint = self._checkpoints().get(cid)
         deadline = time.monotonic() + timeout if timeout else None
-        start = {"id": cid, "kind": kind, "params": params or {}, "work": str(work), "checkpoint": checkpoint}
+        def start() -> pb.CommandStartRequest:
+            req = pb.CommandStartRequest(id=pb.CommandId(value=cid), kind=kind, work=str(work))
+            req.params.update(params or {})
+            if checkpoint is not None:
+                json_format.ParseDict(checkpoint, req.checkpoint)
+            return req
         try:
             try:
-                self._request("command.start", start)
+                self._request(start())
             except ExtensionError as e:
                 # it died before saying it had the command: once it's back, ask again (the id makes a
                 # repeat harmless), from wherever it got to. The old attempt died with the old
@@ -402,15 +442,15 @@ class ExtensionHost:
                         return self._result(cid, run)
                     raise
                 run = self._runs[cid] = _Run(cid, progress)
-                start["checkpoint"] = self._checkpoints().get(cid)
-                self._request("command.start", start)
+                checkpoint = self._checkpoints().get(cid)
+                self._request(start())
             asked_cancel = False
             while not run.done.wait(1.0):
                 if not asked_cancel and cancelled and cancelled():
                     asked_cancel = True
-                    self._request("command.cancel", {"id": cid}, timeout=10)
+                    self._request(pb.CommandCancelRequest(id=pb.CommandId(value=cid)), timeout=10)
                 if deadline and time.monotonic() > deadline:
-                    self._request("command.cancel", {"id": cid}, timeout=10)
+                    self._request(pb.CommandCancelRequest(id=pb.CommandId(value=cid)), timeout=10)
                     raise ExtensionError(f"{kind} took longer than {timeout:.0f} s", retry=True)
         finally:
             self._runs.pop(cid, None)
@@ -433,16 +473,35 @@ class ExtensionHost:
             time.sleep(0.05)
         return False
 
-    def call(self, method: str, params: dict, *, timeout: float = 30, start_timeout: float = 30) -> Any:
-        """One of the extension's own methods beyond commands (an mcp extension's `mcp.call_tool`)."""
+    def call(self, method: str, params: Any, *, timeout: float = 30, start_timeout: float = 30) -> Any:
+        """One of the node's requests beyond commands (an mcp extension's `mcp.call_tool`): its params as a
+        message or that as a dict, answered with its response message. One of the extension's own methods
+        (not the protocol's) is free-form, a dict each way."""
         if not self.wait_ready(start_timeout):
             raise ExtensionError(f"{self.id} isn't running: {self.error or 'starting'}", retry=True)
-        return self._request(method, params, timeout=timeout)
+        m = METHODS.get(method)
+        if m is None:
+            return self._raw_request(method, params, timeout=timeout)
+        if m.answers != "extension" or m.result is None:
+            raise ExtensionError(f"{method} isn't a request the node makes of an extension")
+        return self._request(params if isinstance(params, message.Message) else read(m.params, params),
+                             timeout=timeout)
 
     def change_settings(self, settings: dict) -> None:
+        """New settings: as the node does when config.toml changes, the extension starts again with them (there's
+        no settings.changed)."""
         self.settings = settings
-        if self.state == "running":
-            self._request("settings.changed", {"settings": settings})
+        proc = self._proc
+        if self.state == "running" and proc is not None and proc.poll() is None:
+            try:
+                self._request(pb.ShutdownRequest(), timeout=2)
+            except ExtensionError:
+                pass
+            try:
+                proc.stdin.close()
+                proc.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
 
     def status(self) -> dict:
         """What the node reports for it: in `hello` and under the machine in the apps."""

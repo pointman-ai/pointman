@@ -1,0 +1,357 @@
+{
+ "kind": "term_ctl",
+ "frames": [
+  {
+   "name": "resize",
+   "from": "app",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "resize",
+    "cols": 100,
+    "rows": 30
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "resize": {
+      "cols": 100,
+      "rows": 30
+     }
+    }
+   }
+  },
+  {
+   "name": "keys",
+   "from": "app",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "keys",
+    "on": true
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "keys": {
+      "on": true
+     }
+    }
+   }
+  },
+  {
+   "name": "close",
+   "from": "app",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "close",
+    "reason": "closed in the app"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "close": {
+      "reason": "closed in the app"
+     }
+    }
+   }
+  },
+  {
+   "name": "close from core",
+   "from": "core",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "close",
+    "reason": "idle"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "close": {
+      "reason": "idle"
+     }
+    }
+   }
+  },
+  {
+   "name": "reattach",
+   "from": "app",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "reattach"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "reattach": {}
+    }
+   }
+  },
+  {
+   "name": "opened",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "opened",
+    "cols": 100,
+    "rows": 30,
+    "direct": {
+     "port": 7431,
+     "addrs": [
+      "192.168.1.20",
+      "fe80::1%en0"
+     ],
+     "iroh": "k3jd8s2l",
+     "relay": "https://euw1-1.relay.iroh.network/"
+    }
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "opened": {
+      "cols": 100,
+      "rows": 30,
+      "direct": {
+       "port": 7431,
+       "addrs": [
+        "192.168.1.20",
+        "fe80::1%en0"
+       ],
+       "iroh": "k3jd8s2l",
+       "relay": "https://euw1-1.relay.iroh.network/"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "closed",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "closed",
+    "reason": "the shell exited (0)",
+    "bytes_up": 1024,
+    "bytes_down": 88211
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "closed": {
+      "reason": "the shell exited (0)",
+      "bytesUp": "1024",
+      "bytesDown": "88211"
+     }
+    }
+   }
+  },
+  {
+   "name": "closed from core",
+   "from": "core",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "closed",
+    "reason": "gone"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "closed": {
+      "reason": "gone"
+     }
+    }
+   }
+  },
+  {
+   "name": "direct",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "direct",
+    "on": true
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "direct": {
+      "on": true
+     }
+    }
+   }
+  },
+  {
+   "name": "direct where",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "direct",
+    "direct": {
+     "iroh": "k3jd8s2l",
+     "relay": "https://euw1-1.relay.iroh.network/"
+    }
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "direct": {
+      "direct": {
+       "iroh": "k3jd8s2l",
+       "relay": "https://euw1-1.relay.iroh.network/"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "driver",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "driver",
+    "handle": "scene",
+    "until": 1791043600,
+    "mode": "type"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "driver": {
+      "agent": {
+       "handle": "scene"
+      },
+      "until": "2026-10-03T16:06:40Z",
+      "mode": "DRIVER_MODE_TYPE"
+     }
+    }
+   }
+  },
+  {
+   "name": "driver: nobody",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "driver",
+    "handle": null,
+    "until": null,
+    "mode": null
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "driver": {}
+    }
+   }
+  },
+  {
+   "name": "resumed",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "resumed",
+    "epoch": 2,
+    "screen": true
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "resumed": {
+      "epoch": 2,
+      "screen": true
+     }
+    }
+   }
+  },
+  {
+   "name": "resume",
+   "from": "node",
+   "today": {
+    "t": "term_ctl",
+    "op": "resume",
+    "terminals": [
+     {
+      "id": "term_7",
+      "epoch": 2
+     },
+     {
+      "id": "term_9",
+      "epoch": 5
+     }
+    ]
+   },
+   "typed": {
+    "termCtl": {
+     "resume": {
+      "terminals": [
+       {
+        "id": {
+         "value": "term_7"
+        },
+        "epoch": 2
+       },
+       {
+        "id": {
+         "value": "term_9"
+        },
+        "epoch": 5
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "away",
+   "from": "core",
+   "today": {
+    "t": "term_ctl",
+    "id": "term_7",
+    "op": "away"
+   },
+   "typed": {
+    "termCtl": {
+     "id": {
+      "value": "term_7"
+     },
+     "away": {}
+    }
+   }
+  }
+ ]
+}

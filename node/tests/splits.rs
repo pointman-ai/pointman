@@ -34,7 +34,7 @@ for line in sys.stdin:
     m = json.loads(line)
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     if meth == "initialize":
-        send({"jsonrpc": "2.0", "id": i, "result": {"protocol": 1, "version": "0.1.0"}})
+        send({"jsonrpc": "2.0", "id": i, "result": {"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"}})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         cid, params = p["id"], p["params"]
@@ -97,7 +97,7 @@ fn have_ffmpeg() -> bool {
 }
 
 fn python() -> &'static str {
-    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")

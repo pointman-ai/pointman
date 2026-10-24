@@ -56,6 +56,14 @@ def send(o):
 def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
+def P(pid):
+    return {"value": pid}
+
+def flat(ev):
+    o = dict(ev.get("fields") or {})
+    o["kind"] = ev["kind"]
+    return o
+
 state_dir, targets, watched, paused, muted, started = ".", {}, {}, {}, {}, set()
 
 def log(line):
@@ -67,7 +75,7 @@ def jpeg(n, size=64):
     return b"\xff\xd8" + body + b"x" * max(0, size - len(body) - 4) + b"\xff\xd9"
 
 def frame(pid, n, size=64):
-    note("pane.frame", pane=pid, captured_ms=int(time.time() * 1000), width=1280, height=720,
+    note("pane.frame", pane=P(pid), capturedMs=str(int(time.time() * 1000)), width=1280, height=720,
          jpeg=base64.b64encode(jpeg(n, size)).decode())
 
 def hear(pid):
@@ -75,7 +83,7 @@ def hear(pid):
     while pid in targets:
         if watched.get(pid, 0) > 0 and not muted.get(pid):
             adts = b"\xff\xf1\x50\x80" + struct.pack(">I", k) + b"\x1f\xfc"
-            note("pane.audio", pane=pid, captured_ms=int(time.time() * 1000), aac=base64.b64encode(adts).decode())
+            note("pane.audio", pane=P(pid), capturedMs=str(int(time.time() * 1000)), aac=base64.b64encode(adts).decode())
             k += 1
         time.sleep(0.02)
 
@@ -105,43 +113,46 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     ok = lambda r: send({"jsonrpc": "2.0", "id": i, "result": r})
     if meth == "initialize":
-        state_dir = p["state_dir"]
-        ok({"protocol": 1})
+        state_dir = p["stateDir"]
+        ok({"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]
+        pid = p["pane"]["value"]
         log("open %s %s" % (pid, ",".join(sorted(p))))
         targets[pid] = p.get("target") or {}
         if targets[pid].get("codec"):
-            ok({"format": "video", "title": "Test pattern", "video": {"codec": targets[pid]["codec"], "width": 1280,
+            ok({"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": {"codec": "CODEC_" + targets[pid]["codec"].upper(), "width": 1280,
                                                                        "height": 720, "fps": 15}})
         else:
-            video = {"codec": "mjpeg", "width": 1280, "height": 720, "fps": 15, "extra": "dropped"}
+            video = {"codec": "CODEC_MJPEG", "width": 1280, "height": 720, "fps": 15, "extra": "dropped"}
             if targets[pid].get("sound"):
-                video["audio"] = {"codec": "aac", "rate": 48000, "channels": 1, "extra": "dropped"}
-            ok({"format": "video", "title": "Test pattern", "video": video})
+                video["audio"] = {"codec": "CODEC_AAC", "rate": 48000, "channels": 1, "extra": "dropped"}
+            ok({"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video})
     elif meth == "pane.viewers":
-        pid = p["pane"]
-        watched[pid] = p["attached"]
-        log("viewers %s %d" % (pid, p["attached"]))
-        if p["attached"] > 0 and pid not in started:
+        pid = p["pane"]["value"]
+        watched[pid] = p.get("attached", 0)
+        log("viewers %s %d" % (pid, p.get("attached", 0)))
+        if p.get("attached", 0) > 0 and pid not in started:
             started.add(pid)
             threading.Thread(target=run, args=(pid,), daemon=True).start()
             if targets[pid].get("sound"):
                 threading.Thread(target=hear, args=(pid,), daemon=True).start()
     elif meth == "pane.control":
-        log("control %s %s %s %s" % (p["pane"], p.get("until"), p.get("by"), p.get("device")))
+        import calendar
+        u = p.get("until")
+        u = calendar.timegm(time.strptime(u, "%Y-%m-%dT%H:%M:%SZ")) if u else None
+        log("control %s %s %s %s" % (p["pane"]["value"], u, (p.get("by") or {}).get("handle"), p.get("device")))
         ok({})
     elif meth == "pane.input":
-        ev = p["event"]
+        ev = flat(p["event"])
         if ev.get("kind") == "hint" and "max_fps" in ev:
-            paused[p["pane"]] = ev["max_fps"] == 0
+            paused[p["pane"]["value"]] = ev["max_fps"] == 0
         if ev.get("kind") == "hint" and "audio" in ev:
-            muted[p["pane"]] = not ev["audio"]
-        log("input %s %d %s" % (p["pane"], p["seq"], json.dumps(ev, sort_keys=True)))
+            muted[p["pane"]["value"]] = not ev["audio"]
+        log("input %s %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), json.dumps(ev, sort_keys=True)))
         ok({})
     elif meth == "pane.close":
-        targets.pop(p["pane"], None)
-        log("close %s %s" % (p["pane"], p["reason"]))
+        targets.pop(p["pane"]["value"], None)
+        log("close %s %s" % (p["pane"]["value"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break
@@ -152,7 +163,7 @@ for line in sys.stdin:
 // ------------------------------------------------------------------------------- the node and its extension
 
 fn python() -> &'static str {
-    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")
@@ -480,7 +491,7 @@ async fn open_video(core: &mut Mock, node: &Node, ctl: &UnboundedSender<Ctl>, cm
     let opened = ctl_frame(core, node, &pane, "opened", 10.0).await;
     assert_eq!(opened["format"], "video", "{opened}");
     assert_eq!(opened["title"], "Test pattern");
-    assert_eq!(opened["video"], json!({"codec": "mjpeg", "width": 1280, "height": 720, "fps": 15}), "only its four");
+    assert_eq!(opened["video"], json!({"codec": "mjpeg", "width": 1280, "height": 720, "fps": 15.0}), "only its four");
     let port = opened["direct"]["port"].as_u64().unwrap_or_else(|| panic!("no port: {opened}")) as u16;
     (port, opened)
 }

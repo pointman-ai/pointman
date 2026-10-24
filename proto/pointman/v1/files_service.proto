@@ -153,6 +153,8 @@ message ListFilePostsRequest {
 message ListFilePostsResponse {
   repeated FilePost file_posts = 1;
   PageInfo page = 2;
+  // The summaries of everything they link: authors, the files and what the posts name.
+  Linked linked = 3;
 }
 
 message CreateUploadRequest {

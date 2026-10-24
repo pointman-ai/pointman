@@ -13,7 +13,7 @@ def test_greet_writes_the_greeting():
     with StandInNode(ROOT, settings={"greeting": "Hi"}) as node:
         done = node.run("hello.greet", {"name": "James"})
         assert done.result == {"text": "Hi, James!"}
-        assert Path(done.outputs[0]["path"]).read_text() == "Hi, James!\n"
+        assert Path(done.outputs[0].path).read_text() == "Hi, James!\n"
         assert node.events["hello.last"] == {"name": "James"}
 
 

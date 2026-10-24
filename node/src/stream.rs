@@ -693,7 +693,14 @@ impl Stream {
                     return;
                 };
                 let params = f.params.unwrap_or_default();
-                let _ = orders.send(Order::Run(Command { id, kind, params, machine: f.machine, created_by: f.created_by }));
+                let _ = orders.send(Order::Run(Command {
+                    id,
+                    kind,
+                    params,
+                    machine: f.machine,
+                    created_at: f.created_at,
+                    created_by: f.created_by,
+                }));
             }
             "cancel" => match f.id {
                 Some(id) => {

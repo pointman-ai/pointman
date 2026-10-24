@@ -1,0 +1,488 @@
+{
+ "kind": "pane_ctl",
+ "frames": [
+  {
+   "name": "opened",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "opened",
+    "format": "blocks",
+    "title": "PR 42 · Fix the keeper"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "opened": {
+      "format": "PANE_FORMAT_BLOCKS",
+      "title": "PR 42 · Fix the keeper"
+     }
+    }
+   }
+  },
+  {
+   "name": "opened page",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "opened",
+    "format": "page",
+    "path": "index.html",
+    "title": "Rota"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "opened": {
+      "format": "PANE_FORMAT_PAGE",
+      "title": "Rota",
+      "path": "index.html"
+     }
+    }
+   }
+  },
+  {
+   "name": "opened video",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "opened",
+    "format": "video",
+    "video": {
+     "codec": "mjpeg",
+     "width": 1920,
+     "height": 1080,
+     "fps": 30,
+     "audio": {
+      "codec": "opus",
+      "rate": 48000,
+      "channels": 1
+     }
+    },
+    "direct": {
+     "port": 7431,
+     "addrs": [
+      "192.168.1.20",
+      "fe80::1%en0"
+     ],
+     "iroh": "k3jd8s2l",
+     "relay": "https://euw1-1.relay.iroh.network/"
+    },
+    "title": "Screen"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "opened": {
+      "format": "PANE_FORMAT_VIDEO",
+      "title": "Screen",
+      "video": {
+       "codec": "mjpeg",
+       "width": 1920,
+       "height": 1080,
+       "fps": 30.0,
+       "audio": {
+        "codec": "opus",
+        "rate": 48000,
+        "channels": 1
+       }
+      },
+      "direct": {
+       "port": 7431,
+       "addrs": [
+        "192.168.1.20",
+        "fe80::1%en0"
+       ],
+       "iroh": "k3jd8s2l",
+       "relay": "https://euw1-1.relay.iroh.network/"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "opened call",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "opened",
+    "format": "call",
+    "call": {
+     "down": {
+      "codec": "opus",
+      "rate": 48000,
+      "channels": 1
+     },
+     "up": {
+      "codec": "opus",
+      "rate": 16000,
+      "channels": 1
+     }
+    },
+    "direct": {
+     "iroh": "k3jd8s2l"
+    },
+    "title": "Call"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "opened": {
+      "format": "PANE_FORMAT_CALL",
+      "title": "Call",
+      "call": {
+       "down": {
+        "codec": "opus",
+        "rate": 48000,
+        "channels": 1
+       },
+       "up": {
+        "codec": "opus",
+        "rate": 16000,
+        "channels": 1
+       }
+      },
+      "direct": {
+       "iroh": "k3jd8s2l"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "title",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "title",
+    "title": "PR 42 · merged"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "title": {
+      "title": "PR 42 · merged"
+     }
+    }
+   }
+  },
+  {
+   "name": "context",
+   "from": "app",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "context",
+    "context": {
+     "thread": "thr_4159",
+     "item": "MB-321",
+     "agent": "@scene",
+     "path": "src/a.py",
+     "line": 10,
+     "end": 12
+    }
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "context": {
+      "context": {
+       "thread": {
+        "value": "thr_4159"
+       },
+       "item": "MB-321",
+       "agent": {
+        "handle": "@scene"
+       },
+       "path": "src/a.py",
+       "line": 10,
+       "end": 12
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "resend",
+   "from": "app",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "resend"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "resend": {}
+    }
+   }
+  },
+  {
+   "name": "get",
+   "from": "app",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "get",
+    "path": "assets/app.js",
+    "req": 2
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "get": {
+      "path": "assets/app.js",
+      "req": "2"
+     }
+    }
+   }
+  },
+  {
+   "name": "close",
+   "from": "app",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "close",
+    "reason": "closed"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "close": {
+      "reason": "closed"
+     }
+    }
+   }
+  },
+  {
+   "name": "closed",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "closed",
+    "reason": "the extension stopped",
+    "bytes_down": 5242880
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "closed": {
+      "reason": "the extension stopped",
+      "bytesDown": "5242880"
+     }
+    }
+   }
+  },
+  {
+   "name": "closed from core, as of",
+   "from": "core",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "closed",
+    "reason": "node_gone",
+    "as_of": "2026-10-24T00:37:46.042Z"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "closed": {
+      "reason": "node_gone",
+      "asOf": "2026-10-24T00:37:46.042Z"
+     }
+    }
+   }
+  },
+  {
+   "name": "direct",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "direct",
+    "on": false
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "direct": {
+      "on": false
+     }
+    }
+   }
+  },
+  {
+   "name": "controlled",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "controlled",
+    "until": 1791043600,
+    "by": {
+     "person": "james",
+     "device": "James's MacBook Pro"
+    }
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "controlled": {
+      "until": "2026-10-03T16:06:40Z",
+      "by": {
+       "person": {
+        "handle": "james"
+       },
+       "device": "James's MacBook Pro"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "controlled: nobody",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "controlled",
+    "until": null,
+    "by": null,
+    "reason": "control is off"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "controlled": {
+      "reason": "control is off"
+     }
+    }
+   }
+  },
+  {
+   "name": "control",
+   "from": "core",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "control",
+    "signed": {
+     "device": "1A2B-3C4D-5E6F-7A8B",
+     "payload": "{\"extension\":\"cam\",\"machine\":\"mac-m4\",\"nonce\":\"00ff\",\"op\":\"pane.control\",\"pane\":\"screen\",\"ts\":1791040000,\"until\":1791043600,\"ws\":\"ws_1\"}",
+     "signature": "MEUCIQ=="
+    }
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "control": {
+      "signed": {
+       "device": "1A2B-3C4D-5E6F-7A8B",
+       "payload": "{\"extension\":\"cam\",\"machine\":\"mac-m4\",\"nonce\":\"00ff\",\"op\":\"pane.control\",\"pane\":\"screen\",\"ts\":1791040000,\"until\":1791043600,\"ws\":\"ws_1\"}",
+       "signature": "MEUCIQ=="
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "control: stop",
+   "from": "core",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "control",
+    "signed": null
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "control": {}
+    }
+   }
+  },
+  {
+   "name": "resume",
+   "from": "node",
+   "today": {
+    "t": "pane_ctl",
+    "op": "resume",
+    "panes": [
+     {
+      "id": "pane_12",
+      "extension": "linear",
+      "open": "board",
+      "target": {
+       "team": "ENG"
+      },
+      "person": "james",
+      "up": 6
+     }
+    ]
+   },
+   "typed": {
+    "paneCtl": {
+     "resume": {
+      "panes": [
+       {
+        "id": {
+         "value": "pane_12"
+        },
+        "extension": {
+         "value": "linear"
+        },
+        "open": "board",
+        "target": {
+         "team": "ENG"
+        },
+        "person": {
+         "handle": "james"
+        },
+        "up": "6"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

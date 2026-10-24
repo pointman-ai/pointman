@@ -45,6 +45,7 @@ use tokio_tungstenite::tungstenite::Bytes;
 use tracing::{debug, info, warn};
 
 use crate::direct::{self, Conn, Heard, Ordered, Proto, Wire};
+use crate::extensions::wire::{self, pane_audio_request, PaneAudioRequest, PaneEventRequest, PaneMicRequest};
 use crate::terminals::nonce;
 use crate::video::{self, Event, Reachable};
 
@@ -174,18 +175,14 @@ impl Call {
         let _ = self.events.send(Event::Reach(direct));
     }
 
-    /// The extension's `pane.audio {captured_ms, opus}` (`opus` base64, one packet, at most [`MAX_OPUS`]),
-    /// sealed as the next sound seq and queued, in order, on every path. Its seq, or None with no path attached
-    /// (it goes nowhere, and spends no seq).
-    pub fn send_sound(&self, p: &Value) -> Result<Option<u64>, String> {
-        let b64 = p["opus"].as_str().ok_or("it has no opus")?;
-        if b64.len() / 4 * 3 > MAX_OPUS + 3 {
-            return Err(format!("its opus is over {MAX_OPUS} bytes: one 20 ms packet is"));
-        }
-        let captured = p["captured_ms"].as_u64().ok_or("captured_ms isn't a time in ms")?;
-        let opus = B64.decode(b64).map_err(|_| "its opus isn't base64")?;
+    /// The extension's `pane.audio {captured_ms, opus}` (one packet, at most [`MAX_OPUS`]), sealed as the next
+    /// sound seq and queued, in order, on every path. Its seq, or None with no path attached (it goes nowhere, and
+    /// spends no seq).
+    pub fn send_sound(&self, p: &PaneAudioRequest) -> Result<Option<u64>, String> {
+        let Some(pane_audio_request::Sound::Opus(opus)) = &p.sound else { return Err("it has no opus".into()) };
+        let captured = u64::try_from(p.captured_ms).map_err(|_| "captured_ms isn't a time in ms")?;
         if opus.is_empty() || opus.len() > MAX_OPUS {
-            return Err(format!("its opus is empty or over {MAX_OPUS} bytes"));
+            return Err(format!("its opus is empty or over {MAX_OPUS} bytes: one 20 ms packet is"));
         }
         let mut paths = self.paths.lock().unwrap();
         if paths.list.is_empty() {
@@ -193,7 +190,7 @@ impl Call {
         }
         let seq = paths.next_sound;
         paths.next_sound += 1;
-        let sealed = Bytes::from(video::seal_sound(&self.cipher, seq, captured, &opus));
+        let sealed = Bytes::from(video::seal_sound(&self.cipher, seq, captured, opus));
         let mut gone = 0;
         for path in &paths.list {
             gone += path.sound.push(captured, sealed.clone(), SOUND_KEPT.as_millis() as u64, SOUND_MOST);
@@ -205,14 +202,17 @@ impl Call {
     /// The extension's `pane.event {event}`: an object with a `kind` (never `flush`, the node's own), at most
     /// [`MAX_EVENT`] as JSON, sealed as the next event seq and queued on every path, or held for the next one.
     /// Its seq.
-    pub fn send_event(&self, p: &Value) -> Result<u64, String> {
-        let event = p.get("event").filter(|e| e.is_object()).ok_or("its event isn't an object")?;
-        match event["kind"].as_str() {
+    pub fn send_event(&self, p: &PaneEventRequest) -> Result<u64, String> {
+        let event = p.event.as_option().ok_or("its event isn't an object")?;
+        match event.fields.get("kind").and_then(|k| match k.kind.as_ref() {
+            Some(buffa_types::google::protobuf::value::Kind::StringValue(s)) => Some(s.as_str()),
+            _ => None,
+        }) {
             Some(k) if !k.is_empty() && k != "flush" => {}
             Some("flush") => return Err("flush is the node's own: pane.flush asks for one".into()),
             _ => return Err("its event has no kind".into()),
         }
-        let plain = event.to_string();
+        let plain = serde_json::to_string(event).map_err(|e| format!("its event: {e}"))?;
         if plain.len() > MAX_EVENT {
             return Err(format!("its event is over {} KiB", MAX_EVENT >> 10));
         }
@@ -340,7 +340,13 @@ impl Call {
             }
             p.last_mic = Some(seq);
             let captured = u64::from_be_bytes(plain[..8].try_into().expect("8 bytes"));
-            let mic = json!({"seq": seq, "captured_ms": captured, "opus": B64.encode(&plain[16..])});
+            let mic = PaneMicRequest {
+                pane: wire::pane_id(&self.id).into(),
+                seq: seq as i64,
+                captured_ms: captured as i64,
+                opus: plain[16..].to_vec(),
+                ..Default::default()
+            };
             let _ = self.events.send(Event::Mic(mic));
             return Ok(());
         }
@@ -359,7 +365,7 @@ impl Call {
         drop(p);
         match event["kind"].as_str() {
             Some(k) if CONTROLS.contains(&k) => {
-                let _ = self.events.send(Event::Control(seq, event));
+                let _ = self.events.send(Event::Control(seq, wire::input_of(&event)));
             }
             k => debug!("call {}: control {seq} of kind {k:?} dropped", self.id),
         }
@@ -481,12 +487,20 @@ mod tests {
         (u32::from_be_bytes(wire[..4].try_into().unwrap()), u64::from_be_bytes(wire[4..12].try_into().unwrap()), plain)
     }
 
+    fn snd(v: &Value) -> PaneAudioRequest {
+        wire::decode(v.clone()).unwrap_or_default()
+    }
+
+    fn evt(v: &Value) -> PaneEventRequest {
+        wire::decode(v.clone()).unwrap_or_default()
+    }
+
     fn sound(at: u64) -> Value {
-        json!({"pane": "pane_1", "captured_ms": at, "opus": B64.encode([0xfc, 0xff, 0xfe])})
+        json!({"pane": {"value": "pane_1"}, "capturedMs": at.to_string(), "opus": B64.encode([0xfc, 0xff, 0xfe])})
     }
 
     fn event(kind: &str) -> Value {
-        json!({"pane": "pane_1", "event": {"kind": kind, "handle": "cairn"}})
+        json!({"pane": {"value": "pane_1"}, "event": {"kind": kind, "handle": "cairn"}})
     }
 
     /// A path's queues, as a wire's.
@@ -524,7 +538,13 @@ mod tests {
         let mic = "000000030000000000000000c9a8e9d404e9a85411a9ddcc767ce223ef7a6b61338d22882fc01ca0de207f52451368";
         let mic: Vec<u8> = (0..mic.len()).step_by(2).map(|i| u8::from_str_radix(&mic[i..i + 2], 16).unwrap()).collect();
         call.take(&mic).unwrap();
-        let want = json!({"seq": 0, "captured_ms": 1_760_576_400_123u64, "opus": B64.encode([0xfc, 0xff, 0xfe])});
+        let want = PaneMicRequest {
+            pane: wire::pane_id("pane_40").into(),
+            seq: 0,
+            captured_ms: 1_760_576_400_123,
+            opus: vec![0xfc, 0xff, 0xfe],
+            ..Default::default()
+        };
         assert_eq!(heard.try_recv().unwrap(), Event::Mic(want));
         // the attach key and the proofs (node challenge 16…31, app challenge 32…47), as the apps make them
         let attach = direct::attach_key_for(Proto::Call, &key);
@@ -544,14 +564,14 @@ mod tests {
     #[test]
     fn sound_goes_in_order_on_every_path_and_only_half_a_second_waits() {
         let (call, mut events) = Call::new("pane_1", &[4; 32]);
-        assert_eq!(call.send_sound(&sound(0)), Ok(None), "no path: nowhere to go, no seq spent");
+        assert_eq!(call.send_sound(&snd(&sound(0))), Ok(None), "no path: nowhere to go, no seq spent");
         let (_, _, a) = path(&call);
         let (_, _, b) = path(&call);
         assert_eq!(events.try_recv().unwrap(), Event::Viewers(1));
         assert_eq!(events.try_recv().unwrap(), Event::Viewers(2));
         // 30 packets 20 ms apart, none written: each path keeps the last 500 ms, in order, sealed once
         for i in 0..30u64 {
-            assert_eq!(call.send_sound(&sound(1000 + i * 20)), Ok(Some(i)));
+            assert_eq!(call.send_sound(&snd(&sound(1000 + i * 20))), Ok(Some(i)));
         }
         let (ka, kb) = (drain(&a), drain(&b));
         assert_eq!(ka, kb, "the same bytes on each path");
@@ -571,26 +591,26 @@ mod tests {
         path(&call);
         let mut bad = sound(1);
         bad["opus"] = json!("not base64!");
-        assert!(call.send_sound(&bad).is_err());
+        assert!(call.send_sound(&snd(&bad)).is_err());
         bad["opus"] = json!("");
-        assert!(call.send_sound(&bad).is_err(), "empty");
+        assert!(call.send_sound(&snd(&bad)).is_err(), "empty");
         bad["opus"] = json!(B64.encode(vec![1u8; MAX_OPUS + 1]));
-        assert!(call.send_sound(&bad).is_err(), "too big");
+        assert!(call.send_sound(&snd(&bad)).is_err(), "too big");
         let mut bad = sound(1);
-        bad["captured_ms"] = json!("now");
-        assert!(call.send_sound(&bad).is_err());
-        assert!(call.send_sound(&json!({"pane": "pane_1", "aac": "AAAA", "captured_ms": 1})).is_err());
-        assert_eq!(call.send_sound(&sound(2)), Ok(Some(0)));
-        let most = json!({"captured_ms": 3, "opus": B64.encode(vec![1u8; MAX_OPUS])});
-        assert_eq!(call.send_sound(&most), Ok(Some(1)), "{MAX_OPUS} bytes is allowed");
+        bad["capturedMs"] = json!("now");
+        assert!(call.send_sound(&snd(&bad)).is_err());
+        assert!(call.send_sound(&snd(&json!({"pane": {"value": "pane_1"}, "aac": "AAAA", "capturedMs": "1"}))).is_err());
+        assert_eq!(call.send_sound(&snd(&sound(2))), Ok(Some(0)));
+        let most = json!({"capturedMs": "3", "opus": B64.encode(vec![1u8; MAX_OPUS])});
+        assert_eq!(call.send_sound(&snd(&most)), Ok(Some(1)), "{MAX_OPUS} bytes is allowed");
     }
 
     #[test]
     fn events_go_ahead_of_sound_and_wait_for_the_first_path() {
         let (call, _) = Call::new("pane_1", &[4; 32]);
         // before anyone attaches: held, sealed now, for the next path
-        assert_eq!(call.send_event(&event("joined")), Ok(0));
-        assert_eq!(call.send_event(&event("speaking")), Ok(1));
+        assert_eq!(call.send_event(&evt(&event("joined"))), Ok(0));
+        assert_eq!(call.send_event(&evt(&event("speaking"))), Ok(1));
         let (na, ea, sa) = path(&call);
         let held: Vec<Value> =
             drain(&ea).iter().map(|w| serde_json::from_slice(&open(&[4; 32], w).2).unwrap()).collect();
@@ -598,8 +618,8 @@ mod tests {
         // a second path gets what's sent from now on, not what the first had
         let (_, eb, _) = path(&call);
         assert!(eb.pop().is_none());
-        call.send_sound(&sound(5)).unwrap();
-        assert_eq!(call.send_event(&event("caption")), Ok(2));
+        call.send_sound(&snd(&sound(5))).unwrap();
+        assert_eq!(call.send_event(&evt(&event("caption"))), Ok(2));
         let wire = ea.pop().unwrap();
         assert_eq!(open(&[4; 32], &wire).0, TO_APP_EVENT);
         assert_eq!(eb.pop().unwrap(), wire, "sealed once");
@@ -608,17 +628,17 @@ mod tests {
         call.drop_path(na);
         call.drop_path(na + 1);
         for _ in 0..HELD_EVENTS + 3 {
-            call.send_event(&event("caption")).unwrap();
+            call.send_event(&evt(&event("caption"))).unwrap();
         }
         let (_, ec, _) = path(&call);
         let seqs: Vec<u64> = drain(&ec).iter().map(|w| open(&[4; 32], w).1).collect();
         assert_eq!(seqs, (6..3 + HELD_EVENTS as u64 + 3).collect::<Vec<_>>(), "the newest {HELD_EVENTS}");
         // not an object, no kind, the node's own, too big
-        assert!(call.send_event(&json!({"event": "joined"})).is_err());
-        assert!(call.send_event(&json!({"event": {"handle": "cairn"}})).is_err());
-        assert!(call.send_event(&event("flush")).is_err());
+        assert!(call.send_event(&evt(&json!({"event": "joined"}))).is_err());
+        assert!(call.send_event(&evt(&json!({"event": {"handle": "cairn"}}))).is_err());
+        assert!(call.send_event(&evt(&event("flush"))).is_err());
         let big = json!({"event": {"kind": "block", "text": "x".repeat(MAX_EVENT)}});
-        assert!(call.send_event(&big).is_err());
+        assert!(call.send_event(&evt(&big)).is_err());
     }
 
     #[test]
@@ -629,7 +649,7 @@ mod tests {
         let first: Value = serde_json::from_slice(&open(&[4; 32], &e.pop().unwrap()).2).unwrap();
         assert_eq!(first, json!({"kind": "flush"}), "no through before any sound");
         for i in 0..5 {
-            call.send_sound(&sound(100 + i * 20)).unwrap();
+            call.send_sound(&snd(&sound(100 + i * 20))).unwrap();
         }
         assert_eq!(call.flush(), 1);
         assert!(s.pop().is_none(), "the queued sound went");
@@ -637,7 +657,7 @@ mod tests {
         assert_eq!((d, seq), (TO_APP_EVENT, 1));
         assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), json!({"kind": "flush", "through": 4}));
         // what comes after it goes on with later seqs
-        assert_eq!(call.send_sound(&sound(300)), Ok(Some(5)));
+        assert_eq!(call.send_sound(&snd(&sound(300))), Ok(Some(5)));
         assert_eq!(open(&[4; 32], &s.pop().unwrap()).1, 5);
     }
 
@@ -660,15 +680,15 @@ mod tests {
         for seq in [0, 1, 1, 0, 3, 2, 4] {
             call.take(&mic(&key, seq, 500 + seq * 20)).unwrap();
         }
-        let got: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok())
+        let got: Vec<PaneMicRequest> = std::iter::from_fn(|| events.try_recv().ok())
             .map(|e| match e {
                 Event::Mic(m) => m,
                 other => panic!("{other:?}"),
             })
             .collect();
-        let seqs: Vec<u64> = got.iter().map(|m| m["seq"].as_u64().unwrap()).collect();
+        let seqs: Vec<i64> = got.iter().map(|m| m.seq).collect();
         assert_eq!(seqs, [0, 1, 3, 4], "each once; one at or below the last taken is dropped");
-        assert_eq!(got[0], json!({"seq": 0, "captured_ms": 500, "opus": B64.encode([0xfc, 7])}));
+        assert_eq!((got[0].captured_ms, &got[0].opus[..]), (500, &[0xfc, 7][..]));
     }
 
     #[test]
@@ -679,8 +699,8 @@ mod tests {
         call.take(&up(&key, TO_NODE_CONTROL, 0, br#"{"kind":"mute","on":true}"#)).unwrap();
         call.take(&up(&key, TO_NODE_CONTROL, 1, br#"{"kind":"wave"}"#)).unwrap();
         call.take(&up(&key, TO_NODE_CONTROL, 2, br#"{"kind":"hand","up":true}"#)).unwrap();
-        assert_eq!(events.try_recv().unwrap(), Event::Control(0, json!({"kind": "mute", "on": true})));
-        assert_eq!(events.try_recv().unwrap(), Event::Control(2, json!({"kind": "hand", "up": true})));
+        assert_eq!(events.try_recv().unwrap(), Event::Control(0, wire::input_of(&json!({"kind": "mute", "on": true}))));
+        assert_eq!(events.try_recv().unwrap(), Event::Control(2, wire::input_of(&json!({"kind": "hand", "up": true}))));
         assert!(events.try_recv().is_err());
         assert!(call.take(&up(&key, TO_NODE_CONTROL, 3, b"not json")).is_err());
         assert!(call.take(&up(&key, TO_NODE_CONTROL, 4, b"[1]")).is_err());

@@ -6,15 +6,16 @@ from __future__ import annotations
 
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import common_pb2, ids_pb2, panes_pb2, panes_service_pb2
+from pointman.v1 import blocks_pb2, common_pb2, ids_pb2, panes_pb2, panes_service_pb2
 
+from ..server import panes as relay
 from ..server.v1 import panes as v1_panes
 from ..server.v1.common import ApiError
 from ..server.v1.models import LayoutIn, LayoutOut, NewPane, PaneControlIn
 from .blocks import block_pb, handles, plain
 from .permissions import signed
 from .routes import Call
-from .v1bits import link, checked, handle_of, members, paged, stamp, value
+from .v1bits import checked, handle_of, link, members, paged, stamp, value
 
 Pane, Layout = panes_pb2.Pane, panes_pb2.PaneLayout
 
@@ -46,7 +47,11 @@ def pane_pb(q, ids) -> panes_pb2.Pane:
         snap.as_of.CopyFrom(stamp(s.as_of))
         if s.title is not None:
             snap.title = s.title
-        snap.blocks.extend(block_pb(b, ids) for b in s.blocks or [])
+        if relay.typed(s.blocks or []):         # an extension on the typed protocol keeps blocks.proto's (TYPES-9)
+            snap.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block(), ignore_unknown_fields=True)
+                               for b in s.blocks)
+        else:
+            snap.blocks.extend(block_pb(b, ids) for b in s.blocks or [])
         if s.board is not None:
             snap.board.CopyFrom(struct(s.board))
     return out
