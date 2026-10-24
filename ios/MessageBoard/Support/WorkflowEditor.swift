@@ -61,7 +61,7 @@ final class WorkflowList {
     /// The row's last run in words: "Done · 14 min ago", "Never run".
     static func lastRun(_ w: BoardV1.WorkflowListed) -> String {
         guard let state = w.lastRun else { return "Never run" }
-        return "\(Workflows.runState(state)) · \(Fmt.ago(BoardV1.seconds(w.lastRunAt)))"
+        return "\(Workflows.runState(state)) · \(Fmt.ago(w.lastRunAt))"
     }
 
     /// A row's line under its name: its trigger, and whether a draft waits.

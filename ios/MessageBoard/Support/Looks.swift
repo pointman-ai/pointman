@@ -11,7 +11,7 @@ import SwiftUI
 // Settings › Theme picks one for good. Each theme sets the whole palette (Hues: accent, highlight,
 // alert, warm, done; [2231], [2233]), and colours keep their meanings (Tokens.swift): alert is a red,
 // warm an orange, done a green, in the theme's shade. Dawn and Pulse's accent is Ink, no colour ([2305]).
-// What earns a theme is counted by core (GET /v1/me/progress); once earned, it stays. Shared with the Mac.
+// What earns a theme is counted by core (GetMyProgress); once earned, it stays. Shared with the Mac.
 
 /// What Settings › Theme has picked: Automatic, or one theme for good, by its id.
 struct Look: Hashable, Identifiable, RawRepresentable {
@@ -85,7 +85,7 @@ enum LookDefaults {
     }
 }
 
-/// What core counts toward the themes you unlock (GET /v1/me/progress).
+/// What core counts toward the themes you unlock (GetMyProgress).
 struct ThemeProgress: Equatable {
     var daysOnBoard = 0
     var daysInARow = 0
@@ -101,12 +101,11 @@ struct ThemeProgress: Equatable {
 extension BoardV1 {
     /// Your days on the board, your streak (in this device's time zone) and decisions answered.
     func progress() async throws -> ThemeProgress {
-        switch try await old.myProgress(query: .init(tz: TimeZone.current.secondsFromGMT() / 60)) {
+        switch try await client.getMyProgress(query: .init(utcOffsetMinutes: Int32(TimeZone.current.secondsFromGMT() / 60))) {
         case .ok(let ok):
-            let p = try ok.body.json
-            return ThemeProgress(daysOnBoard: p.daysOnBoard, daysInARow: p.daysInARow, decisionsAnswered: p.decisionsAnswered,
-                                 unlockAll: p.unlockAll ?? false)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't count that.")
+            let p = try ok.body.json.myProgress
+            return ThemeProgress(daysOnBoard: p?.daysOnBoard ?? 0, daysInARow: p?.daysInARow ?? 0,
+                                 decisionsAnswered: p?.decisionsAnswered ?? 0, unlockAll: p?.unlockAll ?? false)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

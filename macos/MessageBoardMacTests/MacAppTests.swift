@@ -1924,11 +1924,14 @@ final class ExtensionBlocksTests: XCTestCase {
     }
 
     func testBoardAddsWhatIsntThere() throws {
-        let board = try JSONDecoder().decode(TelemetryBoard.self, from: Data(#"""
-        {"days": 7, "panels": [],
-         "available": [{"panel": "tokens", "title": "Tokens"}, {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "medium"}],
-         "layout": [{"panel": "tokens", "size": "small"}]}
+        let got = try BoardV1.decode(Components.Schemas.GetTelemetryResponse.self, from: Data(#"""
+        {"telemetry": {"days": 7,
+         "available": [{"panel": "tokens", "title": "Tokens"},
+                       {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "PANEL_SIZE_MEDIUM"}],
+         "layout": [{"panel": "tokens", "size": "PANEL_SIZE_SMALL"}]}}
         """#.utf8))
+        let board = TelemetryBoard(try XCTUnwrap(got.telemetry))
+        XCTAssertEqual(board.available.map(\.size), [nil, "medium"])
         XCTAssertEqual(board.addable.map(\.panel), ["rota/accounts@mac-m4"])
         XCTAssertEqual(board.current, [TelemetryBoard.Slot(panel: "tokens", size: "small")])
     }
@@ -2329,13 +2332,15 @@ final class BoardV1Tests: XCTestCase {
         let seen = Seen()
         let v1 = board { method, path, headers in
             seen.record("\(method) \(path) \(headers["authorization"] ?? "-")")
-            return (200, #"[{"id": "app_12", "name": "iPhone", "created_at": "2026-10-01T02:00:00Z", "last_used_at": "2026-10-03T13:50:00.250Z", "current": true}, {"id": "app_3", "name": "mb", "created_at": null, "last_used_at": null, "current": false}]"#)
+            return (200, #"{"apps": [{"id": {"value": "app_12"}, "name": "iPhone", "createdAt": "2026-10-01T02:00:00Z", "lastUsedAt": "2026-10-03T13:50:00.250Z", "current": true, "device": true}, {"id": {"value": "app_3"}, "name": "mb"}]}"#)
         }
         let apps = try await v1.apps()
-        XCTAssertEqual(seen.all, ["GET /v1/apps Bearer mb_app"])          // the base URL's path, then the route
+        XCTAssertEqual(seen.all, ["GET /next/v1/me/apps?limit=500 Bearer mb_app"])   // /next under the board, then the route
         XCTAssertEqual(apps.map(\.id), ["app_12", "app_3"])
-        XCTAssertEqual(BoardV1.seconds(apps[0].lastUsedAt) ?? 0, 1_791_035_400.25, accuracy: 0.01)
-        XCTAssertNil(apps[1].lastUsedAt)                                    // a null is an optional
+        XCTAssertEqual(apps[0].lastUsedAt ?? 0, 1_791_035_400.25, accuracy: 0.01)
+        XCTAssertTrue(apps[0].device)
+        XCTAssertNil(apps[1].lastUsedAt)                                    // left out: an optional
+        XCTAssertFalse(apps[1].current, "left out: false")
     }
 
     /// Core's rate limit: a read waits and asks again (Pace) instead of failing with "too many
@@ -2345,7 +2350,7 @@ final class BoardV1Tests: XCTestCase {
         let limited = #"{"error": {"code": "rate_limited", "message": "too many requests: try again in 0.1 s"}}"#
         let v1 = board { method, _, _ in
             seen.record(method)
-            return seen.all.count < 3 ? (429, limited) : (200, "[]")
+            return seen.all.count < 3 ? (429, limited) : (200, "{}")
         }
         let apps = try await v1.apps()
         XCTAssertEqual(apps.count, 0)
@@ -2392,10 +2397,10 @@ final class BoardV1Tests: XCTestCase {
     }
 
     func testSignedInAppsListThisAppFirstThenByLastUse() {
-        let apps = [BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-10-01T00:00:00Z", name: "mb on studio"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPad"),
-                    BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: nil, name: "Mac app"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a4", lastUsedAt: nil, name: "old phone")]
+        let apps = [BoardV1.App(id: "a1", name: "mb on studio", current: false, lastUsedAt: BoardV1.seconds("2026-10-01T00:00:00Z")),
+                    BoardV1.App(id: "a2", name: "iPad", current: false, lastUsedAt: BoardV1.seconds("2026-10-03T00:00:00Z")),
+                    BoardV1.App(id: "a3", name: "Mac app", current: true, lastUsedAt: nil),
+                    BoardV1.App(id: "a4", name: "old phone", current: false, lastUsedAt: nil)]
         XCTAssertEqual(SignedInApps.ordered(apps).map(\.id), ["a3", "a2", "a1", "a4"])
         XCTAssertEqual(apps.map { SignedInApps.icon($0.name) }, ["terminal", "ipad", "laptopcomputer", "iphone"])
         XCTAssertEqual(["pointman on studio", "Pointman on James's Mac", "Pointman iPhone"].map(SignedInApps.icon),
@@ -2407,10 +2412,10 @@ final class BoardV1Tests: XCTestCase {
 
     /// The section's rows, light and dark (the PNGs go to the log).
     @MainActor func testRenderSignedInApps() throws {
-        let now = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90))
-        let apps = [BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: now, name: "Mac app"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPhone"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-09-29T00:00:00Z", name: "mb on studio")]
+        let now = Date().addingTimeInterval(-90).timeIntervalSince1970
+        let apps = [BoardV1.App(id: "a3", name: "Mac app", current: true, lastUsedAt: now),
+                    BoardV1.App(id: "a2", name: "iPhone", current: false, lastUsedAt: BoardV1.seconds("2026-10-03T00:00:00Z")),
+                    BoardV1.App(id: "a1", name: "mb on studio", current: false, lastUsedAt: BoardV1.seconds("2026-09-29T00:00:00Z"))]
         for scheme in [ColorScheme.light, .dark] {
             let view = VStack(alignment: .leading, spacing: 10) {
                 Text("APPS SIGNED IN AS YOU").font(.caption).foregroundStyle(.secondary)

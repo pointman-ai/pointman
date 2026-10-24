@@ -7,20 +7,24 @@ import XCTest
 @MainActor
 final class AppConfigTests: XCTestCase {
     func testTheSettingsAsCoreSendsThem() throws {
-        let json = #"""
-        {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
-         "app.panes.terminal.on_exit": "retry"}, "set": ["app.panes.blocked"], "updated_at": "2026-10-10T04:00:00Z",
-         "updated_by": "james"}
-        """#
-        let c = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        let got = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
+        {"config": {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
+                    "app.panes.terminal.on_exit": "retry"}, "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": {"value": "mem_1"}},
+         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+        """#.utf8))
+        let c = AppConfig(try XCTUnwrap(got.config), linked: Linked(got.linked))
         XCTAssertEqual(c.version, 3)
-        XCTAssertEqual(c.updatedBy, "james")
+        XCTAssertEqual(c.updatedBy, "james", "who, by handle, from linked")
         XCTAssertTrue(c.panesAgents)
         XCTAssertEqual(c.panesBlocked, ["scene", "cairn"])
         XCTAssertEqual(c.terminalOnExit, .retry)
 
-        // the generated type a config.updated event carries: the same settings
-        let core = try JSONDecoder().decode(OldComponents.Schemas.ConfigOut.self, from: Data(json.utf8))
+        // the generated type a config.updated event carries (/v1's until the stream is typed): the same settings
+        let core = try JSONDecoder().decode(OldComponents.Schemas.ConfigOut.self, from: Data(#"""
+        {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
+         "app.panes.terminal.on_exit": "retry"}, "set": ["app.panes.blocked"], "updated_at": "2026-10-10T04:00:00Z",
+         "updated_by": "james"}
+        """#.utf8))
         XCTAssertEqual(AppConfig(core: core), c)
     }
 

@@ -101,3 +101,32 @@ struct Linked {
     func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
     func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
 }
+
+extension BoardV1 {
+    /// protobuf's standard JSON as the generated types write it, outside the client: a plain request's body (a workflow's
+    /// save), and a value the apps keep as JSONValue (a setting, a pane's target) on its way into a generated type
+    /// (`decode`).
+    static let protoEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer()
+            try c.encode(try ProtoDates().encode(date))
+        }
+        e.outputFormatting = .sortedKeys
+        return e
+    }()
+
+    /// A generated value as the apps' JSONValue (a Struct's settings, a workflow's event).
+    static func plain(_ value: some Encodable) -> JSONValue? {
+        (try? protoEncoder.encode(value)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+    }
+
+    /// A Duration as protobuf's JSON says it (`"1.500s"`), in seconds: a note's timecode, a rendition's length.
+    static func duration(_ text: String?) -> Double? {
+        guard let text, text.hasSuffix("s") else { return nil }
+        return Double(text.dropLast())
+    }
+
+    /// Seconds as a Duration's JSON (`1.5` -> `"1.500000s"`), to the microsecond.
+    static func duration(_ seconds: Double) -> String { String(format: "%.6fs", seconds) }
+}

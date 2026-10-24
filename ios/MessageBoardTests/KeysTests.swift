@@ -683,7 +683,7 @@ final class KeysTests: XCTestCase {
         XCTAssertNil(keys.clash(["app.keys.new.thread": .null, "app.keys.new.dm": .string("cmd+n")]), "not a list: its defaults")
     }
 
-    /// Settings › Keys saves through PUT /v1/me/config; keys that clash aren't sent, and what's wrong comes
+    /// Settings › Keys saves through UpdateConfig; keys that clash aren't sent, and what's wrong comes
     /// back with the keys as they were.
     func testSavingAndAClashNeverSent() async throws {
         let core: ConfigCore
@@ -805,9 +805,9 @@ final class KeysTests: XCTestCase {
     }
 }
 
-/// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body and saves it as it comes on the
-/// layer it names, sending back only the keys set, as core does (James, thread 649 [7053]), as `device` ends
-/// up with them, each with its file (docs/dev/config.md, "Per device and per group").
+/// A core on 127.0.0.1 for GetConfig and UpdateConfig (/next's JSON): it keeps each update's body and saves it as it
+/// comes on the layer it names, sending back only the keys set, as core does (James, thread 649 [7053]), as `device`
+/// ends up with them, each with its file (docs/dev/config.md, "Per device and per group").
 final class ConfigCore: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
@@ -902,7 +902,9 @@ final class ConfigCore: @unchecked Sendable {
                     from[k] = layer.isEmpty ? "app.toml" : "app.\(layer).toml"
                 }
             }
-            return ["version": version, "values": values, "from": from, "device": device ?? NSNull(), "groups": [Any]()]
+            var config: [String: Any] = ["version": version, "values": values, "sources": from]
+            if let device { config["device"] = device }
+            return ["config": config, "linked": [String: Any]()]
         }
     }
 }

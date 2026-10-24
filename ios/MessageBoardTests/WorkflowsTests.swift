@@ -32,53 +32,78 @@ final class WorkflowsTests: XCTestCase {
     needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names" }
     """
 
-    /// server/workflows.py's SCHEMA, the parts the picker reads.
+    /// server/workflows.py's SCHEMA, the parts the picker reads, as GetWorkflowSchema answers it.
     static let schemaJSON = """
-    {"triggers": {"webhook": {"fields": {"verify": "how it's signed", "header": "hmac-sha256's header"},
-                              "gives": ["event (the request's JSON body)"]},
-                  "canary": {"fields": {}, "gives": ["event.memo", "event.src_ip", "event.time"]},
-                  "schedule": {"fields": {"zone": "an IANA time zone", "cron": "five fields"}, "gives": ["event.at"]},
-                  "event": {"fields": {"event": "one of the board's events"}, "gives": ["event (the event)"]}},
-     "steps": {"post": {"fields": {"text*": "the post", "channel": "#name", "thread": "a title", "reply_to": "steps.<id>.post"},
-                        "gives": ["post"]},
-               "wake": {"fields": {"agent*": "a handle", "instructions*": "what to do", "thread": "steps.<id>.post"},
-                        "gives": ["run", "post"]},
-               "ask": {"fields": {"person*": "a handle", "text*": "the question", "options*": "2 to 6"},
-                       "gives": ["choice", "answer", "by", "post"]},
-               "needs_you": {"fields": {"person*": "a handle", "title*": "what's waiting"}, "gives": []}},
+    {"workflowSchema": {
+     "triggers": [{"kind": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "fields": [{"name": "verify", "help": "how it's signed"},
+                                                                     {"name": "header", "help": "hmac-sha256's header"}],
+                   "gives": ["event (the request's JSON body)"]},
+                  {"kind": "WORKFLOW_TRIGGER_KIND_CANARY", "gives": ["event.memo", "event.src_ip", "event.time"]},
+                  {"kind": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "fields": [{"name": "zone", "help": "an IANA time zone"},
+                                                                      {"name": "cron", "help": "five fields"}], "gives": ["event.at"]},
+                  {"kind": "WORKFLOW_TRIGGER_KIND_EVENT", "fields": [{"name": "event", "help": "one of the board's events"}],
+                   "gives": ["event (the event)"]},
+                  {"kind": "WORKFLOW_TRIGGER_KIND_TELEPATHY", "gives": ["event.thought"]}],
+     "steps": [{"kind": "WORKFLOW_STEP_KIND_POST", "fields": [{"name": "text", "required": true, "help": "the post"},
+                                                             {"name": "channel", "help": "#name"}, {"name": "thread", "help": "a title"},
+                                                             {"name": "reply_to", "help": "steps.<id>.post"}], "gives": ["post"]},
+               {"kind": "WORKFLOW_STEP_KIND_WAKE", "fields": [{"name": "agent", "required": true, "help": "a handle"},
+                                                             {"name": "instructions", "required": true, "help": "what to do"},
+                                                             {"name": "thread", "help": "steps.<id>.post"}], "gives": ["run", "post"]},
+               {"kind": "WORKFLOW_STEP_KIND_ASK", "fields": [{"name": "person", "required": true, "help": "a handle"},
+                                                            {"name": "text", "required": true, "help": "the question"},
+                                                            {"name": "options", "required": true, "help": "2 to 6"}],
+                "gives": ["choice", "answer", "by", "post"]},
+               {"kind": "WORKFLOW_STEP_KIND_NEEDS_YOU", "fields": [{"name": "person", "required": true, "help": "a handle"},
+                                                                  {"name": "title", "required": true, "help": "what's waiting"}]}],
      "tests": ["is", "is_not", "has", "exists", "above", "below"],
-     "board_events": ["post.created", "item.moved"]}
+     "boardEvents": ["post.created", "item.moved"]}}
     """
 
     private func json(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
 
     // MARK: decoding core's answers
 
-    /// The list's rows (WorkflowOut): `live_revision` is null while it's off; a draft waits only when it's on and the
-    /// newest revision isn't the one that runs.
+    /// A typed answer, as the client reads it.
+    private func decode<T: Decodable>(_ type: T.Type, _ s: String) throws -> T { try BoardV1.decode(T.self, from: Data(s.utf8)) }
+
+    /// The list's rows (ListWorkflows): `liveRevision` is left out while it's off; a draft waits only when it's on and
+    /// the newest revision isn't the one that runs; kinds and states read as words.
     func testListRowsDecodeAndSayWhenADraftWaits() throws {
-        let rows = try JSONDecoder().decode([BoardV1.WorkflowListed].self, from: Data("""
-        [{"name": "canary", "title": "Canary fired", "on": true, "trigger": "canary", "revision": 3, "live_revision": 2,
-          "updated_at": "2026-10-22T13:00:00Z", "last_run": "done", "last_run_at": "2026-10-22T12:58:00.5Z"},
-         {"name": "ci", "title": "CI failed", "on": true, "trigger": "webhook", "revision": 4, "live_revision": 4,
-          "updated_at": "2026-10-22T13:00:00Z"},
-         {"name": "nightly", "title": "Nightly", "on": false, "trigger": "schedule", "revision": 2, "live_revision": null,
-          "updated_at": "2026-10-22T13:00:00Z", "last_run": null}]
-        """.utf8))
+        let rows = try decode(Components.Schemas.ListWorkflowsResponse.self, """
+        {"workflows": [
+          {"id": {"value": "flow_1"}, "name": "canary", "title": "Canary fired", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+           "revision": 3, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_DONE", "lastRunAt": "2026-10-22T12:58:00.500Z"},
+          {"id": {"value": "flow_2"}, "name": "ci", "title": "CI failed", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "revision": 4,
+           "liveRevision": 4, "updatedAt": "2026-10-22T13:00:00Z", "hasSecret": true},
+          {"id": {"value": "flow_3"}, "name": "nightly", "title": "Nightly", "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "revision": 2,
+           "updatedAt": "2026-10-22T13:00:00Z"}]}
+        """).workflows?.map(BoardV1.WorkflowListed.init) ?? []
         XCTAssertEqual(rows.map(WorkflowList.draftWaiting), [true, false, false])
         XCTAssertEqual(WorkflowList.detail(rows[0]), "Canary · draft waiting")
         XCTAssertEqual(WorkflowList.detail(rows[2]), "Schedule")
         XCTAssertEqual(WorkflowList.lastRun(rows[2]), "Never run")
         XCTAssertTrue(WorkflowList.lastRun(rows[0]).hasPrefix("Done · "))
+        XCTAssertEqual(rows[0].lastRunAt ?? 0, 1_792_673_880.5, accuracy: 0.001)
+        XCTAssertEqual(rows.map(\.hasSecret), [false, true, false])
+        XCTAssertFalse(rows[2].on, "left out: off")
         XCTAssertEqual(WorkflowList(rows: rows).summary, "3 workflows · 2 on · 1 draft waiting")
     }
 
-    /// A file (WorkflowFileOut) with who saved it and whether it has a secret (core e97210a7, 1358da42).
+    /// A file (GetWorkflow) with who saved it (a member's id, named in `linked`) and whether it has a secret (core
+    /// e97210a7, 1358da42).
     func testFileDecodesWithWhoSavedItAndItsSecret() throws {
-        let f = try JSONDecoder().decode(BoardV1.WorkflowFileOut.self, from: Data("""
-        {"name": "canary", "revision": 3, "text": "name = \\"x\\"", "on": true, "live_revision": 2, "saved_by": "pm-cli",
-         "has_secret": true}
-        """.utf8))
+        let got = try decode(Components.Schemas.GetWorkflowResponse.self, """
+        {"workflow": {"id": {"value": "flow_1"}, "name": "canary", "title": "x", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+                      "revision": 3, "liveRevision": 2, "hasSecret": true},
+         "file": {"revision": 3, "text": "name = \\"x\\"", "savedBy": {"value": "mem_12"}},
+         "linked": {"members": [{"id": {"value": "mem_12"}, "handle": "pm-cli", "name": "PM CLI", "kind": "KIND_AGENT"}]}}
+        """)
+        let w = try XCTUnwrap(got.workflow), file = try XCTUnwrap(got.file)
+        let f = BoardV1.WorkflowFileOut(name: w.name ?? "", revision: Int(file.revision ?? 0), text: file.text ?? "", on: w.on ?? false,
+                                        liveRevision: w.liveRevision.map(Int.init), savedBy: Linked(got.linked).member(file.savedBy)?.handle,
+                                        hasSecret: w.hasSecret)
+        XCTAssertEqual(f.text, #"name = "x""#)
         let editor = WorkflowEditor(name: "canary", file: f)
         XCTAssertTrue(editor.draftWaiting)
         XCTAssertEqual(editor.savedBy, "pm-cli")
@@ -86,20 +111,23 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertEqual(editor.addressWords, "New address · the old one stops working")
     }
 
-    /// A run's log decodes step by step, with core's `at` as seconds (db.now()) and a wait in words.
+    /// A run's log decodes step by step, each step's time a Timestamp and its kind a word, and a wait in words.
     func testRunsDecodeWithTheirLog() throws {
-        let runs = try JSONDecoder().decode([BoardV1.WorkflowRunOut].self, from: Data("""
-        [{"id": 7, "state": "waiting", "step": 2, "revision": 3, "started_at": "2026-10-22T10:58:00Z",
-          "updated_at": "2026-10-22T10:58:05Z", "skipped": 2, "waiting": {"ask": 901, "step": "ask"},
-          "log": [{"id": "say", "kind": "post", "at": 1792666680.5, "did": "posted post 900"},
-                  {"id": "check", "kind": "wake", "at": 1792666681.0, "error": "@shipwright is busy"}],
-          "event": {"memo": "aws keys", "src_ip": "203.0.113.7"}}]
-        """.utf8)).map(WorkflowRun.init)
+        let runs = try decode(Components.Schemas.ListWorkflowRunsResponse.self, """
+        {"runs": [{"id": {"value": "flowrun_7"}, "state": "STATE_WAITING", "step": 2, "revision": 3, "startedAt": "2026-10-22T10:58:00Z",
+                   "updatedAt": "2026-10-22T10:58:05Z", "skipped": 2, "waiting": {"ask": {"value": "post_901"}, "step": "ask"},
+                   "log": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "2026-10-22T10:58:00.500Z", "did": "posted post 900"},
+                           {"step": "check", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "2026-10-22T10:58:01Z", "error": "@shipwright is busy"}],
+                   "event": {"memo": "aws keys", "src_ip": "203.0.113.7"}}]}
+        """).runs?.map(WorkflowRun.init) ?? []
         XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs[0].id, 7)
+        XCTAssertEqual(runs[0].state, "waiting")
         XCTAssertEqual(runs[0].log.map(\.step), ["say", "check"])
+        XCTAssertEqual(runs[0].log.map(\.kind), ["post", "wake"])
         XCTAssertEqual(runs[0].log[0].did, "posted post 900")
         XCTAssertEqual(runs[0].log[1].error, "@shipwright is busy")
-        XCTAssertEqual(runs[0].log[0].at, 1792666680.5)
+        XCTAssertEqual(runs[0].log[0].at ?? 0, 1_792_666_680.5, accuracy: 0.001)
         XCTAssertEqual(runs[0].waitingOn, "waits for an answer")
         XCTAssertEqual(runs[0].skipped, 2)
         XCTAssertEqual(runs[0].event.at("memo"), .string("aws keys"))
@@ -107,19 +135,22 @@ final class WorkflowsTests: XCTestCase {
 
     /// A trigger's events, matched or not, and a dry run's steps.
     func testEventsAndADryRunDecode() throws {
-        let events = try JSONDecoder().decode([BoardV1.WorkflowEventOut].self, from: Data("""
-        [{"at": "2026-10-22T10:58:00Z", "matched": false, "run": null, "event": {"action": "closed"}},
-         {"at": "2026-10-22T10:50:00Z", "matched": true, "run": 6, "event": {"action": "opened", "number": 42}}]
-        """.utf8)).map(WorkflowEvent.init)
+        let events = try decode(Components.Schemas.ListWorkflowEventsResponse.self, """
+        {"events": [{"id": {"value": "flowevt_9"}, "at": "2026-10-22T10:58:00Z", "event": {"action": "closed"}},
+                    {"id": {"value": "flowevt_8"}, "at": "2026-10-22T10:50:00Z", "matched": true, "run": {"value": "flowrun_6"},
+                     "event": {"action": "opened", "number": 42}}]}
+        """).events?.map(WorkflowEvent.init) ?? []
         XCTAssertEqual(events.map(\.matched), [false, true])
         XCTAssertEqual(events[1].run, 6)
+        XCTAssertNil(events[0].run)
         XCTAssertEqual(events[1].event.at("number"), .number(42))
 
         let run = try WorkflowCalls.dryRun(Data("""
-        {"event": {"memo": "x"}, "steps": [{"id": "say", "kind": "post", "would": "post in #security › Canary: Decoy x"},
-                                           {"id": "ask", "kind": "ask", "would": "ask @james: real?"}]}
+        {"event": {"memo": "x"}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": "post in #security › Canary: Decoy x"},
+                                           {"step": "ask", "kind": "WORKFLOW_STEP_KIND_ASK", "would": "ask @james: real?"}]}
         """.utf8))
         XCTAssertEqual(run.steps.map(\.id), ["say", "ask"])
+        XCTAssertEqual(run.steps.map(\.kind), ["post", "ask"])
         XCTAssertEqual(run.event.at("memo"), .string("x"))
     }
 
@@ -430,8 +461,9 @@ final class WorkflowsTests: XCTestCase {
     /// The picker lists the trigger's fields core names (a canary's), else the event's own (a webhook's, from its last
     /// event), then what each earlier step gives, never a later one's.
     func testThePickerReadsCoresSchema() throws {
-        let schema = WorkflowSchema(try json(Self.schemaJSON))
+        let schema = WorkflowSchema(try XCTUnwrap(try decode(Components.Schemas.GetWorkflowSchemaResponse.self, Self.schemaJSON).workflowSchema))
         XCTAssertEqual(schema.steps["post"]?.fields.map(\.name), ["channel", "thread", "reply_to", "text"])
+        XCTAssertEqual(schema.triggers["telepathy"]?.gives, ["event.thought"], "a kind a newer core adds: its own word")
         XCTAssertEqual(schema.steps["post"]?.fields.last?.required, true)
         XCTAssertEqual(schema.triggers["schedule"]?.fields.map(\.name), ["cron", "zone"])
         XCTAssertEqual(schema.boardEvents, ["post.created", "item.moved"])

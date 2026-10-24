@@ -12,9 +12,10 @@ import SwiftUI
 // card on your others (DeviceWaitingCards), with Let in right there, and its push opens Let in
 // (LetInSheet). Shared with the Mac.
 
-/// One of your devices as core has it (`GET /v1/me/devices`): its key, and whether it's in.
-struct MyDevice: Decodable, Identifiable, Equatable {
-    enum State: String, Decodable { case root, joined, waiting }
+/// One of your devices as core has it (ListDevices): its key, and whether it's in.
+struct MyDevice: Identifiable, Equatable {
+    /// an open list (rule 3): a state a newer core adds reads as none
+    enum State: String { case root, joined, waiting }
 
     let id: String
     let name: String
@@ -29,7 +30,7 @@ struct MyDevice: Decodable, Identifiable, Equatable {
     var approvedBy: String?
     /// "mobile", "desktop", or "machine" for a machine's own key
     var kind: String?
-    /// the app sign-in it registered from (`GET /v1/apps`), which Remove signs out too; none for a machine
+    /// the app sign-in it registered from (ListApps), which Remove signs out too; none for a machine
     var app: String?
 
     var isIn: Bool { state == .root || state == .joined }
@@ -45,11 +46,6 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, name, key, fingerprint, current, state, kind, app
-        case approvedBy = "approved_by"
-    }
-
     init(id: String, name: String, key: String, fingerprint: String, current: Bool = false, state: State? = nil,
          approvedBy: String? = nil, kind: String? = nil, app: String? = nil) {
         self.id = id
@@ -63,17 +59,11 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         self.app = app
     }
 
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        key = try c.decode(String.self, forKey: .key)
-        fingerprint = try c.decode(String.self, forKey: .fingerprint)
-        current = try c.decodeIfPresent(Bool.self, forKey: .current) ?? false
-        state = try? c.decodeIfPresent(State.self, forKey: .state)
-        approvedBy = try c.decodeIfPresent(String.self, forKey: .approvedBy)
-        kind = try c.decodeIfPresent(String.self, forKey: .kind)
-        app = try c.decodeIfPresent(String.self, forKey: .app)
+    /// core's Device: kinds and states as their words
+    init(_ d: Components.Schemas.Device) {
+        self.init(id: d.id?.value ?? "", name: d.name ?? "", key: d.key ?? "", fingerprint: d.fingerprint ?? "", current: d.current ?? false,
+                  state: BoardV1.word(d.state, "STATE_").flatMap(State.init(rawValue:)), approvedBy: d.approvedBy,
+                  kind: BoardV1.word(d.kind, "KIND_"), app: d.app?.value)
     }
 }
 
@@ -208,7 +198,7 @@ struct DeviceNetwork: Equatable {
 extension DeviceRegistration {
     /// Your devices as core has them, in the order Settings shows them.
     static func mine(api: API) async throws -> [MyDevice] {
-        DeviceNetwork.sorted(thisByKey(try await send("GET", "v1/me/devices", nil, api: api), key: try? DeviceKey.fingerprint()))
+        DeviceNetwork.sorted(thisByKey(try await BoardV1(api).devices(), key: try? DeviceKey.fingerprint()))
     }
 
     /// This device is the one with this app's key. Core's `current` is the sign-in a call came from, which
@@ -223,21 +213,19 @@ extension DeviceRegistration {
     }
 
     /// Let in signs `device.join` for a waiting device with this one's key, asking for nothing, and core
-    /// keeps it once it has checked who signed (`POST /v1/me/devices/{id}/join`).
+    /// keeps it once it has checked who signed (JoinDevice).
     static func letIn(_ device: MyDevice, ws: String, api: API) async throws {
-        try await call(request("POST", "v1/me/devices/\(device.id)/join",
-                               ["signed": envelope(TerminalSigning.sign(DeviceJoin.joinPayload(device, ws: ws)))], api: api))
+        try await BoardV1(api).joinDevice(device.id, signed: TerminalSigning.sign(DeviceJoin.joinPayload(device, ws: ws)))
     }
 
-    /// Remove signs `device.leave`: core takes it out, with every join that hangs from it (`…/leave`).
+    /// Remove signs `device.leave`: core takes it out, with every join that hangs from it (LeaveDevice).
     static func leave(_ device: MyDevice, ws: String, api: API) async throws {
-        try await call(request("POST", "v1/me/devices/\(device.id)/leave",
-                               ["signed": envelope(TerminalSigning.sign(DeviceJoin.leavePayload(device, ws: ws)))], api: api))
+        try await BoardV1(api).leaveDevice(device.id, signed: TerminalSigning.sign(DeviceJoin.leavePayload(device, ws: ws)))
     }
 
     /// A waiting device off your list: it was never in, so there's nothing to sign.
     static func forget(_ device: MyDevice, api: API) async throws {
-        try await call(request("DELETE", "v1/me/devices/\(device.id)", nil, api: api))
+        try await BoardV1(api).removeDevice(device.id)
     }
 
     /// A kept key that still asks (made before N3) is replaced once, at launch, without leaving the device
@@ -249,24 +237,24 @@ extension DeviceRegistration {
     /// new one comes off the board and the old one goes on, to try again next launch.
     static func replaceAskingKey(api: API, ws: String) async {
         guard let old = try? DeviceKey.askingKey() else { return }
-        var made: Device?
+        let v1 = BoardV1(api)
+        var made: MyDevice?
         do {
             let next = try DeviceKey.makeUnasked()
             let key = next.key.publicKeyX963.base64EncodedString()
-            let added: Device = try await send("POST", "v1/me/devices", ["name": name, "key": key, "kind": kind], api: api)
+            let added = try await v1.addDevice(name: name, key: key, kind: kind)
             made = added
             let oldFingerprint = DeviceKey.fingerprint(of: old.publicKeyX963)
             let was = try await mine(api: api).first { DeviceJoin.same($0.fingerprint, oldFingerprint) }
             if was?.isIn == true {
-                let device = MyDevice(id: added.id, name: added.name ?? name, key: key, fingerprint: added.fingerprint)
-                try await call(request("POST", "v1/me/devices/\(added.id)/join",
-                                       ["signed": envelope(try joinSigned(device, by: old, ws: ws))], api: api))
+                let device = MyDevice(id: added.id, name: added.name.isEmpty ? name : added.name, key: key, fingerprint: added.fingerprint)
+                try await v1.joinDevice(added.id, signed: try joinSigned(device, by: old, ws: ws))
             }
             try DeviceKey.adopt(next.blob)
             UserDefaults.standard.set("\(added.fingerprint) \(signIn(api.token)) \(kind)", forKey: registeredKey)
             if let was, !was.isIn { try? await forget(was, api: api) }
         } catch {
-            if let made { try? await call(request("DELETE", "v1/me/devices/\(made.id)", nil, api: api)) }
+            if let made { try? await v1.removeDevice(made.id) }
         }
     }
 
@@ -279,11 +267,7 @@ extension DeviceRegistration {
                              signature: try signer.sign(Data((DeviceKey.domain + payload).utf8)).base64EncodedString())
     }
 
-    static func envelope(_ s: SignedRequest) -> [String: String] {
-        ["device": s.device, "payload": s.payload, "signature": s.signature]
-    }
-
-    /// One call to core with the app's token, as `send` makes it.
+    /// One call to core with the app's token (ThisMacNode's node token).
     static func request(_ method: String, _ path: String, _ body: [String: Any]?, api: API) throws -> URLRequest {
         var req = URLRequest(url: api.baseURL.appending(path: path))
         req.httpMethod = method
@@ -294,16 +278,71 @@ extension DeviceRegistration {
         }
         return req
     }
+}
 
-    /// Sends it, core's message as the error; what it answers otherwise isn't read.
-    private static func call(_ req: URLRequest) async throws {
-        let (data, response) = try await API.session.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            struct Envelope: Decodable { struct E: Decodable { let message: String }; let error: E }
-            throw VaultWrite.Problem((try? JSONDecoder().decode(Envelope.self, from: data))?.error.message ?? "Core answered \(status).")
+extension BoardV1 {
+    /// Your devices, every page: their keys, whether each is in, and which is this sign-in's.
+    func devices() async throws -> [MyDevice] {
+        try await every { (after: String?) -> ([MyDevice], String?) in
+            switch try await client.listDevices(query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.devices ?? []).map(MyDevice.init), page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
+
+    /// Tells core a device's public key (X9.63, base64) and kind (`mobile`, `desktop`): the device, waiting until one
+    /// that's in lets it in. The same key again is the same device, moved onto this sign-in.
+    func addDevice(name: String, key: String, kind: String) async throws -> MyDevice {
+        let device = Components.Schemas.Device(key: key, kind: BoardV1.enumValue(kind, "KIND_"), name: name)
+        switch try await client.createDevice(body: .json(.init(device: device))) {
+        case .created(let created): return MyDevice(try created.body.json.device ?? .init())
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A device's join, signed by one that's in.
+    @discardableResult
+    func joinDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
+        let body = Components.Schemas.JoinDeviceRequest(device: .init(id), signed: .init(signed))
+        switch try await client.joinDevice(path: .init(device: id), body: .json(body)) {
+        case .ok(let ok): return MyDevice(try ok.body.json.device ?? .init())
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A device's leave, signed by one that's in: it's out, with everything it let in.
+    @discardableResult
+    func leaveDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
+        let body = Components.Schemas.LeaveDeviceRequest(device: .init(id), signed: .init(signed))
+        switch try await client.leaveDevice(path: .init(device: id), body: .json(body)) {
+        case .ok(let ok): return MyDevice(try ok.body.json.device ?? .init())
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A device off your list.
+    func removeDevice(_ id: String) async throws {
+        switch try await client.deleteDevice(path: .init(device: id)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Whether a device shows its panes on your others (Settings › Panels); the device as it is now.
+    func shareDevicePanes(_ id: String, _ on: Bool) async throws -> Components.Schemas.Device {
+        let body = Components.Schemas.UpdateDeviceRequest(changes: .init(shares: on), device: .init(id), updateMask: "shares")
+        switch try await client.updateDevice(path: .init(device: id), body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.device ?? .init()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+}
+
+extension Components.Schemas.Signed {
+    init(_ s: SignedRequest) { self.init(device: s.device, payload: s.payload, signature: s.signature) }
 }
 
 extension AppModel {

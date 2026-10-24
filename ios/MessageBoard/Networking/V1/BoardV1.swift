@@ -12,7 +12,6 @@ import OpenAPIURLSession
 
 struct BoardV1 {
     typealias Me = OldComponents.Schemas.MeOut
-    typealias App = OldComponents.Schemas.AppOut
     typealias Workspace = OldComponents.Schemas.WorkspaceOut
     typealias Event = OldComponents.Schemas.EventOut
     typealias Post = OldComponents.Schemas.PostOut
@@ -116,7 +115,20 @@ struct BoardV1 {
 
     // MARK: you
 
+    /// An app signed in as you (Settings › Apps).
+    struct App: Equatable {
+        /// `app_12`
+        let id: String
+        let name: String
+        /// the app asking
+        let current: Bool
+        /// signed in from a device of yours (pairing, or the accounts sign-in), not `pointman`
+        var device = false
+        let lastUsedAt: Double?
+    }
+
     /// Who this app is signed in as, their workspaces, and this app.
+    // TYPES-11: on /v1 until typesapps moves it (with workspace()) in one commit across the suite: every stand-in answers /v1/me
     func me() async throws -> Me {
         switch try await old.me() {
         case .ok(let ok): return try ok.body.json
@@ -124,19 +136,22 @@ struct BoardV1 {
         }
     }
 
-    /// The apps signed in as you (this one is `current`).
+    /// The apps signed in as you (this one is `current`): every page.
     func apps() async throws -> [App] {
-        switch try await old.listApps() {
-        case .ok(let ok): return try ok.body.json
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await every { (after: String?) -> ([App], String?) in
+            switch try await client.listApps(query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.apps ?? []).map(App.init), page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// Signs an app out: its token stops working at once.
     func signOut(app id: String) async throws {
-        switch try await old.signOutApp(path: .init(app: id)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an app's id.")
+        switch try await client.deleteApp(path: .init(app: id)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -167,6 +182,7 @@ struct BoardV1 {
     /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
+    // TYPES-11: on /v1 until the last: GetLaunch's parts are every area's typed answers, and its `me` waits on me()
     func launch(in ws: String, since: Date) async throws -> Launch {
         switch try await old.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
                                                                          tz: TimeZone.current.identifier)) {
@@ -362,6 +378,8 @@ struct BoardV1 {
     }
 
     /// Every file in a thread, first to last and each version once, for the media pager.
+    // TYPES-11: on /v1: ListThreadFiles gives each file's id and its FileSummary (a thumbnail), not the renditions the
+    // pager plays, so a typed pager would need a GetFile per file
     func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
         switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
         case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
@@ -463,16 +481,68 @@ struct BoardV1 {
 
     // MARK: GitHub (docs/dev/extensions.md, "The GitHub App")
 
-    typealias GitHubInstallation = OldComponents.Schemas.InstallationOut
-    typealias GitHubRepo = OldComponents.Schemas.RepoOut
-    typealias GitHubFollow = OldComponents.Schemas.FollowOut
-    typealias GitHubLink = OldComponents.Schemas.LinkState
-    typealias GitHubApp = OldComponents.Schemas.GitHubAppOut
+    /// The board's GitHub App, once it's made.
+    struct GitHubApp: Equatable {
+        let slug: String
+        let owner: String?
+        let url: String?
+    }
+
+    /// An account or organisation connected through the App: `repos` is `all` or `selected`, `accountKind`
+    /// `user` or `organization`.
+    struct GitHubInstallation: Equatable, Identifiable {
+        /// `ghi_3`
+        let id: String
+        let account: String
+        let accountKind: String?
+        let repos: String
+        let suspended: Bool
+    }
+
+    /// A repo the installations cover, and the channels following it (`ch_2`).
+    struct GitHubRepo: Equatable {
+        let account: String
+        var followedIn: [String]
+        let isPrivate: Bool
+        let repo: String
+    }
+
+    /// Which channel (`ch_2`) follows which repo, with the follow's id (`ghf_4`) to stop it by.
+    struct GitHubFollow: Equatable {
+        let id: String
+        let channel: String
+        let repo: String
+    }
+
+    /// What a link to a PR, issue or commit is now, for its pill: its kind (`pull`, `issue`, `commit`), state (`open`,
+    /// `draft`, `merged`, `closed`, `not_planned`), CI (`passing`, `failing`, `pending`) and the parts it shows, as
+    /// words; a newer core's word passes through (rule 3). Kept on this device between launches (GitHubLinkStates),
+    /// with the keys /v1's LinkState had, so a kept one still reads.
+    struct GitHubLink: Codable, Hashable {
+        var additions: Int? = nil
+        var changedFiles: Int? = nil
+        var checks: String? = nil
+        var deletions: Int? = nil
+        var kind: String
+        var number: Int? = nil
+        var repo: String
+        var sha: String? = nil
+        var show: [String]? = nil
+        var state: String? = nil
+        var title: String? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case additions, checks, deletions, kind, number, repo, sha, show, state, title
+            case changedFiles = "changed_files"
+        }
+    }
 
     /// Whether core takes GitHub's deliveries, and the board's GitHub App once it's made.
-    func gitHubStatus() async throws -> OldComponents.Schemas.GitHubStatus {
-        switch try await old.githubStatus() {
-        case .ok(let ok): return try ok.body.json
+    func gitHubStatus() async throws -> (connected: Bool, app: GitHubApp?) {
+        switch try await client.getGithub() {
+        case .ok(let ok):
+            let g = try ok.body.json.github
+            return (g?.connected ?? false, g?.app.map { GitHubApp(slug: $0.slug ?? "", owner: $0.owner, url: $0.url) })
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -480,9 +550,10 @@ struct BoardV1 {
     /// Asks for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
     /// it owns it). Gives who got the link ("@james").
     func offerGitHubApp(in ws: String) async throws -> String {
-        switch try await old.offerApp(path: .init(ws: ws)) {
-        case .accepted(let a): return try a.body.json.sentTo
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that.")
+        switch try await client.offerGithubApp(path: .init(workspace: ws), body: .json(.init())) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return Linked(got.linked).member(got.sentTo)?.handle.map { "@" + $0 } ?? "the board's owner"
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -490,64 +561,76 @@ struct BoardV1 {
     /// Links that connect GitHub to the workspace, each good once for an hour: `url` installs the
     /// App on an account and its repos; `connectURL` signs in to connect one installed before.
     func gitHubInstallLinks(in ws: String) async throws -> (url: String, connectURL: String) {
-        switch try await old.installLinks(path: .init(ws: ws)) {
+        switch try await client.connectGithubInstallations(path: .init(workspace: ws), body: .json(.init())) {
         case .ok(let ok):
-            let links = try ok.body.json
-            return (links.url, links.connectUrl)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+            let links = try ok.body.json.links
+            return (links?.installUrl ?? "", links?.connectUrl ?? "")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// The GitHub accounts and organisations connected to the workspace through the App.
     func gitHubInstallations(in ws: String) async throws -> [GitHubInstallation] {
-        switch try await old.listInstallations(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await every { (after: String?) -> ([GitHubInstallation], String?) in
+            switch try await client.listGithubInstallations(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.installations ?? []).map {
+                    GitHubInstallation(id: $0.id?.value ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
+                                       repos: BoardV1.word($0.repos, "REPOS_") ?? "selected", suspended: $0.suspended ?? false)
+                }, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// Disconnects one from the workspace (owners and admins); uninstalling it is on GitHub.
     func disconnectGitHub(_ installation: String, in ws: String) async throws {
-        switch try await old.removeInstallation(path: .init(installation: installation, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an installation.")
+        switch try await client.deleteGithubInstallation(path: .init(workspace: ws, githubInstallation: installation)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// The repos the workspace's installations cover, and the channels following each.
     func gitHubRepos(in ws: String) async throws -> [GitHubRepo] {
-        switch try await old.listRepos(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await every { (after: String?) -> ([GitHubRepo], String?) in
+            switch try await client.listGithubRepos(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.repos ?? []).map {
+                    GitHubRepo(account: $0.account ?? "", followedIn: ($0.followedIn ?? []).compactMap(\.value), isPrivate: $0._private ?? false,
+                               repo: $0.repo ?? "")
+                }, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// Which channel follows which repo, with the follow's id to stop it by.
     func gitHubFollows(in ws: String) async throws -> [GitHubFollow] {
-        switch try await old.listFollows(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await every { (after: String?) -> ([GitHubFollow], String?) in
+            switch try await client.listGithubFollows(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.follows ?? []).map(GitHubFollow.init), page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
     func follow(_ repo: String, in channel: String, ws: String) async throws -> GitHubFollow {
-        switch try await old.addFollow(path: .init(ws: ws), body: .json(.init(channel: channel, repo: repo))) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
+        let body = Components.Schemas.CreateGithubFollowRequest(follow: .init(channel: .init(channel), repo: repo))
+        switch try await client.createGithubFollow(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created): return try created.body.json.follow.map(GitHubFollow.init) ?? GitHubFollow(id: "", channel: channel, repo: repo)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func unfollow(_ follow: String, in ws: String) async throws {
-        switch try await old.removeFollow(path: .init(follow: follow, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a follow.")
+        switch try await client.deleteGithubFollow(path: .init(workspace: ws, githubFollow: follow)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -555,11 +638,22 @@ struct BoardV1 {
     /// What a link to a PR, issue or commit is now (open, draft, merged, closed; its CI), for its
     /// pill. Only for repos the workspace's installations cover; core keeps each for a minute.
     func gitHubLink(_ url: String, in ws: String) async throws -> GitHubLink {
-        switch try await old.linkState(path: .init(ws: ws), query: .init(url: url)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a GitHub link.")
+        switch try await client.getGithubLink(path: .init(workspace: ws), query: .init(url: url)) {
+        case .ok(let ok): return GitHubLink(try ok.body.json.link ?? .init())
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// Every page of a list: `page` asks for the one after its cursor (nil: the first) and gives its items and the
+    /// next page's cursor.
+    func every<T>(_ page: (String?) async throws -> ([T], String?)) async throws -> [T] {
+        var all: [T] = [], after: String?
+        repeat {
+            let (items, next) = try await page(after)
+            all += items
+            after = next
+        } while after != nil
+        return all
     }
 
     // MARK: times
@@ -576,6 +670,28 @@ struct BoardV1 {
         return f
     }()
     private static let whole = ISO8601DateFormatter()
+}
+
+extension BoardV1.App {
+    init(_ a: Components.Schemas.App) {
+        self.init(id: a.id?.value ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
+                  lastUsedAt: BoardV1.seconds(a.lastUsedAt))
+    }
+}
+
+extension BoardV1.GitHubFollow {
+    init(_ f: Components.Schemas.GithubFollow) {
+        self.init(id: f.id?.value ?? "", channel: f.channel.value ?? "", repo: f.repo ?? "")
+    }
+}
+
+extension BoardV1.GitHubLink {
+    init(_ l: Components.Schemas.GithubLink) {
+        self.init(additions: l.additions.map(Int.init), changedFiles: l.changedFiles.map(Int.init), checks: BoardV1.word(l.checks, "CHECKS_"),
+                  deletions: l.deletions.map(Int.init), kind: BoardV1.word(l.kind, "KIND_") ?? "", number: l.number.map(Int.init),
+                  repo: l.repo ?? "", sha: l.sha, show: l.show?.compactMap { BoardV1.word($0, "PART_") }, state: BoardV1.word(l.state, "STATE_"),
+                  title: l.title)
+    }
 }
 
 extension BoardV1.Failure {

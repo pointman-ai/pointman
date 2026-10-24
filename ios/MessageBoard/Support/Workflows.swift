@@ -580,7 +580,7 @@ struct EventField: Equatable, Identifiable {
 
 // MARK: - the schema core gives
 
-/// `GET …/workflows/schema`: each trigger and step, their fields (`*` marks a required one) and what each gives the steps
+/// GetWorkflowSchema: each trigger and step, their fields (and which are required) and what each gives the steps
 /// after it, so the `{{ }}` picker lists `steps.ask.choice` and the rest without the apps naming them.
 struct WorkflowSchema: Equatable {
     struct Field: Equatable {
@@ -599,7 +599,7 @@ struct WorkflowSchema: Equatable {
     var tests: [String] = Condition.Test.allCases.map(\.rawValue)
     var boardEvents: [String] = []
 
-    /// the order fields show in, where the schema (a JSON object) can't keep one: core's own (server/workflows.py)
+    /// the order fields show in: core's own (server/workflows.py)
     static let order: [String: [String]] = [
         "post": ["channel", "thread", "reply_to", "text"],
         "wake": ["agent", "thread", "instructions"],
@@ -614,36 +614,6 @@ struct WorkflowSchema: Equatable {
     ]
 
     init() {}
-
-    init(_ json: JSONValue) {
-        func kinds(_ v: JSONValue?) -> [String: Kind] {
-            guard case .object(let o)? = v else { return [:] }
-            var out: [String: Kind] = [:]
-            for (name, k) in o {
-                guard case .object(let spec) = k else { continue }
-                var kind = Kind()
-                if case .object(let fields)? = spec["fields"] {
-                    let order = Self.order[name] ?? []
-                    let all = fields.map { key, help in
-                        Field(name: key.hasSuffix("*") ? String(key.dropLast()) : key, required: key.hasSuffix("*"),
-                              help: help.string ?? "")
-                    }
-                    kind.fields = all.sorted { a, b in
-                        let i = order.firstIndex(of: a.name) ?? Int.max, j = order.firstIndex(of: b.name) ?? Int.max
-                        return i != j ? i < j : a.name < b.name
-                    }
-                }
-                if case .array(let g)? = spec["gives"] { kind.gives = g.compactMap(\.string) }
-                out[name] = kind
-            }
-            return out
-        }
-        guard case .object(let top) = json else { return }
-        triggers = kinds(top["triggers"])
-        steps = kinds(top["steps"])
-        if case .array(let t)? = top["tests"] { tests = t.compactMap(\.string) }
-        if case .array(let e)? = top["board_events"] { boardEvents = e.compactMap(\.string) }
-    }
 
     /// One field the `{{ }}` picker offers.
     struct Pick: Equatable, Identifiable {

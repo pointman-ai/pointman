@@ -69,13 +69,19 @@ enum Pairing {
 }
 
 extension BoardV1 {
-    typealias PairingCode = OldComponents.Schemas.PairingOut
+    /// A one-time code to sign a new device in as you, its link (for the QR) and when it runs out.
+    struct PairingCode: Equatable {
+        let code: String
+        let link: String
+        let expiresAt: Double?
+    }
 
     /// A one-time code to sign a new device in as you; its `link` goes in a QR.
     func newPairing(name: String? = nil) async throws -> PairingCode {
-        switch try await old.newPairing(body: .json(.init(name: name))) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't make a pairing code.")
+        switch try await client.createPairing(body: .json(.init(pairing: .init(name: name)))) {
+        case .created(let created):
+            let made = try created.body.json.pairing
+            return PairingCode(code: made?.code ?? "", link: made?.link ?? "", expiresAt: BoardV1.seconds(made?.expiresAt))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -164,7 +170,7 @@ struct PairDeviceView: View {
         copied = false
         do {
             let made = try await BoardV1(api).newPairing()
-            expires = BoardV1.seconds(made.expiresAt) ?? Date().timeIntervalSince1970 + 600
+            expires = made.expiresAt ?? Date().timeIntervalSince1970 + 600
             code = made
         } catch {
             code = nil

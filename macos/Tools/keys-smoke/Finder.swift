@@ -57,12 +57,13 @@ import SwiftUI
 
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
     let n = text.count
-    /// the whole file (GET …/files/{id}): its path, and the size its machine read
+    /// the whole file (GetFile, in /next's JSON): its path, and the size its machine read
     func whole(_ id: Int, _ path: String) -> String {
         let name = (path as NSString).lastPathComponent
-        let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": \#(n), "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
-        let version = #"{"id": "ver_\#(id)1", "number": 1, "created_at": "2026-10-21T01:21:00Z", "by": "thumbs", "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
-        return #"{"id": "file_\#(id)", "name": "\#(name)", "kind": "other", "project": "eng", "path": "\#(path)", "created_at": "2026-10-21T01:21:00Z", "updated_at": "2026-10-21T01:21:00Z", "version_count": 1, "open_notes": 0, "latest": \#(version), "versions": [\#(version)]}"#
+        let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": "\#(n)", "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
+        let version = #"{"id": {"value": "ver_\#(id)1"}, "number": 1, "at": "2026-10-21T01:21:00Z", "by": {"value": "mem_5"}, "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
+        let file = #"{"id": {"value": "file_\#(id)"}, "name": "\#(name)", "other": {}, "project": "eng", "path": "\#(path)", "createdAt": "2026-10-21T01:21:00Z", "updatedAt": "2026-10-21T01:21:00Z", "versionCount": 1, "latest": \#(version), "versions": [\#(version)]}"#
+        return #"{"file": \#(file), "linked": {"members": [{"id": {"value": "mem_5"}, "handle": "thumbs", "name": "Thumbs", "kind": "KIND_AGENT"}]}}"#
     }
     // thread 150 as the typed GetThread answers it (TYPES-11): each post's file in a Files block, its summary in Linked
     func post(_ id: Int, _ text: String, by: Int, file: Int? = nil) -> [String: Any] {
@@ -93,11 +94,12 @@ import SwiftUI
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.contains("/folders") {                       // the Mac's watched folder, as its node sent it
-            return (200, Data(#"{"root": "~/youtube", "path": "", "updated_at": "2026-10-21T01:20:00Z", "entries": []}"#.utf8))
+        let route = String(path.split(separator: "?").first ?? "")
+        if method == "GET", route.hasSuffix("/folder") {                      // the Mac's watched folder, as its node sent it
+            return (200, Data(#"{"folder": {"root": "~/youtube", "updatedAt": "2026-10-21T01:20:00Z"}}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/syncs") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.hasSuffix("/notes") { return (200, Data("[]".utf8)) }
+        if method == "GET", route.hasSuffix("/syncs") { return (200, Data("{}".utf8)) }
+        if method == "GET", route.hasSuffix("/notes") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/threads/thr_150"), !path.contains("/threads/thr_150/") { return (200, TypedJSON.data(head)) }
         if method == "GET", let id = wholes.keys.first(where: { path.hasSuffix("/files/file_\($0)") }), let body = wholes[id] {
             return (200, Data(body.utf8))
@@ -197,7 +199,7 @@ import SwiftUI
         window.appearance = appearance
         await settle(0.4)
     }
-    let folders = sent.withLock { $0 }.filter { $0.contains("/folders") }.count
+    let folders = sent.withLock { $0 }.filter { $0.split(separator: "?").first?.hasSuffix("/folder") == true }.count
     check("core's watched folder is asked for once, however many files are looked at", folders == 1, "\(folders) asks")
     nav.detailPath = []
     model.notice = nil

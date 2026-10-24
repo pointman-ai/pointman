@@ -434,9 +434,10 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 }
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
-/// asks core. You (`/v1/me`), one project, your settings (PUT applies the keys sent), and a channel renamed, deleted and
-/// brought back (chanedit's routes); anything else is a 404. Each request is noted as "METHOD /path", and each settings
-/// PUT's body kept. With a `device`, the settings say it's this device's (This Mac's checks).
+/// asks core. You (`/v1/me`), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
+/// JSON), and a channel renamed, deleted and brought back (chanedit's routes); anything else is a 404. Each request is
+/// noted as "METHOD /path", and each settings update's body kept. With a `device`, the settings say it's this device's
+/// (This Mac's checks).
 final class SidebarCore: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
@@ -450,7 +451,7 @@ final class SidebarCore: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var requests: [String] { lock.withLock { seen } }
     var settings: [String: Any] { lock.withLock { values } }
-    /// each PUT /v1/me/config's body, as sent
+    /// each UpdateConfig's body, as sent
     var saves: [[String: Any]] { lock.withLock { puts } }
     func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
 
@@ -511,11 +512,11 @@ final class SidebarCore: @unchecked Sendable {
         }
     }
 
+    /// GetConfig's and UpdateConfig's answer: the settings, and who changed them last (james, in `linked`)
     private func config() -> [String: Any] {
-        var c: [String: Any] = ["version": version, "values": values, "set": Array(values.keys), "from": [:], "groups": [],
-                                "updated_by": "james"]
+        var c: [String: Any] = ["version": version, "values": values, "updatedBy": ["value": "mem_9"]]
         if let device { c["device"] = device }
-        return c
+        return ["config": c, "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]]
     }
 
     private func answer(_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any?) {
@@ -531,9 +532,9 @@ final class SidebarCore: @unchecked Sendable {
                 return (200, ["items": [["id": "item_1", "ref": "MB", "level": "project", "kind": "project", "title": "Message Board",
                                          "state": "Started", "category": "active", "rank": "a", "ready": true, "revision": 1,
                                          "created_at": "2026-10-15T00:00:00Z", "updated_at": "2026-10-15T00:00:00Z"]]])
-            case ("GET", "/v1/me/config"):
+            case ("GET", "/next/v1/me/config"):
                 return (200, config())
-            case ("PUT", "/v1/me/config"):
+            case ("PATCH", "/next/v1/me/config"):
                 puts.append(body ?? [:])
                 for (k, v) in body?["values"] as? [String: Any] ?? [:] {
                     if v is NSNull { values[k] = nil } else { values[k] = v }

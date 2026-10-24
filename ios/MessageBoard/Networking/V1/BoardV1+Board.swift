@@ -9,9 +9,7 @@ import OpenAPIRuntime
 extension BoardV1 {
     typealias Thread = OldComponents.Schemas.ThreadOut
     typealias File = OldComponents.Schemas.FileOut
-    typealias Note = OldComponents.Schemas.NoteOut
     typealias PostInThread = OldComponents.Schemas.PostInThread
-    typealias SyncItem = OldComponents.Schemas.SyncItemOut
 
     // MARK: channels and threads (typed: TYPES-11)
 
@@ -537,59 +535,76 @@ extension BoardV1 {
 
     // MARK: files and notes
 
-    /// A file with every version and each version's renditions.
-    func file(_ id: String, in ws: String) async throws -> File {
-        switch try await old.getFile(path: .init(file: id, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a file's id.")
+    /// A file with every version and each version's renditions; who published each, in `linked`.
+    func file(_ id: String, in ws: String) async throws -> (file: Components.Schemas.File, linked: Linked) {
+        switch try await client.getFile(path: .init(workspace: ws, file: id)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return (got.file ?? .init(), Linked(got.linked))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// A file from bytes already uploaded: one rendition per uploaded file (the image, its thumb…).
-    func newFile(_ name: String, kind: String, renditions: [OldComponents.Schemas.NewRendition], in ws: String,
-                 key: String = UUID().uuidString) async throws -> File {
-        switch try await old.newFile(path: .init(ws: ws), headers: .init(idempotencyKey: key),
-                                        body: .json(.init(kind: kind, name: name, renditions: renditions))) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that file.")
+    /// A file from bytes already uploaded: one rendition per uploaded file (the image, its thumb…). `key` makes a retry
+    /// safe: core makes it once.
+    func newFile(_ name: String, kind: String, renditions: [Components.Schemas.NewRendition], in ws: String,
+                 key: String = UUID().uuidString) async throws -> Components.Schemas.File {
+        let body = Components.Schemas.CreateFileRequest(kind: BoardV1.enumValue(kind, "FILE_KIND_"), name: name, renditions: renditions,
+                                                        requestId: key)
+        switch try await client.createFile(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created): return try created.body.json.file ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func notes(on file: String, in ws: String) async throws -> [Note] {
-        switch try await old.listNotes(path: .init(file: file, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a file's id.")
+    /// A file's notes, every page, their authors in `linked`.
+    func notes(on file: String, in ws: String) async throws -> (notes: [Components.Schemas.Note], linked: Linked) {
+        var linked: [Components.Schemas.Linked] = []
+        let notes = try await every { (after: String?) -> ([Components.Schemas.Note], String?) in
+            switch try await client.listNotes(path: .init(workspace: ws), query: .init(file: file, after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                if let l = page.linked { linked.append(l) }
+                return (page.notes ?? [], page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        }
+        return (notes, Linked(merging: linked))
+    }
+
+    /// A note on a file (at a time, a place, on a version), its author in `linked`.
+    func newNote(on file: String, in ws: String, text: String, timecode: Double?, version: String?, x: Double?,
+                 y: Double?) async throws -> (note: Components.Schemas.Note, linked: Linked) {
+        let body = Components.Schemas.CreateNoteRequest(file: .init(file), text: text, timecode: timecode.map { BoardV1.duration($0) },
+                                                        version: version.map { .init($0) }, x: x, y: y)
+        switch try await client.createNote(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created):
+            let got = try created.body.json
+            return (got.note ?? .init(), Linked(got.linked))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func newNote(on file: String, in ws: String, _ note: OldComponents.Schemas.NewNote) async throws -> Note {
-        switch try await old.newNote(path: .init(file: file, ws: ws), body: .json(note)) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that note.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    func editNote(_ note: String, in ws: String, _ changes: OldComponents.Schemas.NoteChanges) async throws -> Note {
-        switch try await old.editNote(path: .init(note: note, ws: ws), body: .json(changes)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that change.")
+    /// A note's words or whether it's resolved: only what's given.
+    func editNote(_ note: String, in ws: String, text: String?, resolved: Bool?) async throws -> (note: Components.Schemas.Note, linked: Linked) {
+        let body = Components.Schemas.UpdateNoteRequest(note: .init(note), resolved: resolved, text: text)
+        switch try await client.updateNote(path: .init(workspace: ws, note: note), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return (got.note ?? .init(), Linked(got.linked))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func deleteNote(_ note: String, in ws: String) async throws {
-        switch try await old.deleteNote(path: .init(note: note, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a note's id.")
+        switch try await client.deleteNote(path: .init(workspace: ws, note: note)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// The posts a file is on that you can see, newest first, each with its thread.
+    // TYPES-11: on /v1: ListFilePosts answers each post without `linked`, so its author and files would be missing
     func filePosts(_ file: String, in ws: String) async throws -> [PostInThread] {
         switch try await old.filePosts(path: .init(file: file, ws: ws)) {
         case .ok(let ok): return try ok.body.json
@@ -600,9 +615,8 @@ extension BoardV1 {
 
     /// Deletes a file, its versions and notes, and its place in posts (its uploader, owners, admins).
     func deleteFile(_ file: String, in ws: String) async throws {
-        switch try await old.deleteFile(path: .init(file: file, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a file's id.")
+        switch try await client.deleteFile(path: .init(workspace: ws, file: file)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -610,37 +624,46 @@ extension BoardV1 {
     // MARK: auto-sync and a machine's folders
 
     /// A folder of the machine's watched tree (from the file list its node last sent): folders first.
-    func folder(_ path: String, in ws: String) async throws -> OldComponents.Schemas.FolderOut {
-        switch try await old.browse(path: .init(ws: ws), query: .init(path: path)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read that folder's path.")
+    func folder(_ path: String, in ws: String) async throws -> Components.Schemas.Folder {
+        switch try await client.getFolder(path: .init(workspace: ws), query: .init(path: path)) {
+        case .ok(let ok): return try ok.body.json.folder ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// What's synced, into threads you can see.
-    func syncs(in ws: String) async throws -> [SyncItem] {
-        switch try await old.listSyncs(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    /// What's synced, into threads you can see (every page), their threads and who made them in `linked`.
+    func syncs(in ws: String) async throws -> (syncs: [Components.Schemas.Sync], linked: Linked) {
+        var linked: [Components.Schemas.Linked] = []
+        let syncs = try await every { (after: String?) -> ([Components.Schemas.Sync], String?) in
+            switch try await client.listSyncs(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                if let l = page.linked { linked.append(l) }
+                return (page.syncs ?? [], page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
+        return (syncs, Linked(merging: linked))
     }
 
-    /// Publishes a folder or file into a thread whenever it changes: a thread, or a new one in a channel.
-    func newSync(_ sync: OldComponents.Schemas.NewSync, in ws: String) async throws -> SyncItem {
-        switch try await old.newSync(path: .init(ws: ws), body: .json(sync)) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that sync.")
+    /// Publishes a folder or file into a thread whenever it changes: a thread (`thr_7`), or a new one in a channel
+    /// (`ch_3`, titled `title`).
+    func newSync(path: String, channel: String?, thread: String?, title: String?, includeExisting: Bool,
+                 in ws: String) async throws -> (sync: Components.Schemas.Sync, linked: Linked) {
+        let body = Components.Schemas.CreateSyncRequest(channel: channel.map { .init($0) }, includeExisting: includeExisting, path: path,
+                                                        thread: thread.map { .init($0) }, title: title)
+        switch try await client.createSync(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let created):
+            let got = try created.body.json
+            return (got.sync ?? .init(), Linked(got.linked))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Stops syncing (what it published stays).
     func deleteSync(_ sync: String, in ws: String) async throws {
-        switch try await old.deleteSync(path: .init(sync: sync, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a sync's id.")
+        switch try await client.deleteSync(path: .init(workspace: ws, sync: sync)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -781,36 +804,42 @@ extension BoardV1 {
 
     // MARK: you
 
-    /// Changes your name, handle or description: only what's given.
-    func editMe(_ changes: OldComponents.Schemas.MeChanges) async throws -> Me {
-        switch try await old.editMe(body: .json(changes)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
+    /// Changes your name, handle or description: only what's given. You as you are now.
+    @discardableResult
+    func editMe(name: String? = nil, handle: String? = nil, description: String? = nil) async throws -> Components.Schemas.Me {
+        let mask = [("name", name), ("handle", handle), ("description", description)].filter { $0.1 != nil }.map(\.0)
+        let body = Components.Schemas.UpdateMeRequest(changes: .init(description: description, handle: handle, name: name),
+                                                      updateMask: mask.joined(separator: ","))
+        switch try await client.updateMe(body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.me ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Your picture, from a photo: core keeps a 512 px square.
-    func setAvatar(_ image: Data) async throws -> Me {
-        switch try await old.setAvatar(body: .image_Ast_(HTTPBody(image))) {
-        case .ok(let ok): return try ok.body.json
+    /// Your picture, from a photo: core keeps a 512 px square. Gives its link.
+    @discardableResult
+    func setAvatar(_ image: Data) async throws -> String? {
+        switch try await client.updateAvatar(body: .json(.init(changes: .init(image: image.base64EncodedString())))) {
+        case .ok(let ok): return try ok.body.json.avatar?.url
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Takes your picture away: your initials show instead.
-    func removeAvatar() async throws -> Me {
-        switch try await old.removeAvatar() {
-        case .ok(let ok): return try ok.body.json
+    func removeAvatar() async throws {
+        switch try await client.deleteAvatar() {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// This phone's APNs token, so core can notify you; gives whether core can send pushes now.
-    func registerPush(_ device: OldComponents.Schemas.PushDevice) async throws -> Bool {
-        switch try await old.registerPush(body: .json(device)) {
-        case .ok(let ok): return try ok.body.json.enabled
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that device token.")
+    /// This phone's APNs token, so core can notify you (`environment`: `production` or `development`); gives whether
+    /// core can send pushes now.
+    func registerPush(token: String, deviceName: String?, environment: String, topic: String?) async throws -> Bool {
+        let push = Components.Schemas.PushToken(deviceName: deviceName, environment: BoardV1.enumValue(environment, "ENVIRONMENT_"),
+                                                token: token, topic: topic)
+        switch try await client.createPushToken(body: .json(.init(pushToken: push))) {
+        case .created(let created): return try created.body.json.enabled ?? false
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

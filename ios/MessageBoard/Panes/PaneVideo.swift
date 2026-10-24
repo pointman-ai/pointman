@@ -629,9 +629,7 @@ extension AppModel {
         let target = PaneJSON.any(r.target) as? [String: Any] ?? [:]
         let signed = try TerminalSigning.sign(try TerminalSigning.paneOpenPayload(
             ext: r.ext, open: r.open, target: target, machine: machine, ws: ws, sealedKey: sealed, openID: openID))
-        var opened = try await api.openPane(r, adding: [
-            "machine": machine, "target": target, "sealed_key": sealed, "open_id": openID,
-            "signed": ["device": signed.device, "payload": signed.payload, "signature": signed.signature]])
+        var opened = try await api.openPane(r, adding: API.PaneAdding(machine: machine, sealedKey: sealed, openId: openID, signed: signed))
         opened.video = VideoKey(raw: cipher.raw, machine: opened.machine ?? machine)
         return opened
     }
