@@ -82,13 +82,8 @@ final class PaneFramesTests: XCTestCase {
 
     /// panes_held, from the hub: the ids it holds, and none as no field at all.
     func testWhatTheHubSaysItHolds() async throws {
-        final class Socket: CoreSocket {
-            var sent: [Frame] = []
-            func send(_ frame: Frame) { sent.append(frame) }
-            func receive() async throws -> Frame { try await Task.sleep(for: .seconds(3600)); throw CancellationError() }
-            func close() {}
-        }
-        let socket = Socket()
+        let socket = PaneHubTests.FakeSocket(), none = PaneHubTests.FakeSocket()
+        defer { [socket, none].forEach { $0.close() } }                     // its reader ends, and the hub with it
         let first = PaneRequest(ext: "github", open: "view", target: .object(["n": .number(1)]))
         let hub = PaneHub(connect: { socket }, open: { r in
             if r == first { try await Task.sleep(for: .milliseconds(100)) }       // answers after the second
@@ -96,16 +91,17 @@ final class PaneFramesTests: XCTestCase {
         })
         async let one = hub.open(first)
         async let two = hub.open(PaneRequest(ext: "github", open: "view", target: .object(["n": .number(2)])))
-        _ = try await (one, two)
+        let slots = try await [one, two]
         XCTAssertEqual(socket.sent.filter { $0.panesHeld != nil }.count, 1, "said once, when no open was out")
         try assertWire(socket.sent.first { $0.panesHeld != nil }, is: try Self.typed("panes_held.json", "panes_held"), "both")
+        slots.forEach(hub.close)
 
-        let none = Socket()
         let away = PaneHub(connect: { none }, open: { r in PaneOpened(extension: r.ext, state: "away") })
-        try await away.open(PaneRequest(ext: "github", open: "view", target: .object([:])))
+        let slot = try await away.open(PaneRequest(ext: "github", open: "view", target: .object([:])))
         let held = try XCTUnwrap(none.sent.first { $0.panesHeld != nil })
         try assertWire(held, is: try Self.typed("panes_held.json", "none"), "none")
         XCTAssertEqual(PaneFrames.json(held) as NSDictionary, ["panesHeld": [:]] as NSDictionary, "no empty list on the wire")
+        away.close(slot)                                                     // its retry stops with no pane waiting
     }
 
     /// The node's and core's frames, as a pane takes them.
@@ -133,7 +129,7 @@ final class PaneFramesTests: XCTestCase {
 
         let board = live(Sent(), format: "board")
         board.receive(try Self.frame("pane.json", "set board"))
-        XCTAssertEqual(PaneBoard(try XCTUnwrap(board.content))?.items.map(\.id), ["ENG-1"])
+        XCTAssertEqual(PaneBoard(try XCTUnwrap(board.content))?.raw["ENG-1"]?["title"], .string("Keeper"), "the board as it came")
 
         let page = live(Sent(), format: "blocks")
         page.receive(try Self.frame("pane_ctl.json", "opened page"))
