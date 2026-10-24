@@ -1536,7 +1536,8 @@ def test_the_last_fields_the_apps_show(env):
     # a thread's sync says its id
     t = new_thread(c, james, "Renders", "here")
     s = ok(c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": t["id"]}, headers=james), 201)["sync"]
-    assert ok(c.get(f"/v1/workspaces/ws_1/threads/{t['id']['value']}", headers=james))["thread"]["sync"]["id"] == s["id"]
+    got = ok(c.get(f"/v1/workspaces/ws_1/threads/{t['id']['value']}", headers=james))["thread"]
+    assert got["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
     conn = db.connect(env["data"] / "board.db")
     conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
@@ -1568,9 +1569,11 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]
     assert got["state"] == "STATE_STARTING" and "url" not in got
     conn = db.connect(env["data"] / "board.db")
-    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()
+    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?",
+                       (int(got["job"]["value"][4:]),)).fetchone()
     assert tuple(job) == ("oauth_start", "queued", "studio")       # for studio's node, which makes the link
-    assert c.post("/v1/workspaces/ws_1/signIns", json=start, headers=scene).status_code == 403   # a person signs in for themselves
+    # a person signs in for themselves
+    assert c.post("/v1/workspaces/ws_1/signIns", json=start, headers=scene).status_code == 403
     assert c.post("/v1/workspaces/ws_1/signIns", json={**start, "extension": {"value": "Not-An-Id"}},
                   headers=james).status_code == 422
     sheep = next(e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]
@@ -1688,14 +1691,14 @@ def test_who_still_calls_api(env):
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
     c.get("/v1/me", headers=james)                    # /v1 isn't counted
     api_usage.flush(env["data"] / "board.db")
-    calls = {(x["method"], x["route"], x["caller"]): x for x in c.get("/v1/workspaces/ws_1/api-calls",
-                                                                     headers=james).json()}
+    calls = {(x["method"], x["route"], x["caller"]): x for x in ok(c.get("/v1/workspaces/ws_1/apiCalls",
+                                                                        headers=james)).get("apiCalls", [])}
     # (by this test's own token: on Postgres a flush left running by an earlier test can land here too)
     me = calls[("GET", "/api/me", "james")]
-    assert me["count"] == 2 and me["kind"] == "app"
-    assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "node" for k, v in calls.items())
+    assert me["count"] == 2 and me["kind"] == "TOKEN_KIND_APP"
+    assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "TOKEN_KIND_NODE" for k, v in calls.items())
     assert not any(k[1].startswith("/v1") for k in calls)
-    assert c.get("/v1/workspaces/ws_1/api-calls", headers=env["scene"]).status_code == 403
+    assert c.get("/v1/workspaces/ws_1/apiCalls", headers=env["scene"]).status_code == 403
 
 
 def test_projects_planned_and_actual_dates(env):
@@ -1763,12 +1766,13 @@ def test_mb_talks_to_v1(env):
     assert "ci" in {t["name"] for t in adm.get("/v1/admin/tokens").json()}
     assert adm.delete("/v1/admin/tokens/ci").json()["revoked"] == 1
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2"}}, headers=mac)
-    assert [n["machine"] for n in adm.get("/v1/workspaces/ws_1/nodes").json()] == ["studio"]
+    assert [n["machine"] for n in ok(adm.get("/v1/workspaces/ws_1/nodes"))["nodes"]] == [{"value": "studio"}]
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": public}, headers=mac)
-    fp = next(k for k in adm.get("/v1/workspaces/ws_1/machines").json() if k["machine"] == "studio")["fingerprint"]
-    r = adm.post("/v1/workspaces/ws_1/machines/studio/approve", json={"fingerprint": fp})
-    assert r.json()["status"] == "approved"
+    fp = next(k for k in ok(adm.get("/v1/workspaces/ws_1/machines"))["machines"]
+              if k["name"] == {"value": "studio"})["fingerprint"]
+    r = adm.post("/v1/workspaces/ws_1/machines/studio:approve", json={"fingerprint": fp})
+    assert ok(r)["machine"]["state"] == "STATE_APPROVED"
     # the node's token, as mb post and mb sync use it, through /v1/node
     chans = c.get("/v1/node/channels", headers=mac).json()
     general = next(ch for ch in chans if ch.get("name") == "general")
@@ -2041,18 +2045,18 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
 def test_a_title_alone_starts_a_thread(env):
     """James started #semantic-router's first thread with just a title (thread 1018 [2216])."""
     c, james = env["client"], env["james"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "kickoff"}, headers=james)
-    assert t.status_code == 201, t.text
-    assert t.json()["title"] == "kickoff"
-    posts = c.get(f"/v1/workspaces/ws_1/threads/{t.json()['id']}/posts", headers=james).json()["items"]
-    assert [p["text"] for p in posts] == [""]
+    general = {"value": general_id(c, james)}
+    t = ok(c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "kickoff"}, headers=james),
+           201)["thread"]
+    assert t["title"] == "kickoff"
+    posts = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": t["id"]["value"]}, headers=james))["posts"]
+    assert [text_of(p) for p in posts] == [""]
     # a blank title still isn't a thread, and a reply still needs something to say
-    r = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "  "}, headers=james)
+    r = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "  "}, headers=james)
     assert r.status_code == 422
-    r = c.post(f"/v1/workspaces/ws_1/threads/{t.json()['id']}/posts", json={"text": " "}, headers=james)
-    assert r.status_code == 422
+    r = c.post("/v1/workspaces/ws_1/posts", json={"thread": t["id"], "blocks": [{"text": {"markdown": " "}}]},
+               headers=james)
+    assert r.status_code == 422 and "needs words" in r.json()["error"]["message"]
 
 
 def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
