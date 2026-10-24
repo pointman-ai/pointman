@@ -514,8 +514,8 @@ final class TaskRenderTests: XCTestCase {
             if method == "POST" { return (204, Data()) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
-        let people = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("autoproj", "Autoproj", "agent")]
-        model.members = try people.enumerated().map { i, p in
+        let directory = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("autoproj", "Autoproj", "agent")]
+        model.members = try directory.enumerated().map { i, p in
             try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": i + 1, "handle": p.0, "name": p.1, "kind": p.2]))
         }
         model.me = model.members.first
