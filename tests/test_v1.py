@@ -1464,31 +1464,30 @@ def test_pushes_go_to_the_app_id_each_phone_registered_with(env):
 
 def test_pairing_a_new_device_from_an_app(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    made = c.post("/v1/me/pairings", json={"name": "iPad"}, headers=james)
-    assert made.status_code == 201
-    code, link = made.json()["code"], made.json()["link"]
+    made = ok(c.post("/v1/me/pairings", json={"pairing": {"name": "iPad"}}, headers=james), 201)["pairing"]
+    code, link = made["code"], made["link"]
     assert link.startswith("pointman://pair?url=") and link.endswith(f"&code={code}") and "token" not in link
     # the new device trades it for its own app token, once
-    paired = c.post("/v1/pair", json={"code": code, "name": "James's iPad"}).json()
-    assert paired["member"] == "james" and paired["token"].startswith("mb_")
+    paired = ok(c.post("/v1/me/apps", json={"pairingCode": code, "app": {"name": "James's iPad"}}), 201)
+    assert paired["member"]["handle"] == "james" and paired["token"].startswith("mb_")
     ipad = {"Authorization": f"Bearer {paired['token']}"}
-    me = c.get("/v1/me", headers=ipad).json()
+    me = ok(c.get("/v1/me", headers=ipad))["me"]
     assert me["handle"] == "james" and me["app"]["name"] == "James's iPad"
-    assert "James's iPad" in {a["name"] for a in c.get("/v1/apps", headers=james).json()}
-    again = c.post("/v1/pair", json={"code": code})
+    assert "James's iPad" in {a["name"] for a in ok(c.get("/v1/me/apps", headers=james))["apps"]}
+    again = c.post("/v1/me/apps", json={"pairingCode": code})
     assert again.status_code == 400 and again.json()["error"]["code"] == "invalid_request"
-    assert c.post("/v1/pair", json={"code": "not-a-real-code"}).status_code == 400
+    assert c.post("/v1/me/apps", json={"pairingCode": "not-a-real-code"}).status_code == 400
     # audited; only a person's app asks; signing the iPad out stops it at once
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
     assert any(a["action"] == "app.paired" for a in audit)
     assert c.post("/v1/me/pairings", json={}, headers=scene).status_code == 403
-    c.delete(f"/v1/apps/{me['app']['id']}", headers=james)
+    ok(c.delete(f"/v1/me/apps/{me['app']['id']['value']}", headers=james))
     assert c.get("/v1/me", headers=ipad).status_code == 401
     # expired codes don't work
-    code2 = c.post("/v1/me/pairings", json={}, headers=james).json()["code"]
+    code2 = ok(c.post("/v1/me/pairings", json={}, headers=james), 201)["pairing"]["code"]
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE pairings SET expires_at = 0")
-    assert c.post("/v1/pair", json={"code": code2}).status_code == 400
+    assert c.post("/v1/me/apps", json={"pairingCode": code2}).status_code == 400
 
 
 def test_my_progress_for_unlocking_looks(env):
@@ -1506,9 +1505,9 @@ def test_my_progress_for_unlocking_looks(env):
                    meta={"decision": {"options": ["Dawn", "Pulse"], "pick": 1, "asker": "scene",
                                       "for": [ids["james"]], "status": "open"}})
     decisions.answer(conn, q, ids["james"], 2, None)
-    got = c.get("/v1/me/progress", headers=james).json()
-    assert got["days_on_board"] == 4 and got["days_in_a_row"] == 3 and got["decisions_answered"] == 1
-    assert got["posts"] == 5 and got["invite_url"] is None and got["joined"] == 0
+    got = ok(c.get("/v1/me/progress", headers=james))["myProgress"]
+    assert got["daysOnBoard"] == 4 and got["daysInARow"] == 3 and got["decisionsAnswered"] == 1
+    assert got["posts"] == 5 and "inviteUrl" not in got and got.get("joined", 0) == 0
 
 
 def test_the_last_fields_the_apps_show(env):
@@ -1522,49 +1521,61 @@ def test_the_last_fields_the_apps_show(env):
         "project": {"slug": "loft", "name": "Loft"}, "asset": {"path": "loft/cut.png", "title": "cut", "kind": "image"},
         "files": [{"role": "image", "sha256": sha, "name": "cut.png", "mime": "image/png"}],
         "source": {"project": "Loft", "render": "v3"}, "meta": {"fps": 24, "timeline": {"markers": [{"t": 1.5}]}}}).json()
-    f = c.get(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}", headers=james).json()
+    file = f"file_{pub['asset_id']}"
+    f = ok(c.get(f"/v1/workspaces/ws_1/files/{file}", headers=james))["file"]
     assert f["path"] == "loft/cut.png"
     v = f["latest"]
     assert v["timeline"] == {"markers": [{"t": 1.5}]} and v["meta"] == {"fps": 24} and v["source"]["render"] == "v3"
     # a note's post, sync time and info
-    n = c.post(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}/notes", json={"text": "@scene too dark"},
-               headers=james).json()
-    assert n["post"] and n["post"].startswith("post_")
-    c.post(f"/api/notes/{n['id'][5:]}/synced", json={"info": {"marker": "m1"}}, headers=mac)
-    got = c.get(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}/notes", headers=james).json()[0]
-    assert got["synced_at"] and got["sync_info"] == {"marker": "m1"}
+    n = ok(c.post("/v1/workspaces/ws_1/notes", json={"file": {"value": file}, "text": "@scene too dark"},
+                  headers=james), 201)["note"]
+    assert n["post"]["value"].startswith("post_")
+    c.post(f"/api/notes/{n['id']['value'][5:]}/synced", json={"info": {"marker": "m1"}}, headers=mac)
+    got = ok(c.get("/v1/workspaces/ws_1/notes", params={"file": file}, headers=james))["notes"][0]
+    assert got["syncedAt"] and got["syncInfo"] == {"marker": "m1"}
     # a thread's sync says its id
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Renders", "text": "here"},
-               headers=james).json()
-    s = c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": t["id"]}, headers=james).json()
-    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james).json()["sync"]["id"] == s["id"]
+    t = new_thread(c, james, "Renders", "here")
+    s = ok(c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": t["id"]}, headers=james), 201)["sync"]
+    assert ok(c.get(f"/v1/workspaces/ws_1/threads/{t['id']['value']}", headers=james))["thread"]["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
     conn = db.connect(env["data"] / "board.db")
     conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
                     machine = 'studio', parent_id = (SELECT id FROM members WHERE handle = 'james')
                     WHERE handle = 'editor'""")
-    ed = next(m for m in c.get("/v1/workspaces/ws_1/members", headers=james).json() if m["handle"] == "editor")
-    assert ed["session"] == {"machine": "studio", "folder": "/Users/j/loft", "open": True, "parent": "james"}
+    members = ok(c.get("/v1/workspaces/ws_1/members", headers=james))
+    ed = next(m for m in members["members"] if m["handle"] == "editor")
+    james_id = next(m["id"] for m in members["members"] if m["handle"] == "james")
+    assert ed["session"] == {"machine": {"value": "studio"}, "folder": "/Users/j/loft", "open": True,
+                             "parent": james_id, "agent": ed["id"]}
     # core's status and the workspace's counts
-    st = c.get("/v1/workspaces/ws_1/status", headers=james).json()
-    assert st["counts"]["files"] >= 1 and st["counts"]["open_notes"] == 1 and st["counts"]["bytes_stored"] == len(data)
-    assert st["storage"] == "local" and st["database"] in ("sqlite", "postgres") and st["version"]
+    st = ok(c.get("/v1/workspaces/ws_1/status", headers=james))["workspaceStatus"]
+    counts = st["counts"]
+    assert counts["files"] >= 1 and counts["openNotes"] == 1 and counts["bytesStored"] == str(len(data))
+    assert st["storage"] == "STORAGE_LOCAL" and st["database"] in ("DATABASE_SQLITE", "DATABASE_POSTGRES")
+    assert st["version"]
 
 
-def test_signing_in_to_an_integration_on_v1(env):
+def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
+    from messageboard.server.v1 import extensions as routes
+
+    monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0)          # (no node makes the link here)
     c, james, scene = env["client"], env["james"], env["scene"]
-    r = c.post("/v1/workspaces/ws_1/integrations/spacesheep/sign-in", json={"machine": "studio", "wait": 0},
-               headers=james).json()
-    assert r["status"] == "queued" and isinstance(r["request_id"], int) and r["url"] is None
-    assert c.post("/v1/workspaces/ws_1/integrations/spacesheep/sign-in", json={"machine": "studio", "wait": 0},
-                  headers=scene).status_code == 403          # a person signs in for themselves
-    assert c.post("/v1/workspaces/ws_1/integrations/Not-An-Id/sign-in", json={"machine": "studio", "wait": 0},
-                  headers=james).status_code == 400
-    sheep = next((i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json() if i["kind"] == "mcp"), None)
-    if sheep:
-        assert sheep["detail"]["sign_in"] == f"/v1/workspaces/ws_1/integrations/{sheep['id']}/sign-in"
+    # an OAuth MCP server on studio (the packaged Spacesheep is a behaviour now, with no sign-in of its own)
+    ok(c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "sheep", "mcpServer": {
+        "transport": "TRANSPORT_HTTP", "url": "https://sheep.dev/mcp", "oauth": True, "nodes": [{"value": "studio"}]}},
+        headers=james), 201)
+    start = {"extension": {"value": "sheep"}, "nodes": [{"value": "studio"}]}
+    got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]
+    assert got["state"] == "STATE_STARTING" and "url" not in got
+    conn = db.connect(env["data"] / "board.db")
+    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()
+    assert tuple(job) == ("oauth_start", "queued", "studio")       # for studio's node, which makes the link
+    assert c.post("/v1/workspaces/ws_1/signIns", json=start, headers=scene).status_code == 403   # a person signs in for themselves
+    assert c.post("/v1/workspaces/ws_1/signIns", json={**start, "extension": {"value": "Not-An-Id"}},
+                  headers=james).status_code == 422
+    sheep = next(e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]
+                 if e["id"] == {"value": "sheep"})
+    assert sheep["signIn"] == {"per": "PER_PERSON"} and sheep["state"] == "STATE_NEEDS_SIGN_IN"
 
 
 def test_browsing_a_machines_folders(env):
@@ -1578,27 +1589,29 @@ def test_browsing_a_machines_folders(env):
     conn = db.connect(env["data"] / "board.db")
     conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(_json.dumps({"files": files}).encode())))
-    top = c.get("/v1/workspaces/ws_1/folders", headers=james)
-    assert top.status_code == 200
-    entries = {e["name"]: e for e in top.json()["entries"]}
+    top = ok(c.get("/v1/workspaces/ws_1/folder", headers=james))["folder"]
+    entries = {e["name"]: e for e in top["entries"]}
     assert entries["renders"]["dir"] and entries["renders"]["count"] == 2
-    assert entries["notes.txt"]["dir"] is False and entries["notes.txt"]["kind"] == "other"
-    inner = {e["name"]: e for e in c.get("/v1/workspaces/ws_1/folders", params={"path": "renders"},
-                                         headers=james).json()["entries"]}
-    assert inner["b.mov"]["dir"] is False and inner["b.mov"]["size"] == 20 and inner["loft"]["dir"]
+    assert entries["notes.txt"].get("dir", False) is False and entries["notes.txt"]["kind"] == "other"
+    inner = {e["name"]: e for e in ok(c.get("/v1/workspaces/ws_1/folder", params={"path": "renders"},
+                                            headers=james))["folder"]["entries"]}
+    assert inner["b.mov"].get("dir", False) is False and inner["b.mov"]["size"] == "20" and inner["loft"]["dir"]
 
 
 def test_unlocking_everything_for_testing(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert c.get("/v1/me/progress", headers=james).json()["unlock_all"] is False
+    progress = lambda who: ok(c.get("/v1/me/progress", headers=who))["myProgress"]  # noqa: E731
+    assert progress(james).get("unlockAll", False) is False
     # only an owner or admin, through an app, opens it for someone (themselves included); audited
-    assert c.patch("/v1/workspaces/ws_1/members/james", json={"unlock_all": True}, headers=scene).status_code == 403
+    unlock = {"changes": {"unlockAll": True}}
+    assert c.patch("/v1/workspaces/ws_1/members/james", json=unlock, headers=scene).status_code == 403
     olive = make_token(env["data"], "olive", "member", "human")
-    assert c.patch("/v1/workspaces/ws_1/members/olive", json={"unlock_all": True}, headers=olive).status_code == 403
-    assert c.patch("/v1/workspaces/ws_1/members/james", json={"unlock_all": True}, headers=james).status_code == 200
-    assert c.get("/v1/me/progress", headers=james).json()["unlock_all"] is True
-    assert c.get("/v1/me/progress", headers=olive).json()["unlock_all"] is False
-    assert c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]["action"] == "member.unlock_all"
+    assert c.patch("/v1/workspaces/ws_1/members/olive", json=unlock, headers=olive).status_code == 403
+    assert ok(c.patch("/v1/workspaces/ws_1/members/james", json=unlock, headers=james))["member"]["unlockAll"] is True
+    assert progress(james)["unlockAll"] is True
+    assert progress(olive).get("unlockAll", False) is False
+    audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
+    assert audit[0]["action"] == "member.unlock_all"
 
 
 def test_nodes_reach_core_through_v1(env):
@@ -2208,57 +2221,60 @@ def test_the_apps_timings_are_kept_for_the_bench(env):
     """MB-245: the apps send what they timed (MB-199) and the workspace's owners and admins read it back."""
     c, james = env["client"], env["james"]
     phone = app_token(env["data"], "james", "iPhone")
-    batch = {"device": "James's iPhone", "app": "ios", "build": "1.4 (212)", "items": [
-        {"name": "thread", "ms": 72, "from": "cache", "detail": "50 posts", "at": "2026-10-06T14:00:00.250Z"},
-        {"name": "launch", "ms": 640.4, "detail": "inbox", "at": "2026-10-06T14:00:01Z"},
-        {"name": "send", "ms": 310, "from": "Not a word!", "detail": "", "at": "2026-10-06T14:00:02+00:00"},
+    batch = {"device": "James's iPhone", "app": "TIMING_APP_IOS", "build": "1.4 (212)", "items": [
+        {"name": "thread", "took": "0.072s", "origin": "cache", "detail": "50 posts", "at": "2026-10-06T14:00:00.250Z"},
+        {"name": "launch", "took": "0.640400s", "detail": "inbox", "at": "2026-10-06T14:00:01Z"},
+        {"name": "send", "took": "0.310s", "origin": "Not a word!", "detail": "", "at": "2026-10-06T14:00:02+00:00"},
         # dropped, not refused: an app sends a failed batch again, so one bad item mustn't block the rest
-        {"name": "Thread!", "ms": 5, "detail": "", "at": "2026-10-06T14:00:03Z"},
-        {"name": "inbox", "ms": -1, "detail": "", "at": "2026-10-06T14:00:03Z"},
-        {"name": "inbox", "ms": 9, "detail": "", "at": "yesterday"},
-        {"name": "inbox", "ms": 9, "detail": "", "at": "2026-10-06T14:00:03"},      # no time zone
-        {"name": "inbox", "ms": True, "detail": "", "at": "2026-10-06T14:00:03Z"},
-        "not an item",
+        {"name": "Thread!", "took": "0.005s", "detail": "", "at": "2026-10-06T14:00:03Z"},
+        {"name": "inbox", "took": "-0.001s", "detail": "", "at": "2026-10-06T14:00:03Z"},
     ]}
-    r = c.post("/v1/workspaces/ws_1/timings", json=batch, headers=phone)
-    assert r.status_code == 204 and r.content == b""
-    got = c.get("/v1/workspaces/ws_1/timings", headers=james).json()
-    assert [(t["name"], t["ms"], t["from"], t["detail"]) for t in got["items"]] == [
-        ("send", 310, None, ""), ("launch", 640, None, "inbox"), ("thread", 72, "cache", "50 posts")]
-    first = got["items"][-1]
-    assert first["device"] == "James's iPhone" and first["app"] == "ios" and first["build"] == "1.4 (212)"
-    assert first["member"] == "james" and first["at"].startswith("2026-10-06T14:00:00") and first["id"].startswith("tim_")
-    assert got["next"] is None
+    assert ok(c.post("/v1/workspaces/ws_1/timings:record", json=batch, headers=phone)) == {}
+    got = ok(c.get("/v1/workspaces/ws_1/timings", headers=james))
+    assert [(t["name"], t["took"], t.get("origin"), t.get("detail", "")) for t in got["timings"]] == [
+        ("send", "0.310s", None, ""), ("launch", "0.640s", None, "inbox"), ("thread", "0.072s", "cache", "50 posts")]
+    first = got["timings"][-1]
+    assert first["device"] == "James's iPhone" and first["app"] == "TIMING_APP_IOS" and first["build"] == "1.4 (212)"
+    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]] == ["james"]
+    assert first["at"].startswith("2026-10-06T14:00:00") and first["id"]["value"].startswith("tim_")
+    assert "page" not in got
     # one name, since a time, and a page at a time
-    assert [t["name"] for t in c.get("/v1/workspaces/ws_1/timings", params={"name": "thread"},
-                                     headers=james).json()["items"]] == ["thread"]
-    assert [t["name"] for t in c.get("/v1/workspaces/ws_1/timings", params={"since": "2026-10-06T14:00:01Z"},
-                                     headers=james).json()["items"]] == ["send", "launch"]
-    page = c.get("/v1/workspaces/ws_1/timings", params={"limit": 2}, headers=james).json()
-    assert len(page["items"]) == 2 and page["next"]
-    rest = c.get("/v1/workspaces/ws_1/timings", params={"limit": 2, "after": page["next"]}, headers=james).json()
-    assert [t["name"] for t in rest["items"]] == ["thread"] and rest["next"] is None
+    assert [t["name"] for t in ok(c.get("/v1/workspaces/ws_1/timings", params={"name": "thread"},
+                                        headers=james))["timings"]] == ["thread"]
+    assert [t["name"] for t in ok(c.get("/v1/workspaces/ws_1/timings", params={"since": "2026-10-06T14:00:01Z"},
+                                        headers=james))["timings"]] == ["send", "launch"]
+    page = ok(c.get("/v1/workspaces/ws_1/timings", params={"limit": 2}, headers=james))
+    assert len(page["timings"]) == 2 and page["page"]["next"]
+    rest = ok(c.get("/v1/workspaces/ws_1/timings", params={"limit": 2, "after": page["page"]["next"]}, headers=james))
+    assert [t["name"] for t in rest["timings"]] == ["thread"] and "page" not in rest
     assert c.get("/v1/workspaces/ws_1/timings", params={"since": "soon"}, headers=james).status_code == 400
     # a batch is at most 200, and an app is an iPhone, iPad or Mac
-    assert c.post("/v1/workspaces/ws_1/timings", json={**batch, "items": [batch["items"][0]] * 201},
-                  headers=phone).status_code == 422
-    assert c.post("/v1/workspaces/ws_1/timings", json={**batch, "app": "web"}, headers=phone).status_code == 422
+    r = c.post("/v1/workspaces/ws_1/timings:record", json={**batch, "items": [batch["items"][0]] * 201}, headers=phone)
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "items"
+    assert c.post("/v1/workspaces/ws_1/timings:record", json={**batch, "app": "web"}, headers=phone).status_code == 400
+    # a time that isn't one (or has no zone) isn't a Timestamp: the batch's JSON doesn't parse, so it's refused whole
+    r = c.post("/v1/workspaces/ws_1/timings:record", json={**batch, "items": [{**batch["items"][0], "at": "yesterday"}]},
+               headers=phone)
+    assert r.status_code == 400 and "items[0].at" in r.json()["error"]["message"]
 
 
 def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
-    batch = {"device": "Olive's Mac", "app": "mac", "build": "1.4 (212)",
-             "items": [{"name": "inbox", "ms": 12, "detail": "8 items", "at": "2026-10-06T14:00:00Z"}]}
+    batch = {"device": "Olive's Mac", "app": "TIMING_APP_MAC", "build": "1.4 (212)",
+             "items": [{"name": "inbox", "took": "0.012s", "detail": "8 items", "at": "2026-10-06T14:00:00Z"}]}
     olive = make_token(env["data"], "olive", "member", "human")
+    record = lambda who: c.post("/v1/workspaces/ws_1/timings:record", json=batch, headers=who)  # noqa: E731
     # any person's app in the workspace sends them; agents and nodes don't
-    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=olive).status_code == 204
-    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=scene).status_code == 403
-    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=mac).status_code == 403
+    assert ok(record(olive)) == {}
+    assert record(scene).status_code == 403
+    assert record(mac).status_code == 403
     # owners and admins read them
     r = c.get("/v1/workspaces/ws_1/timings", headers=olive)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
     assert c.get("/v1/workspaces/ws_1/timings", headers=scene).status_code == 403
-    assert [t["member"] for t in c.get("/v1/workspaces/ws_1/timings", headers=james).json()["items"]] == ["olive"]
+    got = ok(c.get("/v1/workspaces/ws_1/timings", headers=james))
+    handles = {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+    assert [handles[t["member"]["value"]] for t in got["timings"]] == ["olive"]
     # kept 30 days, pruned with the event log
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE app_timings SET received_at = received_at - 31 * 86400")
