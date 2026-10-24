@@ -6,9 +6,9 @@ import time
 
 from messageboard.server import db
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.test_v1 import new_post, new_thread, ok
 
 NEXT = "/v1/workspaces/ws_1"
-V1 = "/v1/workspaces/ws_1"
 
 
 def member(conn, handle) -> int:
@@ -36,9 +36,7 @@ def test_an_agent_through_the_typed_routes(env):  # noqa: F811
     assert (got["notes"], got["tools"], got["limits"], got["permissions"]) == (
         "Be brief.", "TOOLS_ALL", {"maxDuration": "600s", "maxRunsPerHour": 4}, ["Bash(ls:*)"])
     assert got["updatedBy"]["value"].startswith("mem_") and got["source"] == "SOURCE_CORE"
-    was = c.get(f"{V1}/agents/scene", headers=james).json()         # the same agent through today's /v1
-    assert (was["notes"], was["mcp"], was["limits"]["max_minutes"], was["permissions"]) == (
-        "Be brief.", "all", 10, ["Bash(ls:*)"])
+    assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"] == got   # kept: read back the same
     # a field in the mask but not given is cleared; what others put in a list stays
     r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"updateMask": "notes", "permissionsAdd": ["Bash(pwd)"]})
     assert r.status_code == 200, r.text
@@ -74,7 +72,7 @@ def test_registering_and_moving_are_a_persons(env):  # noqa: F811
     assert r.status_code == 200, r.text
     got = r.json()["agent"]
     assert (got["machine"], got["folder"], got["client"]) == ({"value": "studio"}, "/work/scene", "CLIENT_CODEX")
-    assert c.get(f"{V1}/agents/scene", headers=james).json()["machine"] == "studio"
+    assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"]["machine"] == {"value": "studio"}
 
     s = c.get(f"{NEXT}/agents/scene/session", headers=james)
     assert s.status_code == 200, s.text
@@ -93,8 +91,8 @@ def test_registering_and_moving_are_a_persons(env):  # noqa: F811
 def test_unregistered_agents(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     general, thread = work(env)
-    assert c.post(f"{V1}/threads/thr_{thread}/posts", json={"text": "On it"}, headers=scene).status_code == 201
-    assert c.post(f"{V1}/threads/thr_{thread}/posts", json={"text": "Me too"}, headers=env["editor"]).status_code == 201
+    new_post(c, scene, f"thr_{thread}", "On it")
+    new_post(c, env["editor"], f"thr_{thread}", "Me too")
     r = c.get(f"{NEXT}/unregistered-agents", headers=james)
     assert r.status_code == 200, r.text
     got = {a["handle"]: a for a in r.json()["agents"]}
@@ -108,12 +106,12 @@ def test_unregistered_agents(env):  # noqa: F811
 def work(env):  # noqa: F811
     """A task, and a thread whose first post names it: a run woken there is on it."""
     c, james = env["client"], env["james"]
-    c.post(f"{V1}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    c.post(f"{V1}/items", json={"level": "task", "title": "At work", "parent": "MB"}, headers=james)          # MB-1
+    ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
+    ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {"work": {"title": "At work"}}}),
+       201)                                                                                                    # MB-1
     general = channel_id(c, james, "general")
-    root = c.post(f"{V1}/channels/ch_{general}/threads", json={"title": "Work", "text": "@scene MB-1 please"},
-                  headers=james).json()
-    return general, int(root["id"][4:])
+    root = new_thread(c, james, "Work", "@scene MB-1 please", channel=f"ch_{general}")
+    return general, int(root["id"]["value"][4:])
 
 
 def test_runs_and_who_is_at_work(env):  # noqa: F811
