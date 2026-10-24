@@ -317,7 +317,8 @@ extension BoardV1 {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
-            return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
+            let around = V1Models.activities(got.activity)
+            return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked, activity: around) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -667,18 +668,19 @@ extension BoardV1 {
     // MARK: people, posts, reading
 
     /// People and agents in the workspace, people first: role, picture, description, here now or not.
-    func members(in ws: String) async throws -> [Components.Schemas.Member] {
-        var out: [Components.Schemas.Member] = [], after: String?
+    func members(in ws: String) async throws -> (members: [Components.Schemas.Member], linked: Linked) {
+        var out: [Components.Schemas.Member] = [], linked: [Components.Schemas.Linked] = [], after: String?
         repeat {
             switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.members ?? []
+                if let l = page.linked { linked.append(l) }
                 after = page.page?.next
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         } while after != nil && out.count < 5000
-        return out
+        return (out, Linked(merging: linked))
     }
 
     /// Someone's profile and their posts you can see, newest first, a page at a time.

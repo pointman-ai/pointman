@@ -684,7 +684,8 @@ struct API {
         async let people = v1.members(in: ws)
         async let agents = v1.agents(in: ws)
         let byHandle = Dictionary(try await agents.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a })
-        return try await people.map { V1Models.member($0, agents: byHandle) }
+        let got = try await people
+        return got.members.map { V1Models.member($0, agents: byHandle, linked: got.linked) }
     }
 
     /// Someone's profile and a page of their posts; `after`: the last page's `next`.

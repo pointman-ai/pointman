@@ -908,6 +908,10 @@
       "format": "int32",
       "type": "integer"
      },
+     "how": {
+      "$ref": "#/components/schemas/AskAnswerHow",
+      "description": "a decision's: how it was decided"
+     },
      "post": {
       "$ref": "#/components/schemas/PostId"
      },
@@ -916,6 +920,10 @@
      }
     },
     "type": "object"
+   },
+   "AskAnswerHow": {
+    "description": "Known values: HOW_UNSPECIFIED, HOW_ANSWER, HOW_ASKER, HOW_REPLY, HOW_ASKED_AGAIN, HOW_MARKED",
+    "type": "string"
    },
    "AskChoice": {
     "description": "Options for people to pick from (today's decision).",
@@ -937,6 +945,18 @@
    "AskPermission": {
     "description": "A permission rule for a machine's settings, approved signed.",
     "properties": {
+     "device": {
+      "description": "the device that signed its approval (its fingerprint)",
+      "type": "string"
+     },
+     "file": {
+      "description": "whose settings file: ~/.claude/settings.json",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/PermissionId",
+      "description": "the request ApprovePermission and DeclinePermission name"
+     },
      "list": {
       "type": "string"
      },
@@ -959,17 +979,36 @@
    "AskQuestion": {
     "description": "A question an agent's session is waiting on.",
     "properties": {
+     "id": {
+      "$ref": "#/components/schemas/QuestionId",
+      "description": "the question AnswerQuestion names"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/AskQuestionKind"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId",
+      "description": "where the session is: a signed answer names it"
+     },
      "options": {
       "items": {
        "$ref": "#/components/schemas/AskQuestionOption"
       },
       "type": "array"
      },
+     "pane": {
+      "description": "the session's pane, like w1:p2: a signed answer names it",
+      "type": "string"
+     },
      "text": {
       "type": "string"
      }
     },
     "type": "object"
+   },
+   "AskQuestionKind": {
+    "description": "Known values: KIND_UNSPECIFIED, KIND_PERMISSION, KIND_QUESTION",
+    "type": "string"
    },
    "AskQuestionOption": {
     "properties": {
@@ -1209,6 +1248,9 @@
      },
      "empty": {
       "$ref": "#/components/schemas/Empty"
+     },
+     "extensionAnswer": {
+      "$ref": "#/components/schemas/ExtensionAnswer"
      },
      "files": {
       "$ref": "#/components/schemas/Files"
@@ -4953,6 +4995,80 @@
     "description": "Known values: ADDS_UNSPECIFIED, ADDS_COMMANDS, ADDS_TOOLS, ADDS_EVENTS, ADDS_MCP, ADDS_GUIDANCE, ADDS_LINKS, ADDS_ACCOUNTS, ADDS_AGENT",
     "type": "string"
    },
+   "ExtensionAnswer": {
+    "properties": {
+     "askedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who asked for it."
+     },
+     "askedOn": {
+      "$ref": "#/components/schemas/DeviceId",
+      "description": "The device a pane its answer opens goes to: the asking app's."
+     },
+     "command": {
+      "description": "The command, by its kind (resolve.render).",
+      "type": "string"
+     },
+     "error": {
+      "description": "Failed: why.",
+      "type": "string"
+     },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "job": {
+      "$ref": "#/components/schemas/JobId",
+      "description": "The job that runs it, on its machine's node."
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId",
+      "description": "The machine it runs on."
+     },
+     "name": {
+      "description": "The extension's name, as people know it.",
+      "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/ExtensionAnswerPane",
+      "description": "The pane its answer opened."
+     },
+     "problems": {
+      "description": "Done, with what its answer couldn't hold, or a pane it couldn't open.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "state": {
+      "$ref": "#/components/schemas/ExtensionAnswerState"
+     },
+     "tapped": {
+      "description": "The button tapped to run it again, by its title, and who tapped it.",
+      "type": "string"
+     },
+     "tappedBy": {
+      "$ref": "#/components/schemas/MemberId"
+     }
+    },
+    "type": "object"
+   },
+   "ExtensionAnswerPane": {
+    "properties": {
+     "at": {
+      "description": "Where: its address on that device.",
+      "type": "string"
+     },
+     "open": {
+      "description": "What it opened, as the extension names its pane.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "ExtensionAnswerState": {
+    "description": "Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_DONE, STATE_FAILED",
+    "type": "string"
+   },
    "ExtensionFiles": {
     "properties": {
      "extensions": {
@@ -5388,14 +5504,36 @@
       "description": "the File's kind, by name",
       "type": "string"
      },
+     "main": {
+      "$ref": "#/components/schemas/Rendition",
+      "description": "What an inline image or player loads: the first rendition that isn't a thumbnail or a poster."
+     },
      "name": {
       "type": "string"
      },
+     "number": {
+      "description": "That version's number.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "pageUrl": {
+      "description": "A page (HTML): where it opens, sandboxed.",
+      "type": "string"
+     },
+     "renditions": {
+      "description": "Every file of that version (the original, thumbnail, poster, proxy, waveform\u2026), each with its sha256 for caches.",
+      "items": {
+       "$ref": "#/components/schemas/Rendition"
+      },
+      "type": "array"
+     },
      "thumbUrl": {
+      "description": "A screen-sized image to show: the image itself, or a video's poster.",
       "type": "string"
      },
      "version": {
-      "$ref": "#/components/schemas/FileVersionId"
+      "$ref": "#/components/schemas/FileVersionId",
+      "description": "The version it describes: the latest, or the one a post pinned (a file may have a summary for each)."
      }
     },
     "type": "object"
@@ -7540,6 +7678,10 @@
       },
       "type": "array"
      },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "The summaries of everything they link: authors, the files and what the posts name."
+     },
      "page": {
       "$ref": "#/components/schemas/PageInfo"
      }
@@ -7664,6 +7806,13 @@
    },
    "ListInboxResponse": {
     "properties": {
+     "activity": {
+      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "items": {
+       "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
      "items": {
       "items": {
        "$ref": "#/components/schemas/InboxItem"
@@ -7789,6 +7938,10 @@
    },
    "ListMembersResponse": {
     "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "The summaries of who they link: an agent session's parent, when it isn't listed."
+     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/Member"
@@ -7878,6 +8031,13 @@
    },
    "ListNeedsYouResponse": {
     "properties": {
+     "activity": {
+      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "items": {
+       "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
      "items": {
       "items": {
        "$ref": "#/components/schemas/NeedsYouItem"
@@ -10353,6 +10513,10 @@
      "id": {
       "$ref": "#/components/schemas/PostId"
      },
+     "item": {
+      "$ref": "#/components/schemas/ObjectId",
+      "description": "Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first."
+     },
      "machine": {
       "$ref": "#/components/schemas/MachineId",
       "description": "the computer an agent posted from"
@@ -12299,6 +12463,10 @@
      "folder": {
       "type": "string"
      },
+     "label": {
+      "description": "what its client reads as: Codex CLI, Claude Code",
+      "type": "string"
+     },
      "machine": {
       "$ref": "#/components/schemas/MachineId"
      },
@@ -12315,7 +12483,7 @@
     "type": "object"
    },
    "SpawnState": {
-    "description": "Known values: STATE_UNSPECIFIED, STATE_SPAWNING, STATE_READY, STATE_FAILED, STATE_DESPAWNED",
+    "description": "Known values: STATE_UNSPECIFIED, STATE_SPAWNING, STATE_READY, STATE_FAILED, STATE_DESPAWNED, STATE_SETUP",
     "type": "string"
    },
    "Sprint": {
@@ -13002,6 +13170,10 @@
      "startedBy": {
       "$ref": "#/components/schemas/MemberId"
      },
+     "sync": {
+      "$ref": "#/components/schemas/ThreadSync",
+      "description": "A folder or file on a machine that posts into it whenever it changes: its row's folder line."
+     },
      "title": {
       "type": "string"
      },
@@ -13075,6 +13247,22 @@
      },
      "title": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "ThreadSync": {
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/SyncId",
+      "description": "Stopping it: DeleteSync."
+     },
+     "path": {
+      "description": "The folder or file, inside the machine's watched folder.",
+      "type": "string"
+     },
+     "paused": {
+      "type": "boolean"
      }
     },
     "type": "object"

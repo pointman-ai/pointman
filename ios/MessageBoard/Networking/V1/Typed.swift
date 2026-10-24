@@ -81,6 +81,8 @@ struct Linked {
     let epics: [String: Components.Schemas.EpicSummary]
     let projects: [String: Components.Schemas.ProjectSummary]
     let files: [String: Components.Schemas.FileSummary]
+    /// a file's summaries, one for each version something here pins, beside the latest's
+    let fileVersions: [String: [Components.Schemas.FileSummary]]
 
     init(_ l: Components.Schemas.Linked?) {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
@@ -94,6 +96,7 @@ struct Linked {
         epics = byId(l?.epics) { $0.id?.value }
         projects = byId(l?.projects) { $0.id?.value }
         files = byId(l?.files) { $0.id?.value }
+        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.value != nil }) { $0.id?.value ?? "" }
     }
 
     /// Several pages' summaries as one (a list read a page at a time).
@@ -114,6 +117,7 @@ struct Linked {
     func epic(_ id: Components.Schemas.EpicId?) -> Components.Schemas.EpicSummary? { id?.value.flatMap { epics[$0] } }
     func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
     func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
+    func summaries(of id: Components.Schemas.FileId?) -> [Components.Schemas.FileSummary] { id?.value.flatMap { fileVersions[$0] } ?? [] }
 }
 
 extension BoardV1 {

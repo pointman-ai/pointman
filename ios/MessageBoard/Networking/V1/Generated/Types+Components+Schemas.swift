@@ -1623,6 +1623,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AskAnswer/choice`.
             internal var choice: Swift.Int32?
+            /// a decision's: how it was decided
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskAnswer/how`.
+            internal var how: Components.Schemas.AskAnswerHow?
             /// - Remark: Generated from `#/components/schemas/AskAnswer/post`.
             internal var post: Components.Schemas.PostId?
             /// - Remark: Generated from `#/components/schemas/AskAnswer/text`.
@@ -1633,18 +1637,21 @@ extension Components {
             ///   - at:
             ///   - by:
             ///   - choice: from 1; unset when they wrote their own words
+            ///   - how: a decision's: how it was decided
             ///   - post:
             ///   - text:
             internal init(
                 at: Foundation.Date? = nil,
                 by: Components.Schemas.MemberId? = nil,
                 choice: Swift.Int32? = nil,
+                how: Components.Schemas.AskAnswerHow? = nil,
                 post: Components.Schemas.PostId? = nil,
                 text: Swift.String? = nil
             ) {
                 self.at = at
                 self.by = by
                 self.choice = choice
+                self.how = how
                 self.post = post
                 self.text = text
             }
@@ -1652,10 +1659,15 @@ extension Components {
                 case at
                 case by
                 case choice
+                case how
                 case post
                 case text
             }
         }
+        /// Known values: HOW_UNSPECIFIED, HOW_ANSWER, HOW_ASKER, HOW_REPLY, HOW_ASKED_AGAIN, HOW_MARKED
+        ///
+        /// - Remark: Generated from `#/components/schemas/AskAnswerHow`.
+        internal typealias AskAnswerHow = Swift.String
         /// Options for people to pick from (today's decision).
         ///
         /// - Remark: Generated from `#/components/schemas/AskChoice`.
@@ -1687,6 +1699,18 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskPermission`.
         internal struct AskPermission: Codable, Hashable, Sendable {
+            /// the device that signed its approval (its fingerprint)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskPermission/device`.
+            internal var device: Swift.String?
+            /// whose settings file: ~/.claude/settings.json
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskPermission/file`.
+            internal var file: Swift.String?
+            /// the request ApprovePermission and DeclinePermission name
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskPermission/id`.
+            internal var id: Components.Schemas.PermissionId?
             /// - Remark: Generated from `#/components/schemas/AskPermission/list`.
             internal var list: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskPermission/machine`.
@@ -1702,18 +1726,27 @@ extension Components {
             /// Creates a new `AskPermission`.
             ///
             /// - Parameters:
+            ///   - device: the device that signed its approval (its fingerprint)
+            ///   - file: whose settings file: ~/.claude/settings.json
+            ///   - id: the request ApprovePermission and DeclinePermission name
             ///   - list:
             ///   - machine:
             ///   - result: what the node said: added, or why it couldn't
             ///   - rule:
             ///   - why:
             internal init(
+                device: Swift.String? = nil,
+                file: Swift.String? = nil,
+                id: Components.Schemas.PermissionId? = nil,
                 list: Swift.String? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 result: Swift.String? = nil,
                 rule: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
+                self.device = device
+                self.file = file
+                self.id = id
                 self.list = list
                 self.machine = machine
                 self.result = result
@@ -1721,6 +1754,9 @@ extension Components {
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
+                case device
+                case file
+                case id
                 case list
                 case machine
                 case result
@@ -1732,27 +1768,61 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskQuestion`.
         internal struct AskQuestion: Codable, Hashable, Sendable {
+            /// the question AnswerQuestion names
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskQuestion/id`.
+            internal var id: Components.Schemas.QuestionId?
+            /// - Remark: Generated from `#/components/schemas/AskQuestion/kind`.
+            internal var kind: Components.Schemas.AskQuestionKind?
+            /// where the session is: a signed answer names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskQuestion/machine`.
+            internal var machine: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/AskQuestion/options`.
             internal var options: [Components.Schemas.AskQuestionOption]?
+            /// the session's pane, like w1:p2: a signed answer names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskQuestion/pane`.
+            internal var pane: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskQuestion/text`.
             internal var text: Swift.String?
             /// Creates a new `AskQuestion`.
             ///
             /// - Parameters:
+            ///   - id: the question AnswerQuestion names
+            ///   - kind:
+            ///   - machine: where the session is: a signed answer names it
             ///   - options:
+            ///   - pane: the session's pane, like w1:p2: a signed answer names it
             ///   - text:
             internal init(
+                id: Components.Schemas.QuestionId? = nil,
+                kind: Components.Schemas.AskQuestionKind? = nil,
+                machine: Components.Schemas.MachineId? = nil,
                 options: [Components.Schemas.AskQuestionOption]? = nil,
+                pane: Swift.String? = nil,
                 text: Swift.String? = nil
             ) {
+                self.id = id
+                self.kind = kind
+                self.machine = machine
                 self.options = options
+                self.pane = pane
                 self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case machine
                 case options
+                case pane
                 case text
             }
         }
+        /// Known values: KIND_UNSPECIFIED, KIND_PERMISSION, KIND_QUESTION
+        ///
+        /// - Remark: Generated from `#/components/schemas/AskQuestionKind`.
+        internal typealias AskQuestionKind = Swift.String
         /// - Remark: Generated from `#/components/schemas/AskQuestionOption`.
         internal struct AskQuestionOption: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AskQuestionOption/key`.
@@ -2173,6 +2243,8 @@ extension Components {
             internal var custom: Components.Schemas.Custom?
             /// - Remark: Generated from `#/components/schemas/Block/empty`.
             internal var empty: Components.Schemas.Empty?
+            /// - Remark: Generated from `#/components/schemas/Block/extensionAnswer`.
+            internal var extensionAnswer: Components.Schemas.ExtensionAnswer?
             /// - Remark: Generated from `#/components/schemas/Block/files`.
             internal var files: Components.Schemas.Files?
             /// - Remark: Generated from `#/components/schemas/Block/id`.
@@ -2205,6 +2277,7 @@ extension Components {
             ///   - code:
             ///   - custom:
             ///   - empty:
+            ///   - extensionAnswer:
             ///   - files:
             ///   - id:
             ///   - input: panels only
@@ -2220,6 +2293,7 @@ extension Components {
                 code: Components.Schemas.Code? = nil,
                 custom: Components.Schemas.Custom? = nil,
                 empty: Components.Schemas.Empty? = nil,
+                extensionAnswer: Components.Schemas.ExtensionAnswer? = nil,
                 files: Components.Schemas.Files? = nil,
                 id: Components.Schemas.BlockId? = nil,
                 input: Components.Schemas.Input? = nil,
@@ -2235,6 +2309,7 @@ extension Components {
                 self.code = code
                 self.custom = custom
                 self.empty = empty
+                self.extensionAnswer = extensionAnswer
                 self.files = files
                 self.id = id
                 self.input = input
@@ -2251,6 +2326,7 @@ extension Components {
                 case code
                 case custom
                 case empty
+                case extensionAnswer
                 case files
                 case id
                 case input
@@ -9044,6 +9120,146 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionAdds`.
         internal typealias ExtensionAdds = Swift.String
+        /// - Remark: Generated from `#/components/schemas/ExtensionAnswer`.
+        internal struct ExtensionAnswer: Codable, Hashable, Sendable {
+            /// Who asked for it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/askedBy`.
+            internal var askedBy: Components.Schemas.MemberId?
+            /// The device a pane its answer opens goes to: the asking app's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/askedOn`.
+            internal var askedOn: Components.Schemas.DeviceId?
+            /// The command, by its kind (resolve.render).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/command`.
+            internal var command: Swift.String?
+            /// Failed: why.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/error`.
+            internal var error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// The job that runs it, on its machine's node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/job`.
+            internal var job: Components.Schemas.JobId?
+            /// The machine it runs on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// The extension's name, as people know it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/name`.
+            internal var name: Swift.String?
+            /// The pane its answer opened.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/pane`.
+            internal var pane: Components.Schemas.ExtensionAnswerPane?
+            /// Done, with what its answer couldn't hold, or a pane it couldn't open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/problems`.
+            internal var problems: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/state`.
+            internal var state: Components.Schemas.ExtensionAnswerState?
+            /// The button tapped to run it again, by its title, and who tapped it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/tapped`.
+            internal var tapped: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/tappedBy`.
+            internal var tappedBy: Components.Schemas.MemberId?
+            /// Creates a new `ExtensionAnswer`.
+            ///
+            /// - Parameters:
+            ///   - askedBy: Who asked for it.
+            ///   - askedOn: The device a pane its answer opens goes to: the asking app's.
+            ///   - command: The command, by its kind (resolve.render).
+            ///   - error: Failed: why.
+            ///   - _extension:
+            ///   - job: The job that runs it, on its machine's node.
+            ///   - machine: The machine it runs on.
+            ///   - name: The extension's name, as people know it.
+            ///   - pane: The pane its answer opened.
+            ///   - problems: Done, with what its answer couldn't hold, or a pane it couldn't open.
+            ///   - state:
+            ///   - tapped: The button tapped to run it again, by its title, and who tapped it.
+            ///   - tappedBy:
+            internal init(
+                askedBy: Components.Schemas.MemberId? = nil,
+                askedOn: Components.Schemas.DeviceId? = nil,
+                command: Swift.String? = nil,
+                error: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionId? = nil,
+                job: Components.Schemas.JobId? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                name: Swift.String? = nil,
+                pane: Components.Schemas.ExtensionAnswerPane? = nil,
+                problems: [Swift.String]? = nil,
+                state: Components.Schemas.ExtensionAnswerState? = nil,
+                tapped: Swift.String? = nil,
+                tappedBy: Components.Schemas.MemberId? = nil
+            ) {
+                self.askedBy = askedBy
+                self.askedOn = askedOn
+                self.command = command
+                self.error = error
+                self._extension = _extension
+                self.job = job
+                self.machine = machine
+                self.name = name
+                self.pane = pane
+                self.problems = problems
+                self.state = state
+                self.tapped = tapped
+                self.tappedBy = tappedBy
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case askedBy
+                case askedOn
+                case command
+                case error
+                case _extension = "extension"
+                case job
+                case machine
+                case name
+                case pane
+                case problems
+                case state
+                case tapped
+                case tappedBy
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ExtensionAnswerPane`.
+        internal struct ExtensionAnswerPane: Codable, Hashable, Sendable {
+            /// Where: its address on that device.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswerPane/at`.
+            internal var at: Swift.String?
+            /// What it opened, as the extension names its pane.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionAnswerPane/open`.
+            internal var open: Swift.String?
+            /// Creates a new `ExtensionAnswerPane`.
+            ///
+            /// - Parameters:
+            ///   - at: Where: its address on that device.
+            ///   - open: What it opened, as the extension names its pane.
+            internal init(
+                at: Swift.String? = nil,
+                open: Swift.String? = nil
+            ) {
+                self.at = at
+                self.open = open
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case open
+            }
+        }
+        /// Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_DONE, STATE_FAILED
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionAnswerState`.
+        internal typealias ExtensionAnswerState = Swift.String
         /// - Remark: Generated from `#/components/schemas/ExtensionFiles`.
         internal struct ExtensionFiles: Codable, Hashable, Sendable {
             /// Like .blend.
@@ -9836,10 +10052,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/FileSummary/kind`.
             internal var kind: Swift.String?
+            /// What an inline image or player loads: the first rendition that isn't a thumbnail or a poster.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileSummary/main`.
+            internal var main: Components.Schemas.Rendition?
             /// - Remark: Generated from `#/components/schemas/FileSummary/name`.
             internal var name: Swift.String?
+            /// That version's number.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileSummary/number`.
+            internal var number: Swift.Int32?
+            /// A page (HTML): where it opens, sandboxed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileSummary/pageUrl`.
+            internal var pageUrl: Swift.String?
+            /// Every file of that version (the original, thumbnail, poster, proxy, waveform…), each with its sha256 for caches.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileSummary/renditions`.
+            internal var renditions: [Components.Schemas.Rendition]?
+            /// A screen-sized image to show: the image itself, or a video's poster.
+            ///
             /// - Remark: Generated from `#/components/schemas/FileSummary/thumbUrl`.
             internal var thumbUrl: Swift.String?
+            /// The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
+            ///
             /// - Remark: Generated from `#/components/schemas/FileSummary/version`.
             internal var version: Components.Schemas.FileVersionId?
             /// Creates a new `FileSummary`.
@@ -9847,26 +10083,42 @@ extension Components {
             /// - Parameters:
             ///   - id:
             ///   - kind: the File's kind, by name
+            ///   - main: What an inline image or player loads: the first rendition that isn't a thumbnail or a poster.
             ///   - name:
-            ///   - thumbUrl:
-            ///   - version:
+            ///   - number: That version's number.
+            ///   - pageUrl: A page (HTML): where it opens, sandboxed.
+            ///   - renditions: Every file of that version (the original, thumbnail, poster, proxy, waveform…), each with its sha256 for caches.
+            ///   - thumbUrl: A screen-sized image to show: the image itself, or a video's poster.
+            ///   - version: The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
             internal init(
                 id: Components.Schemas.FileId? = nil,
                 kind: Swift.String? = nil,
+                main: Components.Schemas.Rendition? = nil,
                 name: Swift.String? = nil,
+                number: Swift.Int32? = nil,
+                pageUrl: Swift.String? = nil,
+                renditions: [Components.Schemas.Rendition]? = nil,
                 thumbUrl: Swift.String? = nil,
                 version: Components.Schemas.FileVersionId? = nil
             ) {
                 self.id = id
                 self.kind = kind
+                self.main = main
                 self.name = name
+                self.number = number
+                self.pageUrl = pageUrl
+                self.renditions = renditions
                 self.thumbUrl = thumbUrl
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case kind
+                case main
                 case name
+                case number
+                case pageUrl
+                case renditions
                 case thumbUrl
                 case version
             }
@@ -13709,22 +13961,30 @@ extension Components {
         internal struct ListFilePostsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListFilePostsResponse/filePosts`.
             internal var filePosts: [Components.Schemas.FilePost]?
+            /// The summaries of everything they link: authors, the files and what the posts name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListFilePostsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
             /// - Remark: Generated from `#/components/schemas/ListFilePostsResponse/page`.
             internal var page: Components.Schemas.PageInfo?
             /// Creates a new `ListFilePostsResponse`.
             ///
             /// - Parameters:
             ///   - filePosts:
+            ///   - linked: The summaries of everything they link: authors, the files and what the posts name.
             ///   - page:
             internal init(
                 filePosts: [Components.Schemas.FilePost]? = nil,
+                linked: Components.Schemas.Linked? = nil,
                 page: Components.Schemas.PageInfo? = nil
             ) {
                 self.filePosts = filePosts
+                self.linked = linked
                 self.page = page
             }
             internal enum CodingKeys: String, CodingKey {
                 case filePosts
+                case linked
                 case page
             }
         }
@@ -13927,6 +14187,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListInboxResponse`.
         internal struct ListInboxResponse: Codable, Hashable, Sendable {
+            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListInboxResponse/activity`.
+            internal var activity: [Components.Schemas.PostActivity]?
             /// - Remark: Generated from `#/components/schemas/ListInboxResponse/items`.
             internal var items: [Components.Schemas.InboxItem]?
             /// the summaries of everything they link, once each
@@ -13942,22 +14206,26 @@ extension Components {
             /// Creates a new `ListInboxResponse`.
             ///
             /// - Parameters:
+            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
             ///   - items:
             ///   - linked: the summaries of everything they link, once each
             ///   - page:
             ///   - unread: Unread items in your inbox, in every workspace.
             internal init(
+                activity: [Components.Schemas.PostActivity]? = nil,
                 items: [Components.Schemas.InboxItem]? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 page: Components.Schemas.PageInfo? = nil,
                 unread: Swift.Int32? = nil
             ) {
+                self.activity = activity
                 self.items = items
                 self.linked = linked
                 self.page = page
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case activity
                 case items
                 case linked
                 case page
@@ -14148,6 +14416,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListMembersResponse`.
         internal struct ListMembersResponse: Codable, Hashable, Sendable {
+            /// The summaries of who they link: an agent session's parent, when it isn't listed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListMembersResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
             /// - Remark: Generated from `#/components/schemas/ListMembersResponse/members`.
             internal var members: [Components.Schemas.Member]?
             /// - Remark: Generated from `#/components/schemas/ListMembersResponse/page`.
@@ -14155,16 +14427,20 @@ extension Components {
             /// Creates a new `ListMembersResponse`.
             ///
             /// - Parameters:
+            ///   - linked: The summaries of who they link: an agent session's parent, when it isn't listed.
             ///   - members:
             ///   - page:
             internal init(
+                linked: Components.Schemas.Linked? = nil,
                 members: [Components.Schemas.Member]? = nil,
                 page: Components.Schemas.PageInfo? = nil
             ) {
+                self.linked = linked
                 self.members = members
                 self.page = page
             }
             internal enum CodingKeys: String, CodingKey {
+                case linked
                 case members
                 case page
             }
@@ -14296,6 +14572,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListNeedsYouResponse`.
         internal struct ListNeedsYouResponse: Codable, Hashable, Sendable {
+            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListNeedsYouResponse/activity`.
+            internal var activity: [Components.Schemas.PostActivity]?
             /// - Remark: Generated from `#/components/schemas/ListNeedsYouResponse/items`.
             internal var items: [Components.Schemas.NeedsYouItem]?
             /// the summaries of everything they link, once each
@@ -14305,16 +14585,20 @@ extension Components {
             /// Creates a new `ListNeedsYouResponse`.
             ///
             /// - Parameters:
+            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
             ///   - items:
             ///   - linked: the summaries of everything they link, once each
             internal init(
+                activity: [Components.Schemas.PostActivity]? = nil,
                 items: [Components.Schemas.NeedsYouItem]? = nil,
                 linked: Components.Schemas.Linked? = nil
             ) {
+                self.activity = activity
                 self.items = items
                 self.linked = linked
             }
             internal enum CodingKeys: String, CodingKey {
+                case activity
                 case items
                 case linked
             }
@@ -18688,6 +18972,10 @@ extension Components {
             internal var editedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/id`.
             internal var id: Components.Schemas.PostId?
+            /// Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/item`.
+            internal var item: Components.Schemas.ObjectId?
             /// the computer an agent posted from
             ///
             /// - Remark: Generated from `#/components/schemas/Post/machine`.
@@ -18710,6 +18998,7 @@ extension Components {
             ///   - createdAt:
             ///   - editedAt:
             ///   - id:
+            ///   - item: Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
             ///   - machine: the computer an agent posted from
             ///   - replyTo:
             ///   - sideOf: in that post's side thread
@@ -18722,6 +19011,7 @@ extension Components {
                 createdAt: Foundation.Date? = nil,
                 editedAt: Foundation.Date? = nil,
                 id: Components.Schemas.PostId? = nil,
+                item: Components.Schemas.ObjectId? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 replyTo: Components.Schemas.PostId? = nil,
                 sideOf: Components.Schemas.PostId? = nil,
@@ -18734,6 +19024,7 @@ extension Components {
                 self.createdAt = createdAt
                 self.editedAt = editedAt
                 self.id = id
+                self.item = item
                 self.machine = machine
                 self.replyTo = replyTo
                 self.sideOf = sideOf
@@ -18747,6 +19038,7 @@ extension Components {
                 case createdAt
                 case editedAt
                 case id
+                case item
                 case machine
                 case replyTo
                 case sideOf
@@ -22229,6 +22521,10 @@ extension Components {
             internal var client: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/folder`.
             internal var folder: Swift.String?
+            /// what its client reads as: Codex CLI, Claude Code
+            ///
+            /// - Remark: Generated from `#/components/schemas/Spawn/label`.
+            internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/machine`.
             internal var machine: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/Spawn/note`.
@@ -22243,6 +22539,7 @@ extension Components {
             ///   - agent:
             ///   - client:
             ///   - folder:
+            ///   - label: what its client reads as: Codex CLI, Claude Code
             ///   - machine:
             ///   - note:
             ///   - state:
@@ -22251,6 +22548,7 @@ extension Components {
                 agent: Components.Schemas.MemberId? = nil,
                 client: Swift.String? = nil,
                 folder: Swift.String? = nil,
+                label: Swift.String? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 note: Swift.String? = nil,
                 state: Components.Schemas.SpawnState? = nil,
@@ -22259,6 +22557,7 @@ extension Components {
                 self.agent = agent
                 self.client = client
                 self.folder = folder
+                self.label = label
                 self.machine = machine
                 self.note = note
                 self.state = state
@@ -22268,13 +22567,14 @@ extension Components {
                 case agent
                 case client
                 case folder
+                case label
                 case machine
                 case note
                 case state
                 case task
             }
         }
-        /// Known values: STATE_UNSPECIFIED, STATE_SPAWNING, STATE_READY, STATE_FAILED, STATE_DESPAWNED
+        /// Known values: STATE_UNSPECIFIED, STATE_SPAWNING, STATE_READY, STATE_FAILED, STATE_DESPAWNED, STATE_SETUP
         ///
         /// - Remark: Generated from `#/components/schemas/SpawnState`.
         internal typealias SpawnState = Swift.String
@@ -23490,6 +23790,10 @@ extension Components {
             internal var replies: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Thread/startedBy`.
             internal var startedBy: Components.Schemas.MemberId?
+            /// A folder or file on a machine that posts into it whenever it changes: its row's folder line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Thread/sync`.
+            internal var sync: Components.Schemas.ThreadSync?
             /// - Remark: Generated from `#/components/schemas/Thread/title`.
             internal var title: Swift.String?
             /// posts from others you haven't read
@@ -23512,6 +23816,7 @@ extension Components {
             ///   - readThrough: the last post you've read: open at the one after
             ///   - replies:
             ///   - startedBy:
+            ///   - sync: A folder or file on a machine that posts into it whenever it changes: its row's folder line.
             ///   - title:
             ///   - unread: posts from others you haven't read
             internal init(
@@ -23528,6 +23833,7 @@ extension Components {
                 readThrough: Components.Schemas.PostId? = nil,
                 replies: Swift.Int32? = nil,
                 startedBy: Components.Schemas.MemberId? = nil,
+                sync: Components.Schemas.ThreadSync? = nil,
                 title: Swift.String? = nil,
                 unread: Swift.Int32? = nil
             ) {
@@ -23544,6 +23850,7 @@ extension Components {
                 self.readThrough = readThrough
                 self.replies = replies
                 self.startedBy = startedBy
+                self.sync = sync
                 self.title = title
                 self.unread = unread
             }
@@ -23561,6 +23868,7 @@ extension Components {
                 case readThrough
                 case replies
                 case startedBy
+                case sync
                 case title
                 case unread
             }
@@ -23691,6 +23999,39 @@ extension Components {
                 case channel
                 case id
                 case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThreadSync`.
+        internal struct ThreadSync: Codable, Hashable, Sendable {
+            /// Stopping it: DeleteSync.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadSync/id`.
+            internal var id: Components.Schemas.SyncId?
+            /// The folder or file, inside the machine's watched folder.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadSync/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ThreadSync/paused`.
+            internal var paused: Swift.Bool?
+            /// Creates a new `ThreadSync`.
+            ///
+            /// - Parameters:
+            ///   - id: Stopping it: DeleteSync.
+            ///   - path: The folder or file, inside the machine's watched folder.
+            ///   - paused:
+            internal init(
+                id: Components.Schemas.SyncId? = nil,
+                path: Swift.String? = nil,
+                paused: Swift.Bool? = nil
+            ) {
+                self.id = id
+                self.path = path
+                self.paused = paused
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case path
+                case paused
             }
         }
         /// What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.
