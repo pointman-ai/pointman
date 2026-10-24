@@ -1,6 +1,6 @@
 """The OpenAPI of the calls from the .proto files (TYPES-4, docs/dev/types.md): each implemented call's path and method
 from its doors, and each message as the JSON schema of its protobuf standard JSON, so the apps' Swift client is
-generated from the same files (TYPES-11). Served at /next/openapi.json until the switch."""
+generated from the same files (TYPES-11). Served at /v1/openapi.json since the switch (TYPES-12)."""
 
 from __future__ import annotations
 

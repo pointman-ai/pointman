@@ -258,6 +258,18 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
         "work": {"title": "x"}, "epic": {"value": "epic_" + ok(c.get(f"{NEXT}/epics/GTM-1", headers=james))[
             "epic"]["id"]["value"].split("_")[1]}}})
     assert r.status_code == 400 and "another project" in r.text
+    # an id names its level's item: a task's needs naming an epic, a project's own item as an epic (typesmcp, [20645])
+    epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"key": "MB"}, "epic": {"work": {"title": "m"}}}),
+              201)["epic"]["id"]["value"].split("_")[1]
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "needs": [{"task": {"value": f"task_{epic}"}}]}}})
+    assert r.status_code == 404 and "no such task" in r.text
+    pid = ok(c.get(f"{NEXT}/projects/MB", headers=james))["project"]["id"]["value"].split("_")[1]
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x"}, "epic": {"value": f"epic_{pid}"}}})
+    assert r.status_code == 404 and "no such epic" in r.text
+    ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "needs": [{"epic": {"value": f"epic_{epic}"}}]}, "epic": {"value": f"epic_{epic}"}}}), 201)
     # a node changes nothing; a guest reads but doesn't write
     assert c.post(f"{NEXT}/tasks", headers=env["mac"], json={"project": {"key": "MB"}, "task": {
         "work": {"title": "x"}}}).status_code == 403
@@ -273,7 +285,7 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
 
 
 def test_the_openapi_has_projects_calls(env):  # noqa: F811
-    d = env["client"].get("/next/openapi.json").json()
+    d = env["client"].get("/v1/openapi.json").json()
     assert {"/v1/workspaces/{workspace}/tasks/{task}:transition", "/v1/workspaces/{workspace}/moves/{move}:undo",
             "/v1/workspaces/{workspace}/projects/{project}/file", "/v1/workspaces/{workspace}/workspaceFile"} <= \
         set(d["paths"])
