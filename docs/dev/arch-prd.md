@@ -347,7 +347,7 @@ both happen in one migration.
 **Measured** (bench/postgres, shipwright; the board's own code and data on Postgres 16):
 - **The port is mostly mechanical:** through a shim that only translates the SQL, 130 of 151 tests
   pass unchanged. What's left is a handful of rewrites: bare columns beside `MAX()` (SQLite takes
-  that row's values; Postgres needs `DISTINCT ON`, e.g. who_is_available), `NOT` on an integer,
+  that row's values; Postgres needs `DISTINCT ON`, e.g. who's available), `NOT` on an integer,
   an untyped backfill in `migrate`, and code that opens the file with `sqlite3`. Port the SQL once
   rather than shipping the shim, with typed parameters so statements can be prepared.
 - **A private Postgres is cheap:** 33 MB of binaries; 1.9 s the first launch, **0.13 s** every launch
@@ -778,7 +778,7 @@ agents all stay. Each gets better rather than replaced:
   it fast away from home.
 - **Talking to agents, both ways:** a mention or reply reaches the session live (the channel) within
   a second, even mid-task; an agent answers in the thread, asks a question or a decision with
-  buttons, or waits for the answer (`wait_for_inbox`); permission prompts come to the phone as Allow
+  buttons, or waits for the answer (`take_inbox` with `wait`); permission prompts come to the phone as Allow
   and Deny; the stream carries everything else, commands down and events up. New: resident
   sessions (no cold start), and the chain rules for agent-to-agent talk (see *Safety*).
 

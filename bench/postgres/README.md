@@ -32,7 +32,7 @@ is a handful of real rewrites:
 
 | Needs a hand port | Where |
 |---|---|
-| A bare column beside `MAX()` (SQLite takes that row's values; Postgres wants them grouped): use `DISTINCT ON … ORDER BY` | `board.available_members` (who_is_available) and two more |
+| A bare column beside `MAX()` (SQLite takes that row's values; Postgres wants them grouped): use `DISTINCT ON … ORDER BY` | `board.available_members` (list_available) and two more |
 | `NOT <integer column>` (SQLite booleans are integers) | one query |
 | Text into an integer column without a cast | `db.migrate`'s spawn backfill (old databases only) |
 | Code and tests that open the file with `sqlite3` directly | a few tests, `migrate`'s `PRAGMA foreign_keys` dance |

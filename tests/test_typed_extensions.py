@@ -1,7 +1,7 @@
 """Extensions' calls from extensions_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes:
 the catalogue's packages, the workspace's extensions (installed on nodes, approved, taken out), its MCP servers as a
 resource of their own, sign-ins, and what agents are given. Owners and admins and the workspace's nodes change them;
-agents install and uninstall what the catalogue has, and ask for an MCP server as request_access does (TYPES-7)."""
+agents install and uninstall what the catalogue has, and ask for an MCP server (ask_mcp_server: TYPES-7)."""
 
 import pytest
 

@@ -10,8 +10,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness import POSTING, post_words  # noqa: E402
 
 RESULTS = Path(__file__).resolve().parents[2] / "bench" / "results"
 WORK = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -35,16 +39,16 @@ def score(transcript: Path) -> dict:
     helpers, mentions, first, edits_before, despawns = {}, [], None, 0, 0
     for i, c in enumerate(calls):
         name = c["name"].replace("mcp__message-board__", "mb:")
-        text = ((c.get("input") or {}).get("text") or "").strip()
-        if name == "mb:post_message" and text.startswith("/spawn"):
-            ok = re.search(r"Spawning @([a-z0-9_-]+)", results.get(c["id"], ""))
+        text = post_words(c.get("input") or {})
+        if name in POSTING and text.startswith("/spawn"):   # its card answers: Spawning **name** (or Bringing)
+            ok = re.search(r"(?:Spawning|Bringing) \*\*([a-z0-9_-]+)\*\*", results.get(c["id"], ""))
             if ok:
                 helpers[ok.group(1)] = {"task": "\n" in text and bool(text.split("\n", 1)[1].strip()),
                                         "chars": len(text.split("\n", 1)[1]) if "\n" in text else 0}
                 first = i if first is None else first
-        elif name == "mb:post_message" and text.startswith("/despawn"):
+        elif name in POSTING and text.startswith("/despawn"):
             despawns += 1
-        elif name == "mb:post_message":
+        elif name in POSTING:
             mentions.append(text)
         if first is None and name in WORK:
             edits_before += 1

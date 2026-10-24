@@ -100,7 +100,7 @@ def test_a_post_the_channel_never_confirms_goes_back(world):
     assert board.channel_offered(conn, mid) == {}
     assert board.channel_note(conn, mid, [msg["id"]], [msg["id"]], []) == []
     assert conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0] == cursor
-    # taken some other way meanwhile (check_inbox, core's waker): a channel from before doesn't hand it over
+    # taken some other way meanwhile (take_inbox, core's waker): a channel from before doesn't hand it over
     board.advance_inbox(conn, mid, msg["id"])
     assert poll(http, claude, cursor).json()["items"] == []
     conn.close()

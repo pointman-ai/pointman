@@ -226,7 +226,7 @@ Any camera a node can see: built-in ones, USB webcams, a camera in USB streaming
 capture cards. It captures with `ffmpeg` (`avfoundation` on macOS, `v4l2` on Linux), which nodes already
 need for media. Rust, `runtime = "binary"`, released like rota.
 
-- **Commands** (`run_on_machine`; agents and people):
+- **Commands** (`create_job`; agents and people):
 
   | Kind | Params | What |
   |---|---|---|

@@ -206,7 +206,7 @@ def alert(conn, item_id: int, members: list[int]) -> int | None:
     handles = " ".join("@" + board.member(conn, m)["handle"] for m in members)
     why = f": {closed_words(needs)}" if needs else ""        # a Todo task that waits on nothing (MB-534)
     text = (f"{handles} **{ref}** is ready{why}. Move it to {first.get('active', 'In progress')}, "
-            f"pass task_id=\"{ref}\" on your posts about it, and move it to {finish}.")
+            f"pass task=\"{ref}\" on your posts about it, and move it to {finish}.")
     meta = {"ready": {"item": f"item_{x['id']}", "for": members}}
     had = x["thread_id"]
     thread = pj.thread_for(conn, x, me, first=text, meta=meta)     # (new: the alert is its first post)
