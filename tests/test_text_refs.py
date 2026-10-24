@@ -1,63 +1,90 @@
 """References in text (text_refs.py, docs/dev/references.md; MB-613): found when a post is written or edited, stored
-as UTF-16 spans, and sent with the post as Refs."""
+as UTF-16 spans, and sent with the post as TextRefs beside it (PostActivity.refs), their summaries in Linked."""
+
+import json
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_replies import ok, say, start
+
+W = "/v1/workspaces/ws_1"
+
+
+def project(c, who) -> dict:
+    return ok(c.post(f"{W}/projects", headers=who, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}),
+              201)["project"]
+
+
+def task(c, who, title, **work) -> dict:
+    return ok(c.post(f"{W}/tasks", headers=who, json={"project": {"key": "MB"},
+                                                      "task": {"work": {"title": title, **work}}}), 201)["task"]
+
+
+def read(c, who, post) -> dict:
+    """GetPost: the post, what's around it (its refs) and Linked."""
+    return ok(c.get(f"{W}/posts/{post['id']['value']}", headers=who))
+
+
+def edit(c, who, post, words) -> dict:
+    return ok(c.patch(f"{W}/posts/{post['id']['value']}", json={"blocks": [{"text": {"markdown": words}}]},
+                      headers=who))["post"]
+
+
+def kind(ref) -> str | None:
+    """What a ref names: its object's kind (task, member, post, url…), none when it shows only what was written."""
+    return next(iter(ref["object"]), None) if "object" in ref else None
 
 
 def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    task = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Voice picker", "parent": "MB"},
-                  headers=james).json()
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Refs", "text": "start"},
-               headers=scene).json()
-    first = t["id"].replace("thr", "post")
-    n = first[5:]
-    post_at = f"pointman://thread/{t['id'][4:]}?post={n}"
-    text = (f"🎙 @scene {task['ref']} needs {post_at}, see [the plan](pointman://item/{task['ref']}) and "
-            f"https://github.com/pointman-ai/pointman/pull/42. Not `MB-99` or {task['ref'][:-1]}999 or @nobody, "
+    project(c, james)
+    voice = task(c, james, "Voice picker")
+    ref = voice["ref"]
+    t = start(c, scene, "Refs", "start")
+    n = t["id"]["value"][4:]
+    post_at = f"pointman://thread/{n}?post={n}"
+    text = (f"🎙 @scene {ref} needs {post_at}, see [the plan](pointman://item/{ref}) and "
+            f"https://github.com/pointman-ai/pointman/pull/42. Not `MB-99` or {ref[:-1]}999 or @nobody, "
             f"and [{n}] is a list's citation: three digits at least make a post number.")
-    p = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": text}, headers=james).json()
-    got = next(x for x in c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
-               if x["id"] == p["id"])
-    said = [(r["written"], r["ref"]["kind"]) for r in got["refs"]]
-    assert said == [("@scene", "agent"), (task["ref"], "item"), (post_at, "post"),
-                    (f"[the plan](pointman://item/{task['ref']})", "item"),
-                    ("https://github.com/pointman-ai/pointman/pull/42", "link")], said
+    p = say(c, james, t["id"], text)
+    got = read(c, james, p)
+    refs = got["activity"]["refs"]
+    said = [(r["written"], kind(r)) for r in refs]
+    assert said == [("@scene", "member"), (ref, "task"), (post_at, "post"),
+                    (f"[the plan](pointman://item/{ref})", "task"),
+                    ("https://github.com/pointman-ai/pointman/pull/42", "url")], said
+    assert all(r["block"] == p["blocks"][0]["id"] and r["state"] == "STATE_OPEN" for r in refs)
     # spans count UTF-16, so the emoji at the start (two units) moves them all by one more than its one code point
-    assert got["refs"][0]["at"] == [3, 9] and text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
-    assert got["refs"][1]["ref"]["label"] == f"{task['ref']} · Voice picker"
-    assert got["refs"][2]["ref"]["url"] == f"pointman://thread/{t['id'][4:]}?post={n}"
-    assert got["refs"][4]["ref"]["label"] == "pointman-ai/pointman#42"
+    assert (refs[0]["start"], refs[0]["end"]) == (3, 9)
+    assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
+    assert refs[1]["object"] == {"task": voice["id"]}
+    assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
+    assert refs[2]["object"] == {"post": {"value": f"post_{n}"}}
+    assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
     # an edit finds them again
-    c.patch(f"/v1/workspaces/ws_1/posts/{p['id']}", json={"text": "now only @scene"}, headers=james)
-    got = next(x for x in c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
-               if x["id"] == p["id"])
-    assert [(r["at"], r["written"]) for r in got["refs"]] == [([9, 15], "@scene")]
+    edit(c, james, p, "now only @scene")
+    assert [(r["start"], r["end"], r["written"]) for r in read(c, james, p)["activity"]["refs"]] == [(9, 15, "@scene")]
 
 
 def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
     from messageboard.server import db, text_refs
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    a = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "First", "parent": "MB"}, headers=james).json()
-    b = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Second", "parent": "MB",
-                                                   "body": f"after {a['ref']}, ask @scene"}, headers=james).json()
-    got = c.get(f"/v1/workspaces/ws_1/items/{b['ref']}", headers=james).json()
-    assert [(r["written"], r["ref"]["kind"]) for r in got["body_refs"]] == [(a["ref"], "item"), ("@scene", "agent")]
-    c.patch(f"/v1/workspaces/ws_1/items/{b['ref']}", json={"body": "nothing now"}, headers=james)
-    assert c.get(f"/v1/workspaces/ws_1/items/{b['ref']}", headers=james).json()["body_refs"] == []
+    project(c, james)
+    a = task(c, james, "First")
+    b = task(c, james, "Second", body=f"after {a['ref']}, ask @scene")
+
+    def body_refs() -> list[dict]:
+        return ok(c.get(f"{W}/tasks/{b['ref']}", headers=james))["task"]["work"].get("bodyRefs", [])
+
+    assert [(r["written"], kind(r)) for r in body_refs()] == [(a["ref"], "task"), ("@scene", "member")]
+    assert body_refs()[0]["object"] == {"task": a["id"]} and "block" not in body_refs()[0]   # a body has no blocks
+    ok(c.patch(f"{W}/tasks/{b['ref']}", json={"changes": {"work": {"body": "nothing now"}}}, headers=james))
+    assert body_refs() == []
     # a post from before references were found: none until the backfill reaches it, then its own
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Old", "text": f"see {a['ref']}"},
-               headers=scene).json()
+    t = start(c, scene, "Old", f"see {a['ref']}")
     conn = db.connect(env["data"] / "board.db")
     try:
-        pid = int(t["id"][4:])
+        pid = int(t["id"]["value"][4:])
         conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
         conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
         assert text_refs.backfill(conn) >= 1
@@ -71,29 +98,32 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
 
 def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  # noqa: F811
     """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM's post, thread or a deleted channel
-    gives someone outside it only what was written: no title, no address."""
+    gives someone outside it only what was written: no object, no summary."""
     c, james, editor = env["client"], env["james"], env["editor"]
-    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
-    secret = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "Salary talk",
-                                                                               "text": "between us"},
-                    headers=james).json()
-    gone = c.post("/v1/workspaces/ws_1/channels", json={"name": "old-room"}, headers=james).json()
-    assert c.delete(f"/v1/workspaces/ws_1/channels/{gone['id']}", headers=james).status_code == 204
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    tid = secret["id"][4:]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    secret = start(c, james, "Salary talk", "between us", channel=dm)
+    gone = ok(c.post(f"{W}/channels", json={"name": "old-room"}, headers=james), 201)["channel"]["id"]["value"]
+    assert ok(c.delete(f"{W}/channels/{gone}", headers=james)) == {}
+    tid = secret["id"]["value"][4:]
     text = f"as I said in pointman://thread/{tid}?post={tid} and pointman://thread/{tid}, ask in #old-room"
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Pay", "text": text},
-               headers=james).json()
-    read = lambda who: c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=who).json()["items"][0]["refs"]  # noqa: E731
-    outside = read(editor)
-    assert [(r["ref"]["kind"], r["ref"]["state"]) for r in outside][:2] == [("post", "no_access"), ("thread", "no_access")]
-    assert all(r["ref"]["url"] == "" and "Salary" not in r["ref"]["label"] for r in outside[:2]), outside
-    assert outside[0]["ref"]["label"] == f"pointman://thread/{tid}?post={tid}"
-    inside = read(james)
-    assert [(r["ref"]["state"], "Salary" in r["ref"]["label"]) for r in inside[:2]] == [("open", True), ("open", True)]
+    t = start(c, james, "Pay", text)
+
+    def read_as(who) -> tuple[list[dict], dict]:
+        body = ok(c.get(f"{W}/posts", params={"thread": t["id"]["value"]}, headers=who))
+        return body["activity"][0]["refs"], body
+
+    outside, body = read_as(editor)
+    assert [(r["written"], r["state"]) for r in outside][:2] == [
+        (f"pointman://thread/{tid}?post={tid}", "STATE_NO_ACCESS"), (f"pointman://thread/{tid}", "STATE_NO_ACCESS")]
+    assert all("object" not in r for r in outside[:2]), outside
+    assert "Salary" not in json.dumps(body) and "between us" not in json.dumps(body)
+    inside, body = read_as(james)
+    assert [(kind(r), r["state"]) for r in inside[:2]] == [("post", "STATE_OPEN"), ("thread", "STATE_OPEN")]
+    assert inside[1]["object"] == {"thread": secret["id"]}
+    assert "Salary talk" in {x["title"] for x in body["linked"]["threads"]}
+    assert "between us" in {x["preview"] for x in body["linked"]["posts"]}
     # a deleted channel's name still matches its old name only while it's there: a ref to it isn't open
-    assert all(r["ref"]["state"] != "open" for r in inside if r["ref"]["kind"] == "channel")
+    assert all(r["state"] != "STATE_OPEN" for r in inside if kind(r) == "channel")
 
 
 def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
@@ -101,38 +131,32 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     post is about its task_id's task and every task its text names, once each: each lists and counts it, and the
     post carries them all. An edit moves them; a DM's post names a task without being listed on it."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    a, b, d = (c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": t, "parent": "MB"},
-                      headers=james).json() for t in ("Voice picker", "Sign-in", "Docs"))
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Work", "text": "start"},
-               headers=scene).json()
-    p = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene,
-               json={"text": f"{b['ref']} needs {a['ref']} first, then {b['ref']} again", "item": d["ref"]}).json()
+    project(c, james)
+    a, b, d = (task(c, james, t) for t in ("Voice picker", "Sign-in", "Docs"))
+    t = start(c, scene, "Work", "start")
+    words = f"{b['ref']} needs {a['ref']} first, then {b['ref']} again"
+    p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": t["id"], "blocks": [{"text": {"markdown": words}}],
+                                                     "task": {"ref": d["ref"]}}), 201)["post"]
 
     def post() -> dict:
-        return next(x for x in c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
-                    if x["id"] == p["id"])
+        return read(c, james, p)["post"]
 
-    def listed(task) -> list[str]:
-        return [x["post"]["id"] for x in c.get(f"/v1/workspaces/ws_1/items/{task['ref']}/posts?elsewhere=true",
-                                               headers=james).json()["items"]]
+    def listed(x) -> list[str]:
+        about = ok(c.get(f"{W}/posts", params={"task": x["ref"], "elsewhere": "true"}, headers=james))
+        return [y["id"]["value"] for y in about.get("posts", [])]
 
-    def count(task) -> int:
-        return c.get(f"/v1/workspaces/ws_1/items/{task['ref']}", headers=james).json()["post_count"]
+    def count(x) -> int:
+        return ok(c.get(f"{W}/tasks/{x['ref']}", headers=james))["task"]["work"].get("postCount", 0)
 
     got = post()
-    assert [i["ref"] for i in got["items"]] == [d["ref"], b["ref"], a["ref"]], got["items"]
-    assert got["item"]["ref"] == d["ref"]                     # older apps' one, as before
-    assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
+    assert got["about"] == [{"task": x["id"]} for x in (d, b, a)], got["about"]
+    assert got["item"] == {"task": d["id"]}                     # the one it carries
+    assert all(listed(x) == [p["id"]["value"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that
-    c.patch(f"/v1/workspaces/ws_1/posts/{p['id']}", json={"text": f"only {a['ref']} and {d['ref']} now"},
-            headers=scene)
-    assert [i["ref"] for i in post()["items"]] == [d["ref"], a["ref"]]
+    edit(c, scene, p, f"only {a['ref']} and {d['ref']} now")
+    assert post()["about"] == [{"task": x["id"]} for x in (d, a)]
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
-    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
-    c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "Aside", "text": f"about {b['ref']}"},
-           headers=james)
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    start(c, james, "Aside", f"about {b['ref']}", channel=dm)
     assert (listed(b), count(b)) == ([], 0)
