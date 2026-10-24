@@ -499,77 +499,89 @@ def upload(c, headers, data: bytes, ws="ws_1", mime="image/png") -> dict:
     return last
 
 
+def files_block(*fids) -> dict:
+    """A post's files block showing these files."""
+    return {"files": {"files": [{"file": {"value": f}} for f in fids]}}
+
+
 def test_files_uploads_and_posting_them(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     data = png()
     up = upload(c, james, data)
     # the same bytes again: nothing to send
-    assert c.post("/v1/workspaces/ws_1/uploads", json={"sha256": up["sha256"], "size": len(data)},
-                  headers=james).json()["done"]
-    f = c.post("/v1/workspaces/ws_1/files", json={"name": "loft.png", "caption": "first light",
-               "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]},
-               headers={**james, "Idempotency-Key": "f1"})
-    assert f.status_code == 201
-    f = f.json()
-    assert f["id"].startswith("file_") and f["kind"] == "image" and f["name"] == "loft.png" and f["project"] == "board"
+    assert ok(c.post("/v1/workspaces/ws_1/uploads", json={"sha256": up["sha256"], "size": str(len(data))},
+                     headers=james), 201)["upload"]["done"]
+    body = {"name": "loft.png", "caption": "first light", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}],
+            "requestId": "f1"}
+    made = c.post("/v1/workspaces/ws_1/files", json=body, headers=james)
+    assert made.status_code == 201
+    f = made.json()["file"]
+    fid = f["id"]["value"]
+    me = made.json()["linked"]["members"][0]
+    assert fid.startswith("file_") and "image" in f and f["name"] == "loft.png" and f["project"] == "board"
     r = f["latest"]["renditions"][0]
-    assert r["role"] == "image" and r["mime"] == "image/png" and r["size"] == len(data) and r["sha256"] == up["sha256"]
-    assert f["latest"]["caption"] == "first light" and f["latest"]["by"] == "james" and len(f["versions"]) == 1
+    assert r["role"] == "image" and r["mime"] == "image/png" and r["size"] == str(len(data))
+    assert r["sha256"] == up["sha256"]
+    assert f["latest"]["caption"] == "first light" and me["handle"] == "james" and f["latest"]["by"] == me["id"]
+    assert len(f["versions"]) == 1
     assert c.get(r["url"]).content == data
-    # a retry with the same key is the same file
-    assert c.post("/v1/workspaces/ws_1/files", json={"name": "loft.png", "renditions": [{"sha256": up["sha256"],
-                  "name": "loft.png"}]}, headers={**james, "Idempotency-Key": "f1"}).json()["id"] == f["id"]
+    # a retry with the same request id is the same file
+    assert ok(c.post("/v1/workspaces/ws_1/files", json=body, headers=james), 201)["file"]["id"] == f["id"]
     # not posted yet: only its uploader sees it
-    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=scene).status_code == 404
-    assert f["id"] not in {x["id"] for x in c.get("/v1/workspaces/ws_1/files", headers=scene).json()["items"]}
+    assert c.get(f"/v1/workspaces/ws_1/files/{fid}", headers=scene).status_code == 404
+    assert f["id"] not in [x["id"] for x in ok(c.get("/v1/workspaces/ws_1/files", headers=scene)).get("files", [])]
     # in a DM, its two members see it; posted in a channel, everyone does
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "Look", "files": [f["id"]]},
-               headers=james).json()
-    post = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene).json()["items"][0]
-    assert [x["id"] for x in post["files"]] == [f["id"]] and post["text"] == ""
-    shown = post["files"][0]
-    assert shown["kind"] == "image" and shown["size"] == len(data) and shown["thumb_url"].endswith("&w=640")
-    assert shown["name"] == "loft.png" and shown["number"] == 1 and shown["url"].startswith("/media/")
-    assert [(r["role"], r["sha256"], r["size"]) for r in shown["renditions"]] == [("image", up["sha256"], len(data))]
-    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=scene).json()["name"] == "loft.png"
-    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=editor).status_code == 404
+    dm = next(ch for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=james))["channels"]
+              if ch["kind"] == "KIND_DM")
+    t = ok(c.post("/v1/workspaces/ws_1/threads", json={"channel": dm["id"], "title": "Look",
+                                                       "blocks": [files_block(fid)]}, headers=james), 201)
+    listed = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": t["thread"]["id"]["value"]}, headers=scene))
+    post = listed["posts"][0]
+    assert [x["file"]["value"] for b in post["blocks"] if "files" in b for x in b["files"]["files"]] == [fid]
+    assert text_of(post) == ""
+    (shown,) = listed["linked"]["files"]
+    assert shown["id"] == f["id"] and shown["kind"] == "image" and shown["main"]["size"] == str(len(data))
+    assert shown["thumbUrl"].endswith("&w=640")
+    assert shown["name"] == "loft.png" and shown["number"] == 1 and shown["main"]["url"].startswith("/media/")
+    assert [(r["role"], r["sha256"], r["size"]) for r in shown["renditions"]] == [("image", up["sha256"],
+                                                                                   str(len(data)))]
+    assert ok(c.get(f"/v1/workspaces/ws_1/files/{fid}", headers=scene))["file"]["name"] == "loft.png"
+    assert c.get(f"/v1/workspaces/ws_1/files/{fid}", headers=editor).status_code == 404
     # nobody attaches a file they can't see
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    assert c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "x", "files": [f["id"]]},
+    general = {"value": general_id(c, james)}
+    assert c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "x", "blocks": [files_block(fid)]},
                   headers=editor).status_code == 404
-    c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "v1",
-           "files": [f["id"]]}, headers=james)
-    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=editor).status_code == 200
+    new_thread(c, james, "Loft", blocks=[{"text": {"markdown": "v1"}}, files_block(fid)])
+    assert c.get(f"/v1/workspaces/ws_1/files/{fid}", headers=editor).status_code == 200
     # a new version: newest first
     up2 = upload(c, james, png((40, 40, 200)))
-    v2 = c.post(f"/v1/workspaces/ws_1/files/{f['id']}/versions", json={"renditions": [{"sha256": up2["sha256"],
-                "name": "loft.png"}], "caption": "bluer"}, headers=scene).json()
-    assert v2["version_count"] == 2 and [v["number"] for v in v2["versions"]] == [2, 1]
-    assert v2["latest"]["caption"] == "bluer" and v2["latest"]["by"] == "scene"
-    files = c.get("/v1/workspaces/ws_1/files", params={"kind": "image"}, headers=editor).json()["items"]
+    v2 = ok(c.post(f"/v1/workspaces/ws_1/files/{fid}/versions", json={
+        "renditions": [{"sha256": up2["sha256"], "name": "loft.png"}], "caption": "bluer"}, headers=scene), 201)
+    assert v2["file"]["versionCount"] == 2 and [v["number"] for v in v2["file"]["versions"]] == [2, 1]
+    scene_id = ok(c.get("/v1/me", headers=scene))["me"]["id"]
+    assert v2["file"]["latest"]["caption"] == "bluer" and v2["file"]["latest"]["by"] == scene_id
+    files = ok(c.get("/v1/workspaces/ws_1/files", params={"kind": "FILE_KIND_IMAGE"}, headers=editor))["files"]
     assert files[0]["id"] == f["id"] and files[0]["latest"]["number"] == 2
     # bytes that don't match their sha256 are refused, and the upload goes
     import hashlib
 
-    bad = c.post("/v1/workspaces/ws_1/uploads", json={"sha256": hashlib.sha256(b"right").hexdigest(), "size": 5},
-                 headers=james).json()
-    r = c.put(f"/v1/workspaces/ws_1/uploads/{bad['id']}", params={"offset": 0}, content=b"wrong", headers=james)
+    bad = ok(c.post("/v1/workspaces/ws_1/uploads", json={"sha256": hashlib.sha256(b"right").hexdigest(), "size": "5"},
+                    headers=james), 201)["upload"]["id"]["value"]
+    r = c.put(f"/v1/workspaces/ws_1/uploads/{bad}", params={"offset": 0}, content=b"wrong", headers=james)
     assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request"
-    assert c.put(f"/v1/workspaces/ws_1/uploads/{bad['id']}", params={"offset": 0}, content=b"right",
+    assert c.put(f"/v1/workspaces/ws_1/uploads/{bad}", params={"offset": 0}, content=b"right",
                  headers=james).status_code == 404
 
 
 def test_files_stay_in_their_workspace(env):
     c, james = env["client"], env["james"]
-    up = upload(c, james, png())
-    f = c.post("/v1/workspaces/ws_1/files", json={"name": "plan.png", "renditions": [{"sha256": up["sha256"],
-               "name": "plan.png"}]}, headers=james).json()
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Plan", "files": [f["id"]]}, headers=james)
+    data = png()
+    up = upload(c, james, data)
+    f = ok(c.post("/v1/workspaces/ws_1/files", json={"name": "plan.png", "renditions": [{"sha256": up["sha256"],
+              "name": "plan.png"}]}, headers=james), 201)["file"]
+    fid = f["id"]["value"]
+    new_thread(c, james, "Plan", blocks=[files_block(fid)])
     conn = db.connect(env["data"] / "board.db")
     conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
     olive_id = db.ensure_member(conn, "olive", "Olive", "human", None)
@@ -578,26 +590,26 @@ def test_files_stay_in_their_workspace(env):
     acme = conn.execute("INSERT INTO channels (name, kind, created_at, workspace_id) VALUES ('acme', 'channel', 0, 2) "
                         "RETURNING id").fetchone()[0]
     olive = make_token(env["data"], "olive", "member", "human")
-    assert c.get(f"/v1/workspaces/ws_2/files/{f['id']}", headers=olive).status_code == 404
+    assert c.get(f"/v1/workspaces/ws_2/files/{fid}", headers=olive).status_code == 404
     # knowing the hash isn't having the bytes: another workspace sends them itself
-    again = c.post("/v1/workspaces/ws_2/uploads", json={"sha256": up["sha256"], "size": up["size"]},
-                   headers=olive).json()
-    assert not again["done"] and again["via"] == "core"
+    again = ok(c.post("/v1/workspaces/ws_2/uploads", json={"sha256": up["sha256"], "size": str(len(data))},
+                      headers=olive), 201)["upload"]
+    assert not again.get("done") and again["via"] == "VIA_CORE"
     r = c.post("/v1/workspaces/ws_2/files", json={"name": "x", "renditions": [{"sha256": up["sha256"], "name": "x"}]},
                headers=olive)
     assert r.status_code == 400 and "upload" in r.json()["error"]["message"]
     # a pasted link doesn't carry a file across, and nor does its id
-    t = c.post(f"/v1/workspaces/ws_2/channels/ch_{acme}/threads",
-               json={"title": "Look", "text": f"messageboard://asset/{f['id'][5:]}"}, headers=olive).json()
-    assert c.get(f"/v1/workspaces/ws_2/threads/{t['id']}/posts", headers=olive).json()["items"][0]["files"] == []
-    assert c.post(f"/v1/workspaces/ws_2/channels/ch_{acme}/threads", json={"title": "x", "files": [f["id"]]},
-                  headers=olive).status_code == 404
+    t = new_thread(c, olive, "Look", f"messageboard://asset/{fid[5:]}", channel=f"ch_{acme}", ws="ws_2")
+    (post,) = ok(c.get("/v1/workspaces/ws_2/posts", params={"thread": t["id"]["value"]}, headers=olive))["posts"]
+    assert [b for b in post["blocks"] if "files" in b] == []
+    assert c.post("/v1/workspaces/ws_2/threads", json={"channel": {"value": f"ch_{acme}"}, "title": "x",
+                                                       "blocks": [files_block(fid)]}, headers=olive).status_code == 404
     # with the bytes sent, they're the workspace's, and its own file and project
     upload(c, olive, png(), ws="ws_2")
-    mine = c.post("/v1/workspaces/ws_2/files", json={"name": "ours.png", "renditions": [{"sha256": up["sha256"],
-                  "name": "ours.png"}]}, headers=olive).json()
+    mine = ok(c.post("/v1/workspaces/ws_2/files", json={"name": "ours.png", "renditions": [{"sha256": up["sha256"],
+                     "name": "ours.png"}]}, headers=olive), 201)["file"]
     assert mine["project"] == "board-acme"
-    assert c.get(f"/v1/workspaces/ws_1/files/{mine['id']}", headers=james).status_code == 404
+    assert c.get(f"/v1/workspaces/ws_1/files/{mine['id']['value']}", headers=james).status_code == 404
 
 
 class Bucket:
@@ -656,40 +668,43 @@ def test_big_uploads_go_to_the_bucket_staged(env):
     ctx = next(r.app for r in env["app"].routes if getattr(r, "path", "") == "/v1").state.ctx
     real, bucket = ctx.storage, Bucket()
     ctx.storage = bucket
+    uploads = "/v1/workspaces/ws_1/uploads"
     try:
         MiB = 1 << 20
         data = bytes(range(256)) * (20 * MiB // 256)
         sha = hashlib.sha256(data).hexdigest()
+        asked = {"sha256": sha, "size": str(len(data))}
         # the same bytes already stored for another workspace: an upload must not touch them
         bucket.objects[bucket._key(sha)] = data
-        up = c.post("/v1/workspaces/ws_1/uploads", json={"sha256": sha, "size": len(data)}, headers=james).json()
-        assert up["via"] == "bucket" and not up["done"] and up["part_size"] == 8 * MiB
-        assert [(p["number"], p["size"]) for p in up["parts"]] == [(1, 8 * MiB), (2, 8 * MiB), (3, 4 * MiB)]
+        up = ok(c.post(uploads, json=asked, headers=james), 201)["upload"]
+        assert up["via"] == "VIA_BUCKET" and not up.get("done") and up["partSize"] == str(8 * MiB)
+        assert [(p["number"], p["size"]) for p in up["parts"]] == [(1, str(8 * MiB)), (2, str(8 * MiB)),
+                                                                   (3, str(4 * MiB))]
         assert "staging/" in up["parts"][0]["url"]
+        upl = up["id"]["value"]
         mp = next(iter(bucket.uploads))
         parts = bucket.uploads[mp]["parts"]
         parts[1], parts[2] = data[:8 * MiB], data[8 * MiB:16 * MiB]
         # starting again resumes: only the part still to send
-        again = c.post("/v1/workspaces/ws_1/uploads", json={"sha256": sha, "size": len(data)}, headers=james).json()
+        again = ok(c.post(uploads, json=asked, headers=james), 201)["upload"]
         assert again["id"] == up["id"] and [p["number"] for p in again["parts"]] == [3]
-        assert again["received"] == 16 * MiB
-        r = c.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james)
+        assert again["received"] == str(16 * MiB)
+        r = c.post(f"{uploads}/{upl}:complete", headers=james)
         assert r.status_code == 409 and "[3]" in r.json()["error"]["message"]
         # wrong bytes: refused, and the stored blob is as it was
         parts[3] = b"\0" * (4 * MiB)
-        r = c.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james)
+        r = c.post(f"{uploads}/{upl}:complete", headers=james)
         assert r.status_code == 400 and bucket.objects[bucket._key(sha)] == data
         assert not any(k.startswith("staging/") for k in bucket.objects)
         # the right bytes: the workspace has them
-        up = c.post("/v1/workspaces/ws_1/uploads", json={"sha256": sha, "size": len(data)}, headers=james).json()
+        up = ok(c.post(uploads, json=asked, headers=james), 201)["upload"]
         parts = bucket.uploads[next(iter(bucket.uploads))]["parts"]
         for n, at in ((1, 0), (2, 8 * MiB), (3, 16 * MiB)):
             parts[n] = data[at:at + 8 * MiB]
-        done = c.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james).json()
+        done = ok(c.post(f"{uploads}/{up['id']['value']}:complete", headers=james))["upload"]
         assert done["done"] and bucket.objects[bucket._key(sha)] == data
         assert not any(k.startswith("staging/") for k in bucket.objects)
-        assert c.post("/v1/workspaces/ws_1/uploads", json={"sha256": sha, "size": len(data)},
-                      headers=james).json()["done"]
+        assert ok(c.post(uploads, json=asked, headers=james), 201)["upload"]["done"]
     finally:
         ctx.storage = real
 
