@@ -90,12 +90,12 @@ def test_the_post_tools_agents_get(env):  # noqa: F811
 
 
 def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
-    """/next/openapi.json: each call's path and method from its doors, each message as its standard JSON's schema, every
+    """/v1/openapi.json: each call's path and method from its doors, each message as its standard JSON's schema, every
     reference defined, and what protovalidate requires marked required."""
     import json
 
     c = env["client"]
-    r = c.get("/next/openapi.json")
+    r = c.get("/v1/openapi.json")
     assert r.status_code == 200
     d = r.json()
     # (every area's calls are here too: TYPES-5)

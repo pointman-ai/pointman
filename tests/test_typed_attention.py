@@ -310,6 +310,6 @@ def test_the_attention_doors(env):  # noqa: F811
         "CreateEngagement": ("POST", f"{w}/engagements", None, "pointman engagements create"),
         "CloseEngagement": ("POST", f"{w}/engagements/{{engagement}}:close", None, "pointman engagements close"),
     }
-    paths = set(env["client"].get("/next/openapi.json").json()["paths"])
+    paths = set(env["client"].get("/v1/openapi.json").json()["paths"])
     assert {"/v1/workspaces/{workspace}/inbox", "/v1/workspaces/{workspace}/needRecords:acknowledge",
             "/v1/workspaces/{workspace}/engagements/{engagement}:close"} <= paths

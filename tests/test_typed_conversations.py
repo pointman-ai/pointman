@@ -337,7 +337,7 @@ def test_commands(env):  # noqa: F811
 
 
 def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
-    d = env["client"].get("/next/openapi.json").json()
+    d = env["client"].get("/v1/openapi.json").json()
     for path, methods in {
         "/v1/workspaces/{workspace}/channels": {"get", "post"},
         "/v1/workspaces/{workspace}/channels/{channel}": {"get", "patch", "delete"},
