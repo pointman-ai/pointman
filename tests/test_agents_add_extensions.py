@@ -76,7 +76,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=scene)
     assert r.status_code == 403 and "a person's" in r.json()["error"]["message"]
     r = slash(c, scene, "/add linear --url https://mcp.linear.app/mcp")
-    assert r.status_code == 403 and "request_access" in r.json()["error"]["message"]
+    assert r.status_code == 403 and "ask_mcp_server" in r.json()["error"]["message"]
     assert "rota" not in catalogue(c, james)
     # a name that's an option is refused before anything runs
     text, err = call(c, scene, "install_extension", extension="--url")
