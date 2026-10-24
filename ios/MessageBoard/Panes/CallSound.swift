@@ -157,7 +157,10 @@ final class CallSound: CallSoundIO {
     private let mutedNow = OSAllocatedUnfairLock(initialState: false)
 
     var muted = false {
-        didSet { mutedNow.withLock { $0 = muted } }
+        didSet {
+            let on = muted
+            mutedNow.withLock { $0 = on }
+        }
     }
 
     init(_ info: CallInfo, ends: CallSoundEnds) {

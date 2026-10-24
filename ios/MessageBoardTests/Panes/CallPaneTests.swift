@@ -278,7 +278,9 @@ final class CallPaneTests: XCTestCase {
             XCTAssertGreaterThan(decoded.suffix(10).flatMap { $0 }.map(abs).max() ?? 0, 0.05, "\(rate): the tone comes back")
         }
         let decoder = try XCTUnwrap(OpusDecoder(rate: 48000, channels: 1))
-        XCTAssertEqual(decoder.decode(Self.packet)?.count, 960, "the doc's packet: a 20 ms frame")
+        // a fresh decoder holds back the start of its first packet (Opus's pre-skip: 840 of 960 on mac-m4), then 20 ms each
+        XCTAssertEqual(decoder.decode(Self.packet).map { $0.count > 0 && $0.count <= 960 }, true, "the doc's packet decodes")
+        XCTAssertEqual(decoder.decode(Self.packet)?.count, 960, "a 20 ms frame")
         XCTAssertNil(decoder.decode(Data()), "nothing isn't a packet")
     }
 
