@@ -196,7 +196,10 @@ class TableRows:
     def put(self, row: panes_pb2.PaneEdit.Row) -> None:
         ids = list(self.data.row_ids)
         if row.id in ids:
-            self.data.rows[ids.index(row.id)].CopyFrom(row.cells)
+            i = ids.index(row.id)
+            if i >= len(self.data.rows):                                    # more ids than rows
+                raise ValueError("a table whose rows have no ids")
+            self.data.rows[i].CopyFrom(row.cells)
         else:
             if len(ids) != len(self.data.rows):
                 raise ValueError("a table whose rows have no ids")
