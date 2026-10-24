@@ -789,7 +789,7 @@ class Extension:
     # ------------------------------------------------------------ talking to the node
 
     def _send(self, obj: dict) -> None:
-        line = json.dumps(obj, separators=(",", ":"))
+        line = json.dumps(obj, separators=(",", ":"), default=str)   # a Path in a result: its text, as before
         with self._out:
             sys.stdout.write(line + "\n")
             sys.stdout.flush()

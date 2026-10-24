@@ -29,8 +29,9 @@ from jsonschema import Draft202012Validator
 from pointman.extension.v1 import protocol_pb2 as pb
 from pointman.v1 import ids_pb2
 
+from ..typed.jsonout import as_json
 from .manifest import Manifest, load
-from .protocol import METHODS, PROTOCOL, read, write
+from .protocol import METHODS, PROTOCOL, read
 
 log = logging.getLogger(__name__)
 
@@ -259,7 +260,7 @@ class ExtensionHost:
     def _request(self, params: message.Message, timeout: float = 30) -> message.Message:
         """A request to the extension, by its params' message; its answer's message."""
         m = next(m for m in METHODS.values() if m.params is type(params))
-        return read(m.result, self._raw_request(m.name, write(params), timeout))
+        return read(m.result, self._raw_request(m.name, as_json(params), timeout))
 
     def _raw_request(self, method: str, params: dict, timeout: float = 30) -> Any:
         rid = next(self._ids)
@@ -315,14 +316,14 @@ class ExtensionHost:
             if method in self.methods:
                 got = self.methods[method](req)
                 got = m.result() if got is None else read(m.result, got) if isinstance(got, dict) else got
-                reply = {"result": write(got)}
+                reply = {"result": as_json(got)}
             elif method == "secret.list":
                 # only the names its permissions cover, so it learns nothing of the rest of the vault
                 if self.secret_names is None:
                     raise ExtensionError("this node can't list secrets for extensions")
                 names = [n for n in self.secret_names(req.prefix) if n.startswith(req.prefix)
                          and self.manifest.permissions.allows_secret(n)]
-                reply = {"result": write(pb.SecretListResponse(names=sorted(set(names))))}
+                reply = {"result": as_json(pb.SecretListResponse(names=sorted(set(names))))}
             elif method != "secret.get":
                 raise ExtensionError(f"no method {method}")
             else:
@@ -331,7 +332,7 @@ class ExtensionHost:
                     raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
                 if self.secrets is None:
                     raise ExtensionError("this node can't open secrets for extensions")
-                reply = {"result": write(pb.SecretGetResponse(value=self.secrets(name)))}
+                reply = {"result": as_json(pb.SecretGetResponse(value=self.secrets(name)))}
                 log.info("extension %s used the secret %s", self.id, name)
         except Exception as e:  # noqa: BLE001 - the extension gets the reason, never a value
             reply = {"error": {"code": -32000, "message": str(e)}}
@@ -348,12 +349,12 @@ class ExtensionHost:
         if method == "event":
             if not n.name.startswith(f"{self.id}."):
                 return
-            self.events[n.name] = json_format.MessageToDict(n.data)
+            self.events[n.name] = as_json(n.data)
             if self.on_event:
                 self.on_event(n.name, self.events[n.name])
             return
         if method == "checkpoint":      # kept even if no one's waiting: the command resumes from it
-            self._save_checkpoint(n.id.value, write(n).get("state"))
+            self._save_checkpoint(n.id.value, as_json(n).get("state"))
             return
         if method not in ("progress", "output", "done", "failed"):
             return
@@ -365,11 +366,11 @@ class ExtensionHost:
             if run.progress and now - run.last_progress >= 1.0:
                 run.last_progress = now
                 run.progress(n.fraction if n.HasField("fraction") else None, n.stage if n.HasField("stage") else None,
-                             json_format.MessageToDict(n.detail))
+                             as_json(n.detail))
         elif method == "output":
-            run.outputs.append(Output(Path(n.path), n.kind, role_name(n.role), json_format.MessageToDict(n.meta)))
+            run.outputs.append(Output(Path(n.path), n.kind, role_name(n.role), as_json(n.meta)))
         elif method == "done":
-            run.result = write(n).get("result")
+            run.result = as_json(n).get("result")
             run.done.set()
         elif method == "failed":
             run.error = ExtensionError(n.error or "failed", retry=n.retry, cancelled=n.cancelled,

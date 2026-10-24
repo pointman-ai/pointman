@@ -610,19 +610,32 @@ ext.run()
 `ext.event(name, data)` (sent only when it changed) and `ext.secret(name)` (`secret.get`; the host
 refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
+**Typed** (TYPES-9, [types.md](types.md#extensions-protocol-types-9)): the SDK speaks protocol 2, each method's
+messages in protobuf's standard JSON, through standard-library dataclasses generated from the .proto
+([`pointman_extension_types`](../../src/messageboard/extensions/sdk/pointman_extension_types.py), by
+proto/tools/sdk_types.py from gen.sh; each has `to_json()` and `from_json()`, and `METHODS` has every method's).
+A protocol method's handler gets its request message and returns its response message
+(`@ext.method("health.check")` gets a HealthCheckRequest, returns a HealthCheckResponse), and
+`ext.request(types.FilesPublishRequest(body=…))` answers with a FilesPublishResponse. A command's params and result,
+events, checkpoints and an extension's own methods stay free-form, as dicts. There's no `on_settings`: a change to
+config.toml starts the extension again.
+
 **Panes** ([panes.md](panes.md), MB-341): `@ext.pane(id)` opens one of the manifest's `[[panes]]`.
-The handler gets a `Pane` (`pane.target`, `pane.context`, `pane.viewer`) and returns the first
-content, `{"title": …, "blocks": […]}` (or `"board"`, or a page's `"path"`), and the format comes from
-the manifest. After that, `pane.set(blocks)` or `pane.set(board=…)` sends all of it,
-`pane.patch(ops)` sends RFC 6902 operations by id (`pointer("b", id, field)`), `pane.update(block,
-value=3)` and `pane.update_item(item, state="Done")` set fields, and `pane.set_title` and
-`pane.close(reason)` do what they say. `@pane.on_input` takes each input; raising `Refused("why")`
-turns it down and the app snaps back. `@pane.on_context` and `@pane.on_close` get the rest. A pane's
-open, inputs, context and close run in order on its own thread, and `ext.panes(id)` lists the open
-ones for a periodic task to keep current. That task builds all of a pane's content each time and
-calls `pane.show(blocks)` (or `show(board=…)`): only what changed goes out, as patches by id (a list's
-new rows added at the end, changed fields set, a board's items by id), so the apps animate in place
-and keep their tab and scroll. `changes` and `board_changes` are those diffs.
+The handler gets a `Pane` (`pane.request`, its PaneOpenRequest; `pane.target`, `pane.context`,
+`pane.viewer`) and returns the first content: a PaneOpenResponse (its title, and its `content`, `page`, `video` or
+`call`), or for a blocks pane just its Blocks, each with a `name` of its own, unique in the pane. The format comes
+from the manifest. After that, `pane.set(blocks)` or `pane.set(board=…)` sends all of it, `pane.edit([PaneEdit…])`
+sends edits by hand (checked first as the node applies them: `ValueError` and nothing sent if one can't), and
+`pane.set_title`, `pane.send(message)` (a video's PaneFrameRequest) and `pane.close(reason)` do what they say.
+`@pane.on_input` takes each input, a PaneInput (`kind`, and its `fields`); raising `Refused("why")` turns it down and
+the app snaps back. `@pane.on_context` (a PaneContext) and `@pane.on_close` get the rest. A pane's open, inputs,
+context and close run in order on its own thread, and `ext.panes(id)` lists the open ones for a periodic task to keep
+current. That task builds all of a pane's content each time and calls `pane.show(blocks)` (or `show(board=…)`): only
+what changed goes out, as PaneEdits (`edits_between`): a block by its name, and a block whose items alone changed
+(a list's or timeline's, a table's rows, a waterfall's spans, a traces block's rows, a board's) as those items by
+id, with its own fields as a replace that keeps them. It checks them by applying them (`apply_edits`, the rules of
+typed/pane_edits.py) and sends all of it instead when that's simpler, so the apps animate in place and keep their
+tab and scroll.
 
 **Notifications** (EXT-67): `@ext.method(name)` also takes the node's notifications, which want no
 answer: a live session's `agents.text`, a call's `pane.mic` frames. A request gets a thread of its
@@ -649,7 +662,7 @@ An extension in Python needs `pointman_extension` only for its own tests and
 editor, since a node puts it on the path: the node's binary carries the SDK (every module in
 src/messageboard/extensions/sdk, the `mb_*` names too) and writes it into `<state>/sdk/<content hash>/`
 when it starts, so an extension imports the SDK of the node it runs on (MB-379). The package `pointman-extension`
-([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same file, and
+([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same files (the types too), and
 [`pointman_extension_testing`](../../src/messageboard/extensions/sdk/pointman_extension_testing.py), a stand-in
 node, both standard library only:
 
@@ -657,20 +670,23 @@ node, both standard library only:
 from pointman_extension_testing import StandInNode
 
 with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) as node:
-    done = node.run("hello.greet", {"name": "James"})   # .result, .progress, .outputs, .checkpoints
+    done = node.run("hello.greet", {"name": "James"})   # .result, .progress, .outputs (typed), .checkpoints
     node.events["hello.last"]                           # each event's latest data
-    node.call("hello.ask", {...})                       # one of its @ext.method requests
-    node.notify("pane.mic", {"pane": "pane_1", ...})    # a notification to one: no answer
-    view = node.open_pane("view", {"url": "…"})         # .format .title .blocks .board .block(id) .item(id)
-    view.input("tap", block="approve")                  # InputRefused if it said no; its patch is in by then
-    view.look_at({"thread": "thr_1"}); view.close()     # also .wait(test), .frames, .problems
+    node.call(types.HealthCheckRequest())               # a protocol request: its response message
+    node.call("hello.ask", {...})                       # one of its own @ext.methods, free-form
+    node.notify(types.PaneMicRequest(pane=…, seq=0))    # a notification: no answer
+    node.restart({"greeting": "Hello"})                 # new settings: started again, as a node does
+    view = node.open_pane("view", {"url": "…"})         # .format .title .blocks .board .block(name) .item(id)
+    view.input("tap", block="approve")                  # InputRefused if it said no; its edits are in by then
+    view.look_at(types.PaneContext(thread=types.ThreadId(value="thr_1"))); view.close()   # .wait .frames .problems
 ```
 
 It starts the extension as a node does (its `[run]` command, from its folder, `pointman_extension` on
 the path), says hello with the settings and a settings folder (`config_dir=`, else one in a temporary
 folder; the extension has it as `ext.config_dir`), and answers `secret.get` and `secret.list` from the fakes
-it's given, within the manifest's `permissions.secrets` as the node does. A failed command raises
-`ExtensionFailed` with `retry`. It doesn't restart a crashed extension, keep checkpoint files or
+it's given, within the manifest's `permissions.secrets` as the node does, and anything else from `methods=` fakes,
+each given its request message and returning its response message. A failed command raises `ExtensionFailed` with
+`retry` and `code`. It doesn't restart a crashed extension, keep checkpoint files or
 check params against the manifest's schemas: check the manifest itself with
 `python -m messageboard.extensions.manifest check extension.toml`.
 
