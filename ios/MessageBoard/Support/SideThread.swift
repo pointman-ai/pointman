@@ -185,10 +185,22 @@ enum SideThreads {
     /// The side thread whose reply box takes the keys as it opens (Reply, Return on a post): once.
     @MainActor static var typingIn: Int?
 
-    /// Opens a side thread beside its thread, the reply box ready to type in.
-    @MainActor static func open(_ ref: SideRef) {
-        typingIn = ref.root
+    /// Opens a side thread beside its thread; `typing` (Reply, Return on a post), with the reply box ready to type in.
+    @MainActor static func open(_ ref: SideRef, typing: Bool = true) {
+        ready(ref, typing: typing)
         NotificationCenter.default.post(name: .openSideThread, object: ref)
+    }
+
+    /// Whether `ref`'s reply box takes the keys as it opens: only when it's opened to reply. Opened to read (its line under
+    /// a post), the keyboard stays down: on a phone it took half the screen (James, thread 649 [20276]).
+    @MainActor static func ready(_ ref: SideRef, typing: Bool) {
+        typingIn = typing ? ref.root : nil
+    }
+
+    /// Whether the reply box shows "Also post in the thread" on the iPhone and iPad: while you write a reply (the cursor in
+    /// the box, or something in it), or with it on. The rest of the time the posts have its row (James, thread 649 [20276]).
+    static func showsAlso(typing: Bool, text: String, files: Bool, on: Bool) -> Bool {
+        typing || on || files || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A side thread opening beside its thread (what takes `.openSideThread`): an open by you, so it marks its newest reply
@@ -244,6 +256,12 @@ struct SideThreadView: View {
     @State private var onTop = false
     #if os(macOS)
     @FocusState private var postsFocused: Bool
+    #else
+    /// the cursor's in the reply box (Also post in the thread shows while you write)
+    @State private var typing = false
+    /// at its newest reply, and so as the keyboard comes up (it keeps the newest in view, as the thread does)
+    @State private var atBottom = true
+    @State private var keyboardAtBottom = false
     #endif
 
     private var rootPost: Message? { posts.first { $0.id == root } }
@@ -313,6 +331,25 @@ struct SideThreadView: View {
                     if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
                 }
             }
+            #if os(iOS)
+            // the keyboard put away as in the thread (James, thread 649 [20276]): drag the posts down (Messages), or tap them
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            })
+            // it takes room from below without moving the posts: at the newest reply, the newest stays in view as it comes up
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
+            } action: { _, now in atBottom = now }
+            .onScrollGeometryChange(for: CGFloat.self) { g in g.contentInsets.bottom } action: { old, new in
+                guard keyboardAtBottom, new > old + 1 else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardAtBottom = atBottom                  // before the room it takes reaches the layout
+                Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
+            }
+            #endif
             #if os(macOS)
             .background {                              // the posts' keys, once you move to them (PostKeys.swift)
                 Color.clear.frame(width: 1, height: 1)
@@ -486,11 +523,24 @@ struct SideThreadView: View {
         .foregroundStyle(.secondary)
     }
 
+    /// "Also post in the thread" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
+    /// the rest of the time the posts have its row (SideThreads.showsAlso).
+    private var showsAlso: Bool {
+        #if os(macOS)
+        true
+        #else
+        SideThreads.showsAlso(typing: typing, text: text, files: !pending.isEmpty, on: alsoInThread)
+        #endif
+    }
+
     /// The reply box: what it answers, "Also post in the thread", and the box itself.
     private func replyBox(_ proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            AnswerBar(answer: $answer, alsoInThread: $alsoInThread)
-                .padding(.horizontal, Space.l)
+        let over = showsAlso || answer?.quote != nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            if over {
+                AnswerBar(answer: $answer, alsoInThread: showsAlso ? $alsoInThread : nil)
+                    .padding(.horizontal, Space.l)
+            }
             #if os(macOS)
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
                      mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), side: root,
@@ -499,13 +549,14 @@ struct SideThreadView: View {
             #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread",
                      mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), sending: false,
-                     focusTrigger: typeTrigger, sendsWhileUploading: true) { sent(proxy) }
+                     focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #endif
         }
-        .padding(.top, Space.s)
+        .padding(.top, over ? Space.s : 0)
         .frame(maxWidth: .infinity)
         .skyEdgeBackground(top: false)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: over)
     }
 
     @ViewBuilder private func row(_ m: Message, _ proxy: ScrollViewProxy) -> some View {
