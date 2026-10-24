@@ -373,7 +373,8 @@ final class McpServersTests: XCTestCase {
             XCTAssertEqual(e.status, 403)
             XCTAssertEqual(e.message, "stand-in: owners and admins only")
         }
-        XCTAssertFalse(core.asked.contains { $0.line.contains(" /v1/workspaces/") }, "nothing on /v1's routes")
+        XCTAssertTrue(core.asked.allSatisfy { $0.line.hasSuffix(" \(Typed.mePath)") || $0.line.contains(" \(Typed.v1("/workspaces/"))") },
+                      "every call on the typed routes")
     }
 
     /// Against a real core (TEST_RUNNER_MCP_CORE, TEST_RUNNER_MCP_CORE_TOKEN: a throwaway one's owner token, with an

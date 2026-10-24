@@ -42,6 +42,11 @@ struct BoardEvent {
     var counts: Counts?
     /// item.created, item.updated, item.moved: the level of the item (`task`, `epic`, `project`, `initiative`)
     var itemLevel: String?
+    /// item.moved to another project (MB-627): the task as it is now, and the move (its old ref, the project's key)
+    var item: BoardV1.Item?
+    var move: BoardV1.Move?
+    /// pin.added: the pin, as your Pinned list shows it (MB-624)
+    var pin: PostPin?
     var paneControl: PaneControl?
 
     /// A channel's badge and your inbox's, as core counts them after the event.
@@ -134,7 +139,10 @@ extension BoardEvent {
             root = p.root?.number
             follow = p.follow.flatMap { V1Models.follow($0, linked: linked) }
         }
-        if let p = e.pinAdded { postId = p.post?.number }
+        if let p = e.pinAdded {
+            postId = p.post?.number
+            pin = p.pin.flatMap { PostPin($0, linked: linked) }
+        }
         if let p = e.pinRemoved { postId = p.post?.number }
         if let p = e.channelUpdated { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
         if let p = e.channelRestored { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
@@ -148,6 +156,10 @@ extension BoardEvent {
                   e.itemUpdated.map { ($0.task, $0.epic, $0.project, $0.initiative) },
                   e.itemMoved.map { ($0.task, $0.epic, $0.project, $0.initiative) }].compactMap({ $0 }) {
             itemLevel = p.0 != nil ? "task" : p.1 != nil ? "epic" : p.2 != nil ? "project" : p.3 != nil ? "initiative" : nil
+        }
+        if let p = e.itemMoved {
+            move = p.move.flatMap { BoardV1.Move($0, linked: linked) }
+            item = p.task.flatMap { BoardV1.Item($0, linked: linked) } ?? p.epic.flatMap { BoardV1.Item($0, linked: linked) }
         }
         if let p = e.needsYouChanged {   // both lists as they are now: protobuf's JSON leaves an empty one out
             needsYou = (p.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }

@@ -76,6 +76,7 @@ enum V1Models {
         m.sideOf = p.sideOf?.number
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = a?.side.flatMap { side($0, linked: linked) }
+        m.pinned = BoardV1.word(a?.pinned, "PINNED_").flatMap(PinKind.init(rawValue:))   // and whether you pinned it (MB-624)
         // its own task (`item`), and every task it's about, its own first, then those its words name (MB-618)
         let tasks = (p.about ?? []).compactMap { linked.task($0.task) }.map(task)
         m.task = linked.task(p.item?.task).map(task)

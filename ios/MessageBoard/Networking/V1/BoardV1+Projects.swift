@@ -107,6 +107,10 @@ extension BoardV1 {
         /// the move this one took back
         var undoOf: String? = nil
         var undoneAt: Date? = nil
+        /// a move to another project (MB-625): the ref it had there (MB-12), and its ref now (VOICE-7), else that
+        /// project's key when its answer didn't link the task
+        var fromRef: String? = nil
+        var toRef: String? = nil
     }
 
     /// A team's dated stretch of work: its first and last days, `2026-10-05`.
@@ -449,6 +453,18 @@ extension BoardV1 {
         return m
     }
 
+    /// Moves a task to another project (MB-625, MoveTask), with everything under it: under `epic` there (its ref or
+    /// id), else straight under the project. It keeps its id and gets a ref there; core answers with it as it is now.
+    /// An archived project, an epic elsewhere or a guest are refused in a sentence.
+    func transfer(_ item: String, to project: String, under epic: String? = nil, in ws: String) async throws -> Item {
+        let name = Self.named(item, "task")
+        switch try await client.moveTask(path: .init(workspace: ws, task: name), body: .json(.init(
+            epic: epic.map(Self.epicRef), task: Self.taskRef(name), to: Self.projectRef(project)))) {
+        case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// Takes a move back: the item returns to where it was, and the undo is logged too.
     func undo(_ move: String, in ws: String) async throws -> Move {
         switch try await client.undoMove(path: .init(workspace: ws, move: move), body: .json(.init(move: .init(move)))) {
@@ -783,10 +799,13 @@ extension BoardV1.Move {
     /// A typed move, its mover by handle. A move to another project (MB-625) has no state: it says the project's key.
     init?(_ m: Components.Schemas.Move, linked: Linked) {
         guard let id = m.id?.value, let item = BoardV1.itemKey(m.item) else { return nil }
+        let toKey = linked.project(m.toProject)?.key
         self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.value ?? "" },
-                  fromState: m.fromState?.name, toState: m.toState?.name ?? linked.project(m.toProject)?.key ?? "",
+                  fromState: m.fromState?.name, toState: m.toState?.name ?? toKey ?? "",
                   toCategory: BoardV1.word(m.toState?.category, "CATEGORY_") ?? "", reason: m.reason, event: m.event,
-                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.value, undoneAt: m.undoneAt)
+                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.value, undoneAt: m.undoneAt,
+                  fromRef: m.toProject == nil ? nil : m.oldRef,
+                  toRef: m.toProject == nil ? nil : linked.task(m.item?.task)?.ref ?? toKey ?? m.toProject?.value)
     }
 }
 

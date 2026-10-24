@@ -395,7 +395,7 @@ struct API {
         var all: [PostPin] = [], after: String?
         repeat {
             let page = try await v1.pins(in: ws, after: after, limit: 200)
-            all += page.items.compactMap { PostPin($0) }
+            all += page.items
             after = page.next
         } while after != nil && all.count < most
         return (all, after == nil)
@@ -403,7 +403,7 @@ struct API {
 
     /// Pins a post, alone or with its side thread; the pin as core has it now.
     func pin(_ post: Int, side: Bool) async throws -> PostPin? {
-        PostPin(try await v1.pin("post_\(post)", side: side, in: try await ws()))
+        try await v1.pin("post_\(post)", side: side, in: try await ws())
     }
 
     func unpin(_ post: Int) async throws {

@@ -543,23 +543,23 @@ extension ProjectsModel {
         return parts.joined(separator: ", ")
     }
 
-    /// Moves a task, with everything under it, to another project, under one of its epics or none (core's item PATCH:
-    /// `project`, `parent`, its revision as If-Match). It keeps its id, and so its own thread, posts and links: the card
-    /// shows its ref there at once, the old board drops it and the new one gains it. What was under it is read again,
-    /// each with its ref there. Core's refusal, or a stale revision's 409, is thrown with nothing changed here.
+    /// Moves a task, with everything under it, to another project, under one of its epics or none (MoveTask). It keeps
+    /// its id, and so its own thread, posts and links: the card shows its ref there at once, the old board drops it and
+    /// the new one gains it. What was under it is read again, each with its ref there. Core's refusal is thrown with
+    /// nothing changed here.
     func transfer(_ id: String, to key: String, under epic: String?, api: API, ws: String) async throws {
         guard let it = items[id] else { return }
         let below = under(id)
         let v1 = BoardV1(api)
-        transferred(try await v1.transfer(id, to: key, under: epic, revision: it.revision, in: ws), from: it.ref)
+        transferred(try await v1.transfer(id, to: key, under: epic, in: ws), from: it.ref)
         for child in below {
             if let old = child.projectKey { boards[old]?.removeAll { $0 == child.id } }
             if let fresh = try? await v1.item(child.id, in: ws) { transferred(fresh, from: child.ref) }
         }
     }
 
-    /// A task moved to another project (its PATCH here, or `item.moved` with `to_ref` from anywhere): core's copy, and its
-    /// old ref kept, so links and text written with it still open it.
+    /// A task moved to another project (its MoveTask here, or `item.moved` to another project from anywhere): core's
+    /// copy, and its old ref kept, so links and text written with it still open it.
     func transferred(_ item: BoardV1.Item, from ref: String?) {
         if let ref, ref != item.ref { formerRefs[ref] = item.id }
         took(item)
