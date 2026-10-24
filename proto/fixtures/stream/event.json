@@ -1,0 +1,349 @@
+{
+ "kind": "event",
+ "frames": [
+  {
+   "name": "a thread started",
+   "from": "core",
+   "one_way": true,
+   "today": {
+    "t": "event",
+    "cursor": "evt_13",
+    "type": "thread.created",
+    "data": {
+     "at": "2026-10-23T23:49:58.132Z",
+     "workspace": "ws_1",
+     "channel": "ch_1",
+     "thread": "thr_1",
+     "post_id": "post_1",
+     "post": {
+      "id": "post_1",
+      "thread": "thr_1",
+      "channel": "ch_1",
+      "author": {
+       "id": "mem_2",
+       "handle": "scene",
+       "name": "Scene",
+       "kind": "agent",
+       "avatar_url": null
+      },
+      "text": "Too blue?",
+      "created_at": "2026-10-23T23:49:58.130Z",
+      "edited_at": null,
+      "kind": "message",
+      "files": [],
+      "reactions": [],
+      "mentions": [],
+      "refs": [],
+      "decision": null,
+      "secret_request": null,
+      "chart": null,
+      "machine": null,
+      "extension": null,
+      "blocks": null,
+      "blocks_version": null,
+      "question": null,
+      "permission": null,
+      "spawn": null,
+      "reply_to": null,
+      "side_of": null,
+      "also_in_thread": false,
+      "reply_quote": null,
+      "side": null,
+      "item": null,
+      "items": [],
+      "pinned": null
+     },
+     "read_through": null,
+     "run": null,
+     "agent": null,
+     "job": null,
+     "present": null,
+     "status": null,
+     "item": null,
+     "move": null,
+     "work": null,
+     "question": null,
+     "permission": null,
+     "counts": {
+      "unread": 1,
+      "mentions": 0,
+      "inbox": 0,
+      "needs_you": 0
+     },
+     "layout": null,
+     "config": null,
+     "themes": null,
+     "projects": null,
+     "channel_info": null,
+     "member": null,
+     "node": null,
+     "extension": null,
+     "approval": null,
+     "needs_you": null,
+     "needs_records": null,
+     "today": null,
+     "root": null,
+     "side": null,
+     "follow": null,
+     "pane_control": null,
+     "pin": null
+    }
+   },
+   "typed": {
+    "event": {
+     "event": {
+      "id": {
+       "value": "evt_13"
+      },
+      "time": "2026-10-23T23:49:58.132Z",
+      "workspace": {
+       "value": "ws_1"
+      },
+      "channel": {
+       "value": "ch_1"
+      },
+      "thread": {
+       "value": "thr_1"
+      },
+      "threadCreated": {
+       "post": {
+        "id": {
+         "value": "post_1"
+        },
+        "thread": {
+         "value": "thr_1"
+        },
+        "author": {
+         "value": "mem_2"
+        },
+        "createdAt": "2026-10-23T23:49:58.130Z",
+        "blocks": [
+         {
+          "id": {
+           "value": "block_1000000000000101"
+          },
+          "text": {
+           "markdown": "Too blue?"
+          }
+         }
+        ]
+       },
+       "activity": {
+        "post": {
+         "value": "post_1"
+        }
+       },
+       "counts": {
+        "unread": 1
+       }
+      }
+     },
+     "linked": {
+      "members": [
+       {
+        "id": {
+         "value": "mem_2"
+        },
+        "kind": "KIND_AGENT",
+        "handle": "scene",
+        "name": "Scene"
+       }
+      ],
+      "channels": [
+       {
+        "id": {
+         "value": "ch_1"
+        },
+        "kind": "KIND_CHANNEL",
+        "name": "general"
+       }
+      ],
+      "threads": [
+       {
+        "id": {
+         "value": "thr_1"
+        },
+        "title": "Loft",
+        "channel": {
+         "value": "ch_1"
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a post in it",
+   "from": "core",
+   "one_way": true,
+   "today": {
+    "t": "event",
+    "cursor": "evt_15",
+    "type": "post.created",
+    "data": {
+     "at": "2026-10-23T23:49:58.187Z",
+     "workspace": "ws_1",
+     "channel": "ch_1",
+     "thread": "thr_1",
+     "post_id": "post_2",
+     "post": {
+      "id": "post_2",
+      "thread": "thr_1",
+      "channel": "ch_1",
+      "author": {
+       "id": "mem_2",
+       "handle": "scene",
+       "name": "Scene",
+       "kind": "agent",
+       "avatar_url": null
+      },
+      "text": "warmer",
+      "created_at": "2026-10-23T23:49:58.186Z",
+      "edited_at": null,
+      "kind": "message",
+      "files": [],
+      "reactions": [],
+      "mentions": [],
+      "refs": [],
+      "decision": null,
+      "secret_request": null,
+      "chart": null,
+      "machine": null,
+      "extension": null,
+      "blocks": null,
+      "blocks_version": null,
+      "question": null,
+      "permission": null,
+      "spawn": null,
+      "reply_to": null,
+      "side_of": null,
+      "also_in_thread": false,
+      "reply_quote": null,
+      "side": null,
+      "item": null,
+      "items": [],
+      "pinned": null
+     },
+     "read_through": null,
+     "run": null,
+     "agent": null,
+     "job": null,
+     "present": null,
+     "status": null,
+     "item": null,
+     "move": null,
+     "work": null,
+     "question": null,
+     "permission": null,
+     "counts": {
+      "unread": 1,
+      "mentions": 0,
+      "inbox": 0,
+      "needs_you": 0
+     },
+     "layout": null,
+     "config": null,
+     "themes": null,
+     "projects": null,
+     "channel_info": null,
+     "member": null,
+     "node": null,
+     "extension": null,
+     "approval": null,
+     "needs_you": null,
+     "needs_records": null,
+     "today": null,
+     "root": null,
+     "side": null,
+     "follow": null,
+     "pane_control": null,
+     "pin": null
+    }
+   },
+   "typed": {
+    "event": {
+     "event": {
+      "id": {
+       "value": "evt_15"
+      },
+      "time": "2026-10-23T23:49:58.187Z",
+      "workspace": {
+       "value": "ws_1"
+      },
+      "channel": {
+       "value": "ch_1"
+      },
+      "thread": {
+       "value": "thr_1"
+      },
+      "postCreated": {
+       "post": {
+        "id": {
+         "value": "post_2"
+        },
+        "thread": {
+         "value": "thr_1"
+        },
+        "author": {
+         "value": "mem_2"
+        },
+        "createdAt": "2026-10-23T23:49:58.186Z",
+        "blocks": [
+         {
+          "id": {
+           "value": "block_1000000000000201"
+          },
+          "text": {
+           "markdown": "warmer"
+          }
+         }
+        ]
+       },
+       "activity": {
+        "post": {
+         "value": "post_2"
+        }
+       },
+       "counts": {
+        "unread": 1
+       }
+      }
+     },
+     "linked": {
+      "members": [
+       {
+        "id": {
+         "value": "mem_2"
+        },
+        "kind": "KIND_AGENT",
+        "handle": "scene",
+        "name": "Scene"
+       }
+      ],
+      "channels": [
+       {
+        "id": {
+         "value": "ch_1"
+        },
+        "kind": "KIND_CHANNEL",
+        "name": "general"
+       }
+      ],
+      "threads": [
+       {
+        "id": {
+         "value": "thr_1"
+        },
+        "title": "Loft",
+        "channel": {
+         "value": "ch_1"
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

@@ -172,6 +172,7 @@ mod tests {
             kind: KIND.into(),
             params: json!({"name": name, "secret": "sec_412", "version": 3, "sealed": sealed, "signed": signed}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: None,
         }
     }

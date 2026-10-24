@@ -443,6 +443,53 @@ PostActivity, Task, Member, Run…), with the summaries of what they link in the
 - **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
   a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
 
+## The stream's frames (TYPES-6)
+
+Every frame on the stream (stream.md) is one `Frame` (stream.proto): a oneof of its 17 kinds, `hello` and `welcome`
+each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `term_ctl`, 11 for `pane_ctl`, 5 for
+`pane`. A reader skips a kind or an op it doesn't know (none of the oneof's fields set).
+
+| On the wire | Today | Typed |
+|---|---|---|
+| The kind | `"t": "term_ctl"` | the member that's set: `termCtl` |
+| An op | `"op": "resize", "cols": 100` | `"resize": {"cols": 100}` |
+| A node's or an app's hello | told apart by `kind: "app"` | `nodeHello` or `appHello` |
+| A command's id | `412` | a JobId, `{"value": "job_412"}` |
+| Times | unix seconds (`created_at`, a driver's `until`) | Timestamps |
+| welcome's `ping`, `pane_resume`, `term_resume` | seconds | Durations (`"20s"`) |
+| A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
+| A page file's `last` | `true` when missing | `more`, so the default is the last part |
+
+- **Beside today's:** core's typed/stream.py and the node's frames.rs read today's frames as Frames and write them
+  back, the same as they came. proto/fixtures/stream/ holds 63 frames, one file per kind, which both sides' tests read
+  both ways. The node types proto.rs's Hello, Update, Call, Incoming and Command too.
+- **Live:** with `MB_STREAM_TYPED=<file>`, core makes every frame it sends or takes through the classes as well, and
+  notes in that file whether it came back the same and what the rules found. Sent frames must come back exactly; taken
+  ones as core reads them (an app's call leaves out `query` and `headers`, which core reads as empty). It never
+  touches the wire.
+- **Free-form on purpose:** a call's and a reply's body and query (another API's own JSON), a board, a patch's values,
+  a pane input's fields and an extension's target. Their whole numbers come back as integers today; stock protobuf
+  writers make them doubles (an MCP request's `"id": 3` is written `3.0` by Python and by buffa), so the switch needs
+  a decision there.
+- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs), and a pane's content,
+  input and edits panes.proto's `PaneContent`, `PaneInput` and `PaneEdit` (TYPES-9), with `edit` beside today's
+  `patch` until the switch. Their JSON is the same as the frame's own messages today, except params.
+
+**What the apps need (TYPES-11, loupe):**
+
+1. **Codable types for Frame.** Frames aren't calls, so they aren't in /next/openapi.json. Adding stream.proto's
+   messages to its `components` lets the same generator make them (the inventory's trial: frame schemas alone gave
+   Codable structs). That's a change in typed/openapi.py.
+2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
+   PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
+   the app reads `event` and `gap`.
+3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under
+   it (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); ids are `{"value": …}`; a `seq`, `req` or
+   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`.
+4. **Open lists:** decode a frame whose kind or op it doesn't know to nothing, and skip it.
+5. **Tests:** proto/fixtures/stream/ both ways, as core and the node read them: `from: app` cases are what an app
+   sends, the rest what it may get.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:

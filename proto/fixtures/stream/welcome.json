@@ -1,0 +1,53 @@
+{
+ "kind": "welcome",
+ "frames": [
+  {
+   "name": "node",
+   "from": "core",
+   "today": {
+    "t": "welcome",
+    "protocol": 1,
+    "core": "0.1.0",
+    "node": "studio",
+    "ping": 20,
+    "pane_resume": 60,
+    "term_resume": 60
+   },
+   "typed": {
+    "nodeWelcome": {
+     "protocol": 1,
+     "core": "0.1.0",
+     "node": "studio",
+     "ping": "20s",
+     "paneResume": "60s",
+     "termResume": "60s"
+    }
+   }
+  },
+  {
+   "name": "app",
+   "from": "core",
+   "today": {
+    "t": "welcome",
+    "protocol": 1,
+    "core": "0.1.0",
+    "app": "iPhone",
+    "cursor": "evt_90233",
+    "ping": 20,
+    "keeps_shells": true
+   },
+   "typed": {
+    "appWelcome": {
+     "protocol": 1,
+     "core": "0.1.0",
+     "app": "iPhone",
+     "cursor": {
+      "value": "evt_90233"
+     },
+     "ping": "20s",
+     "keepsShells": true
+    }
+   }
+  }
+ ]
+}
