@@ -1619,18 +1619,18 @@ def test_nodes_reach_core_through_v1(env):
     # the same routes as /api, under /v1/node: a heartbeat, a job claimed and finished, a publish
     assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2.0"}},
                   headers=mac).status_code == 200
-    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "node_ping"}, headers=james).json()
+    job = ok(c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "node_ping"}}, headers=james), 201)["job"]
     claimed = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()
-    assert claimed["id"] == int(job["id"][4:])
+    assert claimed["id"] == int(job["id"]["value"][4:])
     assert c.patch(f"/v1/node/requests/{claimed['id']}", json={"status": "done", "message": "pong"},
                    headers=mac).status_code == 200
-    assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()["status"] == "done"
+    assert ok(c.get(f"/v1/workspaces/ws_1/jobs/{job['id']['value']}", headers=james))["job"]["state"] == "STATE_DONE"
     assert c.get("/v1/node/requests", headers=mac).status_code == 200
     # still only nodes, and errors in /v1's shape
     r = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"]}, headers=james)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
     # the node routes aren't in the apps' spec
-    assert not any(p.startswith("/node") for p in c.get("/v1/openapi.json").json()["paths"])
+    assert not any(p.startswith("/v1/node") for p in c.get("/v1/openapi.json").json()["paths"])
 
 
 
@@ -1643,23 +1643,31 @@ def test_numbers_in_a_body_are_finite_and_within_2_53(env):
     def raw(method, path, text, who=james):
         return c.request(method, path, content=text, headers={**who, "content-type": "application/json"})
 
-    for text, where in [('{"kind": "node_ping", "params": {"frames": [1, NaN]}}', "params.frames[1]: NaN isn't a finite number"),
-                        ('{"kind": "node_ping", "params": {"w": 1e400}}', "params.w: Infinity isn't a finite number"),
-                        ('{"kind": "node_ping", "params": {"seq": 1e20}}', "params.seq: 1e+20 is past ±2^53"),
-                        ('{"kind": "node_ping", "params": {"id": 100000000000000000000}}', "params.id: 100000000000000000000 is past"),
-                        ('{"kind": "node_ping", "machine": NaN}', "machine: NaN isn't a finite number")]:   # a typed field too
+    # (an extension's command's params are free-form, as a job's all were)
+    for text, where in [('{"job": {"kind": "resolve_render", "params": {"extension": {"frames": [1, NaN]}}}}',
+                         "job.params.extension.frames[1]: NaN isn't a finite number"),
+                        ('{"job": {"kind": "resolve_render", "params": {"extension": {"w": 1e400}}}}',
+                         "job.params.extension.w: Infinity isn't a finite number"),
+                        ('{"job": {"kind": "resolve_render", "params": {"extension": {"seq": 1e20}}}}',
+                         "job.params.extension.seq: 1e+20 is past ±2^53"),
+                        ('{"job": {"kind": "resolve_render", "params": {"extension": {"id": 100000000000000000000}}}}',
+                         "job.params.extension.id: 100000000000000000000 is past"),
+                        ('{"job": {"kind": "resolve_render", "machine": NaN}}',
+                         "job.machine: NaN isn't a finite number")]:   # a typed field too
         r = raw("POST", "/v1/workspaces/ws_1/jobs", text)
         assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", r.text
         assert r.json()["error"]["message"].startswith(where), r.text
-    assert c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"] == []     # none kept
-    r = raw("POST", "/v1/workspaces/ws_1/jobs", '{"kind": "node_ping", "params": {"n": 9007199254740992, "f": 0.5}}')
+    assert ok(c.get("/v1/workspaces/ws_1/jobs", headers=james)).get("jobs", []) == []     # none kept
+    r = raw("POST", "/v1/workspaces/ws_1/jobs",
+            '{"job": {"kind": "resolve_render", "params": {"extension": {"n": 9007199254740992, "f": 0.5}}}}')
     assert r.status_code == 201, r.text
-    job = r.json()["id"]
+    job = r.json()["job"]["id"]["value"]
     # a layout's windows: free-form, and checked the same
-    r = raw("PUT", "/v1/workspaces/ws_1/layout", '{"version": 0, "windows": [{"tabs": [], "w": 5e18}]}')
+    r = raw("PATCH", "/v1/workspaces/ws_1/layout", '{"version": 0, "windows": [{"tabs": [], "w": 5e18}]}')
     assert r.status_code == 400 and r.json()["error"]["message"].startswith("windows[0].w: 5e+18 is past ±2^53"), r.text
     # a node's report: its progress is a finite percentage (as the node sends it and splits.py counts it)
-    claimed = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()
+    claimed = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"], "machine": "studio"},
+                     headers=mac).json()
     assert claimed["id"] == int(job[4:])
     r = raw("PATCH", f"/v1/node/requests/{claimed['id']}", '{"progress": NaN}', mac)
     assert r.status_code == 400 and r.json()["error"]["message"] == "progress: NaN isn't a finite number", r.text
@@ -1667,7 +1675,7 @@ def test_numbers_in_a_body_are_finite_and_within_2_53(env):
         r = c.patch(f"/v1/node/requests/{claimed['id']}", json={"progress": bad}, headers=mac)
         assert r.status_code == 400 and r.json()["error"]["message"].endswith("isn't a percentage (0 to 100)"), r.text
     assert c.patch(f"/v1/node/requests/{claimed['id']}", json={"progress": 37.5}, headers=mac).status_code == 200
-    assert c.get(f"/v1/workspaces/ws_1/jobs/{job}", headers=james).json()["progress"] == 37.5
+    assert ok(c.get(f"/v1/workspaces/ws_1/jobs/{job}", headers=james))["job"]["progress"] == 37.5
     assert c.patch(f"/api/requests/{claimed['id']}", json={"progress": 101}, headers=mac).status_code == 400   # /api too
 
 def test_who_still_calls_api(env):
