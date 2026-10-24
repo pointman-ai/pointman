@@ -132,7 +132,7 @@
     },
     {
       "name": "secrets",
-      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> · /secrets reveal <secret> --signed <Signed> · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
+      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> · /secrets ask <secret> --why <text> --thread <thread id> · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
       "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
       "verbs": [
         "list",
@@ -140,6 +140,7 @@
         "update",
         "revoke",
         "reveal",
+        "ask",
         "add",
         "share"
       ],
@@ -259,10 +260,11 @@
     },
     {
       "name": "inbox",
-      "usage": "/inbox list [flags]",
+      "usage": "/inbox list [flags] · /inbox take [flags]",
       "summary": "Your inbox, and what @mentions you",
       "verbs": [
-        "list"
+        "list",
+        "take"
       ],
       "thread": false,
       "typed": true
@@ -320,12 +322,14 @@
     },
     {
       "name": "need-records",
-      "usage": "/need-records list · /need-records acknowledge --record <needrecord id> [flags] · /need-records dismiss --record <needrecord id> [flags]",
+      "usage": "/need-records list · /need-records acknowledge --record <needrecord id> [flags] · /need-records dismiss --record <needrecord id> [flags] · /need-records raise --id <text> --title <text> [flags] · /need-records clear [flags]",
       "summary": "What's waiting on you: posts, and records programs and agents report",
       "verbs": [
         "list",
         "acknowledge",
-        "dismiss"
+        "dismiss",
+        "raise",
+        "clear"
       ],
       "thread": false,
       "typed": true
@@ -505,12 +509,13 @@
     },
     {
       "name": "mcp-servers",
-      "usage": "/mcp-servers create <name> [flags] · /mcp-servers update --mcp-server <extension id> [flags] · /mcp-servers delete --mcp-server <extension id>",
-      "summary": "mcp-servers: create, update, delete",
+      "usage": "/mcp-servers create <name> [flags] · /mcp-servers update --mcp-server <extension id> [flags] · /mcp-servers delete --mcp-server <extension id> · /mcp-servers ask --server <text> --why <text> --thread <thread id>",
+      "summary": "mcp-servers: create, update, delete, ask",
       "verbs": [
         "create",
         "update",
-        "delete"
+        "delete",
+        "ask"
       ],
       "thread": false,
       "typed": true
@@ -987,11 +992,12 @@
     },
     {
       "name": "avatar",
-      "usage": "/avatar update [flags] · /avatar delete",
-      "summary": "avatar: update, delete",
+      "usage": "/avatar update [flags] · /avatar delete · /avatar generate --description <text>",
+      "summary": "avatar: update, delete, generate",
       "verbs": [
         "update",
-        "delete"
+        "delete",
+        "generate"
       ],
       "thread": false,
       "typed": true
