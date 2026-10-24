@@ -1360,6 +1360,47 @@ extension Components {
                 case name
             }
         }
+        /// An app's hello (iPhone, iPad, the Mac app, a signed-in CLI). Its token is an app's: it takes no jobs.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AppHelloFrame`.
+        internal struct AppHelloFrame: Codable, Hashable, Sendable {
+            /// The last event it applied: events come from after it. Unset: from now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppHelloFrame/after`.
+            internal var after: Components.Schemas.EventId?
+            /// Which app, like iPhone. Core keeps 64 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppHelloFrame/app`.
+            internal var app: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AppHelloFrame/protocol`.
+            internal var _protocol: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AppHelloFrame/version`.
+            internal var version: Swift.String?
+            /// Creates a new `AppHelloFrame`.
+            ///
+            /// - Parameters:
+            ///   - after: The last event it applied: events come from after it. Unset: from now.
+            ///   - app: Which app, like iPhone. Core keeps 64 characters.
+            ///   - _protocol:
+            ///   - version:
+            internal init(
+                after: Components.Schemas.EventId? = nil,
+                app: Swift.String? = nil,
+                _protocol: Swift.Int64? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.after = after
+                self.app = app
+                self._protocol = _protocol
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case app
+                case _protocol = "protocol"
+                case version
+            }
+        }
         /// An app signed in on a device.
         ///
         /// - Remark: Generated from `#/components/schemas/AppId`.
@@ -1375,6 +1416,57 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame`.
+        internal struct AppWelcomeFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/app`.
+            internal var app: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/core`.
+            internal var core: Swift.String?
+            /// Where its events start: the newest when its hello named none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/cursor`.
+            internal var cursor: Components.Schemas.EventId?
+            /// This core keeps a shell open while no app looks, for its app to reattach.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/keepsShells`.
+            internal var keepsShells: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/ping`.
+            internal var ping: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/protocol`.
+            internal var _protocol: Swift.Int64?
+            /// Creates a new `AppWelcomeFrame`.
+            ///
+            /// - Parameters:
+            ///   - app:
+            ///   - core:
+            ///   - cursor: Where its events start: the newest when its hello named none.
+            ///   - keepsShells: This core keeps a shell open while no app looks, for its app to reattach.
+            ///   - ping:
+            ///   - _protocol:
+            internal init(
+                app: Swift.String? = nil,
+                core: Swift.String? = nil,
+                cursor: Components.Schemas.EventId? = nil,
+                keepsShells: Swift.Bool? = nil,
+                ping: Swift.String? = nil,
+                _protocol: Swift.Int64? = nil
+            ) {
+                self.app = app
+                self.core = core
+                self.cursor = cursor
+                self.keepsShells = keepsShells
+                self.ping = ping
+                self._protocol = _protocol
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case core
+                case cursor
+                case keepsShells
+                case ping
+                case _protocol = "protocol"
             }
         }
         /// A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served: a device recomputes `request_sha256` from it before it signs.
@@ -3186,6 +3278,127 @@ extension Components {
                 case value
             }
         }
+        /// Any path of core's HTTP API, run inside core as if it came over HTTPS with the stream's token (or the call's own).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallFrame`.
+        internal struct CallFrame: Codable, Hashable, Sendable {
+            /// Its body: JSON text, another API's own (an MCP request, a route's body), passed to core byte for byte and not read on the way, as node_socket.proto's bodies are. Unset: none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/body`.
+            internal var body: Swift.String?
+            /// Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are kept; names in lower case.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/headers`.
+            internal struct HeadersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `HeadersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are kept; names in lower case.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/headers`.
+            internal var headers: Components.Schemas.CallFrame.HeadersPayload?
+            /// The caller's own number for it: its reply has the same. Calls run side by side and answer in any order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/id`.
+            internal var id: Swift.String?
+            /// GET, POST, PATCH, PUT or DELETE.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/method`.
+            internal var method: Swift.String?
+            /// A path of core's API, like /v1/node/requests/412: not the stream's own, nor a file's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/path`.
+            internal var path: Swift.String?
+            /// The query: each value a string, number, bool or a list of them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallFrame/query`.
+            internal var query: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `CallFrame`.
+            ///
+            /// - Parameters:
+            ///   - body: Its body: JSON text, another API's own (an MCP request, a route's body), passed to core byte for byte and not read on the way, as node_socket.proto's bodies are. Unset: none.
+            ///   - headers: Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are kept; names in lower case.
+            ///   - id: The caller's own number for it: its reply has the same. Calls run side by side and answer in any order.
+            ///   - method: GET, POST, PATCH, PUT or DELETE.
+            ///   - path: A path of core's API, like /v1/node/requests/412: not the stream's own, nor a file's.
+            ///   - query: The query: each value a string, number, bool or a list of them.
+            internal init(
+                body: Swift.String? = nil,
+                headers: Components.Schemas.CallFrame.HeadersPayload? = nil,
+                id: Swift.String? = nil,
+                method: Swift.String? = nil,
+                path: Swift.String? = nil,
+                query: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.body = body
+                self.headers = headers
+                self.id = id
+                self.method = method
+                self.path = path
+                self.query = query
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case body
+                case headers
+                case id
+                case method
+                case path
+                case query
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallFrameHeadersEntry`.
+        internal struct CallFrameHeadersEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallFrameHeadersEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallFrameHeadersEntry/value`.
+            internal var value: Swift.String?
+            /// Creates a new `CallFrameHeadersEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CancelFrame`.
+        internal struct CancelFrame: Codable, Hashable, Sendable {
+            /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CancelFrame/id`.
+            internal var id: Components.Schemas.JobId?
+            /// Creates a new `CancelFrame`.
+            ///
+            /// - Parameters:
+            ///   - id: The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
+            internal init(id: Components.Schemas.JobId? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CancelJobRequest`.
         internal struct CancelJobRequest: Codable, Hashable, Sendable {
             /// The job.
@@ -4486,6 +4699,63 @@ extension Components {
                 case value
             }
         }
+        /// A job from core's request log, claimed for this node as /v1/node/requests/claim claims one. Sent again after a reconnect while it runs: the same id is the same job.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CommandFrame`.
+        internal struct CommandFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/createdAt`.
+            internal var createdAt: Foundation.Date?
+            /// Who asked, by handle: an agent's share_file is posted as that agent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/createdBy`.
+            internal var createdBy: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/id`.
+            internal var id: Components.Schemas.JobId?
+            /// A built-in kind (node_ping), or an extension's command (rota.status).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/kind`.
+            internal var kind: Swift.String?
+            /// The machine it's for; unset: any that can.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandFrame/params`.
+            internal var params: Components.Schemas.JobParams?
+            /// Creates a new `CommandFrame`.
+            ///
+            /// - Parameters:
+            ///   - createdAt:
+            ///   - createdBy: Who asked, by handle: an agent's share_file is posted as that agent.
+            ///   - id:
+            ///   - kind: A built-in kind (node_ping), or an extension's command (rota.status).
+            ///   - machine: The machine it's for; unset: any that can.
+            ///   - params: What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
+            internal init(
+                createdAt: Foundation.Date? = nil,
+                createdBy: Components.Schemas.MemberRef? = nil,
+                id: Components.Schemas.JobId? = nil,
+                kind: Swift.String? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                params: Components.Schemas.JobParams? = nil
+            ) {
+                self.createdAt = createdAt
+                self.createdBy = createdBy
+                self.id = id
+                self.kind = kind
+                self.machine = machine
+                self.params = params
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case createdAt
+                case createdBy
+                case id
+                case kind
+                case machine
+                case params
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CommandVerb`.
         internal struct CommandVerb: Codable, Hashable, Sendable {
             /// the credentials form it opens in the apps
@@ -4738,6 +5008,23 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigDeviceKind`.
         internal typealias ConfigDeviceKind = Swift.String
+        /// - Remark: Generated from `#/components/schemas/ConfigFrame`.
+        internal struct ConfigFrame: Codable, Hashable, Sendable {
+            /// The settings' new version: the node reads them again (GET /v1/node/config) and writes its files.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigFrame/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `ConfigFrame`.
+            ///
+            /// - Parameters:
+            ///   - version: The settings' new version: the node reads them again (GET /v1/node/config) and writes its files.
+            internal init(version: Swift.Int32? = nil) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+            }
+        }
         /// One of your own groups of devices: its file is app.<name>.toml.
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigGroup`.
@@ -8139,6 +8426,10 @@ extension Components {
             internal var machines: [Components.Schemas.MachineId]?
             /// - Remark: Generated from `#/components/schemas/Dependency/name`.
             internal var name: Swift.String?
+            /// One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Dependency/repo`.
+            internal var repo: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Dependency/required`.
             internal var required: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Dependency/state`.
@@ -8164,6 +8455,7 @@ extension Components {
             ///   - kind: What it is: node, mcp, client, behaviour, profile, service.
             ///   - machines: Where that state holds.
             ///   - name:
+            ///   - repo: One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
             ///   - required:
             ///   - state:
             ///   - tier: The marketplace's tier for its publisher: official, verified, community.
@@ -8178,6 +8470,7 @@ extension Components {
                 kind: Swift.String? = nil,
                 machines: [Components.Schemas.MachineId]? = nil,
                 name: Swift.String? = nil,
+                repo: Swift.String? = nil,
                 required: Swift.Bool? = nil,
                 state: Components.Schemas.DependencyState? = nil,
                 tier: Swift.String? = nil,
@@ -8192,6 +8485,7 @@ extension Components {
                 self.kind = kind
                 self.machines = machines
                 self.name = name
+                self.repo = repo
                 self.required = required
                 self.state = state
                 self.tier = tier
@@ -8207,6 +8501,7 @@ extension Components {
                 case kind
                 case machines
                 case name
+                case repo
                 case required
                 case state
                 case tier
@@ -8365,6 +8660,49 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceState`.
         internal typealias DeviceState = Swift.String
+        /// Where a node can be reached directly for a terminal or a pane (docs/dev/terminals.md, Direct paths): its listener, iroh, or both.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DirectPath`.
+        internal struct DirectPath: Codable, Hashable, Sendable {
+            /// Its addresses on the listener's port: at most 8, each IPv4 or IPv6 (a zone allowed).
+            ///
+            /// - Remark: Generated from `#/components/schemas/DirectPath/addrs`.
+            internal var addrs: [Swift.String]?
+            /// Its iroh endpoint.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DirectPath/iroh`.
+            internal var iroh: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DirectPath/port`.
+            internal var port: Swift.Int32?
+            /// The iroh relay it's on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DirectPath/relay`.
+            internal var relay: Swift.String?
+            /// Creates a new `DirectPath`.
+            ///
+            /// - Parameters:
+            ///   - addrs: Its addresses on the listener's port: at most 8, each IPv4 or IPv6 (a zone allowed).
+            ///   - iroh: Its iroh endpoint.
+            ///   - port:
+            ///   - relay: The iroh relay it's on.
+            internal init(
+                addrs: [Swift.String]? = nil,
+                iroh: Swift.String? = nil,
+                port: Swift.Int32? = nil,
+                relay: Swift.String? = nil
+            ) {
+                self.addrs = addrs
+                self.iroh = iroh
+                self.port = port
+                self.relay = relay
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case addrs
+                case iroh
+                case port
+                case relay
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/DiscussEpicRequest`.
         internal struct DiscussEpicRequest: Codable, Hashable, Sendable {
             /// The epic: its id or ref (MB-40).
@@ -9125,6 +9463,23 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ErrorFrame`.
+        internal struct ErrorFrame: Codable, Hashable, Sendable {
+            /// One sentence: why.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ErrorFrame/message`.
+            internal var message: Swift.String?
+            /// Creates a new `ErrorFrame`.
+            ///
+            /// - Parameters:
+            ///   - message: One sentence: why.
+            internal init(message: Swift.String? = nil) {
+                self.message = message
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case message
+            }
+        }
         /// Something that happened: pass its id back as `after` to follow on from it.
         ///
         /// - Remark: Generated from `#/components/schemas/Event`.
@@ -9644,6 +9999,35 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case follow
                 case root
+            }
+        }
+        /// An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventFrame`.
+        internal struct EventFrame: Codable, Hashable, Sendable {
+            /// Its id is the app's cursor.
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventFrame/event`.
+            internal var event: Components.Schemas.Event?
+            /// The summaries of what it names.
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventFrame/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `EventFrame`.
+            ///
+            /// - Parameters:
+            ///   - event: Its id is the app's cursor.
+            ///   - linked: The summaries of what it names.
+            internal init(
+                event: Components.Schemas.Event? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.event = event
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case event
+                case linked
             }
         }
         /// An event in the log.
@@ -12625,6 +13009,188 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/FollowReason`.
         internal typealias FollowReason = Swift.String
+        /// One frame: which kind it is is which of these is set. None set: a kind this reader doesn't know, skipped.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Frame`.
+        internal struct Frame: Codable, Hashable, Sendable {
+            /// app → core, first: which app, and where its events start.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/appHello`.
+            internal var appHello: Components.Schemas.AppHelloFrame?
+            /// core → app: its hello is accepted, and where its events start.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/appWelcome`.
+            internal var appWelcome: Components.Schemas.AppWelcomeFrame?
+            /// node or app → core: one request to core's HTTP API.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/call`.
+            internal var call: Components.Schemas.CallFrame?
+            /// core → node: one of its jobs was cancelled.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/cancel`.
+            internal var cancel: Components.Schemas.CancelFrame?
+            /// core → node: a job, now this node's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/command`.
+            internal var command: Components.Schemas.CommandFrame?
+            /// core → node: a person's settings changed; read them again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/config`.
+            internal var config: Components.Schemas.ConfigFrame?
+            /// core → node or app: why core is about to close, or dropped a frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/error`.
+            internal var error: Components.Schemas.ErrorFrame?
+            /// core → app: something happened in its person's workspaces.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/event`.
+            internal var event: Components.Schemas.EventFrame?
+            /// core → app: too far behind to replay; reload, then follow from here.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/gap`.
+            internal var gap: Components.Schemas.GapFrame?
+            /// node → core, first: who it is and what it takes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/nodeHello`.
+            internal var nodeHello: Components.Schemas.NodeHelloFrame?
+            /// core → node: its hello is accepted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/nodeWelcome`.
+            internal var nodeWelcome: Components.Schemas.NodeWelcomeFrame?
+            /// node ↔ app, through core: a pane's content and inputs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/pane`.
+            internal var pane: Components.Schemas.PaneFrame?
+            /// node ↔ app, through core (and core itself): a pane's control.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/paneCtl`.
+            internal var paneCtl: Components.Schemas.PaneCtlFrame?
+            /// app → core: the panes it shows now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/panesHeld`.
+            internal var panesHeld: Components.Schemas.PanesHeldFrame?
+            /// core → node or app: a call's answer.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/reply`.
+            internal var reply: Components.Schemas.ReplyFrame?
+            /// app ↔ node, through core: a terminal's sealed bytes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/term`.
+            internal var term: Components.Schemas.TermFrame?
+            /// app ↔ node, through core (and core itself): a terminal's control.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/termCtl`.
+            internal var termCtl: Components.Schemas.TermCtlFrame?
+            /// core → node: a person's themes changed; read them again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/themes`.
+            internal var themes: Components.Schemas.ThemesFrame?
+            /// node → core: what it takes changed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/update`.
+            internal var update: Components.Schemas.UpdateFrame?
+            /// Creates a new `Frame`.
+            ///
+            /// - Parameters:
+            ///   - appHello: app → core, first: which app, and where its events start.
+            ///   - appWelcome: core → app: its hello is accepted, and where its events start.
+            ///   - call: node or app → core: one request to core's HTTP API.
+            ///   - cancel: core → node: one of its jobs was cancelled.
+            ///   - command: core → node: a job, now this node's.
+            ///   - config: core → node: a person's settings changed; read them again.
+            ///   - error: core → node or app: why core is about to close, or dropped a frame.
+            ///   - event: core → app: something happened in its person's workspaces.
+            ///   - gap: core → app: too far behind to replay; reload, then follow from here.
+            ///   - nodeHello: node → core, first: who it is and what it takes.
+            ///   - nodeWelcome: core → node: its hello is accepted.
+            ///   - pane: node ↔ app, through core: a pane's content and inputs.
+            ///   - paneCtl: node ↔ app, through core (and core itself): a pane's control.
+            ///   - panesHeld: app → core: the panes it shows now.
+            ///   - reply: core → node or app: a call's answer.
+            ///   - term: app ↔ node, through core: a terminal's sealed bytes.
+            ///   - termCtl: app ↔ node, through core (and core itself): a terminal's control.
+            ///   - themes: core → node: a person's themes changed; read them again.
+            ///   - update: node → core: what it takes changed.
+            internal init(
+                appHello: Components.Schemas.AppHelloFrame? = nil,
+                appWelcome: Components.Schemas.AppWelcomeFrame? = nil,
+                call: Components.Schemas.CallFrame? = nil,
+                cancel: Components.Schemas.CancelFrame? = nil,
+                command: Components.Schemas.CommandFrame? = nil,
+                config: Components.Schemas.ConfigFrame? = nil,
+                error: Components.Schemas.ErrorFrame? = nil,
+                event: Components.Schemas.EventFrame? = nil,
+                gap: Components.Schemas.GapFrame? = nil,
+                nodeHello: Components.Schemas.NodeHelloFrame? = nil,
+                nodeWelcome: Components.Schemas.NodeWelcomeFrame? = nil,
+                pane: Components.Schemas.PaneFrame? = nil,
+                paneCtl: Components.Schemas.PaneCtlFrame? = nil,
+                panesHeld: Components.Schemas.PanesHeldFrame? = nil,
+                reply: Components.Schemas.ReplyFrame? = nil,
+                term: Components.Schemas.TermFrame? = nil,
+                termCtl: Components.Schemas.TermCtlFrame? = nil,
+                themes: Components.Schemas.ThemesFrame? = nil,
+                update: Components.Schemas.UpdateFrame? = nil
+            ) {
+                self.appHello = appHello
+                self.appWelcome = appWelcome
+                self.call = call
+                self.cancel = cancel
+                self.command = command
+                self.config = config
+                self.error = error
+                self.event = event
+                self.gap = gap
+                self.nodeHello = nodeHello
+                self.nodeWelcome = nodeWelcome
+                self.pane = pane
+                self.paneCtl = paneCtl
+                self.panesHeld = panesHeld
+                self.reply = reply
+                self.term = term
+                self.termCtl = termCtl
+                self.themes = themes
+                self.update = update
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case appHello
+                case appWelcome
+                case call
+                case cancel
+                case command
+                case config
+                case error
+                case event
+                case gap
+                case nodeHello
+                case nodeWelcome
+                case pane
+                case paneCtl
+                case panesHeld
+                case reply
+                case term
+                case termCtl
+                case themes
+                case update
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GapFrame`.
+        internal struct GapFrame: Codable, Hashable, Sendable {
+            /// Follow from here, after reloading what it shows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GapFrame/cursor`.
+            internal var cursor: Components.Schemas.EventId?
+            /// Creates a new `GapFrame`.
+            ///
+            /// - Parameters:
+            ///   - cursor: Follow from here, after reloading what it shows.
+            internal init(cursor: Components.Schemas.EventId? = nil) {
+                self.cursor = cursor
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cursor
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GenerateAvatarRequest`.
         internal struct GenerateAvatarRequest: Codable, Hashable, Sendable {
             /// Who to draw: you as a character, what you do, and its colours.
@@ -15080,7 +15646,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/nodes`.
             internal var nodes: [Components.Schemas.MachineId]?
-            /// The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
+            /// The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/want`.
             internal var want: Swift.String?
@@ -15092,7 +15658,7 @@ extension Components {
             ///   - allowUnverified: An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
             ///   - _extension: The extension.
             ///   - nodes: The machines whose nodes get it; unset: every node, ones that join later too.
-            ///   - want: The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
+            ///   - want: The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
             ///   - workspace:
             internal init(
                 allowUnverified: Swift.Bool? = nil,
@@ -20191,6 +20757,57 @@ extension Components {
                 case version
             }
         }
+        /// A node's hello. Its token is a node's (kind `node`); a hello naming a machine its token doesn't speak for is refused (4403).
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeHelloFrame`.
+        internal struct NodeHelloFrame: Codable, Hashable, Sendable {
+            /// The computer it runs on: commands meant for a machine go only to a node on it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// What it goes by, like studio. Core keeps 64 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/node`.
+            internal var node: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/offer`.
+            internal var offer: Components.Schemas.NodeOffer?
+            /// The protocol it speaks: 2.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/protocol`.
+            internal var _protocol: Swift.Int64?
+            /// The node's version. Core keeps 32 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeHelloFrame`.
+            ///
+            /// - Parameters:
+            ///   - machine: The computer it runs on: commands meant for a machine go only to a node on it.
+            ///   - node: What it goes by, like studio. Core keeps 64 characters.
+            ///   - offer:
+            ///   - _protocol: The protocol it speaks: 2.
+            ///   - version: The node's version. Core keeps 32 characters.
+            internal init(
+                machine: Components.Schemas.MachineId? = nil,
+                node: Swift.String? = nil,
+                offer: Components.Schemas.NodeOffer? = nil,
+                _protocol: Swift.Int64? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.machine = machine
+                self.node = node
+                self.offer = offer
+                self._protocol = _protocol
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case node
+                case offer
+                case _protocol = "protocol"
+                case version
+            }
+        }
         /// A machine's node.
         ///
         /// - Remark: Generated from `#/components/schemas/NodeId`.
@@ -20206,6 +20823,160 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// What a node takes: in its hello, and again whenever it changes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeOffer`.
+        internal struct NodeOffer: Codable, Hashable, Sendable {
+            /// The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/clients`.
+            internal var clients: [Components.Schemas.NodeOfferClient]?
+            /// The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/extensions`.
+            internal var extensions: [Components.Schemas.NodeOfferExtension]?
+            /// The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most 64 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/kinds`.
+            internal var kinds: [Swift.String]?
+            /// Creates a new `NodeOffer`.
+            ///
+            /// - Parameters:
+            ///   - clients: The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
+            ///   - extensions: The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
+            ///   - kinds: The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most 64 characters.
+            internal init(
+                clients: [Components.Schemas.NodeOfferClient]? = nil,
+                extensions: [Components.Schemas.NodeOfferExtension]? = nil,
+                kinds: [Swift.String]? = nil
+            ) {
+                self.clients = clients
+                self.extensions = extensions
+                self.kinds = kinds
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case clients
+                case extensions
+                case kinds
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeOfferClient`.
+        internal struct NodeOfferClient: Codable, Hashable, Sendable {
+            /// pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/how`.
+            internal var how: Swift.String?
+            /// claude, codex, gemini…
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/id`.
+            internal var id: Swift.String?
+            /// The node's copy's, else npm's; empty when it can't be told.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeOfferClient`.
+            ///
+            /// - Parameters:
+            ///   - how: pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
+            ///   - id: claude, codex, gemini…
+            ///   - version: The node's copy's, else npm's; empty when it can't be told.
+            internal init(
+                how: Swift.String? = nil,
+                id: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.how = how
+                self.id = id
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case how
+                case id
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeOfferExtension`.
+        internal struct NodeOfferExtension: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/id`.
+            internal var id: Components.Schemas.ExtensionId?
+            /// running, starting, failed or off: an open list. Core keeps 16 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/state`.
+            internal var state: Swift.String?
+            /// Its sections for Today, from its manifest's [[today]] (docs/dev/today.md). Core keeps the first 8 that check.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/today`.
+            internal var today: [Components.Schemas.NodeOfferSection]?
+            /// Core keeps 32 characters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeOfferExtension`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - state: running, starting, failed or off: an open list. Core keeps 16 characters.
+            ///   - today: Its sections for Today, from its manifest's [[today]] (docs/dev/today.md). Core keeps the first 8 that check.
+            ///   - version: Core keeps 32 characters.
+            internal init(
+                id: Components.Schemas.ExtensionId? = nil,
+                state: Swift.String? = nil,
+                today: [Components.Schemas.NodeOfferSection]? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.id = id
+                self.state = state
+                self.today = today
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case state
+                case today
+                case version
+            }
+        }
+        /// A section an extension adds to Today: one of its blocks panes, opened on `target`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeOfferSection`.
+        internal struct NodeOfferSection: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NodeOfferSection/id`.
+            internal var id: Swift.String?
+            /// One of its [[panes]].
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferSection/pane`.
+            internal var pane: Swift.String?
+            /// What the pane is opened on: the extension's own settings, free-form (its manifest's `target`).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferSection/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// - Remark: Generated from `#/components/schemas/NodeOfferSection/title`.
+            internal var title: Swift.String?
+            /// Creates a new `NodeOfferSection`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - pane: One of its [[panes]].
+            ///   - target: What the pane is opened on: the extension's own settings, free-form (its manifest's `target`).
+            ///   - title:
+            internal init(
+                id: Swift.String? = nil,
+                pane: Swift.String? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.id = id
+                self.pane = pane
+                self.target = target
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case pane
+                case target
+                case title
             }
         }
         /// node_ping: the node answers with its name and version, after a wait when asked (so a job can be seen running).
@@ -20502,6 +21273,63 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeVia`.
         internal typealias NodeVia = Swift.String
+        /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame`.
+        internal struct NodeWelcomeFrame: Codable, Hashable, Sendable {
+            /// Core's version.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/core`.
+            internal var core: Swift.String?
+            /// The name core knows the node by.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/node`.
+            internal var node: Swift.String?
+            /// How long core holds a dropped node's panes for it to claim back; unset from a core that doesn't.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/paneResume`.
+            internal var paneResume: Swift.String?
+            /// How often to ping; the node takes 5 to 120 s.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/ping`.
+            internal var ping: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/protocol`.
+            internal var _protocol: Swift.Int64?
+            /// The same for its terminals.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/termResume`.
+            internal var termResume: Swift.String?
+            /// Creates a new `NodeWelcomeFrame`.
+            ///
+            /// - Parameters:
+            ///   - core: Core's version.
+            ///   - node: The name core knows the node by.
+            ///   - paneResume: How long core holds a dropped node's panes for it to claim back; unset from a core that doesn't.
+            ///   - ping: How often to ping; the node takes 5 to 120 s.
+            ///   - _protocol:
+            ///   - termResume: The same for its terminals.
+            internal init(
+                core: Swift.String? = nil,
+                node: Swift.String? = nil,
+                paneResume: Swift.String? = nil,
+                ping: Swift.String? = nil,
+                _protocol: Swift.Int64? = nil,
+                termResume: Swift.String? = nil
+            ) {
+                self.core = core
+                self.node = node
+                self.paneResume = paneResume
+                self.ping = ping
+                self._protocol = _protocol
+                self.termResume = termResume
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case core
+                case node
+                case paneResume
+                case ping
+                case _protocol = "protocol"
+                case termResume
+            }
+        }
         /// A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.
         ///
         /// - Remark: Generated from `#/components/schemas/Note`.
@@ -21581,6 +22409,35 @@ extension Components {
                 case title
             }
         }
+        /// A blocks or board pane's whole content (docs/dev/panes.md): what an extension's pane.open answers and pane.set sends (extension/v1/protocol.proto), and what the stream's pane frame carries to the apps as it is.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneContent`.
+        internal struct PaneContent: Codable, Hashable, Sendable {
+            /// A blocks pane's. Each block's `name` is its own, unique in the pane: edits and inputs say it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneContent/blocks`.
+            internal var blocks: [Components.Schemas.Block]?
+            /// A board pane's: its project, states and items as the extension's tracker gives them. Free-form on purpose until boards are typed (as Pane.Snapshot's).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneContent/board`.
+            internal var board: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `PaneContent`.
+            ///
+            /// - Parameters:
+            ///   - blocks: A blocks pane's. Each block's `name` is its own, unique in the pane: edits and inputs say it.
+            ///   - board: A board pane's: its project, states and items as the extension's tracker gives them. Free-form on purpose until boards are typed (as Pane.Snapshot's).
+            internal init(
+                blocks: [Components.Schemas.Block]? = nil,
+                board: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.blocks = blocks
+                self.board = board
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case board
+            }
+        }
         /// What the person is looking at, ids only, passed to the pane.
         ///
         /// - Remark: Generated from `#/components/schemas/PaneContext`.
@@ -21646,6 +22503,536 @@ extension Components {
                 case thread
             }
         }
+        /// A pane's control (docs/dev/panes.md, Control ops). opened, title, closed, direct, controlled and resume are the node's; context, resend and get the app's; close either's (and core's); control core's. Core drops one from the wrong side.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrame`.
+        internal struct PaneCtlFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/close`.
+            internal var close: Components.Schemas.PaneCtlFrameClose?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/closed`.
+            internal var closed: Components.Schemas.PaneCtlFrameClosed?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/context`.
+            internal var context: Components.Schemas.PaneCtlFrameContext?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/control`.
+            internal var control: Components.Schemas.PaneCtlFrameControl?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/controlled`.
+            internal var controlled: Components.Schemas.PaneCtlFrameControlled?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/direct`.
+            internal var direct: Components.Schemas.PaneCtlFrameDirect?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/get`.
+            internal var get: Components.Schemas.PaneCtlFrameGet?
+            /// Unset only for resume, which names its panes inside.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/id`.
+            internal var id: Components.Schemas.PaneId?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/opened`.
+            internal var opened: Components.Schemas.PaneCtlFrameOpened?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/resend`.
+            internal var resend: Components.Schemas.PaneCtlFrameResend?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/resume`.
+            internal var resume: Components.Schemas.PaneCtlFrameResume?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/title`.
+            internal var title: Components.Schemas.PaneCtlFrameTitle?
+            /// Creates a new `PaneCtlFrame`.
+            ///
+            /// - Parameters:
+            ///   - close:
+            ///   - closed:
+            ///   - context:
+            ///   - control:
+            ///   - controlled:
+            ///   - direct:
+            ///   - get:
+            ///   - id: Unset only for resume, which names its panes inside.
+            ///   - opened:
+            ///   - resend:
+            ///   - resume:
+            ///   - title:
+            internal init(
+                close: Components.Schemas.PaneCtlFrameClose? = nil,
+                closed: Components.Schemas.PaneCtlFrameClosed? = nil,
+                context: Components.Schemas.PaneCtlFrameContext? = nil,
+                control: Components.Schemas.PaneCtlFrameControl? = nil,
+                controlled: Components.Schemas.PaneCtlFrameControlled? = nil,
+                direct: Components.Schemas.PaneCtlFrameDirect? = nil,
+                get: Components.Schemas.PaneCtlFrameGet? = nil,
+                id: Components.Schemas.PaneId? = nil,
+                opened: Components.Schemas.PaneCtlFrameOpened? = nil,
+                resend: Components.Schemas.PaneCtlFrameResend? = nil,
+                resume: Components.Schemas.PaneCtlFrameResume? = nil,
+                title: Components.Schemas.PaneCtlFrameTitle? = nil
+            ) {
+                self.close = close
+                self.closed = closed
+                self.context = context
+                self.control = control
+                self.controlled = controlled
+                self.direct = direct
+                self.get = get
+                self.id = id
+                self.opened = opened
+                self.resend = resend
+                self.resume = resume
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case close
+                case closed
+                case context
+                case control
+                case controlled
+                case direct
+                case get
+                case id
+                case opened
+                case resend
+                case resume
+                case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClose`.
+        internal struct PaneCtlFrameClose: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClose/reason`.
+            internal var reason: Swift.String?
+            /// Creates a new `PaneCtlFrameClose`.
+            ///
+            /// - Parameters:
+            ///   - reason:
+            internal init(reason: Swift.String? = nil) {
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case reason
+            }
+        }
+        /// It's closed. A video or call pane's bytes on its paths (recorded by core, not passed on).
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClosed`.
+        internal struct PaneCtlFrameClosed: Codable, Hashable, Sendable {
+            /// Core's, to the apps, for a pane whose node never came back: when what it last showed was, which they keep.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClosed/asOf`.
+            internal var asOf: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClosed/bytesDown`.
+            internal var bytesDown: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClosed/bytesUp`.
+            internal var bytesUp: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameClosed/reason`.
+            internal var reason: Swift.String?
+            /// Creates a new `PaneCtlFrameClosed`.
+            ///
+            /// - Parameters:
+            ///   - asOf: Core's, to the apps, for a pane whose node never came back: when what it last showed was, which they keep.
+            ///   - bytesDown:
+            ///   - bytesUp:
+            ///   - reason:
+            internal init(
+                asOf: Foundation.Date? = nil,
+                bytesDown: Swift.String? = nil,
+                bytesUp: Swift.String? = nil,
+                reason: Swift.String? = nil
+            ) {
+                self.asOf = asOf
+                self.bytesDown = bytesDown
+                self.bytesUp = bytesUp
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case asOf
+                case bytesDown
+                case bytesUp
+                case reason
+            }
+        }
+        /// What the person is looking at changed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameContext`.
+        internal struct PaneCtlFrameContext: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameContext/context`.
+            internal var context: Components.Schemas.PaneContext?
+            /// Creates a new `PaneCtlFrameContext`.
+            ///
+            /// - Parameters:
+            ///   - context:
+            internal init(context: Components.Schemas.PaneContext? = nil) {
+                self.context = context
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case context
+            }
+        }
+        /// A person's device grants control of the pane (signed), or ends it (unset). The node checks the grant again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControl`.
+        internal struct PaneCtlFrameControl: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControl/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// Creates a new `PaneCtlFrameControl`.
+            ///
+            /// - Parameters:
+            ///   - signed:
+            internal init(signed: Components.Schemas.Signed? = nil) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
+            }
+        }
+        /// Who controls the pane now (EXT-58) and until when; nobody (both unset), and why.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlled`.
+        internal struct PaneCtlFrameControlled: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlled/by`.
+            internal var by: Components.Schemas.PaneCtlFrameControlledController?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlled/reason`.
+            internal var reason: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlled/until`.
+            internal var until: Foundation.Date?
+            /// Creates a new `PaneCtlFrameControlled`.
+            ///
+            /// - Parameters:
+            ///   - by:
+            ///   - reason:
+            ///   - until:
+            internal init(
+                by: Components.Schemas.PaneCtlFrameControlledController? = nil,
+                reason: Swift.String? = nil,
+                until: Foundation.Date? = nil
+            ) {
+                self.by = by
+                self.reason = reason
+                self.until = until
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case reason
+                case until
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController`.
+        internal struct PaneCtlFrameControlledController: Codable, Hashable, Sendable {
+            /// The device's name, like James's MacBook Pro.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController/device`.
+            internal var device: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// Creates a new `PaneCtlFrameControlledController`.
+            ///
+            /// - Parameters:
+            ///   - device: The device's name, like James's MacBook Pro.
+            ///   - person:
+            internal init(
+                device: Swift.String? = nil,
+                person: Components.Schemas.MemberRef? = nil
+            ) {
+                self.device = device
+                self.person = person
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case person
+            }
+        }
+        /// A video or call pane's path attached or gone (on), where the node is now (direct), or both.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameDirect`.
+        internal struct PaneCtlFrameDirect: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameDirect/direct`.
+            internal var direct: Components.Schemas.DirectPath?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameDirect/on`.
+            internal var on: Swift.Bool?
+            /// Creates a new `PaneCtlFrameDirect`.
+            ///
+            /// - Parameters:
+            ///   - direct:
+            ///   - on:
+            internal init(
+                direct: Components.Schemas.DirectPath? = nil,
+                on: Swift.Bool? = nil
+            ) {
+                self.direct = direct
+                self.on = on
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case direct
+                case on
+            }
+        }
+        /// One of a page pane's files; a file frame answers, with the same req.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameGet`.
+        internal struct PaneCtlFrameGet: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameGet/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameGet/req`.
+            internal var req: Swift.String?
+            /// Creates a new `PaneCtlFrameGet`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - req:
+            internal init(
+                path: Swift.String? = nil,
+                req: Swift.String? = nil
+            ) {
+                self.path = path
+                self.req = req
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case path
+                case req
+            }
+        }
+        /// It's open; its content follows.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened`.
+        internal struct PaneCtlFrameOpened: Codable, Hashable, Sendable {
+            /// A call pane's sound, each way (docs/dev/call.md).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/call`.
+            internal var call: Components.Schemas.PaneCtlFrameOpenedCall?
+            /// A video or call pane's: where the app reaches the node for them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/direct`.
+            internal var direct: Components.Schemas.DirectPath?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/format`.
+            internal var format: Components.Schemas.PaneFormat?
+            /// A page's: which of its files the app loads.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/title`.
+            internal var title: Swift.String?
+            /// A video pane's frames (docs/dev/video.md).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/video`.
+            internal var video: Components.Schemas.PaneCtlFrameOpenedVideo?
+            /// Creates a new `PaneCtlFrameOpened`.
+            ///
+            /// - Parameters:
+            ///   - call: A call pane's sound, each way (docs/dev/call.md).
+            ///   - direct: A video or call pane's: where the app reaches the node for them.
+            ///   - format:
+            ///   - path: A page's: which of its files the app loads.
+            ///   - title:
+            ///   - video: A video pane's frames (docs/dev/video.md).
+            internal init(
+                call: Components.Schemas.PaneCtlFrameOpenedCall? = nil,
+                direct: Components.Schemas.DirectPath? = nil,
+                format: Components.Schemas.PaneFormat? = nil,
+                path: Swift.String? = nil,
+                title: Swift.String? = nil,
+                video: Components.Schemas.PaneCtlFrameOpenedVideo? = nil
+            ) {
+                self.call = call
+                self.direct = direct
+                self.format = format
+                self.path = path
+                self.title = title
+                self.video = video
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case direct
+                case format
+                case path
+                case title
+                case video
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedAudio`.
+        internal struct PaneCtlFrameOpenedAudio: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedAudio/channels`.
+            internal var channels: Swift.Int64?
+            /// opus…
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedAudio/codec`.
+            internal var codec: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedAudio/rate`.
+            internal var rate: Swift.Int64?
+            /// Creates a new `PaneCtlFrameOpenedAudio`.
+            ///
+            /// - Parameters:
+            ///   - channels:
+            ///   - codec: opus…
+            ///   - rate:
+            internal init(
+                channels: Swift.Int64? = nil,
+                codec: Swift.String? = nil,
+                rate: Swift.Int64? = nil
+            ) {
+                self.channels = channels
+                self.codec = codec
+                self.rate = rate
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channels
+                case codec
+                case rate
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedCall`.
+        internal struct PaneCtlFrameOpenedCall: Codable, Hashable, Sendable {
+            /// What the node sends.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedCall/down`.
+            internal var down: Components.Schemas.PaneCtlFrameOpenedAudio
+            /// What it wants from the mic.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedCall/up`.
+            internal var up: Components.Schemas.PaneCtlFrameOpenedAudio
+            /// Creates a new `PaneCtlFrameOpenedCall`.
+            ///
+            /// - Parameters:
+            ///   - down: What the node sends.
+            ///   - up: What it wants from the mic.
+            internal init(
+                down: Components.Schemas.PaneCtlFrameOpenedAudio,
+                up: Components.Schemas.PaneCtlFrameOpenedAudio
+            ) {
+                self.down = down
+                self.up = up
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case down
+                case up
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo`.
+        internal struct PaneCtlFrameOpenedVideo: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo/audio`.
+            internal var audio: Components.Schemas.PaneCtlFrameOpenedAudio?
+            /// mjpeg, h264…
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo/codec`.
+            internal var codec: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo/fps`.
+            internal var fps: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo/height`.
+            internal var height: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpenedVideo/width`.
+            internal var width: Swift.Int64?
+            /// Creates a new `PaneCtlFrameOpenedVideo`.
+            ///
+            /// - Parameters:
+            ///   - audio:
+            ///   - codec: mjpeg, h264…
+            ///   - fps:
+            ///   - height:
+            ///   - width:
+            internal init(
+                audio: Components.Schemas.PaneCtlFrameOpenedAudio? = nil,
+                codec: Swift.String? = nil,
+                fps: Swift.Double? = nil,
+                height: Swift.Int64? = nil,
+                width: Swift.Int64? = nil
+            ) {
+                self.audio = audio
+                self.codec = codec
+                self.fps = fps
+                self.height = height
+                self.width = width
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case audio
+                case codec
+                case fps
+                case height
+                case width
+            }
+        }
+        /// Send the whole content again, as a set: a patch didn't apply in the app.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResend`.
+        internal typealias PaneCtlFrameResend = OpenAPIRuntime.OpenAPIObjectContainer
+        /// A node back on the stream names the panes it still has open, straight after its hello. Core takes the first 64.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResume`.
+        internal struct PaneCtlFrameResume: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResume/panes`.
+            internal var panes: [Components.Schemas.PaneCtlFrameResumeClaim]?
+            /// Creates a new `PaneCtlFrameResume`.
+            ///
+            /// - Parameters:
+            ///   - panes:
+            internal init(panes: [Components.Schemas.PaneCtlFrameResumeClaim]? = nil) {
+                self.panes = panes
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case panes
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim`.
+        internal struct PaneCtlFrameResumeClaim: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/id`.
+            internal var id: Components.Schemas.PaneId?
+            /// Which of the extension's panes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/open`.
+            internal var open: Swift.String?
+            /// Whose it is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// What it's opened on: the extension's own, free-form.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// The last input seq it had: core counts on from there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/up`.
+            internal var up: Swift.String?
+            /// Creates a new `PaneCtlFrameResumeClaim`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - id:
+            ///   - open: Which of the extension's panes.
+            ///   - person: Whose it is.
+            ///   - target: What it's opened on: the extension's own, free-form.
+            ///   - up: The last input seq it had: core counts on from there.
+            internal init(
+                _extension: Components.Schemas.ExtensionId? = nil,
+                id: Components.Schemas.PaneId? = nil,
+                open: Swift.String? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                up: Swift.String? = nil
+            ) {
+                self._extension = _extension
+                self.id = id
+                self.open = open
+                self.person = person
+                self.target = target
+                self.up = up
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case id
+                case open
+                case person
+                case target
+                case up
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneCtlFrameTitle`.
+        internal struct PaneCtlFrameTitle: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameTitle/title`.
+            internal var title: Swift.String?
+            /// Creates a new `PaneCtlFrameTitle`.
+            ///
+            /// - Parameters:
+            ///   - title:
+            internal init(title: Swift.String? = nil) {
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case title
+            }
+        }
         /// One of your devices, as its panes go: its own layout, or the one its person's devices that share use.
         ///
         /// - Remark: Generated from `#/components/schemas/PaneDevice`.
@@ -21679,10 +23066,444 @@ extension Components {
                 case shares
             }
         }
+        /// One change to a pane's content (TYPES-9; shipwright, 5918 [19936]): a block by its name, as BlockService edits a post's, or the items of a block that has them, by their ids, so a waterfall's tick sends its new spans, not all of it. An extension sends them in pane.edit, and the stream's pane frame carries them to the apps as they are. They apply in order, all or none: a list with one that can't (a name or item that isn't there, a name twice, an item of the wrong kind) is dropped whole by the node, so the apps only get lists that apply. messageboard/typed/ pane_edits.py is how they apply, and proto/fixtures/panes/edits.json holds the cases every side checks.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEdit`.
+        internal struct PaneEdit: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/insert`.
+            internal var insert: Components.Schemas.PaneEditInsert?
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/move`.
+            internal var move: Components.Schemas.PaneEditMove?
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/putItems`.
+            internal var putItems: Components.Schemas.PaneEditItems?
+            /// A block's name: it goes, with what it holds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/remove`.
+            internal var remove: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/removeItems`.
+            internal var removeItems: Components.Schemas.PaneEditItemIds?
+            /// - Remark: Generated from `#/components/schemas/PaneEdit/replace`.
+            internal var replace: Components.Schemas.PaneEditReplace?
+            /// Creates a new `PaneEdit`.
+            ///
+            /// - Parameters:
+            ///   - insert:
+            ///   - move:
+            ///   - putItems:
+            ///   - remove: A block's name: it goes, with what it holds.
+            ///   - removeItems:
+            ///   - replace:
+            internal init(
+                insert: Components.Schemas.PaneEditInsert? = nil,
+                move: Components.Schemas.PaneEditMove? = nil,
+                putItems: Components.Schemas.PaneEditItems? = nil,
+                remove: Swift.String? = nil,
+                removeItems: Components.Schemas.PaneEditItemIds? = nil,
+                replace: Components.Schemas.PaneEditReplace? = nil
+            ) {
+                self.insert = insert
+                self.move = move
+                self.putItems = putItems
+                self.remove = remove
+                self.removeItems = removeItems
+                self.replace = replace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case insert
+                case move
+                case putItems
+                case remove
+                case removeItems
+                case replace
+            }
+        }
+        /// A new block.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEditInsert`.
+        internal struct PaneEditInsert: Codable, Hashable, Sendable {
+            /// The block it follows there, by name; unset: first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditInsert/after`.
+            internal var after: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneEditInsert/block`.
+            internal var block: Components.Schemas.Block?
+            /// The stack it goes in, by name, or a tab, by its id; unset: the top.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditInsert/parent`.
+            internal var parent: Swift.String?
+            /// Creates a new `PaneEditInsert`.
+            ///
+            /// - Parameters:
+            ///   - after: The block it follows there, by name; unset: first.
+            ///   - block:
+            ///   - parent: The stack it goes in, by name, or a tab, by its id; unset: the top.
+            internal init(
+                after: Swift.String? = nil,
+                block: Components.Schemas.Block? = nil,
+                parent: Swift.String? = nil
+            ) {
+                self.after = after
+                self.block = block
+                self.parent = parent
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case block
+                case parent
+            }
+        }
+        /// One item, of the kind its block holds.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEditItem`.
+        internal struct PaneEditItem: Codable, Hashable, Sendable {
+            /// A board's, free-form as the board is: its `id` says which.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditItem/board`.
+            internal var board: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// A list's or a timeline's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditItem/list`.
+            internal var list: Components.Schemas.ListItem?
+            /// A table's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditItem/row`.
+            internal var row: Components.Schemas.PaneEditRow?
+            /// - Remark: Generated from `#/components/schemas/PaneEditItem/span`.
+            internal var span: Components.Schemas.WaterfallViewSpan?
+            /// - Remark: Generated from `#/components/schemas/PaneEditItem/trace`.
+            internal var trace: Components.Schemas.TracesViewRow?
+            /// Creates a new `PaneEditItem`.
+            ///
+            /// - Parameters:
+            ///   - board: A board's, free-form as the board is: its `id` says which.
+            ///   - list: A list's or a timeline's.
+            ///   - row: A table's.
+            ///   - span:
+            ///   - trace:
+            internal init(
+                board: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                list: Components.Schemas.ListItem? = nil,
+                row: Components.Schemas.PaneEditRow? = nil,
+                span: Components.Schemas.WaterfallViewSpan? = nil,
+                trace: Components.Schemas.TracesViewRow? = nil
+            ) {
+                self.board = board
+                self.list = list
+                self.row = row
+                self.span = span
+                self.trace = trace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case board
+                case list
+                case row
+                case span
+                case trace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneEditItemIds`.
+        internal struct PaneEditItemIds: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneEditItemIds/block`.
+            internal var block: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneEditItemIds/ids`.
+            internal var ids: [Swift.String]
+            /// Creates a new `PaneEditItemIds`.
+            ///
+            /// - Parameters:
+            ///   - block:
+            ///   - ids:
+            internal init(
+                block: Swift.String? = nil,
+                ids: [Swift.String]
+            ) {
+                self.block = block
+                self.ids = ids
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case block
+                case ids
+            }
+        }
+        /// Items of one block, each by its id: replaced whole, or added at the end when it has none with that id.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEditItems`.
+        internal struct PaneEditItems: Codable, Hashable, Sendable {
+            /// The block, by name; unset: a board's items.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditItems/block`.
+            internal var block: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneEditItems/items`.
+            internal var items: [Components.Schemas.PaneEditItem]
+            /// Creates a new `PaneEditItems`.
+            ///
+            /// - Parameters:
+            ///   - block: The block, by name; unset: a board's items.
+            ///   - items:
+            internal init(
+                block: Swift.String? = nil,
+                items: [Components.Schemas.PaneEditItem]
+            ) {
+                self.block = block
+                self.items = items
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case block
+                case items
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneEditMove`.
+        internal struct PaneEditMove: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneEditMove/after`.
+            internal var after: Swift.String?
+            /// The block, by name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneEditMove/block`.
+            internal var block: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneEditMove/parent`.
+            internal var parent: Swift.String?
+            /// Creates a new `PaneEditMove`.
+            ///
+            /// - Parameters:
+            ///   - after:
+            ///   - block: The block, by name.
+            ///   - parent:
+            internal init(
+                after: Swift.String? = nil,
+                block: Swift.String? = nil,
+                parent: Swift.String? = nil
+            ) {
+                self.after = after
+                self.block = block
+                self.parent = parent
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case block
+                case parent
+            }
+        }
+        /// A block by its name, wherever it is: replaced whole. With keep_items, only its own fields (a waterfall's totals and state), and its items stay as they are.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEditReplace`.
+        internal struct PaneEditReplace: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneEditReplace/block`.
+            internal var block: Components.Schemas.Block?
+            /// - Remark: Generated from `#/components/schemas/PaneEditReplace/keepItems`.
+            internal var keepItems: Swift.Bool?
+            /// Creates a new `PaneEditReplace`.
+            ///
+            /// - Parameters:
+            ///   - block:
+            ///   - keepItems:
+            internal init(
+                block: Components.Schemas.Block? = nil,
+                keepItems: Swift.Bool? = nil
+            ) {
+                self.block = block
+                self.keepItems = keepItems
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case block
+                case keepItems
+            }
+        }
+        /// A table's row: its id and its cells, in the table's columns.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneEditRow`.
+        internal struct PaneEditRow: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneEditRow/cells`.
+            internal var cells: [OpenAPIRuntime.OpenAPIValueContainer]?
+            /// - Remark: Generated from `#/components/schemas/PaneEditRow/id`.
+            internal var id: Swift.String?
+            /// Creates a new `PaneEditRow`.
+            ///
+            /// - Parameters:
+            ///   - cells:
+            ///   - id:
+            internal init(
+                cells: [OpenAPIRuntime.OpenAPIValueContainer]? = nil,
+                id: Swift.String? = nil
+            ) {
+                self.cells = cells
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cells
+                case id
+            }
+        }
         /// Known values: PANE_FORMAT_UNSPECIFIED, PANE_FORMAT_BLOCKS, PANE_FORMAT_BOARD, PANE_FORMAT_PAGE, PANE_FORMAT_VIDEO, PANE_FORMAT_CALL
         ///
         /// - Remark: Generated from `#/components/schemas/PaneFormat`.
         internal typealias PaneFormat = Swift.String
+        /// A pane's content and inputs (docs/dev/panes.md, Frames). set, edit, refused and file are the node's; input the app's. A receiver drops a frame whose seq isn't above the last it took.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneFrame`.
+        internal struct PaneFrame: Codable, Hashable, Sendable {
+            /// Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/edit`.
+            internal var edit: Components.Schemas.PaneFrameEdit?
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/file`.
+            internal var file: Components.Schemas.PaneFrameFile?
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/id`.
+            internal var id: Components.Schemas.PaneId?
+            /// Something done in the pane's content, for its extension.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/input`.
+            internal var input: Components.Schemas.PaneInput?
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/refused`.
+            internal var refused: Components.Schemas.PaneFrameRefused?
+            /// Each side counts its own from 0; core renumbers an app's inputs per pane.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/seq`.
+            internal var seq: Swift.String?
+            /// The whole content: a blocks pane's blocks, or a board pane's board.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/set`.
+            internal var set: Components.Schemas.PaneContent?
+            /// Creates a new `PaneFrame`.
+            ///
+            /// - Parameters:
+            ///   - edit: Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
+            ///   - file:
+            ///   - id:
+            ///   - input: Something done in the pane's content, for its extension.
+            ///   - refused:
+            ///   - seq: Each side counts its own from 0; core renumbers an app's inputs per pane.
+            ///   - set: The whole content: a blocks pane's blocks, or a board pane's board.
+            internal init(
+                edit: Components.Schemas.PaneFrameEdit? = nil,
+                file: Components.Schemas.PaneFrameFile? = nil,
+                id: Components.Schemas.PaneId? = nil,
+                input: Components.Schemas.PaneInput? = nil,
+                refused: Components.Schemas.PaneFrameRefused? = nil,
+                seq: Swift.String? = nil,
+                set: Components.Schemas.PaneContent? = nil
+            ) {
+                self.edit = edit
+                self.file = file
+                self.id = id
+                self.input = input
+                self.refused = refused
+                self.seq = seq
+                self.set = set
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case edit
+                case file
+                case id
+                case input
+                case refused
+                case seq
+                case set
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneFrameEdit`.
+        internal struct PaneFrameEdit: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneFrameEdit/edits`.
+            internal var edits: [Components.Schemas.PaneEdit]
+            /// Creates a new `PaneFrameEdit`.
+            ///
+            /// - Parameters:
+            ///   - edits:
+            internal init(edits: [Components.Schemas.PaneEdit]) {
+                self.edits = edits
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case edits
+            }
+        }
+        /// A page pane's file, for the app that asked (pane_ctl get); over 1 MiB it comes in parts, in order.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneFrameFile`.
+        internal struct PaneFrameFile: Codable, Hashable, Sendable {
+            /// Its media type, like text/html; charset=utf-8.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/contentType`.
+            internal var contentType: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/data`.
+            internal var data: Swift.String?
+            /// More parts follow this one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/more`.
+            internal var more: Swift.Bool?
+            /// Which part, from 0.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/part`.
+            internal var part: Swift.String?
+            /// Under the pane, never through ..
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/path`.
+            internal var path: Swift.String?
+            /// The get's req.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/req`.
+            internal var req: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneFrameFile/status`.
+            internal var status: Swift.Int32?
+            /// Creates a new `PaneFrameFile`.
+            ///
+            /// - Parameters:
+            ///   - contentType: Its media type, like text/html; charset=utf-8.
+            ///   - data:
+            ///   - more: More parts follow this one.
+            ///   - part: Which part, from 0.
+            ///   - path: Under the pane, never through ..
+            ///   - req: The get's req.
+            ///   - status:
+            internal init(
+                contentType: Swift.String? = nil,
+                data: Swift.String? = nil,
+                more: Swift.Bool? = nil,
+                part: Swift.String? = nil,
+                path: Swift.String? = nil,
+                req: Swift.String? = nil,
+                status: Swift.Int32? = nil
+            ) {
+                self.contentType = contentType
+                self.data = data
+                self.more = more
+                self.part = part
+                self.path = path
+                self.req = req
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case contentType
+                case data
+                case more
+                case part
+                case path
+                case req
+                case status
+            }
+        }
+        /// The input with that seq didn't apply, and why: the app undoes what it showed early.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneFrameRefused`.
+        internal struct PaneFrameRefused: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneFrameRefused/input`.
+            internal var input: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneFrameRefused/reason`.
+            internal var reason: Swift.String?
+            /// Creates a new `PaneFrameRefused`.
+            ///
+            /// - Parameters:
+            ///   - input:
+            ///   - reason:
+            internal init(
+                input: Swift.String? = nil,
+                reason: Swift.String? = nil
+            ) {
+                self.input = input
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case input
+                case reason
+            }
+        }
         /// A panel on a device.
         ///
         /// - Remark: Generated from `#/components/schemas/PaneId`.
@@ -21698,6 +23519,35 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// Something done in a pane, for its extension: the stream's pane frame brings it from the apps, and pane.input passes it on (docs/dev/panes.md lists each kind's fields).
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneInput`.
+        internal struct PaneInput: Codable, Hashable, Sendable {
+            /// The rest of it: the block or item it's on, its value, as its kind has them. Free-form on purpose, as a page's own kinds are.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneInput/fields`.
+            internal var fields: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// tap, submit, select, scroll_end, resize, more; a board's move, rank, open, edit, create, comment; a video's hint; a call's mute and hand; a remote control's pointer, scroll, key, text; a page's own. An open list.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneInput/kind`.
+            internal var kind: Swift.String?
+            /// Creates a new `PaneInput`.
+            ///
+            /// - Parameters:
+            ///   - fields: The rest of it: the block or item it's on, its value, as its kind has them. Free-form on purpose, as a page's own kinds are.
+            ///   - kind: tap, submit, select, scroll_end, resize, more; a board's move, rank, open, edit, create, comment; a video's hint; a call's mute and hand; a remote control's pointer, scroll, key, text; a page's own. An open list.
+            internal init(
+                fields: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                kind: Swift.String? = nil
+            ) {
+                self.fields = fields
+                self.kind = kind
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case fields
+                case kind
             }
         }
         /// A device's layout in a workspace: windows, each with tabs, each tab a tree of splits and panes. A pane in it says how to open it, never its id, so a layout is safe to share.
@@ -22151,6 +24001,23 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PanelSize`.
         internal typealias PanelSize = Swift.String
+        /// The panes an app shows now, once per stream connection: core closes the others its token opened ("app let go").
+        ///
+        /// - Remark: Generated from `#/components/schemas/PanesHeldFrame`.
+        internal struct PanesHeldFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PanesHeldFrame/ids`.
+            internal var ids: [Components.Schemas.PaneId]?
+            /// Creates a new `PanesHeldFrame`.
+            ///
+            /// - Parameters:
+            ///   - ids:
+            internal init(ids: [Components.Schemas.PaneId]? = nil) {
+                self.ids = ids
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case ids
+            }
+        }
         /// A rule asked for, as its card shows it. A signed approval names it, its rule, list, machine and file.
         ///
         /// - Remark: Generated from `#/components/schemas/Permission`.
@@ -25088,6 +26955,39 @@ extension Components {
                 case width
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReplyFrame`.
+        internal struct ReplyFrame: Codable, Hashable, Sendable {
+            /// The answer: JSON text, as core's route gave it, byte for byte (an answer that isn't JSON is a JSON string of its text). Unset: none. Over 8 MiB comes back as 413.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReplyFrame/body`.
+            internal var body: Swift.String?
+            /// The call's id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReplyFrame/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ReplyFrame/status`.
+            internal var status: Swift.Int32?
+            /// Creates a new `ReplyFrame`.
+            ///
+            /// - Parameters:
+            ///   - body: The answer: JSON text, as core's route gave it, byte for byte (an answer that isn't JSON is a JSON string of its text). Unset: none. Over 8 MiB comes back as 413.
+            ///   - id: The call's id.
+            ///   - status:
+            internal init(
+                body: Swift.String? = nil,
+                id: Swift.String? = nil,
+                status: Swift.Int32? = nil
+            ) {
+                self.body = body
+                self.id = id
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case body
+                case id
+                case status
+            }
+        }
         /// rescan: the extension watching the dailies folder looks through it again.
         ///
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
@@ -27948,6 +29848,380 @@ extension Components {
                 case size
             }
         }
+        /// A terminal's control. Who sends which: resize, keys and reattach an app's; opened, closed, direct, driver, resumed and resume a node's; close either's; away core's. Core drops one from the wrong side.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrame`.
+        internal struct TermCtlFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/away`.
+            internal var away: Components.Schemas.TermCtlFrameAway?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/close`.
+            internal var close: Components.Schemas.TermCtlFrameClose?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/closed`.
+            internal var closed: Components.Schemas.TermCtlFrameClosed?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/direct`.
+            internal var direct: Components.Schemas.TermCtlFrameDirect?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/driver`.
+            internal var driver: Components.Schemas.TermCtlFrameDriver?
+            /// Unset only for resume, which names its terminals inside.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/id`.
+            internal var id: Components.Schemas.TerminalId?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/keys`.
+            internal var keys: Components.Schemas.TermCtlFrameKeys?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/opened`.
+            internal var opened: Components.Schemas.TermCtlFrameOpened?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/reattach`.
+            internal var reattach: Components.Schemas.TermCtlFrameReattach?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/resize`.
+            internal var resize: Components.Schemas.TermCtlFrameResize?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/resume`.
+            internal var resume: Components.Schemas.TermCtlFrameResume?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/resumed`.
+            internal var resumed: Components.Schemas.TermCtlFrameResumed?
+            /// Creates a new `TermCtlFrame`.
+            ///
+            /// - Parameters:
+            ///   - away:
+            ///   - close:
+            ///   - closed:
+            ///   - direct:
+            ///   - driver:
+            ///   - id: Unset only for resume, which names its terminals inside.
+            ///   - keys:
+            ///   - opened:
+            ///   - reattach:
+            ///   - resize:
+            ///   - resume:
+            ///   - resumed:
+            internal init(
+                away: Components.Schemas.TermCtlFrameAway? = nil,
+                close: Components.Schemas.TermCtlFrameClose? = nil,
+                closed: Components.Schemas.TermCtlFrameClosed? = nil,
+                direct: Components.Schemas.TermCtlFrameDirect? = nil,
+                driver: Components.Schemas.TermCtlFrameDriver? = nil,
+                id: Components.Schemas.TerminalId? = nil,
+                keys: Components.Schemas.TermCtlFrameKeys? = nil,
+                opened: Components.Schemas.TermCtlFrameOpened? = nil,
+                reattach: Components.Schemas.TermCtlFrameReattach? = nil,
+                resize: Components.Schemas.TermCtlFrameResize? = nil,
+                resume: Components.Schemas.TermCtlFrameResume? = nil,
+                resumed: Components.Schemas.TermCtlFrameResumed? = nil
+            ) {
+                self.away = away
+                self.close = close
+                self.closed = closed
+                self.direct = direct
+                self.driver = driver
+                self.id = id
+                self.keys = keys
+                self.opened = opened
+                self.reattach = reattach
+                self.resize = resize
+                self.resume = resume
+                self.resumed = resumed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case away
+                case close
+                case closed
+                case direct
+                case driver
+                case id
+                case keys
+                case opened
+                case reattach
+                case resize
+                case resume
+                case resumed
+            }
+        }
+        /// Its node is away: the app waits for resumed, or closed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameAway`.
+        internal typealias TermCtlFrameAway = OpenAPIRuntime.OpenAPIObjectContainer
+        /// Close it, and why. Core says close too: idle, app gone, too long.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameClose`.
+        internal struct TermCtlFrameClose: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameClose/reason`.
+            internal var reason: Swift.String?
+            /// Creates a new `TermCtlFrameClose`.
+            ///
+            /// - Parameters:
+            ///   - reason:
+            internal init(reason: Swift.String? = nil) {
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case reason
+            }
+        }
+        /// It's closed, and why. On a direct terminal, what went on its paths (counted by the node; core records it).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameClosed`.
+        internal struct TermCtlFrameClosed: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameClosed/bytesDown`.
+            internal var bytesDown: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameClosed/bytesUp`.
+            internal var bytesUp: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameClosed/reason`.
+            internal var reason: Swift.String?
+            /// Creates a new `TermCtlFrameClosed`.
+            ///
+            /// - Parameters:
+            ///   - bytesDown:
+            ///   - bytesUp:
+            ///   - reason:
+            internal init(
+                bytesDown: Swift.String? = nil,
+                bytesUp: Swift.String? = nil,
+                reason: Swift.String? = nil
+            ) {
+                self.bytesDown = bytesDown
+                self.bytesUp = bytesUp
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case bytesDown
+                case bytesUp
+                case reason
+            }
+        }
+        /// A direct path attached or gone (on), where the node is now (direct), or both.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameDirect`.
+        internal struct TermCtlFrameDirect: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameDirect/direct`.
+            internal var direct: Components.Schemas.DirectPath?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameDirect/on`.
+            internal var on: Swift.Bool?
+            /// Creates a new `TermCtlFrameDirect`.
+            ///
+            /// - Parameters:
+            ///   - direct:
+            ///   - on:
+            internal init(
+                direct: Components.Schemas.DirectPath? = nil,
+                on: Swift.Bool? = nil
+            ) {
+                self.direct = direct
+                self.on = on
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case direct
+                case on
+            }
+        }
+        /// Who may read or type in a shell now: an agent until a time, or nobody (unset).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameDriver`.
+        internal struct TermCtlFrameDriver: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameDriver/agent`.
+            internal var agent: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameDriver/mode`.
+            internal var mode: Components.Schemas.TerminalDriverMode?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameDriver/until`.
+            internal var until: Foundation.Date?
+            /// Creates a new `TermCtlFrameDriver`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - mode:
+            ///   - until:
+            internal init(
+                agent: Components.Schemas.MemberRef? = nil,
+                mode: Components.Schemas.TerminalDriverMode? = nil,
+                until: Foundation.Date? = nil
+            ) {
+                self.agent = agent
+                self.mode = mode
+                self.until = until
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case mode
+                case until
+            }
+        }
+        /// An agent's session: the app may type (on) or not.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameKeys`.
+        internal struct TermCtlFrameKeys: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameKeys/on`.
+            internal var on: Swift.Bool?
+            /// Creates a new `TermCtlFrameKeys`.
+            ///
+            /// - Parameters:
+            ///   - on:
+            internal init(on: Swift.Bool? = nil) {
+                self.on = on
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case on
+            }
+        }
+        /// It's open, at this size, and where the node can be reached for it directly.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameOpened`.
+        internal struct TermCtlFrameOpened: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameOpened/cols`.
+            internal var cols: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameOpened/direct`.
+            internal var direct: Components.Schemas.DirectPath?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameOpened/rows`.
+            internal var rows: Swift.Int32?
+            /// Creates a new `TermCtlFrameOpened`.
+            ///
+            /// - Parameters:
+            ///   - cols:
+            ///   - direct:
+            ///   - rows:
+            internal init(
+                cols: Swift.Int32? = nil,
+                direct: Components.Schemas.DirectPath? = nil,
+                rows: Swift.Int32? = nil
+            ) {
+                self.cols = cols
+                self.direct = direct
+                self.rows = rows
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cols
+                case direct
+                case rows
+            }
+        }
+        /// Its opening app is back: the node redraws it under a new epoch.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameReattach`.
+        internal typealias TermCtlFrameReattach = OpenAPIRuntime.OpenAPIObjectContainer
+        /// The app's size changed. The node's bounds: up to 1,000 columns and 500 rows.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameResize`.
+        internal struct TermCtlFrameResize: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResize/cols`.
+            internal var cols: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResize/rows`.
+            internal var rows: Swift.Int32?
+            /// Creates a new `TermCtlFrameResize`.
+            ///
+            /// - Parameters:
+            ///   - cols:
+            ///   - rows:
+            internal init(
+                cols: Swift.Int32? = nil,
+                rows: Swift.Int32? = nil
+            ) {
+                self.cols = cols
+                self.rows = rows
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cols
+                case rows
+            }
+        }
+        /// A node back on the stream names the terminals it still has, straight after its hello. Core takes the first 64.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameResume`.
+        internal struct TermCtlFrameResume: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResume/terminals`.
+            internal var terminals: [Components.Schemas.TermCtlFrameResumeClaim]?
+            /// Creates a new `TermCtlFrameResume`.
+            ///
+            /// - Parameters:
+            ///   - terminals:
+            internal init(terminals: [Components.Schemas.TermCtlFrameResumeClaim]? = nil) {
+                self.terminals = terminals
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case terminals
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim`.
+        internal struct TermCtlFrameResumeClaim: Codable, Hashable, Sendable {
+            /// The epoch it seals with now: above the last.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim/epoch`.
+            internal var epoch: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim/id`.
+            internal var id: Components.Schemas.TerminalId?
+            /// Creates a new `TermCtlFrameResumeClaim`.
+            ///
+            /// - Parameters:
+            ///   - epoch: The epoch it seals with now: above the last.
+            ///   - id:
+            internal init(
+                epoch: Swift.Int64? = nil,
+                id: Components.Schemas.TerminalId? = nil
+            ) {
+                self.epoch = epoch
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epoch
+                case id
+            }
+        }
+        /// A reattach moved it to a new epoch; its key is the epoch's. The shell's screen comes next when `screen`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumed`.
+        internal struct TermCtlFrameResumed: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumed/epoch`.
+            internal var epoch: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumed/screen`.
+            internal var screen: Swift.Bool?
+            /// Creates a new `TermCtlFrameResumed`.
+            ///
+            /// - Parameters:
+            ///   - epoch:
+            ///   - screen:
+            internal init(
+                epoch: Swift.Int64? = nil,
+                screen: Swift.Bool? = nil
+            ) {
+                self.epoch = epoch
+                self.screen = screen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epoch
+                case screen
+            }
+        }
+        /// A terminal's bytes, relayed by id and never opened (docs/dev/terminals.md).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TermFrame`.
+        internal struct TermFrame: Codable, Hashable, Sendable {
+            /// ChaCha20-Poly1305 ciphertext and tag.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TermFrame/data`.
+            internal var data: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TermFrame/id`.
+            internal var id: Components.Schemas.TerminalId?
+            /// Each side counts its own from 0.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TermFrame/seq`.
+            internal var seq: Swift.String?
+            /// Creates a new `TermFrame`.
+            ///
+            /// - Parameters:
+            ///   - data: ChaCha20-Poly1305 ciphertext and tag.
+            ///   - id:
+            ///   - seq: Each side counts its own from 0.
+            internal init(
+                data: Swift.String? = nil,
+                id: Components.Schemas.TerminalId? = nil,
+                seq: Swift.String? = nil
+            ) {
+                self.data = data
+                self.id = id
+                self.seq = seq
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+                case id
+                case seq
+            }
+        }
         /// A terminal open on a machine: its frames go on the stream as `term` and `term_ctl` with this id.
         ///
         /// - Remark: Generated from `#/components/schemas/Terminal`.
@@ -28631,6 +30905,21 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThemesFrame`.
+        internal struct ThemesFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ThemesFrame/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `ThemesFrame`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            internal init(version: Swift.Int32? = nil) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/Thread`.
@@ -30795,6 +33084,23 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case epic
                 case linked
+            }
+        }
+        /// What the node takes now, all of it: it replaces what its hello (or the last update) said.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UpdateFrame`.
+        internal struct UpdateFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateFrame/offer`.
+            internal var offer: Components.Schemas.NodeOffer?
+            /// Creates a new `UpdateFrame`.
+            ///
+            /// - Parameters:
+            ///   - offer:
+            internal init(offer: Components.Schemas.NodeOffer? = nil) {
+                self.offer = offer
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case offer
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateInboxReadStateRequest`.
