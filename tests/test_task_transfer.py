@@ -11,31 +11,45 @@ from messageboard.projects.evidence import Ref
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_linear_mirror import again, spark  # noqa: F401  (spark is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_projects import member, ok
 
 BASE = "/v1/workspaces/ws_1"
+PLURAL = {"project": "projects", "epic": "epics", "task": "tasks"}
 
 
-def new(c, who, **fields) -> dict:
-    r = c.post(f"{BASE}/items", headers=who, json=fields)
+def new(c, who, level, project=None, epic=None, **work) -> dict:
+    """A project, epic or task through its typed Create call; a task or an epic goes in `project`, under `epic`."""
+    own = {k: work.pop(k) for k in ("priority", "milestone") if k in work}
+    if level == "project":
+        body = {"project": {"key": project, "work": work}}
+    else:
+        body = {"project": {"key": project}, level: {"work": work, **own, **({"epic": epic} if epic else {})}}
+    r = c.post(f"{BASE}/{PLURAL[level]}", headers=who, json=body)
     assert r.status_code == 201, r.text
-    return r.json()
+    return r.json()[level]
 
 
-def boards(c, who) -> dict:
+def boards(c, who, env) -> dict:  # noqa: F811
     """MB with an epic, a task under it (people, labels, a link, a milestone, a post in its thread) and a task that
     needs it; VOICE with an epic of its own."""
-    new(c, who, level="project", title="Message Board", key="MB")
-    new(c, who, level="project", title="Voice", key="VOICE")
-    assert c.post(f"{BASE}/milestones", headers=who, json={"project": "MB", "slug": "beta", "title": "Beta"}
-                  ).status_code == 201
-    epic = new(c, who, level="epic", title="Calls", parent="MB")
-    task = new(c, who, level="task", title="Ring the agent", parent=epic["ref"], owner="james", doers=["scene"],
-               reviewers=["editor"], labels=["voice"], links=["https://example.com/ring"], milestone="beta",
-               priority="high")
-    other = new(c, who, level="task", title="Dial out", parent="MB", needs=[task["ref"]])
-    assert c.post(f"{BASE}/items/{task['ref']}/thread", headers=who).status_code == 200
-    there = new(c, who, level="epic", title="Calls", parent="VOICE")
+    new(c, who, "project", "MB", title="Message Board")
+    new(c, who, "project", "VOICE", title="Voice")
+    beta = ok(c.post(f"{BASE}/milestones", headers=who, json={"project": {"key": "MB"},
+                                                              "milestone": {"slug": "beta", "title": "Beta"}}), 201)
+    epic = new(c, who, "epic", "MB", title="Calls")
+    task = new(c, who, "task", "MB", epic=epic["id"], title="Ring the agent", owner={"value": member(env, "james")},
+               doers=[{"value": member(env, "scene")}], reviewers=[{"value": member(env, "editor")}], labels=["voice"],
+               links=["https://example.com/ring"], milestone=beta["milestone"]["id"], priority="PRIORITY_HIGH")
+    other = new(c, who, "task", "MB", title="Dial out", needs=[{"task": task["id"]}])
+    ok(c.post(f"{BASE}/tasks/{task['ref']}:discuss", headers=who))
+    there = new(c, who, "epic", "VOICE", title="Calls")
     return {"epic": epic, "task": task, "other": other, "there": there}
+
+
+def move(c, who, ref, to, epic=None):
+    """MoveTask: the task to project `to`, under `epic` there if named."""
+    return c.post(f"{BASE}/tasks/{ref}:move", headers=who, json={"to": to if isinstance(to, dict) else {"key": to},
+                                                                 **({"epic": {"ref": epic}} if epic else {})})
 
 
 def sql(env, query, args=()):  # noqa: F811
@@ -46,10 +60,12 @@ def sql(env, query, args=()):  # noqa: F811
         conn.close()
 
 
-def get(c, who, ref) -> dict:
-    r = c.get(f"{BASE}/items/{ref}", headers=who)
-    assert r.status_code == 200, r.text
-    return r.json()
+def get(c, who, ref, level="task") -> dict:
+    return ok(c.get(f"{BASE}/{PLURAL[level]}/{ref}", headers=who))[level]
+
+
+def number(typed_id: dict) -> int:
+    return int(typed_id["value"].rsplit("_", 1)[1])
 
 
 def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
@@ -57,42 +73,47 @@ def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
     ref still opening it, the old project's milestone and parent cleared unless an epic there is named, a history
     entry, and both files written by the new ref."""
     c, james = env["client"], env["james"]
-    b = boards(c, james)
+    b = boards(c, james, env)
     task, epic_there = b["task"], b["there"]
     assert task["ref"] == "MB-2"
     before = get(c, james, "MB-2")
-    posts = sql(env, "SELECT id FROM messages WHERE item_id = ? ORDER BY id", (int(task["id"][5:]),))
+    posts = sql(env, "SELECT id FROM messages WHERE item_id = ? ORDER BY id", (number(task["id"]),))
     assert posts
 
-    r = c.patch(f"{BASE}/items/MB-2", headers=james, json={"project": "VOICE", "parent": epic_there["ref"]})
+    r = move(c, james, "MB-2", "VOICE", epic=epic_there["ref"])
     assert r.status_code == 200, r.text
-    now = r.json()
-    assert now["id"] == task["id"] and now["ref"] == "VOICE-2"
-    for f in ("title", "state", "owner", "doers", "reviewers", "labels", "links", "priority"):
-        assert now[f] == before[f], f
-    assert now["parent"] == epic_there["id"] and now.get("milestone") is None
+    now = r.json()["task"]
+    assert now["id"] == task["id"] and now["ref"] == "VOICE-2" and now["pastRefs"] == ["MB-2"]
+    for f in ("title", "state", "owner", "doers", "reviewers", "labels", "links"):
+        assert now["work"][f] == before["work"][f], f
+    assert now["priority"] == before["priority"]
+    assert now["epic"] == epic_there["id"] and "milestone" not in now
     # the old ref opens it; the posts about it are still its
     assert get(c, james, "MB-2")["id"] == task["id"]
-    assert sql(env, "SELECT id FROM messages WHERE item_id = ? ORDER BY id", (int(task["id"][5:]),)) == posts
+    assert sql(env, "SELECT id FROM messages WHERE item_id = ? ORDER BY id", (number(task["id"]),)) == posts
     # the task that needed it still does, and MB's file names it by its new ref
-    assert get(c, james, b["other"]["ref"])["needs"] == ["VOICE-2"]
-    mb = c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"]
+    other = ok(c.get(f"{BASE}/tasks/{b['other']['ref']}", headers=james))
+    assert other["task"]["work"]["needs"] == [{"task": task["id"]}]
+    assert [t["ref"] for t in other["linked"]["tasks"] if t["id"] == task["id"]] == ["VOICE-2"]
+    mb = ok(c.get(f"{BASE}/projects/MB/file", headers=james))["file"]["text"]
     assert "Ring the agent" not in mb and '"VOICE-2"' in mb
-    assert "Ring the agent" in c.get(f"{BASE}/projects/VOICE/toml", headers=james).json()["text"]
+    assert "Ring the agent" in ok(c.get(f"{BASE}/projects/VOICE/file", headers=james))["file"]["text"]
     # its history says so, and that move isn't undone like a state's
-    moves = c.get(f"{BASE}/items/VOICE-2/evidence", headers=james).json()
+    moves = ok(c.get(f"{BASE}/moves", headers=james, params={"task": "VOICE-2"}))["moves"]
     m = moves[0]
-    assert (m["from_ref"], m["to_ref"], m["from_state"], m["to_state"], m["by"]) == (
-        "MB-2", "VOICE-2", before["state"], before["state"], "james")
+    voice = get(c, james, "VOICE", level="project")["id"]
+    assert (m.get("oldRef"), m.get("fromProject"), m.get("toProject")) == ("MB-2", before["project"], voice), m
+    assert (m["fromState"], m["toState"], m["by"]) == (before["work"]["state"], before["work"]["state"],
+                                                       {"value": member(env, "james")})
     assert "Moved from MB to VOICE" in m["reason"]
-    r = c.post(f"{BASE}/moves/{m['id']}/undo", headers=james)
+    r = c.post(f"{BASE}/moves/{m['id']['value']}:undo", headers=james)
     assert r.status_code == 400 and "moving it back" in r.text
     # task search finds it by the old ref too
-    found = c.get(f"{BASE}/items", headers=james, params={"q": "MB-2"}).json()["items"]
+    found = ok(c.get(f"{BASE}/tasks", headers=james, params={"query": "MB-2"}))["tasks"]
     assert found[0]["ref"] == "VOICE-2"
     # MB never hands out MB-2 again, nor one a moved item had
     assert sql(env, "SELECT ref FROM item_refs") == [("MB-2",)]
-    assert new(c, james, level="task", title="Hang up", parent="MB")["ref"] == "MB-4"
+    assert new(c, james, "task", "MB", title="Hang up")["ref"] == "MB-4"
     assert sql(env, "SELECT action FROM audit WHERE action = 'item.transfer'") == [("item.transfer",)]
 
 
@@ -100,47 +121,52 @@ def test_an_epic_moves_with_everything_under_it(env):  # noqa: F811
     """An epic takes its tasks and their subtasks, each with a ref there and its place under the others kept; a
     slug taken there gets -2; with no epic named, it goes under the project."""
     c, james = env["client"], env["james"]
-    b = boards(c, james)
-    sub = new(c, james, level="task", title="Ring tone", parent=b["task"]["ref"])
+    b = boards(c, james, env)
+    sub = ok(c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "Ring tone"}, "parentTask": b["task"]["id"]}}), 201)["task"]
+    # GAP (TYPES-12): no typed call moves an epic to another project (MoveTask takes a task; UpdateEpic has no
+    # project), so this asks today's route, which is gone
     r = c.patch(f"{BASE}/items/{b['epic']['ref']}", headers=james, json={"project": "voice"})
     assert r.status_code == 200, r.text
-    epic = r.json()
-    assert epic["ref"] == "VOICE-2" and epic["parent"] == get(c, james, "VOICE")["id"]
+    epic = get(c, james, b["epic"]["ref"], level="epic")
+    assert epic["ref"] == "VOICE-2" and "parentEpic" not in epic and epic["project"] == get(
+        c, james, "VOICE", level="project")["id"]
     task, subtask = get(c, james, "MB-2"), get(c, james, sub["ref"])
-    assert (task["ref"], task["parent"]) == ("VOICE-3", epic["id"])
-    assert (subtask["ref"], subtask["parent"]) == ("VOICE-4", task["id"])
+    assert (task["ref"], task["epic"]) == ("VOICE-3", epic["id"])
+    assert (subtask["ref"], subtask["parentTask"]) == ("VOICE-4", task["id"])
     slugs = sql(env, "SELECT slug FROM items WHERE ref IN ('VOICE-1', 'VOICE-2') ORDER BY ref")
     assert slugs == [("calls",), ("calls-2",)]
-    assert get(c, james, "MB")["ref"] == "MB" and b["other"]["ref"] == "MB-3" and get(c, james, "MB-3")["ref"] == "MB-3"
+    assert get(c, james, "MB", level="project")["key"] == "MB" and b["other"]["ref"] == "MB-3" and \
+        get(c, james, "MB-3")["ref"] == "MB-3"
 
 
 def test_what_a_move_refuses(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    b = boards(c, james)
-    patch = lambda ref, body, headers=james: c.patch(f"{BASE}/items/{ref}", headers=headers, json=body)  # noqa: E731
-    r = patch("MB", {"project": "VOICE"})
-    assert r.status_code == 400 and "only a task or an epic" in r.text
-    r = patch("MB-2", {"project": "MB-1"})
-    assert r.status_code == 400 and "isn't a project" in r.text
-    r = patch("MB-2", {"project": "VOICE", "parent": "MB-1"})
+    b = boards(c, james, env)
+    r = move(c, james, "MB", "VOICE")
+    assert r.status_code == 422 and "task.ref" in r.text                  # (a project isn't a task)
+    r = move(c, james, "MB-2", {"id": {"value": f"project_{number(b['epic']['id'])}"}})   # (an epic's number)
+    assert r.status_code == 404 and "no such project" in r.text
+    r = move(c, james, "MB-2", "VOICE", epic="MB-1")
     assert r.status_code == 400 and "isn't in VOICE" in r.text
-    r = patch("MB-2", {"project": "VOICE"}, headers={**james, "If-Match": '"1"'})
+    # GAP (TYPES-12): MoveTask takes no revision, so a move from a stale read can't be refused; today's If-Match
+    r = c.patch(f"{BASE}/items/MB-2", headers={**james, "If-Match": '"1"'}, json={"project": "VOICE"})
     assert r.status_code == 409
-    new(c, james, level="project", title="Old", key="OLD")
-    assert c.post(f"{BASE}/projects/OLD/archive", headers=james).status_code == 200
-    r = patch("MB-2", {"project": "OLD"})
+    new(c, james, "project", "OLD", title="Old")
+    ok(c.post(f"{BASE}/projects/OLD:archive", headers=james))
+    r = move(c, james, "MB-2", "OLD")
     assert r.status_code == 400 and "archived" in r.text
     guest = make_token(env["data"], "olive", "member", "human")
     sql(env, "UPDATE workspace_members SET role = 'guest' WHERE member_id = (SELECT id FROM members "
              "WHERE handle = 'olive') RETURNING member_id")
-    r = c.patch(f"{BASE}/items/MB-2", headers=guest, json={"project": "VOICE"})
-    assert r.status_code == 403
+    assert move(c, guest, "MB-2", "VOICE").status_code == 403
     # the same project: only its parent changes
-    r = patch("MB-2", {"project": "MB", "parent": "MB"})
-    assert r.status_code == 200 and r.json()["ref"] == "MB-2" and r.json()["parent"] == get(c, james, "MB")["id"]
+    r = c.patch(f"{BASE}/tasks/MB-2", headers=james, json={"updateMask": "epic"})
+    assert r.status_code == 200 and r.json()["task"]["ref"] == "MB-2" and "epic" not in r.json()["task"]
     # a parent in another project, alone, moves it there
-    r = patch("MB-2", {"parent": b["there"]["ref"]})
-    assert r.status_code == 200 and r.json()["ref"] == "VOICE-2" and r.json()["parent"] == b["there"]["id"]
+    r = c.patch(f"{BASE}/tasks/MB-2", headers=james, json={"changes": {"epic": b["there"]["id"]}})
+    assert r.status_code == 200 and r.json()["task"]["ref"] == "VOICE-2" and r.json()["task"]["epic"] == \
+        b["there"]["id"]
     assert sql(env, "SELECT COUNT(*) FROM item_moves WHERE to_ref IS NOT NULL") == [(1,)]
 
 
@@ -148,9 +174,9 @@ def test_old_refs_resolve_everywhere_behind_live_refs(env):  # noqa: F811
     """Item lookup, text refs (a post's MB-2, pointman://item/MB-2), commit refs ("Fixes MB-2") and search read the old
     ref; a live ref of the same name wins (a project key used again)."""
     c, james = env["client"], env["james"]
-    b = boards(c, james)
-    assert c.patch(f"{BASE}/items/MB-2", headers=james, json={"project": "VOICE"}).status_code == 200
-    iid = int(b["task"]["id"][5:])
+    b = boards(c, james, env)
+    ok(move(c, james, "MB-2", "VOICE"))
+    iid = number(b["task"]["id"])
     conn = db.connect(env["data"] / "board.db")
     try:
         found = text_refs.find(conn, 1, "see MB-2 and pointman://item/MB-2")
@@ -175,31 +201,33 @@ def test_a_file_read_before_the_move_still_applies(env):  # noqa: F811
     """A project file read before the move still lists the task: sent back untouched, it applies and the task stays
     where it went; changed there, it's a conflict that says the task left."""
     c, james = env["client"], env["james"]
-    boards(c, james)
-    f = c.get(f"{BASE}/projects/MB/toml", headers=james).json()
-    assert c.patch(f"{BASE}/items/MB-2", headers=james, json={"project": "VOICE"}).status_code == 200
-    put = lambda text: c.put(f"{BASE}/projects/MB/toml", headers={**james, "If-Match": str(f["revision"])},  # noqa: E731
-                             json={"text": text})
+    boards(c, james, env)
+    f = ok(c.get(f"{BASE}/projects/MB/file", headers=james))["file"]
+    ok(move(c, james, "MB-2", "VOICE"))
+    put = lambda text: c.patch(f"{BASE}/projects/MB/file", headers=james,  # noqa: E731
+                               json={"text": text, "revision": f["revision"]})
     r = put(f["text"].replace('title = "Dial out"', 'title = "Dial out now"'))
     assert r.status_code == 200, r.text
-    assert get(c, james, "MB-3")["title"] == "Dial out now" and get(c, james, "VOICE-2")["title"] == "Ring the agent"
-    f = c.get(f"{BASE}/projects/MB/toml", headers=james).json()
+    assert get(c, james, "MB-3")["work"]["title"] == "Dial out now" and \
+        get(c, james, "VOICE-2")["work"]["title"] == "Ring the agent"
+    f = ok(c.get(f"{BASE}/projects/MB/file", headers=james))["file"]
     stale = f["revision"]
-    assert c.patch(f"{BASE}/items/MB-3", headers=james, json={"project": "VOICE"}).status_code == 200
-    r = c.put(f"{BASE}/projects/MB/toml", headers={**james, "If-Match": str(stale)},
-              json={"text": f["text"].replace('title = "Dial out now"', 'title = "Dial in"')})
+    ok(move(c, james, "MB-3", "VOICE"))
+    r = c.patch(f"{BASE}/projects/MB/file", headers=james,
+                json={"text": f["text"].replace('title = "Dial out now"', 'title = "Dial in"'), "revision": stale})
     assert r.status_code == 409 and "any more" in r.text
 
 
 def test_the_slash_command_and_mcp_move_it(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    boards(c, james)
-    run = lambda text: c.post(f"{BASE}/commands/run", headers=james, json={"text": text})  # noqa: E731
-    r = run("/tasks move MB-2 voice --epic VOICE-1")
+    boards(c, james, env)
+    run = lambda args: c.post(f"{BASE}/commands/tasks:run", headers=james, json={"args": args})  # noqa: E731
+    r = run("move MB-2 --to VOICE --epic VOICE-1")                       # the .proto's MoveTask (TYPES-8)
     assert r.status_code == 200, r.text
-    assert "it's **VOICE-2** now" in r.json()["reply"] and "MB-2 still opens it" in r.json()["reply"]
-    assert get(c, james, "VOICE-2")["parent"] == get(c, james, "VOICE-1")["id"]
-    r = run("/tasks move MB-3")
+    reply = r.json()["reply"]
+    assert '"ref": "VOICE-2"' in reply and '"pastRefs": [\n      "MB-2"' in reply, reply
+    assert get(c, james, "VOICE-2")["epic"] == get(c, james, "VOICE-1", level="epic")["id"]
+    r = run("move MB-3")
     assert "usage: /tasks move" in r.text
     text, err = call(c, scene, "update_item", ref="MB-3", changes={"project": "VOICE"})
     assert not err, text
@@ -213,14 +241,14 @@ def test_linear_lets_a_moved_task_go_and_picks_one_up(spark):  # noqa: F811
     env_, fake = spark["env"], spark["fake"]
     c, james = env_["client"], env_["james"]
     linear_mirror.sync_once(spark["db"])
-    new(c, james, level="project", title="Message Board", key="MB")
-    r = c.patch(f"{BASE}/items/ALA-1893", headers=james, json={"project": "MB"})
+    new(c, james, "project", "MB", title="Message Board")
+    r = move(c, james, "ALA-1893", "MB")
     assert r.status_code == 200, r.text
-    moved = r.json()
+    moved = r.json()["task"]
     assert moved["ref"] == "MB-1"
     conn = db.connect(spark["db"])
     try:
-        iid = int(moved["id"][5:])
+        iid = number(moved["id"])
         assert mirrors.link_of(conn, iid, "linear") is None
         assert conn.execute("SELECT remote_id FROM mirror_released").fetchall()[0][0] == "i-1893"
     finally:
@@ -228,7 +256,7 @@ def test_linear_lets_a_moved_task_go_and_picks_one_up(spark):  # noqa: F811
     fake.issues["i-1893"]["title"] = "Changed in Linear"
     fake.issues["i-1893"]["updatedAt"] = "2026-10-05T10:00:00.000Z"
     again(spark)
-    assert get(c, james, "MB-1")["title"] == "/v1/content/filter ignores title"
+    assert get(c, james, "MB-1")["work"]["title"] == "/v1/content/filter ignores title"
     assert get(c, james, "ALA-1893")["ref"] == "MB-1"
     conn = db.connect(spark["db"])
     try:
@@ -236,10 +264,10 @@ def test_linear_lets_a_moved_task_go_and_picks_one_up(spark):  # noqa: F811
     finally:
         conn.close()
     # moved in: Linear makes it an issue, which names its ref; the refs it had before still open it
-    task = new(c, james, level="task", title="Retry failed uploads", parent="MB")
-    r = c.patch(f"{BASE}/items/{task['ref']}", headers=james, json={"project": "ALA"})
+    task = new(c, james, "task", "MB", title="Retry failed uploads")
+    r = move(c, james, task["ref"], "ALA")
     assert r.status_code == 200, r.text
-    interim = r.json()["ref"]
+    interim = r.json()["task"]["ref"]
     again(spark)
     made = [w for w in fake.writes if w[0] == "create"]
     assert len(made) == 1 and made[0][1]["title"] == "Retry failed uploads"

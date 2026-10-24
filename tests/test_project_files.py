@@ -208,7 +208,7 @@ def test_who_reads_and_writes_project_files(env):  # noqa: F811
     assert put(c, guest, FILE).status_code == 403
     assert c.get(f"{BASE}/projects/MB/file", headers=env["mac"]).status_code == 200     # a node reads it (MB-549)
     assert put(c, env["mac"], FILE).status_code == 403                                  # and never edits it
-    assert c.get(f"{BASE}/projects/MB-1/file", headers=james).status_code == 404
+    assert c.get(f"{BASE}/projects/MB-1/file", headers=james).status_code == 422          # (a task's ref isn't a key)
     # an agent edits files too
     assert put(c, env["editor"], read(c, james)["text"], revision=1).status_code == 200
 
