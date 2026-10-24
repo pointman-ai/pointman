@@ -347,6 +347,9 @@ message Dependency {
   repeated ExtensionJob jobs = 12;
   // Why it wasn't added.
   optional string error = 13;
+  // One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for
+  // `pointman add` to name.
+  optional string repo = 14 [(buf.validate.field).string.max_len = 200];
 
   enum State {
     STATE_UNSPECIFIED = 0;
