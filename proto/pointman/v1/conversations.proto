@@ -76,6 +76,16 @@ message Thread {
   int32 unread = 13;                   // posts from others you haven't read
   int32 mentions = 14;                 // unread posts that @mention you
   optional PostId read_through = 15;   // the last post you've read: open at the one after
+  // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
+  optional Sync sync = 16;
+
+  message Sync {
+    // Stopping it: DeleteSync.
+    optional SyncId id = 1;
+    // The folder or file, inside the machine's watched folder.
+    string path = 2;
+    bool paused = 3;
+  }
 }
 
 message ThreadSummary {
@@ -98,6 +108,8 @@ message Post {
   repeated Block blocks = 9;
   repeated ObjectId about = 10;   // tasks and the rest it's about: carried or named (MB-618)
   optional MachineId machine = 11;  // the computer an agent posted from
+  // Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
+  optional ObjectId item = 12;
 }
 
 message PostSummary {

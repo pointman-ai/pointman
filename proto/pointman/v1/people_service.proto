@@ -57,6 +57,8 @@ message ListMembersRequest {
 message ListMembersResponse {
   repeated Member members = 1;
   PageInfo page = 2;
+  // The summaries of who they link: an agent session's parent, when it isn't listed.
+  Linked linked = 3;
 }
 message GetMemberRequest {
   WorkspaceId workspace = 1;

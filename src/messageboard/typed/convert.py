@@ -2,7 +2,7 @@
 summaries a response carries beside them (common.proto; James, 5918 [19400]), found from the ids its messages hold.
 
 Linked is gathered by walking the response: every MemberId, ChannelId, ThreadId, PostId, FileId, TaskId, EpicId and
-ProjectId in it gets its summary, once, unless the response holds that post, thread or channel whole. Only what the
+ProjectId in it gets its summary, once, unless the response holds that post, thread, channel or member whole. Only what the
 reader can see is summarized (a post or thread in a channel of theirs, an item of the workspace)."""
 
 from __future__ import annotations
@@ -11,14 +11,15 @@ from collections import defaultdict
 
 from google.protobuf import duration_pb2, timestamp_pb2
 
-from pointman.v1 import common_pb2, conversations_pb2, ids_pb2, people_pb2, projects_pb2, text_pb2
+from pointman.v1 import common_pb2, conversations_pb2, files_pb2, ids_pb2, people_pb2, projects_pb2, text_pb2
 
 from ..server.v1.common import encode
 
 ID_KINDS = {"pointman.v1.MemberId": "member", "pointman.v1.ChannelId": "channel", "pointman.v1.ThreadId": "thread",
             "pointman.v1.PostId": "post", "pointman.v1.FileId": "file", "pointman.v1.TaskId": "item",
             "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item"}
-WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel"}
+WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
+         "pointman.v1.Member": "member"}
 LEVELS = {"task": ("task", ids_pb2.TaskId, "task"), "epic": ("epic", ids_pb2.EpicId, "epic"),
           "project": ("project", ids_pb2.ProjectId, "project"), "initiative": ("initiative", ids_pb2.InitiativeId, "init")}
 
@@ -125,6 +126,10 @@ def thread_pb(o, about: dict[int, ids_pb2.ObjectId]) -> conversations_pb2.Thread
         out.first_file.value = o.first_file.id
     if o.read_through:
         out.read_through.value = o.read_through
+    if o.sync is not None:   # a folder that posts into it: its row's folder line
+        out.sync.path, out.sync.paused = o.sync.path, o.sync.paused
+        if o.sync.id:
+            out.sync.id.value = o.sync.id
     return out
 
 
@@ -215,8 +220,9 @@ def activity_pb(q, by_handle: dict[str, int], about: dict[int, ids_pb2.ObjectId]
 
 
 def handles_of(qs) -> set[str]:
-    """The handles /v1's posts name in their reactions and side threads: one lookup for all of them."""
-    return {h for q in qs for r in q.reactions for h in r.by} | {h for q in qs if q.side for h in q.side.people}
+    """The handles /v1's posts name in their reactions, side threads and extension answers: one lookup for all."""
+    return ({h for q in qs for r in q.reactions for h in r.by} | {h for q in qs if q.side for h in q.side.people}
+            | {q.extension.get(k) for q in qs if q.extension for k in ("asked_by", "tapped_by") if q.extension.get(k)})
 
 
 def items_of(qs) -> list[int]:
@@ -232,6 +238,11 @@ def walk(m, found: dict, present: dict) -> None:
     kind = WHOLE.get(m.DESCRIPTOR.full_name)
     if kind and m.HasField("id"):
         present[kind].add(m.id.value)
+    fields = m.DESCRIPTOR.fields_by_name   # a file at a version (a pinned FileRef, a ThreadFile): that version's summary
+    if ("file" in fields and "version" in fields and fields["file"].message_type is not None
+            and fields["file"].message_type.full_name == "pointman.v1.FileId" and m.HasField("file")
+            and m.HasField("version")):
+        found["file_version"].add((m.file.value, m.version.value))
     for field, value in m.ListFields():
         t = field.message_type
         if t is None or t.GetOptions().map_entry or t.full_name.startswith("google."):
@@ -241,6 +252,25 @@ def walk(m, found: dict, present: dict) -> None:
                 found[ID_KINDS[t.full_name]].add(v.value)
             else:
                 walk(v, found, present)
+
+
+def file_summary(f) -> files_pb2.FileSummary:
+    """/v1's AttachedFileOut as what a Files block draws: its version's main rendition and every rendition."""
+    from .files import rendition_pb
+
+    out = files_pb2.FileSummary(id=ids_pb2.FileId(value=f.id), name=f.name, kind=f.kind,
+                                renditions=[rendition_pb(r) for r in f.renditions])
+    if f.thumb_url:
+        out.thumb_url = f.thumb_url
+    if f.version:
+        out.version.value = f.version
+    if f.number is not None:
+        out.number = f.number
+    if (main := next((r for r in f.renditions if f.url and r.url == f.url), None)) is not None:
+        out.main.CopyFrom(rendition_pb(main))
+    if f.page_url:
+        out.page_url = f.page_url
+    return out
 
 
 def seen(w, me: int) -> tuple[str, tuple]:
@@ -289,7 +319,7 @@ def linked(x, *messages) -> common_pb2.Linked:
             s.name = r["name"]
     # a member of the workspace, or one who wrote something here the reader can see (someone taken out of it since:
     # their old posts still say who wrote them), never anyone else a stray id names
-    people = sorted({number(m) for m in found["member"]} - {None})
+    people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
     for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name FROM members m WHERE m.id IN ({marks(people)})
                            AND (m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
                                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
@@ -300,20 +330,24 @@ def linked(x, *messages) -> common_pb2.Linked:
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
     # uploads, or a project's own that nobody posted
     files = sorted({number(f) for f in found["file"]} - {None})
+    pinned: dict[int, set[int]] = defaultdict(set)   # a file's versions posts pinned: a summary each, as well
+    for f, v in found["file_version"]:
+        if number(f) is not None and number(v) is not None:
+            pinned[number(f)].add(number(v))
     cond, cond_args = seen_where(w, x.p)
     rows = c.execute(f"""SELECT a.id, a.title, a.kind, a.latest_version_id FROM assets a JOIN projects p ON p.id = a.project_id
                          WHERE a.id IN ({marks(files)}) AND {cond} ORDER BY a.id""",
                      (*files, *cond_args)).fetchall() if files else []
-    vids = sorted({r["latest_version_id"] for r in rows if r["latest_version_id"]})
-    versions = {v["id"]: v for v in x.ctx.versions_out(c, c.execute(
-        f"SELECT * FROM versions WHERE id IN ({marks(vids)})", vids).fetchall())} if vids else {}
+    vids = sorted({r["latest_version_id"] for r in rows if r["latest_version_id"]}
+                  | {v for r in rows for v in pinned.get(r["id"], ())})
+    kept = c.execute(f"SELECT * FROM versions WHERE id IN ({marks(vids)})", vids).fetchall() if vids else []
+    of = {v["id"]: v["asset_id"] for v in kept}
+    versions = {v["id"]: v for v in x.ctx.versions_out(c, kept)} if kept else {}
     for r in rows:
-        f = attached_file(r["id"], r["title"], r["kind"], versions.get(r["latest_version_id"]))
-        s = out.files.add(id=ids_pb2.FileId(value=f.id), name=f.name, kind=f.kind)
-        if f.thumb_url:
-            s.thumb_url = f.thumb_url
-        if f.version:
-            s.version.value = f.version
+        shown = [r["latest_version_id"], *sorted(v for v in pinned.get(r["id"], ())
+                                                 if v != r["latest_version_id"] and of.get(v) == r["id"])]
+        for vid in shown:
+            out.files.append(file_summary(attached_file(r["id"], r["title"], r["kind"], versions.get(vid))))
     item_ids = sorted({number(i) for i in found["item"]} - {None})
     for r in c.execute(f"""SELECT id, level, kind, ref, title, state, category FROM items
                            WHERE id IN ({marks(item_ids)}) AND workspace_id = ? ORDER BY id""",
