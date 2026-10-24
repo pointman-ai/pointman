@@ -18,6 +18,21 @@ from tests.fake_waker import KINDS, FakeNode, kept
 from tests.test_board import channel_id
 from tests.test_server import make_token
 
+BASE = "/v1/workspaces/ws_1"
+
+
+def agent(c, who, handle) -> dict:
+    """GetAgent's agent."""
+    r = c.get(f"{BASE}/agents/{handle}", headers=who)
+    assert r.status_code == 200, r.text
+    return r.json()["agent"]
+
+
+def run(c, who, text):
+    """RunCommand: the line's command (after its /) and the rest of it, as `pointman spawn` sends it."""
+    name, _, args = text.removeprefix("/").partition(" ")
+    return c.post(f"{BASE}/commands/{name}:run", json={"args": args}, headers=who)
+
 LOUPE = """[extension]
 id = "loupe"
 name = "Loupe"
@@ -229,23 +244,26 @@ def test_spawn_from_a_profile(world):
     face = avatars.square(png())
     assert kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux2'") == hashlib.sha256(face).hexdigest()
     # the registry has the profile, and each wake sends it to the node, which adds the persona
-    agent = c.get("/v1/workspaces/ws_1/agents/ux2", headers=james).json()
-    assert (agent["profile"], agent["client"], agent["model"], agent["folder"], agent["resident"]) == (
-        "loupe", "claude", "opus", "~/agents/ux2", False)
+    got = agent(c, james, "ux2")
+    assert (got["profile"], got["client"], got["model"], got["folder"], got.get("resident", False)) == (
+        {"value": "loupe"}, "CLIENT_CLAUDE", "opus", "~/agents/ux2", False)
     wake = node.take("agent.wake")["params"]
     assert (wake["handle"], wake["profile"], wake["model"]) == ("ux2", "loupe", "opus")
     assert "Review the new settings screen." in wake["prompt"]
     # Settings › Extensions: a profile, and the agents spawned from it
-    exts = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
-    assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runs_in"]) == ("profile", ["agent"], "node")
-    assert exts["loupe"]["agents"] == ["ux2"] and exts["loupe"]["state"] == "ready"
-    # and "/" offers it after --profile (thread 7431 [13557]), not as a type
-    for cmds in ({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
-                 {cmd["name"]: cmd for cmd in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}):
+    exts = {e["id"]["value"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
+    assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
+        "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
+    assert exts["loupe"]["agents"] == [got["id"]] and exts["loupe"]["state"] == "STATE_READY"
+    # and "/" offers it after --profile (thread 7431 [13557]), not as a type: /api's menu and ListCommands
+    for cmds, optional in (({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
+                            "optional"),
+                           ({cmd["name"]: cmd for cmd in c.get(f"{BASE}/commands", headers=james).json()["commands"]},
+                            "omittable")):
         types, last = cmds["spawn"]["args"][1]["choices"], cmds["spawn"]["args"][-1]
         assert types[:2] == ["claude", "codex"] and "loupe" not in types
-        assert {k: last[k] for k in ("name", "flag", "optional", "choices", "hint")} == {
-            "name": "profile", "flag": "--profile", "optional": True, "choices": ["loupe"],
+        assert {k: last[k] for k in ("name", "flag", optional, "choices", "hint")} == {
+            "name": "profile", "flag": "--profile", optional: True, "choices": ["loupe"],
             "hint": "the agent profile it's made from"}
 
 
@@ -260,8 +278,9 @@ def test_a_profiles_folder_client_and_residence(world):
     p = node.take("spawn")["params"]
     assert (p["type"], "model" in p, p["dir"], p["profile_version"], p["resident"]) == (
         "codex", False, "~/design/ux3", "0.4.0", True)
-    agent = c.get("/v1/workspaces/ws_1/agents/ux3", headers=james).json()
-    assert (agent["client"], agent["model"], agent["resident"], agent["profile"]) == ("codex", None, True, "loupe")
+    got = agent(c, james, "ux3")
+    assert (got["client"], got.get("model"), got["resident"], got["profile"]) == (
+        "CLIENT_CODEX", None, True, {"value": "loupe"})
     # a folder the /spawn gives wins, and so does a model with the client
     say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
@@ -282,7 +301,7 @@ def test_a_profile_for_gemini_is_refused_at_once(world):
     for text in ("/spawn ux2 --profile loupe", "/spawn ux2 gemini:pro --profile loupe studio"):
         r = say(c, james, tid, text)
         assert (r.status_code, r.json()["detail"]) == (400, GEMINI), text
-    r = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn ux2 --profile loupe"}, headers=james)
+    r = run(c, james, "/spawn ux2 --profile loupe")
     assert r.status_code == 400 and GEMINI in r.text, r.text
     # a client it isn't written for
     r = say(c, james, tid, "/spawn ux2 codex --profile loupe")
@@ -291,13 +310,13 @@ def test_a_profile_for_gemini_is_refused_at_once(world):
     say(c, james, tid, "/spawn ux2 claude --profile loupe")
     assert node.take("spawn")["params"]["type"] == "claude"
     woke(node)
-    url = "/v1/workspaces/ws_1/agents/ux2"
-    r = c.patch(url, json={"client": "gemini"}, headers=james)
-    assert (r.status_code, r.json()["error"]["message"]) == (400, GEMINI)
-    r = c.put(f"{url}/registration", json={"machine": "studio", "folder": "~/agents/ux2", "client": "gemini"},
-              headers=james)
-    assert (r.status_code, r.json()["error"]["message"]) == (400, GEMINI)
-    assert c.get(url, headers=james).json()["client"] == "claude"
+    # (a typed client is claude or codex: gemini isn't one to send)
+    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"client": "CLIENT_GEMINI"}}, headers=james)
+    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
+    r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"value": "studio"}, "folder": "~/agents/ux2",
+                                                     "client": "CLIENT_GEMINI"}, headers=james)
+    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
+    assert agent(c, james, "ux2")["client"] == "CLIENT_CLAUDE"
 
 
 def test_spawn_with_just_the_profiles_name(world):
@@ -322,7 +341,7 @@ def test_spawn_with_just_the_profiles_name(world):
                             "working in `~/agents/loupe`.")
     p = node.take("spawn")["params"]
     assert (p["profile"], p["type"], p["model"], p["dir"]) == ("loupe", "claude", "opus", "~/agents/loupe")
-    assert c.get("/v1/workspaces/ws_1/agents/loupe", headers=james).json()["profile"] == "loupe"
+    assert agent(c, james, "loupe")["profile"] == {"value": "loupe"}
     woke(node)
     # brought back as a plain agent: its client named, no profile
     say(c, james, tid, "/despawn loupe")
@@ -331,7 +350,7 @@ def test_spawn_with_just_the_profiles_name(world):
     assert post["body"].startswith("⏳ Bringing **loupe** back: Codex CLI")
     p = node.take("spawn")["params"]
     assert "profile" not in p and p["type"] == "codex"
-    assert c.get("/v1/workspaces/ws_1/agents/loupe", headers=james).json()["profile"] is None
+    assert "profile" not in agent(c, james, "loupe")
     woke(node)
     # and a despawned plain agent with a profile's name comes back plain
     say(c, james, tid, "/despawn loupe")
@@ -423,22 +442,25 @@ def test_owners_set_and_clear_an_agents_profile(world):
     say(c, james, tid, "/spawn plain claude")
     node.take("spawn")
     woke(node)
-    url = "/v1/workspaces/ws_1/agents/plain"
-    r = c.patch(url, json={"profile": "loupe"}, headers=james)
-    assert r.status_code == 200 and r.json()["profile"] == "loupe" and r.json()["source"] == "core"
-    for bad, why in (("blender", "isn't an agent profile"), ("nothing", "isn't an agent profile"),
-                     ("Bad!", "profile: an agent profile's id")):
-        r = c.patch(url, json={"profile": bad}, headers=james)
-        assert r.status_code == 400 and why in r.json()["error"]["message"], bad
+    url = f"{BASE}/agents/plain"
+    profile = lambda name, who=james: c.patch(url, json={"changes": {"profile": {"value": name}}},  # noqa: E731
+                                              headers=who)
+    r = profile("loupe")
+    assert r.status_code == 200 and r.json()["agent"]["profile"] == {"value": "loupe"} and \
+        r.json()["agent"]["source"] == "SOURCE_CORE"
+    for bad, status, why in (("blender", 400, "isn't an agent profile"), ("nothing", 400, "isn't an agent profile"),
+                             ("Bad!", 422, "changes.profile.value")):
+        r = profile(bad)
+        assert r.status_code == status and why in r.json()["error"]["message"], (bad, r.text)
     audit = kept(data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1")
     assert json.loads(audit)["after"]["profile"] == "loupe"
     say(c, james, tid, "@plain have a look")
     assert node.take("agent.wake")["params"]["profile"] == "loupe"
-    r = c.patch(url, json={"profile": None}, headers=james)
-    assert r.status_code == 200 and r.json()["profile"] is None
+    r = c.patch(url, json={"updateMask": "profile"}, headers=james)
+    assert r.status_code == 200 and "profile" not in r.json()["agent"]
     # an agent's own token can't
     plain = {"Authorization": f"Bearer {node.tokens['plain']}"}
-    assert c.patch(url, json={"profile": "loupe"}, headers=plain).status_code == 403
+    assert profile("loupe", plain).status_code == 403
 
 
 def test_a_broken_face_doesnt_stop_the_spawn(world, monkeypatch):
@@ -466,17 +488,16 @@ def test_a_broken_face_doesnt_stop_the_spawn(world, monkeypatch):
 def test_pointman_spawn_takes_a_profile(world):
     """`pointman spawn ux2 --profile loupe` (commands/run, an owner's) reads its words as /spawn does."""
     c, james, node = world["c"], world["james"], world["node"]
-    run = "/v1/workspaces/ws_1/commands/run"
-    r = c.post(run, json={"text": "/spawn ux2 loupe"}, headers=james)
+    r = run(c, james, "/spawn ux2 loupe")
     assert r.status_code == 400 and "loupe is an agent profile: /spawn ux2 --profile loupe" in r.text, r.text
-    said = c.post(run, json={"text": "/spawn ux2 --profile loupe"}, headers=james).json()["reply"]
+    said = run(c, james, "/spawn ux2 --profile loupe").json()["reply"]
     assert said.startswith("Spawning **ux2** from the loupe profile: Claude Code (opus) on studio, working in "
                            "`~/agents/ux2`."), said
     p = node.take("spawn")["params"]
     assert (p["profile"], p["profile_version"], p["model"]) == ("loupe", "0.3.0", "opus")
-    r = c.post(run, json={"text": "/spawn loupe"}, headers=james)
+    r = run(c, james, "/spawn loupe")
     assert r.status_code == 400 and "loupe is an agent profile: /spawn loupe --profile loupe" in r.text, r.text
-    said = c.post(run, json={"text": "/spawn loupe --profile loupe"}, headers=james).json()["reply"]
+    said = run(c, james, "/spawn loupe --profile loupe").json()["reply"]
     assert said.startswith("Spawning **loupe** from the loupe profile"), said
 
 
@@ -515,7 +536,8 @@ def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
                                                                                              "profile": None,
                                                                                              "notes": None, **unvoiced}
     # a PATCH shows at once
-    assert c.patch("/v1/workspaces/ws_1/agents/plain", json={"profile": "loupe"}, headers=james).status_code == 200
+    assert c.patch(f"{BASE}/agents/plain", json={"changes": {"profile": {"value": "loupe"}}},
+                   headers=james).status_code == 200
     assert c.get(url.format("plain"), params={"machine": "studio"}, headers=mac).json()["profile"] == "loupe"
     # a person's token is refused; another machine's node, or another machine named, finds no such agent
     assert c.get(url.format("ux2"), params={"machine": "studio"}, headers=james).status_code == 403
