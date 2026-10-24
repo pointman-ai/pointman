@@ -225,7 +225,9 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(nav.sidebar, .channel(3))
         XCTAssertNil(nav.thread)
         XCTAssertTrue(nav.detailPath.isEmpty)
-        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
+        // a web page is ours too unless links open in the browser (app.links.open, 20e54575): then it isn't, nor is a mail link
+        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!, links: .browser))
+        XCTAssertFalse(nav.handle(URL(string: "mailto:someone@example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
         XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
         // pointman:// as core will write them (MB-119); the old schemes keep working
@@ -333,7 +335,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertTrue(quiet.warm)
         let working = StatusLine(handle: "gantt", name: "Gantt", state: "working", doing: "running UI tests", since: now - 60,
                                  lastActiveAt: now - 5, run: 7)
-        XCTAssertEqual(working.words(now: now), "running UI tests · just now")
+        XCTAssertEqual(working.words(now: now), "running UI tests · just\u{00A0}now")   // Fmt.ago keeps its words together (82b3a77b)
         let overdue = StatusLine(handle: "cairn", name: "Cairn", state: "overdue", since: now, expectBy: now - 65 * 60)
         XCTAssertTrue(overdue.words(now: now).hasPrefix("1 h 5 min late: said it'd report by "), overdue.words(now: now))
         XCTAssertEqual(StatusLine(handle: "x", name: "X", state: "offline", since: today).words(now: now),
@@ -985,12 +987,14 @@ final class SidebarFoldTests: XCTestCase {
     }
 
     /// The real split view in an off-screen window: wide, all three columns; narrowed, the
-    /// sidebar folds and the thread keeps at least 400 pt.
+    /// sidebar folds and the thread keeps at least 400 pt. The fold without its animation: AppKit runs animations on
+    /// the display, so with the display asleep (as it often is when the suite runs) an animated fold never lands.
     @MainActor func testTheThreadKeepsItsRoom() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
-            .environment(AppModel()).environment(Navigator()))
+            .environment(AppModel()).environment(Navigator())
+            .transaction { $0.animation = nil })
         func settle() {
             for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
         }
@@ -2773,6 +2777,8 @@ final class DocsTests: XCTestCase {
 @MainActor
 final class SettingsScrollTests: XCTestCase {
     func testSettingsScrolls() async throws {
+        XCTAssertEqual(SettingsNav.pageKey, "settingsPage.tests")      // never the page you left open
+        SettingsNav.shared.page = .appearance          // a page longer than the window (Settings opens on the last one)
         let host = NSHostingView(rootView: SettingsView().environment(AppModel()).lookScheme()
             .background(Color(nsColor: .windowBackgroundColor)))
         XCTAssertLessThanOrEqual(host.fittingSize.height, 721, "a height of its own, not the whole form's")
