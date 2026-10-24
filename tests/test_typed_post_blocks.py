@@ -207,6 +207,9 @@ def test_files_blocks_attach_as_v1_does(env):  # noqa: F811
     r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": fid}, "version": {"value": "ver_999999"}}]}},
                status=422)
     assert "not one of" in r.text
+    for side in ({"width": 5e9}, {"width": 640, "height": 0}):   # an image 1 to 4096 a side: blocks.proto's rule
+        r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": fid}, **side}]}}, status=422)
+        assert "greater than or equal to 1 and less than or equal to 4096" in r.text
     # dropping the files block takes the file off the post
     got = ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=james, json={"blocks": [post["blocks"][0]]}))["post"]
     assert len(got["blocks"]) == 1 and attached(env, post) == []

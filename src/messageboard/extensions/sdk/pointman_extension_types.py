@@ -670,6 +670,8 @@ class Files(Message):
         file: FileId | None = None
         version: FileVersionId | None = None
         alt: str | None = None
+        # An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
+        # iobugs, thread 7376).
         width: float | None = None
         height: float | None = None
 
