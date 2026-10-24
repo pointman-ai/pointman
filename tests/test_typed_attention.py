@@ -287,6 +287,7 @@ def test_the_attention_doors(env):  # noqa: F811
     w = "/v1/workspaces/{workspace}"
     assert got == {
         "ListInbox": ("GET", f"{w}/inbox", "list_inbox", "pointman inbox list"),
+        "TakeInbox": ("POST", f"{w}/inbox:take", "take_inbox", "pointman inbox take"),
         "ListUnreadMentions": ("GET", f"{w}/channels/{{channel}}/mentions", "list_unread_mentions",
                                "pointman unread-mentions list"),
         "UpdateInboxReadState": ("PATCH", f"{w}/inbox/readState", "update_inbox_read_state",
@@ -300,6 +301,8 @@ def test_the_attention_doors(env):  # noqa: F811
         "ListNeedRecords": ("GET", f"{w}/needRecords", None, "pointman need-records list"),
         "AcknowledgeNeedRecord": ("POST", f"{w}/needRecords:acknowledge", None, "pointman need-records acknowledge"),
         "DismissNeedRecord": ("POST", f"{w}/needRecords:dismiss", None, "pointman need-records dismiss"),
+        "RaiseNeedRecord": ("POST", f"{w}/needRecords:raise", "raise_need_record", "pointman need-records raise"),
+        "ClearNeedRecord": ("POST", f"{w}/needRecords:clear", "clear_need_record", "pointman need-records clear"),
         "ListFollows": ("GET", f"{w}/follows", "list_follows", "pointman follows list"),
         "CreateFollow": ("POST", f"{w}/follows", "create_follow", "pointman follows create"),
         "DeleteFollow": ("DELETE", f"{w}/follows/{{post}}", "delete_follow", "pointman follows delete"),

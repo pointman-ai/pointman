@@ -220,6 +220,11 @@ them to core, wakes them and opens their terminals. A Claude Code conversation f
 James ran by hand, as spark-triage was) can't be reached, woken or opened from the board, so it's **moved in**
 with `pointman agents move <name>` (loupe, thread 8162; cli.md). Its name and conversation stay.
 
+Since TYPES-8 that's the API's call, `pointman agents move <agent> [--from-machine M] [--to-machine D] [--folder F]
+[--dry-run]`: it always goes through core, as "From another machine" says below, and the node on the agent's machine
+does steps 2–5 as an `agents.move` job. Steps 1 and 4 are what the command written in the CLI did on its own machine
+until then.
+
 1. **The CLI asks core which conversation the agent is** (`GET /v1/workspaces/{ws}/agents/{handle}/session`, as
    you: the member's session, else the one core keeps for it, else its newest run's; and its folder), James and
    loupe, thread 8162 [8210], [8211]. `--session <id>` names a conversation instead.
@@ -259,12 +264,12 @@ or admin), and core gives that machine's node an **`agents.move` job** with its 
 settings. That node does steps 2–5 itself (`Moves::perform`): it says where it found the agent as the job's
 message, starts the move (holding core's wakes), registers it through the job (`PUT
 /v1/node/agents/{handle}/registration` with the job's id, as the person who asked), and follows it to its end.
-The CLI follows the job and prints its messages: the same short lines, with the machine (`@rtx-render is on
+The job's messages are the same short lines, with the machine (`@rtx-render is on
 nixos, suspended.`, `@rtx-render lives in the node on nixos now.`). Cancelling the job cancels a move still
 waiting.
 
-**To another node** (James, #board-eng 7940 [9504], [9510]): `pointman agents move <name> --node <node>`, from any
-machine. Core's `…/move` takes `{from, to, folder, dry_run}`. When the agent's machine (S) isn't `to` (D), core
+**To another node** (James, #board-eng 7940 [9504], [9510]): `pointman agents move <name> --to-machine <machine>`,
+from any machine. Core's `…/move` takes `{from, to, folder, dry_run}`. When the agent's machine (S) isn't `to` (D), core
 makes two `agents.move` jobs and wakes the agent nowhere while either is open:
 1. **On S** (`to` and `to_key`, D's machine key): the node ends the session (put away once it's idle if it's in
    the node, ended if suspended), then seals its conversation's file to D's key
@@ -291,8 +296,7 @@ the node can't tell it's idle, or end it cleanly.
 where it is now (`is suspended (pid 7)`, `isn't running`, `has never run`), then `Dry run: nothing changed` or
 `@x lives in the node now`. The node's check answers `state: in_node` when the agent's session is open in the
 node; the CLI also counts an agent registered on this machine as resident, asleep, as in the node. The steps are
-kept for `pointman agents move <name> --status` and the node's log (`move @name: …`). The CLI waits for the move
-to end (Ctrl-C stops waiting, not the move).
+kept for the job's messages and the node's log (`move @name: …`).
 
 | op | Params | Answer |
 |---|---|---|

@@ -1,70 +1,7 @@
-//! `pointman nodes` and `pointman list --all`'s lines (MB-191): what core knows about the workspace's nodes
-//! and extensions, printed as `mb` printed them.
+//! `pointman list`'s lines (MB-191): what core knows about the workspace's extensions, printed as `mb` printed them;
+//! and times as this machine shows them.
 
-use anyhow::Result;
 use serde_json::Value;
-
-use super::api::{self, Core};
-
-pub fn nodes(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let got = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
-    let lines = node_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]), &local_hhmm);
-    println!("{}", if lines.is_empty() { "no nodes".to_string() } else { lines.join("\n") });
-    Ok(())
-}
-
-/// Each node, how it reaches core, what it takes, and its resident sessions (`mb nodes`). `when` turns
-/// an ISO time into the HH:MM shown.
-fn node_lines(nodes: &[Value], when: &dyn Fn(Option<&str>) -> String) -> Vec<String> {
-    let mut out = vec![];
-    for n in nodes {
-        let stream = n["via"] == "stream";
-        let kinds: Vec<&str> = list(&n["kinds"]).iter().filter_map(Value::as_str).collect();
-        let takes = if !kinds.is_empty() {
-            kinds.join(", ")
-        } else if stream {
-            "nothing".into()
-        } else {
-            "everything else".into()
-        };
-        let state = if stream {
-            "online since ?".to_string() // core doesn't say since when (as mb's RemoteAdmin)
-        } else if n["online"] == true {
-            "online".to_string()
-        } else {
-            format!("last seen {}", when(n["last_seen_at"].as_str()))
-        };
-        out.push(format!(
-            "{:<24} {:<6} {:<8} {:<20} on {}",
-            s(&n["name"]),
-            if stream { "stream" } else { "https" },
-            or_q(&n["version"]),
-            state,
-            or_q(&n["machine"])
-        ));
-        out.push(format!("{:<24} takes {takes}", ""));
-        let exts = list(&n["extensions"]);
-        if !exts.is_empty() {
-            let runs: Vec<String> = exts
-                .iter()
-                .map(|e| format!("{} {} ({})", or_none(&e["id"]), or_q(&e["version"]), or_q(&e["state"])))
-                .collect();
-            out.push(format!("{:<24} runs {}", "", runs.join(", ")));
-        }
-        // an agent's one session (James, thread 1018 [5655])
-        for x in list(&n["sessions"]) {
-            out.push(format!(
-                "{:<24} @{}: {} since {}",
-                "",
-                s(&x["handle"]),
-                s(&x["state"]),
-                when(x["state_since"].as_str())
-            ));
-        }
-    }
-    out
-}
 
 /// Each of the workspace's extensions (MB-237), where it runs (core or node) and its state, the
 /// machines running it and the agents a behaviour is on for (`pointman integrations`): ready ones
@@ -109,11 +46,6 @@ fn s(v: &Value) -> &str {
 /// A value, or "?" when it's missing or empty (Python's `x or '?'`).
 fn or_q(v: &Value) -> String {
     v.as_str().filter(|x| !x.is_empty()).unwrap_or("?").to_string()
-}
-
-/// A value as Python's f-string prints it: None when missing.
-fn or_none(v: &Value) -> String {
-    v.as_str().map(str::to_string).unwrap_or_else(|| "None".into())
 }
 
 /// `2026-10-05T15:40:12.5Z` (or `+08:00`) as seconds since 1970; None when it isn't one.
@@ -175,31 +107,6 @@ mod tests {
         assert_eq!(epoch("2024-02-29T12:00:00Z"), Some(1_709_208_000));
         assert_eq!(epoch("not a time"), None);
         assert_eq!(epoch("2026-10-05T15:40:12+0800"), None);
-    }
-
-    fn hhmm(iso: Option<&str>) -> String {
-        iso.and_then(epoch).map(|t| format!("{:02}:{:02}", (t / 3600) % 24, (t / 60) % 60)).unwrap_or("?".into())
-    }
-
-    #[test]
-    fn nodes_read_as_mb_prints_them() {
-        let nodes = json!([
-            {"name": "studio-rs", "via": "stream", "version": "0.1.0", "online": true, "machine": "studio",
-             "kinds": ["node_ping", "agent.wake"], "extensions": [{"id": "rota", "version": "0.5.1", "state": "on"}],
-             "sessions": [{"handle": "scene", "state": "idle", "state_since": "2026-10-05T15:40:12Z"}]},
-            {"name": "nixos", "via": "http", "version": null, "online": false, "machine": "nixos",
-             "last_seen_at": "2026-10-05T09:05:00Z", "kinds": []}
-        ]);
-        let got = node_lines(nodes.as_array().unwrap(), &hhmm);
-        let want = [
-            format!("{:<24} {:<6} {:<8} {:<20} on studio", "studio-rs", "stream", "0.1.0", "online since ?"),
-            format!("{:<24} takes node_ping, agent.wake", ""),
-            format!("{:<24} runs rota 0.5.1 (on)", ""),
-            format!("{:<24} @scene: idle since 15:40", ""),
-            format!("{:<24} {:<6} {:<8} {:<20} on nixos", "nixos", "https", "?", "last seen 09:05"),
-            format!("{:<24} takes everything else", ""),
-        ];
-        assert_eq!(got, want);
     }
 
     #[test]

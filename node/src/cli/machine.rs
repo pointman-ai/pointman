@@ -15,7 +15,6 @@ use p256::ecdsa::SigningKey;
 use serde_json::{json, Value};
 
 use super::api::{self, Card};
-use super::health::encode;
 use crate::{config, signed};
 
 /// Each of the workspace's nodes (this machine's token) with its key's state (yours).
@@ -70,7 +69,7 @@ pub fn approve(name: &str, fingerprint: Option<&str>) -> Result<()> {
     let core = super::board()?.as_person(card)?;
     let ws = api::workspace(&core)?;
     let k =
-        core.post(&format!("/v1/workspaces/{ws}/machines/{}/approve", encode(name)), &json!({"fingerprint": fp}))?;
+        core.post(&format!("/v1/workspaces/{ws}/machines/{}/approve", api::part(name)), &json!({"fingerprint": fp}))?;
     println!("Approved {name} ({}): secrets can be sealed to it now.", k["fingerprint"].as_str().unwrap_or(fp));
     Ok(())
 }
@@ -80,7 +79,7 @@ pub fn reject(name: &str) -> Result<()> {
         .route("POST", "/v1/workspaces/{ws}/machines/{machine}/reject");
     let core = super::board()?.as_person(card)?;
     let ws = api::workspace(&core)?;
-    core.post(&format!("/v1/workspaces/{ws}/machines/{}/reject", encode(name)), &json!({}))?;
+    core.post(&format!("/v1/workspaces/{ws}/machines/{}/reject", api::part(name)), &json!({}))?;
     println!("Turned down the key {name} sent: nothing is sealed to it.");
     Ok(())
 }

@@ -1,12 +1,16 @@
-//! The commands read from the .proto files (TYPES-4, docs/dev/types.md): `pointman posts create|list|get|delete`
-//! are built when the CLI starts, from the API's descriptors (types.rs) and the doors derived from them (doors.rs),
-//! not written here: a command per method, its request's fields its arguments and flags, their comments its help.
-//! Each calls its method's route in core (under /next until the switch, TYPES-12) in protobuf's standard JSON, and
-//! prints core's answer the same way. Their twins are /posts … in core's table (cli_mirror.rs keeps them mirrored).
+//! The commands read from the .proto files (TYPES-4, TYPES-8, docs/dev/types.md): a command per method of every
+//! service (`pointman posts create`, `pointman tasks list`), built when the CLI starts from the API's descriptors
+//! (types.rs) and the doors derived from them (doors.rs), not written here: its request's fields its arguments and
+//! flags, their comments its help. A group clap has too (`secrets`) gets them beside its own verbs, which do what only
+//! a machine does for itself (`secrets run`) or what no method does yet (`themes new`). Each calls its method's route
+//! in core (under /next until the switch, TYPES-12) in protobuf's standard JSON, and prints core's answer for people to
+//! read (printer.rs), or as it is with --json. Their twins are core's slash commands, from the same doors
+//! (cli_mirror.rs keeps them mirrored).
 //!
 //! An argument is read as its field's type says: an id as its text (`post_19443`, or its number), a task as its id or
-//! ref (MB-12), a block as words (a text block) or `@file.json` (a block from a file), a list's page as `--after` and
-//! `--limit`. The request is checked against its message before it's sent, and the answer against its own.
+//! ref (MB-12), a block as words (a text block) or `@file.json` (a block from a file), a map's entry as `key=value`, a
+//! list's page as `--after` and `--limit`. The request is checked against its message before it's sent, and the answer
+//! against its own.
 
 use std::sync::OnceLock;
 
@@ -19,24 +23,93 @@ use super::api::{self, Core};
 use super::doors::{self, kebab, Door, Field, Service};
 use crate::types;
 
-/// The services whose commands come from the .proto files so far (step 1: posts); the rest with TYPES-8.
-pub const SERVICES: [&str; 1] = ["PostService"];
+/// clap's own groups that typed commands join (each keeps verbs no method has: `secrets run`). Named here so that
+/// `pointman mcp` and hooks start without deriving the doors; a test holds it to them.
+pub const SHARED: [&str; 8] =
+    ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
 
 /// Where core serves the routes from the .proto files until the switch (TYPES-12).
 pub const BASE: &str = "/next";
 
-/// The doors of [`SERVICES`], derived once.
+/// Every service's doors, derived once.
 pub fn services() -> &'static [Service] {
     static DOORS: OnceLock<Vec<Service>> = OnceLock::new();
-    DOORS.get_or_init(|| {
-        doors::doors(types::pool()).into_iter().filter(|s| SERVICES.contains(&s.service.as_str())).collect()
-    })
+    DOORS.get_or_init(|| doors::doors(types::pool()))
 }
 
-/// `cli` with a command for each service (`posts`) and, under it, one for each method (`posts create`).
-pub fn with_commands(mut cli: Command) -> Command {
+/// A command group: its name (`tasks`), what it's for, and its methods' doors, in the .proto's order. A service may
+/// make several (MeService: `me`, `avatar` …), and two services one (`sign-ins`).
+pub struct Group {
+    pub name: String,
+    pub about: String,
+    pub doors: Vec<&'static Door>,
+}
+
+/// Every group: what each is for is its service's doc when the service makes only it, else its verbs.
+pub fn groups() -> Vec<Group> {
+    let mut out: Vec<Group> = vec![];
     for s in services() {
-        cli = cli.subcommand(group(s));
+        let mine: Vec<&str> = s.methods.iter().map(|d| words(d).0).collect();
+        for d in s.methods.iter().filter(|d| !app_only(d)) {
+            let name = words(d).0;
+            match out.iter_mut().find(|g| g.name == name) {
+                Some(g) => g.doors.push(d),
+                None => {
+                    let only = mine.iter().all(|n| *n == name) && !s.doc.is_empty();
+                    let about = if only { s.doc.clone() } else { String::new() };
+                    out.push(Group { name: name.to_string(), about, doors: vec![d] })
+                }
+            }
+        }
+    }
+    for g in out.iter_mut().filter(|g| g.about.is_empty()) {
+        let verbs: Vec<&str> = g.doors.iter().map(|d| words(d).1).collect();
+        g.about = format!("{}: {}", g.name, verbs.join(", "));
+    }
+    out
+}
+
+/// Routes an approval card never carries (core's approvals.NEVER, under /v1): a token, a pairing, a device's key, an
+/// approval itself. What only people may call there is made in an app alone, never from a machine (James, thread 7431
+/// [13870]), so it has no command here; core's table marks its group `app`, and cli_mirror.rs holds the two equal.
+const NEVER: [&str; 10] = [
+    "/v1/node",
+    "/v1/auth",
+    "/v1/admin",
+    "/v1/stream",
+    "/v1/me/pairings",
+    "/v1/me/devices",
+    "/v1/me/tokens",
+    "/v1/me/nodes",
+    "/v1/workspaces/*/tokens",
+    "/v1/workspaces/*/approvals",
+];
+
+/// A method only people may call, at a route an approval card never carries: an app's alone (`pairings create`).
+pub fn app_only(d: &Door) -> bool {
+    let Some(path) = d.path.as_deref() else { return false };
+    let parts: Vec<&str> = path.split(':').next().unwrap_or("").split('/').collect();
+    let under = |n: &str| {
+        let want: Vec<&str> = n.split('/').collect();
+        parts.len() >= want.len() && want.iter().zip(&parts).all(|(w, p)| w == p || (*w == "*" && !p.is_empty()))
+    };
+    d.callers.iter().all(|c| c == "people") && NEVER.iter().any(|n| under(n))
+}
+
+/// `cli` with a command for each group (`posts`) and, under it, one for each method (`posts create`); a group clap
+/// has already (`secrets`) gets its methods beside its own verbs.
+pub fn with_commands(mut cli: Command) -> Command {
+    for g in groups() {
+        if cli.find_subcommand(&g.name).is_some() {
+            cli = cli.mut_subcommand(&g.name, |own| g.doors.iter().fold(own, |own, d| own.subcommand(command(d))));
+        } else {
+            let mut c =
+                Command::new(g.name.clone()).about(g.about).subcommand_required(true).arg_required_else_help(true);
+            for d in &g.doors {
+                c = c.subcommand(command(d));
+            }
+            cli = cli.subcommand(c);
+        }
     }
     cli
 }
@@ -45,17 +118,6 @@ pub fn with_commands(mut cli: Command) -> Command {
 fn words(d: &Door) -> (&str, &str) {
     let mut w = d.cli.split(' ').skip(1);
     (w.next().unwrap_or(""), w.next().unwrap_or(""))
-}
-
-fn group(s: &Service) -> Command {
-    let name = s.methods.first().map(|d| words(d).0).unwrap_or_default();
-    let verbs: Vec<&str> = s.methods.iter().map(|d| words(d).1).collect();
-    let about = if s.doc.is_empty() { format!("{name}: {}", verbs.join(", ")) } else { s.doc.clone() };
-    let mut g = Command::new(name.to_string()).about(about).subcommand_required(true).arg_required_else_help(true);
-    for d in &s.methods {
-        g = g.subcommand(command(d));
-    }
-    g
 }
 
 /// A field's help: what its comment says, then its limits.
@@ -68,7 +130,8 @@ pub fn help(f: &Field) -> String {
 }
 
 /// One method's command: its words, its doc, the usage its door gives; its positional fields as arguments, the rest
-/// as flags, each with its type and help. `--token` and `--server` (hidden) say who calls, as for `tasks`.
+/// as flags, each with its type and help. `--json` prints core's answer as it is; `--token` and `--server` (hidden)
+/// say who calls, as for `projects`, unless a field has that name (`push-tokens create --token`: $POINTMAN_TOKEN).
 pub fn command(d: &Door) -> Command {
     let mut c = Command::new(words(d).1.to_string()).about(d.doc.clone()).override_usage(d.usage.clone());
     for p in &d.positional {
@@ -81,15 +144,33 @@ pub fn command(d: &Door) -> Command {
             Arg::new(f.name.clone()).long(kebab(&f.name)).value_name(f.typ.clone()).required(f.required).help(help(f));
         c = c.arg(if f.typ.starts_with("list of") { a.action(ArgAction::Append) } else { a });
     }
-    c.arg(Arg::new("token").long("token").hide(true).help("A person's or agent's token"))
-        .arg(Arg::new("server").long("server").hide(true).help("Core's URL"))
+    let free = |name: &str| !d.fields.iter().any(|f| f.name == name);
+    if free("json") {
+        c = c.arg(
+            Arg::new("json")
+                .long("json")
+                .action(ArgAction::SetTrue)
+                .help("Core's answer as it is: protobuf's standard JSON"),
+        );
+    }
+    for (name, about) in
+        [("token", "A person's or agent's token"), ("server", "Core's URL")].into_iter().filter(|(n, _)| free(n))
+    {
+        c = c.arg(Arg::new(name).long(name).hide(true).help(about));
+    }
+    c
+}
+
+/// Whether `pointman <group> <verb>` is a method's command.
+pub fn is_method(group: &str, verb: &str) -> bool {
+    services().iter().flat_map(|s| &s.methods).any(|d| words(d) == (group, verb) && !app_only(d))
 }
 
 /// The door of the command `m` holds, and that command's own matches, when it's one of these.
 pub fn matched(m: &ArgMatches) -> Option<(&'static Door, &ArgMatches)> {
     let (group, sub) = m.subcommand()?;
     let (verb, args) = sub.subcommand()?;
-    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb))?;
+    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb) && !app_only(d))?;
     Some((door, args))
 }
 
@@ -97,18 +178,40 @@ pub fn matched(m: &ArgMatches) -> Option<(&'static Door, &ArgMatches)> {
 pub fn run(d: &Door, m: &ArgMatches) -> Result<()> {
     let given =
         |id: &str| -> Vec<String> { m.get_many::<String>(id).map(|v| v.cloned().collect()).unwrap_or_default() };
-    let core = connect(d, given("token").first().map(String::as_str), given("server").first().map(String::as_str))?;
-    let ws = api::workspace(&core)?;
+    let own = |id: &str| m.try_get_one::<String>(id).ok().flatten().filter(|_| !d.fields.iter().any(|f| f.name == id));
+    let core = connect(d, own("token").map(String::as_str), own("server").map(String::as_str))?;
+    let ws = if in_workspace(d)? { Some(api::workspace(&core)?) } else { None };
     let args: Vec<(&Field, Vec<String>)> = d.fields.iter().map(|f| (f, given(&f.name))).collect();
-    let req = request(d, &ws, &args)?;
+    let req = request(d, ws.as_deref(), &args)?;
     let (path, query) = route(d, &req, &args)?;
     let body = (d.place == "body").then_some(&req);
     let (status, out) = core.request(&d.http, &format!("{path}{query}"), body, &[])?;
     if status >= 400 {
         bail!("server: {}", out["message"].as_str().unwrap_or("no reason given"));
     }
-    println!("{}", serde_json::to_string_pretty(&answer(d, &out)?)?);
+    let out = answer(d, &out)?;
+    let json = m.try_get_one::<bool>("json").ok().flatten().copied().unwrap_or(false);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!("{}", super::printer::readable(&d.output, &out)?);
+    }
     Ok(())
+}
+
+/// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
+pub fn routed(method: &str, path: &str) -> bool {
+    services().iter().flat_map(|s| &s.methods).any(|d| {
+        let pattern = d.path.as_deref().map(|p| format!("{BASE}{}", p.replace("{workspace}", "{ws}")));
+        d.http == method && pattern.is_some_and(|p| api::matches(&p, path))
+    })
+}
+
+/// Whether the method acts in a workspace (its request has one: the caller's), or outside one (`me`'s own).
+fn in_workspace(d: &Door) -> Result<bool> {
+    let msg =
+        types::pool().message_by_name(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
+    Ok(msg.field_by_name("workspace").is_some())
 }
 
 /// Core as whoever may call the method: as this machine's person, approved on their device, for what only people
@@ -124,28 +227,51 @@ fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> 
     super::board::person_or_agent(token, server, command)
 }
 
-/// The request, in standard JSON: the workspace's, then each argument given, where its field is, as its type reads
-/// it; checked against the request's message.
-pub fn request(d: &Door, ws: &str, args: &[(&Field, Vec<String>)]) -> Result<Value> {
+/// The request, in standard JSON: the workspace's (when it acts in one), then each argument given, where its field
+/// is, as its type reads it; checked against the request's message.
+pub fn request(d: &Door, ws: Option<&str>, args: &[(&Field, Vec<String>)]) -> Result<Value> {
     let pool = types::pool();
-    let mut req = json!({"workspace": {"value": ws}});
+    let mut req = match ws {
+        Some(ws) => json!({"workspace": {"value": ws}}),
+        None => json!({}),
+    };
     for (f, given) in args.iter().filter(|(_, g)| !g.is_empty()) {
         let (names, kind) = leaf(pool, &d.input, &f.at)?;
         let value = match kind {
             FieldKind::List(k) => Value::Array(given.iter().map(|g| read(pool, k, g, &f.name)).collect::<Result<_>>()?),
             FieldKind::Singular(k) => read(pool, k, &given[0], &f.name)?,
-            FieldKind::Map { .. } => bail!("--{}: a map isn't taken from the command line", kebab(&f.name)),
+            FieldKind::Map { value, .. } => map(pool, value, given, &f.name)?,
         };
         let mut at = &mut req;
         for n in &names[..names.len() - 1] {
             at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert_with(|| json!({}));
         }
-        at[names.last().expect("a field").as_str()] = value;
+        let last = names.last().expect("a field").as_str();
+        match (&mut at[last], value) {
+            // a map's entries and its keys taken off (`--values`, `--values-remove`) go in one object
+            (Value::Object(have), Value::Object(more)) => have.extend(more),
+            (slot, value) => *slot = value,
+        }
     }
     let idx = pool.message_index(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
     DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
         .with_context(|| format!("{}: these arguments don't make a {}", d.cli, d.input))?;
     Ok(req)
+}
+
+/// A map's entries as typed, `key=value` each (its value as its type reads it); a `_remove` input's are its keys,
+/// each sent as null, which takes it off (UpdateConfig's `values`).
+fn map(pool: &DescriptorPool, value: SingularKind, given: &[String], name: &str) -> Result<Value> {
+    let mut out = Map::new();
+    for g in given {
+        if name.ends_with("_remove") {
+            out.insert(g.clone(), Value::Null);
+            continue;
+        }
+        let Some((k, v)) = g.split_once('=') else { bail!("--{}: key=value, not {g:?}", kebab(name)) };
+        out.insert(k.to_string(), read(pool, value, v, name)?);
+    }
+    Ok(Value::Object(out))
 }
 
 /// The field at `at` (its names from the request down): its JSON names on the way, and its kind.
@@ -216,6 +342,8 @@ fn message(pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &st
     }
     match msg.full_name() {
         "pointman.v1.Block" => return block(text),
+        // any value: JSON when it is one (true, 3, ["a"]), else the text itself
+        "google.protobuf.Value" => return Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
         "google.protobuf.Timestamp" | "google.protobuf.Duration" => return Ok(json!(text)),
         "google.type.Date" => {
             let parts: Vec<u32> = text.split('-').filter_map(|p| p.parse().ok()).collect();
@@ -380,7 +508,7 @@ mod tests {
                 ("task", &["TYPES-4"]),
             ],
         );
-        let req = request(d, "ws_1", &a).unwrap();
+        let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
             json!({"workspace": {"value": "ws_1"}, "thread": {"value": "thr_5918"},
@@ -390,8 +518,8 @@ mod tests {
         assert_eq!(route(d, &req, &a).unwrap(), ("/next/v1/workspaces/ws_1/posts".into(), String::new()));
         // a task by its id, or its number
         for t in ["task_412", "412"] {
-            let req =
-                request(d, "ws_1", &args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &[t])])).unwrap();
+            let req = request(d, Some("ws_1"), &args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &[t])]))
+                .unwrap();
             assert_eq!(req["task"], json!({"id": {"value": "task_412"}}));
         }
     }
@@ -404,11 +532,11 @@ mod tests {
         std::fs::write(&file, r#"{"chart": {"type": "TYPE_STAT", "title": "Tests"}}"#).unwrap();
         let at = format!("@{}", file.display());
         let d = door("pointman posts create");
-        let req = request(d, "ws_1", &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap();
+        let req = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap();
         assert_eq!(req["blocks"], json!([{"chart": {"type": "TYPE_STAT", "title": "Tests"}}]));
         // a block that isn't one is said before anything is sent
         std::fs::write(&file, r#"{"chart": {"colour": "red"}}"#).unwrap();
-        let e = request(d, "ws_1", &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap_err();
+        let e = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap_err();
         assert!(format!("{e:#}").contains("don't make a pointman.v1.CreatePostRequest"), "{e:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -417,7 +545,7 @@ mod tests {
     fn reads_go_in_the_path_and_query() {
         let d = door("pointman posts list");
         let a = args(d, &[("thread", &["thr_868"]), ("after", &["c2"]), ("limit", &["20"])]);
-        let req = request(d, "ws_1", &a).unwrap();
+        let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
             json!({"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
@@ -431,27 +559,98 @@ mod tests {
             let d = door(cli);
             assert_eq!(d.http, method);
             let a = args(d, &[("post", &["19443"])]);
-            let req = request(d, "ws_1", &a).unwrap();
+            let req = request(d, Some("ws_1"), &a).unwrap();
             assert_eq!(
                 route(d, &req, &a).unwrap(),
                 ("/next/v1/workspaces/ws_1/posts/post_19443".into(), String::new())
             );
         }
-        let e = request(d, "ws_1", &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
+        let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");
     }
 
     #[test]
-    fn each_route_is_in_the_paths_the_cli_calls() {
+    fn each_route_is_a_call_the_cli_knows() {
         for d in services().iter().flat_map(|s| &s.methods) {
-            let path = format!("{BASE}{}", d.path.as_deref().unwrap());
-            let listed = (d.http.as_str(), path.replace("{workspace}", "{ws}"));
-            assert!(
-                api::PATHS.iter().any(|(m, p)| (*m, p.to_string()) == (listed.0, listed.1.clone())),
-                "{} {path}",
-                d.http
-            );
+            let path = format!("{BASE}{}", d.path.as_deref().unwrap()).replace("{workspace}", "{ws}");
+            assert!(routed(&d.http, &path), "{} {path}", d.http);
         }
+        assert!(routed("GET", "/next/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("PUT", "/next/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("GET", "/next/v1/workspaces/ws_1/nothing"));
+    }
+
+    /// What only an app can do has no command: a pairing, a device's key, an approval.
+    #[test]
+    fn what_only_an_app_does_has_no_command() {
+        let app: Vec<&str> =
+            services().iter().flat_map(|s| &s.methods).filter(|d| app_only(d)).map(|d| d.cli.as_str()).collect();
+        for cli in ["pointman pairings create", "pointman devices join", "pointman approvals approve"] {
+            assert!(app.contains(&cli), "{cli}: {app:?}");
+        }
+        assert!(!app_only(door("pointman posts delete")), "a person's, through the card");
+        assert!(!app_only(door("pointman agents list")));
+        let cli = with_commands(Command::new("pointman"));
+        assert!(cli.find_subcommand("pairings").is_none() && cli.find_subcommand("approvals").is_none());
+    }
+
+    /// The groups clap has too are [`SHARED`]: clap's own verbs there beside the methods', none of the same name.
+    #[test]
+    fn shared_groups_are_the_ones_clap_has_too() {
+        let own = <crate::Cli as clap::CommandFactory>::command();
+        let mut both: Vec<String> =
+            groups().into_iter().map(|g| g.name).filter(|n| own.find_subcommand(n).is_some()).collect();
+        both.sort();
+        assert_eq!(both, SHARED);
+        for g in groups().iter().filter(|g| SHARED.contains(&g.name.as_str())) {
+            let mine = own.find_subcommand(&g.name).unwrap();
+            for d in &g.doors {
+                let verb = words(d).1;
+                assert!(mine.find_subcommand(verb).is_none(), "`pointman {} {verb}` is clap's and a method's", g.name);
+            }
+        }
+    }
+
+    /// A map's entries as key=value, and a `_remove`'s keys as null; a value is JSON when it is one.
+    #[test]
+    fn a_map_from_its_entries() {
+        let d = door("pointman config update");
+        let a =
+            args(d, &[("values", &["app.theme=blacklight", "app.panes.max=3", "app.ok=true"]), ("version", &["7"])]);
+        let req = request(d, None, &a).unwrap();
+        assert_eq!(
+            req,
+            json!({"version": 7, "values": {"app.theme": "blacklight", "app.panes.max": 3, "app.ok": true}})
+        );
+        let e = request(d, None, &args(d, &[("values", &["app.theme"])])).unwrap_err();
+        assert_eq!(e.to_string(), "--values: key=value, not \"app.theme\"");
+        let pool = types::pool();
+        let kind = SingularKind::Message(pool.message_index("google.protobuf.Value").unwrap());
+        assert_eq!(map(pool, kind, &["app.theme".into()], "values_remove").unwrap(), json!({"app.theme": null}));
+    }
+
+    /// A list field changes by its `_add` and `_remove`, each flag given as often as there are items.
+    #[test]
+    fn a_list_changes_by_its_add_and_remove() {
+        let d = door("pointman tasks update");
+        let a = args(d, &[("task", &["MB-12"]), ("labels_add", &["voice", "ios"]), ("doers_remove", &["@loupe"])]);
+        let req = request(d, Some("ws_1"), &a).unwrap();
+        assert_eq!(req["labelsAdd"], json!(["voice", "ios"]));
+        let cmd = command(d);
+        let m = cmd
+            .try_get_matches_from([
+                "update",
+                "MB-12",
+                "--labels-add",
+                "voice",
+                "--labels-add",
+                "ios",
+                "--labels-remove",
+                "old",
+            ])
+            .unwrap();
+        let got: Vec<&String> = m.get_many::<String>("labels_add").unwrap().collect();
+        assert_eq!(got, ["voice", "ios"]);
     }
 
     #[test]
@@ -467,17 +666,18 @@ mod tests {
         assert_eq!(answer(door("pointman posts delete"), &Value::Null).unwrap(), json!({}));
     }
 
-    /// Each posts command's usage, arguments, flags and help are what core's derivation gives
-    /// (proto/tools/surfaces.py): the commands clap has, as main.rs adds them.
+    /// Each command's usage, arguments, flags and help are what core's derivation gives (proto/tools/surfaces.py),
+    /// for every method of every service: the commands clap has, as main.rs adds them.
     #[test]
     fn each_command_is_what_cores_derivation_says() {
         let theirs = doors::tests::surfaces();
         let mut cli = with_commands(Command::new("pointman"));
         let mut checked = vec![];
-        for s in
-            theirs["services"].as_array().unwrap().iter().filter(|s| SERVICES.contains(&s["service"].as_str().unwrap()))
-        {
+        for s in theirs["services"].as_array().unwrap() {
             for m in s["methods"].as_array().unwrap() {
+                if app_only(door(m["cli"].as_str().unwrap())) {
+                    continue;
+                }
                 let words: Vec<&str> = m["cli"].as_str().unwrap().split(' ').collect();
                 let cmd = cli.find_subcommand_mut(words[1]).unwrap().find_subcommand_mut(words[2]).unwrap();
                 assert_eq!(cmd.render_usage().to_string(), format!("Usage: {}", m["usage"].as_str().unwrap()));
@@ -506,7 +706,9 @@ mod tests {
                 // its flags: each field that isn't an argument, its type, whether it's required, its help
                 let flags: Vec<Value> = cmd
                     .get_arguments()
-                    .filter(|a| !a.is_positional() && !a.is_hide_set() && a.get_id() != "help")
+                    .filter(|a| {
+                        !a.is_positional() && !a.is_hide_set() && !["help", "json"].contains(&a.get_id().as_str())
+                    })
                     .map(|a| {
                         json!({"flag": a.get_long().unwrap(), "type": a.get_value_names().unwrap()[0].to_string(),
                                "required": a.is_required_set(), "help": a.get_help().unwrap().to_string()})
@@ -524,19 +726,13 @@ mod tests {
                 checked.push(m["cli"].as_str().unwrap().to_string());
             }
         }
-        assert_eq!(
-            checked,
-            [
-                "pointman posts create",
-                "pointman posts list",
-                "pointman posts get",
-                "pointman posts update",
-                "pointman posts delete",
-                "pointman posts search",
-                "pointman posts pin",
-                "pointman posts unpin"
-            ]
-        );
+        let all: Vec<&str> =
+            services().iter().flat_map(|s| &s.methods).filter(|d| !app_only(d)).map(|d| d.cli.as_str()).collect();
+        assert_eq!(checked, all);
+        assert!(checked.len() > 250, "{}", checked.len());
+        // every command takes --json, but for none of its own fields
+        let d = door("pointman tasks list");
+        assert!(command(d).get_arguments().any(|a| a.get_id() == "json"));
     }
 
     #[test]

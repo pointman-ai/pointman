@@ -78,7 +78,7 @@ def test_what_a_typed_terminal_open_refuses(core):  # noqa: F811
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
     body = {"machine": {"value": "studio"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key}
-    for over, field in (({"cols": 0}, "cols"), ({"rows": 1001}, "rows"), ({"kind": "KIND_UNSPECIFIED"}, "kind"),
+    for over, field in (({"cols": 0}, "cols"), ({"rows": 501}, "rows"), ({"kind": "KIND_UNSPECIFIED"}, "kind"),
                         ({"machine": {"value": ""}}, "machine.value"), ({"openId": "short"}, "open_id"), ({"sealedKey": ""}, "sealed_key"),
                         ({"paneRef": "a b"}, "pane_ref"), ({"folder": "x" * 1025}, "folder")):
         r = c.post(f"{NEXT}/terminals", headers=james, json={**body, **over})

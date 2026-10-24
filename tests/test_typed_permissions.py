@@ -1,6 +1,7 @@
 """Permission rules' calls from permissions_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's
 /v1 routes. A request is a card in its thread; an owner approves it signed by their device, or declines it, through
-an app; a machine's rules are read by its node."""
+an app; a machine's rules are read by its node. Without a list, an agent asks for a rule for its own session, as
+request_permission does (TYPES-7)."""
 
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
 from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (core: a fixture)
@@ -13,6 +14,7 @@ def ask(core, who=None, **over):
     sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking",
             "thread": {"value": core["thread"]}, **over}
+    body = {k: v for k, v in body.items() if v is not None}   # (list=None: the agent's own session's rule)
     return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
 
@@ -22,6 +24,8 @@ def test_a_rule_asked_approved_signed_and_declined_through_the_typed_routes(core
     r = ask(core)
     assert r.status_code == 201, r.text
     perm = r.json()["permission"]
+    card = c.get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=james).json()["items"][-1]
+    assert r.json()["post"] == {"value": card["id"]} and card["permission"]["id"] == perm["id"]["value"]
     assert perm["id"]["value"].startswith("perm_")
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
     assert {k_: v for k_, v in perm.items() if k_ != "id"} == {
@@ -90,3 +94,25 @@ def test_what_a_typed_permission_request_may_ask_for(core):  # noqa: F811
     assert ask(core, thread={"value": "thr_99999"}).status_code == 404
     assert ask(core, who=core["mac"]).status_code == 403               # a node asks for nothing
     assert core["c"].get(f"{NEXT}/permissions/perm_99999", headers=core["james"]).status_code == 404
+
+
+def test_an_agent_asks_for_its_own_sessions_rule(core):  # noqa: F811
+    c, james, scene = core["c"], core["james"], core["scene"]
+    r = ask(core, rule="Bash(gh pr view:*)", list=None, why="to read the PR's checks")
+    assert r.status_code == 201, r.text
+    asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
+    assert r.json()["permission"] == {"rule": "Bash(gh pr view:*)", "machine": {"value": "studio"},
+                                      "why": "to read the PR's checks", "askedBy": asker["id"], "state": "STATE_OPEN"}
+    card = c.get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=james).json()["items"][-1]
+    assert r.json()["post"] == {"value": card["id"]} and card["author"]["handle"] == "scene"
+    assert card["decision"]["options"] == ["Allow for @scene", "Not now"] and "`Bash(gh pr view:*)`" in card["text"]
+    # request_permission's checks: a bare command, the board's own tools; a machine is only for a settings file
+    r = ask(core, rule="Bash(ffmpeg)", list=None)
+    assert r.status_code == 400 and "Bash(ffmpeg:*)" in r.json()["error"]["message"]
+    assert ask(core, rule="Bash", list=None).status_code == 400
+    r = ask(core, rule="Bash(ls:*)", list=None, machine={"value": "studio"})
+    assert r.status_code == 422 and r.json()["error"]["message"].startswith("machine:")
+    # a person asks for a settings file's rule, with a list
+    r = ask(core, who=james, rule="Bash(ls:*)", list=None)
+    assert r.status_code == 403 and "list" in r.json()["error"]["message"]
+    assert ask(core, who=scene, rule="Bash(ls:*)", list=None, thread={"value": "thr_99999"}).status_code == 400

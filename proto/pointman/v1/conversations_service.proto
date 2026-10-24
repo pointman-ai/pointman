@@ -5,6 +5,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
@@ -195,12 +196,23 @@ message CreateThreadRequest {
   ChannelId channel = 2 [(buf.validate.field).required = true];
   // A short title.
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
-  // The first post's blocks: its words are a text block. A title alone starts a thread too.
+  // The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a
+  // person's is an Ask block with a choice, as in CreatePost.
   repeated Block blocks = 5;
   // The task it's about: its id or ref (MB-12).
   optional TaskRef task = 6;
   // The same id on a retry answers with the thread it made the first time, never a second one.
   optional string request_id = 7 [(buf.validate.field).string.max_len = 200];
+  // People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
+  repeated MemberRef needs = 8;
+  // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
+  // @mentions you once to ask where it stands.
+  optional google.protobuf.Duration expect = 9 [(buf.validate.field).duration = {
+    gte: {seconds: 60}
+    lte: {seconds: 86400}
+  }];
+  // Whom you're waiting on, by handle or id: the thread's status shows it.
+  repeated MemberRef waiting_on = 10;
   reserved 4;
   reserved "text";
 }

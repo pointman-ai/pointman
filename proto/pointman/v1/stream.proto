@@ -163,16 +163,18 @@ message CallFrame {
   // Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are
   // kept; names in lower case.
   map<string, string> headers = 5;
-  // Its JSON body: another API's own JSON (an MCP request, a route's body), free-form. Unset or null: none.
-  google.protobuf.Value body = 6;
+  // Its body: JSON text, another API's own (an MCP request, a route's body), passed to core byte for byte and not
+  // read on the way, as node_socket.proto's bodies are. Unset: none (today's null).
+  optional string body = 6;
 }
 
 message ReplyFrame {
   // The call's id.
   uint64 id = 1;
   int32 status = 2 [(buf.validate.field).int32 = {gte: 100, lte: 599}];
-  // The answer: its JSON, or its text when it isn't JSON. Unset or null: none. Over 8 MiB comes back as 413.
-  google.protobuf.Value body = 3;
+  // The answer: JSON text, as core's route gave it, byte for byte (an answer that isn't JSON is a JSON string of its
+  // text). Unset: none (today's null). Over 8 MiB comes back as 413.
+  optional string body = 3;
 }
 
 // A job from core's request log, claimed for this node as /v1/node/requests/claim claims one. Sent again after a

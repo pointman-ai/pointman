@@ -1,15 +1,16 @@
 """secrets_service.proto's SecretService, SecretVersionService and SignInService in core (TYPES-5): each call is
 today's /v1 route underneath (v1/secrets.py), answered as the .proto's messages. Never a value: names, holders,
 machines and sealed copies only, as /v1 has them. /v1's handles become MemberIds; who may use an item changes by
-adding and taking away, each one /v1's own route."""
+adding and taking away, each one /v1's own route. An agent's own (RevokeSecret not in an app, AskSecret: TYPES-7)
+make revoke_secret's and request_secret's checks, through the same functions."""
 
 from __future__ import annotations
 
 from pointman.v1 import common_pb2, ids_pb2, secrets_pb2, secrets_service_pb2
 
-from ..server import vault
+from ..server import board, db, secret_requests, vault
 from ..server.v1 import secrets as v1_sec
-from ..server.v1.common import decode, not_found
+from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
 from .permissions import signed
 from .routes import Call
@@ -114,12 +115,54 @@ def UpdateSecret(req: secrets_service_pb2.UpdateSecretRequest, x: Call):
 
 
 def RevokeSecret(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
-    return secrets_service_pb2.RevokeSecretResponse(saved=v1_sec.revoke_secret(req.secret, w=x.w, p=x.p, c=x.c))
+    """A person in an app revokes as /v1 does (whoever stored it, or owners and admins); anyone else as revoke_secret
+    does: the whole item only whoever stored it first. One member's access is revoke_secret's for everyone."""
+    if req.HasField("member"):
+        return take_away(req, x)
+    if x.p.token_kind == "app":
+        return secrets_service_pb2.RevokeSecretResponse(saved=v1_sec.revoke_secret(req.secret, w=x.w, p=x.p, c=x.c))
+    row = v1_sec.item_row(x.c, x.w, x.p, req.secret)
+    if row["created_by"] != x.p.member_id:
+        raise ApiError(403, "forbidden", f"only @{board.member(x.c, row['created_by'])['handle']} (who stored it) or a "
+                                         "person in the app can revoke all of it: give `member` to take away one "
+                                         "member's access")
+    with db.transaction(x.c):
+        saved = vault.revoke(x.c, req.secret, x.p.member_id, "@" + x.p.handle)
+    return secrets_service_pb2.RevokeSecretResponse(saved=saved)
+
+
+def take_away(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
+    """revoke_secret with a handle: anyone with access takes a member's away, and anyone gives up their own."""
+    v1_sec.item_row(x.c, x.w, x.p, req.secret)
+    m = board.member_by_handle(x.c, handle(x.c, req.member))
+    if m is None:
+        raise not_found("member")
+    if m["id"] != x.p.member_id and not vault.may_use_item(x.c, req.secret, x.p.member_id):
+        raise ApiError(403, "forbidden", f"only someone with access to {req.secret} can change who has it")
+    try:
+        with db.transaction(x.c):
+            vault.take_away(x.c, req.secret, m["id"], x.p.member_id, "@" + x.p.handle)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return secrets_service_pb2.RevokeSecretResponse()
 
 
 async def RevealSecret(req: secrets_service_pb2.RevealSecretRequest, x: Call):
     got = await v1_sec.reveal_secret(req.secret, SecretReveal(signed=signed(req.signed)), x.request, w=x.w, p=x.p)
     return secrets_service_pb2.RevealSecretResponse(sealed=got.sealed, machine=ids_pb2.MachineId(value=got.machine))
+
+
+def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
+    """request_secret's: secret_requests.request posts the ask in the thread, a card for the owners (or, when it's in
+    the vault already, a decision for whoever stored it)."""
+    try:
+        with db.transaction(x.c):
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret, req.why, decode("thread", req.thread.value))
+            board.in_thread(x.c, x.p.member_id, mid, "posting")
+            stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return secrets_service_pb2.AskSecretResponse(post=ids_pb2.PostId(value=encode("post", mid)), stored=stored)
 
 
 def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: Call):
@@ -157,6 +200,6 @@ def AnswerSignIn(req: secrets_service_pb2.AnswerSignInRequest, x: Call):
 
 
 IMPLS = {**{f"SecretService.{fn.__name__}": fn
-            for fn in (ListSecrets, GetSecret, UpdateSecret, RevokeSecret, RevealSecret)},
+            for fn in (ListSecrets, GetSecret, UpdateSecret, RevokeSecret, RevealSecret, AskSecret)},
          **{f"SecretVersionService.{fn.__name__}": fn for fn in (CreateSecretVersion, SealSecretVersion)},
          **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn)}}

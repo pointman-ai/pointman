@@ -2,6 +2,7 @@
 // method's name and its resource's address in attention.proto (doors.py):
 //
 //   ListInbox               GET    /v1/workspaces/{workspace}/inbox
+//   TakeInbox               POST   /v1/workspaces/{workspace}/inbox:take
 //   UpdateInboxReadState    PATCH  /v1/workspaces/{workspace}/inbox/readState
 //   ListUnreadMentions      GET    /v1/workspaces/{workspace}/channels/{channel}/mentions
 //   UpdateThreadReadState   PATCH  /v1/workspaces/{workspace}/threads/{thread}/readState
@@ -11,6 +12,8 @@
 //   ListNeedRecords         GET    /v1/workspaces/{workspace}/needRecords
 //   AcknowledgeNeedRecord   POST   /v1/workspaces/{workspace}/needRecords:acknowledge
 //   DismissNeedRecord       POST   /v1/workspaces/{workspace}/needRecords:dismiss
+//   RaiseNeedRecord         POST   /v1/workspaces/{workspace}/needRecords:raise
+//   ClearNeedRecord         POST   /v1/workspaces/{workspace}/needRecords:clear
 //   ListFollows             GET    /v1/workspaces/{workspace}/follows
 //   CreateFollow            POST   /v1/workspaces/{workspace}/follows
 //   DeleteFollow            DELETE /v1/workspaces/{workspace}/follows/{post}
@@ -29,6 +32,7 @@ import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
 
 // Your inbox, and what @mentions you. Reads take a node's token too, as its machine's own member, as /v1's do
@@ -41,6 +45,11 @@ service InboxService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
+  // What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions,
+  // DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads
+  // you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an
+  // answer.
+  rpc TakeInbox(TakeInboxRequest) returns (TakeInboxResponse);
   // Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
   rpc ListUnreadMentions(ListUnreadMentionsRequest) returns (ListUnreadMentionsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -83,6 +92,18 @@ service NeedsYouService {
   // Only a person.
   rpc DismissNeedRecord(DismissNeedRecordRequest) returns (DismissNeedRecordResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on
+  // them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again
+  // replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question.
+  // Only an agent.
+  rpc RaiseNeedRecord(RaiseNeedRecordRequest) returns (RaiseNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id
+  // takes all of yours. Only an agent.
+  rpc ClearNeedRecord(ClearNeedRecordRequest) returns (ClearNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
   }
 }
 
@@ -130,6 +151,24 @@ message ListInboxResponse {
   PageInfo page = 4;
   // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
   repeated PostActivity activity = 5;
+}
+
+message TakeInboxRequest {
+  WorkspaceId workspace = 1;
+  // How many at most, 1 to 100: 20 unless you say.
+  optional int32 limit = 2 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
+  // With nothing new, wait up to this long for something (at most 55 s); unset: answer at once.
+  optional google.protobuf.Duration wait = 3 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {seconds: 55}
+  }];
+}
+message TakeInboxResponse {
+  // What's new, oldest first, from every workspace you're in (your inbox has one place): taken now.
+  repeated InboxItem items = 1;
+  // What's still waiting after these: take again for them.
+  int32 unread = 2;
+  Linked linked = 3;  // the summaries of everything they link, once each
 }
 
 message ListUnreadMentionsRequest {
@@ -223,6 +262,45 @@ message DismissNeedRecordRequest {
   int64 version = 3 [(buf.validate.field).int64.gte = 1];
 }
 message DismissNeedRecordResponse {}
+
+message RaiseNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // Yours to choose (deploy, deploy/creds): segments of A-Z, a-z, 0-9 and _.+-, kept under agents/<your handle>/.
+  string id = 2 [(buf.validate.field).string = {min_len: 1, max_len: 256}];
+  // What it's about, on one line.
+  string title = 3 [(buf.validate.field).string = {min_len: 1, max_bytes: 192}];
+  // blocked unless you say; error; or done, which shows until they've seen it.
+  NeedRecord.State state = 4 [(buf.validate.field).enum.defined_only = true];
+  // More, on one line.
+  optional string msg = 5 [(buf.validate.field).string.max_bytes = 2048];
+  // With blocked: what you're blocked on.
+  optional NeedRecord.Kind kind = 6 [(buf.validate.field).enum.defined_only = true];
+  // The people it waits on, by handle or id: the workspace's owners unless you say.
+  repeated MemberRef people = 7 [(buf.validate.field).repeated.max_items = 64];
+  // What its button opens: a https:// or pointman:// link.
+  optional string link = 8 [(buf.validate.field).string.max_len = 510];
+  // The button's words, with a link: Open unless you say.
+  optional string label = 9 [(buf.validate.field).string.max_len = 40];
+}
+message RaiseNeedRecordResponse {
+  // The record, as the people it's for see it.
+  NeedRecord need_record = 1;
+  // Whose Needs you it's on.
+  repeated MemberId people = 2;
+  Linked linked = 3;
+}
+
+message ClearNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // One of your ids (deploy): it and every one under it. Empty: all of yours.
+  string id = 2 [(buf.validate.field).string.max_len = 256];
+}
+message ClearNeedRecordResponse {
+  // Its whole id, under agents/<your handle>/.
+  NeedRecordId record = 1;
+  // There was something there, now gone.
+  bool cleared = 2;
+}
 
 message ListFollowsRequest {
   WorkspaceId workspace = 1;

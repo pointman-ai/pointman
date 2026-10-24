@@ -1,9 +1,13 @@
+import datetime
+
 from buf.validate import validate_pb2 as _validate_pb2
+from google.protobuf import duration_pb2 as _duration_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import people_pb2 as _people_pb2
 from pointman.v1 import projects_pb2 as _projects_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -15,7 +19,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class CreatePostRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "blocks", "reply_to", "task", "side_of", "side", "also_in_thread", "request_id")
+    __slots__ = ("workspace", "thread", "blocks", "reply_to", "task", "side_of", "side", "also_in_thread", "request_id", "needs", "expect", "waiting_on")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
@@ -25,6 +29,9 @@ class CreatePostRequest(_message.Message):
     SIDE_FIELD_NUMBER: _ClassVar[int]
     ALSO_IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_FIELD_NUMBER: _ClassVar[int]
+    EXPECT_FIELD_NUMBER: _ClassVar[int]
+    WAITING_ON_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     thread: _ids_pb2.ThreadId
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
@@ -34,7 +41,10 @@ class CreatePostRequest(_message.Message):
     side: bool
     also_in_thread: bool
     request_id: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ...) -> None: ...
+    needs: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    expect: _duration_pb2.Duration
+    waiting_on: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
 
 class ListPostsRequest(_message.Message):
     __slots__ = ("workspace", "thread", "task", "page", "order", "side_of", "elsewhere")

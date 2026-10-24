@@ -1,0 +1,215 @@
+"""The slash commands from the .proto (TYPES-8, docs/dev/types.md): `/tasks list --query x` for each door the CLI has
+as `pointman tasks list --query x`, run through POST …/commands/run (v1/commands.py) as its route runs it
+(routes.endpoint): the callers checked, the request parsed (400) and validated (422, each violation's words), then
+handed to the call's implementation.
+
+A command's words become its request's fields as the CLI's do: the door's positionals in order (a list one takes the
+rest), `--kebab value` for the others (each time for a list; `key=value` for a map's entry; a true or false one alone
+is true), each read as its field's text is (routes.from_text; a block's words a text block, as mcp.value has it; a
+free-form value, or any other message, as its JSON) and put at its place in the request (doors.py's `at`). The workspace is the caller's, and a thread the request names is
+the one it's run in unless it says another. The reply is the response's standard JSON, in a code block."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from functools import cache
+from typing import Callable
+
+import anyio
+import protovalidate
+from google.protobuf import json_format
+
+from ..server import approvals
+from ..server.v1.common import ApiError, encode
+from .doors import descriptors, doors, kebab
+from .routes import Call, all_impls, from_text, kind_of, message, violations
+
+CALLERS = {"people": 1, "agents": 2, "nodes": 3}
+JSON_VALUES = {"google.protobuf.Struct", "google.protobuf.Value", "google.protobuf.ListValue"}
+
+
+@cache
+def table() -> dict[tuple[str, str], tuple[dict, type, Callable | None]]:
+    """Each door by its words (`("tasks", "list")`): the door, its request's class, and its implementation (None
+    where core doesn't serve it yet)."""
+    impls = all_impls()   # (which imports every area's generated messages first)
+    services = {svc.name: svc for f in descriptors().file for svc in f.service}
+    out = {}
+    for s in doors(descriptors())["services"]:
+        for d in s["methods"]:
+            _, group, verb = d["cli"].split(" ", 2)
+            desc = next(m for m in services[s["service"]].method if m.name == d["method"])
+            out[(group, verb)] = (d, message(desc.input_type), impls.get(f"{s['service']}.{d['method']}"))
+    return out
+
+
+def door(group: str, verb: str) -> dict | None:
+    got = table().get((group, verb))
+    return got[0] if got else None
+
+
+def usage(d: dict) -> str:
+    return "usage: /" + d["usage"].removeprefix("pointman ")
+
+
+def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
+    """`/group verb` and the words after it (`given`), run as `p` in workspace `w` (and thread `root`, if any)."""
+    d, cls, impl = table()[(group, verb)]
+    if "anyone" not in d["callers"] and kind_of(p) not in {CALLERS[x] for x in d["callers"] if x in CALLERS}:
+        raise ApiError(403, "forbidden", f"/{group} {verb} is for {' and '.join(d['callers'])}")
+    if (p.name or "").startswith(approvals.TOKEN_PREFIX) and d["path"] and approvals.never(d["path"]):
+        # a card never carries a route that makes a device, a pairing or a token, so never its command either
+        raise ApiError(403, "forbidden", f"/{group} {verb} is the apps' own: an approval never runs it")
+    if impl is None:
+        raise ApiError(404, "not_found", f"/{group} {verb} isn't served yet")
+    fields = {f.name: f for f in cls.DESCRIPTOR.fields}
+    body = request_of(d, cls.DESCRIPTOR, given)
+    thread = fields.get("thread")
+    if root is not None and "thread" not in body and thread is not None and thread.message_type is not None \
+            and thread.message_type.name == "ThreadId":
+        body["thread"] = {"value": encode("thread", root["id"])}
+    check_given(d, body)
+    if "workspace" in fields:
+        body["workspace"] = {"value": encode("workspace", w.id)}
+    try:
+        req = json_format.ParseDict(body, cls())
+    except json_format.ParseError as e:
+        raise ApiError(400, "invalid_request", f"{e}: {usage(d)}") from None
+    try:
+        protovalidate.validate(req)
+    except protovalidate.ValidationError as e:
+        raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
+                       more={"violations": violations(e)}) from None
+    out = impl(req, Call(request, c, w if "workspace" in fields else None, p))
+    if inspect.isawaitable(out):   # an async one (a long poll): on the event loop, as its route is
+        out = awaited(out, f"/{group} {verb}")
+    return "```json\n" + json.dumps(json_format.MessageToDict(out), indent=2, ensure_ascii=False) + "\n```"
+
+
+def awaited(out, name: str):
+    """An async implementation's answer, from the worker thread the run route is in. Called on the event loop itself
+    (CommandService's RunCommand, under /next), it can't be waited for there."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        async def wait():
+            return await out
+        return anyio.from_thread.run(wait)
+    out.close()
+    raise ApiError(400, "invalid_request", f"{name} runs from POST …/commands/run or its own route, not from here")
+
+
+# ---------------------------------------------------------------- words to a request
+
+
+def request_of(d: dict, desc, given: list[str]) -> dict:
+    """The request's JSON from the command's words, each at its field's place."""
+    bad = usage(d)
+    inputs = {f["name"]: f for f in d["fields"]}
+    flags = {kebab(f["name"]): f for f in d["fields"] if f["name"] not in d["positional"]}
+    out: dict = {}
+    words: list[str] = []
+    i = 0
+    while i < len(given):
+        word = given[i]
+        if not word.startswith("--"):
+            words.append(word)
+            i += 1
+            continue
+        key, eq, text = word[2:].partition("=")
+        f = flags.get(key)
+        if f is None:
+            raise ApiError(400, "invalid_request", f"--{key} isn't one of its flags: {bad}")
+        leaf = field_at(desc, f["at"])
+        if not eq:
+            # a true or false one alone is true; any other takes the word after it
+            if leaf.type == leaf.TYPE_BOOL and (i + 1 >= len(given) or given[i + 1].lower() not in ("true", "false")):
+                text = "true"
+            elif i + 1 >= len(given):
+                raise ApiError(400, "invalid_request", f"--{key} takes a value: {bad}")
+            else:
+                i += 1
+                text = given[i]
+        put(out, f["at"], leaf, text, bad)
+        i += 1
+    for name in d["positional"]:
+        f = inputs[name]
+        leaf = field_at(desc, f["at"])
+        taken = words if leaf.is_repeated else words[:1]
+        for text in taken:
+            put(out, f["at"], leaf, text, bad)
+        words = words[len(taken):]
+    if words:
+        raise ApiError(400, "invalid_request", f"{' '.join(words)!r} is more than it takes: {bad}")
+    return out
+
+
+def check_given(d: dict, body: dict) -> None:
+    """Every input the door says is required is there."""
+    for f in d["fields"]:
+        if f["required"] and not has(body, f["at"]):
+            what = f"<{f['name']}>" if f["name"] in d["positional"] else f"--{kebab(f['name'])}"
+            raise ApiError(400, "invalid_request", f"{what} is missing: {usage(d)}")
+
+
+def field_at(desc, at: list[str]):
+    """The field a door's input is, from the request's descriptor down its place."""
+    f = None
+    for name in at:
+        f = desc.fields_by_name[name]
+        desc = f.message_type
+    return f
+
+
+def has(body: dict, at: list[str]) -> bool:
+    for name in at:
+        if not isinstance(body, dict) or name not in body:
+            return False
+        body = body[name]
+    return True
+
+
+def put(body: dict, at: list[str], f, text: str, bad: str) -> None:
+    """One word's value at its place: a list's added to, a map's `key=value` entry set, anything else set once."""
+    for name in at[:-1]:
+        body = body.setdefault(name, {})
+    name = at[-1]
+    m = f.message_type
+    if m is not None and m.GetOptions().map_entry:
+        key, eq, value = text.partition("=")
+        if not eq or not key:
+            raise ApiError(400, "invalid_request", f"--{kebab(name)} takes key=value: {bad}")
+        body.setdefault(name, {})[key] = read(m.fields_by_name["value"], value)
+    elif f.is_repeated:
+        body.setdefault(name, []).append(read(f, text))
+    elif name in body:
+        raise ApiError(400, "invalid_request", f"--{kebab(name)} is given twice: {bad}")
+    else:
+        body[name] = read(f, text)
+
+
+def read(f, text: str):
+    """A word as its field's JSON (routes.from_text): a block's words a text block, and a free-form value as JSON
+    (or, when it isn't, as text)."""
+    m = f.message_type
+    if m is None:
+        return from_text(f, text)
+    if m.full_name == "pointman.v1.Block":
+        return {"text": {"markdown": text}}
+    if m.full_name in JSON_VALUES:
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+    if m.full_name.startswith("google.protobuf.") and [g.name for g in m.fields] == ["value"]:
+        return from_text(m.fields[0], text)   # a wrapper's JSON is its value's
+    if m.full_name.startswith("google.protobuf."):
+        return text   # a Timestamp, a Duration, a FieldMask: their JSON is text
+    if text.lstrip().startswith("{"):   # any other message as its JSON (a health fix: {"machine": …})
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
+    return from_text(f, text)

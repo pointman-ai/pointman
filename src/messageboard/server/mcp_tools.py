@@ -860,11 +860,11 @@ def build(ctx) -> MCPServer:
                 me = board.member(conn, p.member_id)
                 if me["kind"] != "agent":
                     raise board.BoardError("request_permission is for agents; a person runs `pointman permissions "
-                                           "request` on the machine")
+                                           "create` on the machine")
                 machine = sessions.clean_machine(permissions.machine_of(me))
                 if not machine:
                     raise board.BoardError("the board doesn't know which machine you run on, so whose settings "
-                                           "to ask for: run `pointman permissions request` there")
+                                           "to ask for: run `pointman permissions create` there")
                 ws = audit.workspace_of(conn, p.member_id)
                 root = terminals.root_in(conn, ws, thread_id)
                 if root is None or not conn.execute(
@@ -2625,7 +2625,7 @@ def build(ctx) -> MCPServer:
     async def find_items(query: str, context: Context, project: str | None = None, closed: bool = False,
                          limit: int = 20) -> str:
         """Find project items (tasks, epics) without reading a whole project: the same search as
-        `pointman tasks search` and the apps' task menu. query: a number or ref as typed (286, MB-28: that
+        `pointman tasks list --query` and the apps' task menu. query: a number or ref as typed (286, MB-28: that
         one, then MB-280...) or words in titles, refs, labels and bodies. Open ones only, unless closed is
         true. project: a key (MB) to look only there. Best match first."""
         async with session(context) as (conn, p, url):
@@ -2844,7 +2844,8 @@ def build(ctx) -> MCPServer:
             except github_app.GitHubError as e:
                 raise ToolError(str(e)) from None
 
-    # the calls from the .proto files that agents may make, as tools (TYPES-4, docs/dev/types.md): posts for now
-    from ..typed import mcp as typed_mcp, posts as typed_posts
-    typed_mcp.register(mcp, ctx, typed_posts.IMPLS, session)
+    # the calls from the .proto files that agents may make, as tools of their own server (TYPES-7, docs/dev/types.md),
+    # served at /next/mcp until the switch: /mcp keeps today's (shipwright, 5918 [19885])
+    from ..typed import mcp as typed_mcp
+    mcp.typed = typed_mcp.server(ctx, session)
     return mcp

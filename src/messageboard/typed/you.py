@@ -1,5 +1,6 @@
 """you_service.proto in core (TYPES-5): who you are, your picture, your apps, devices and the machines you added, outside
-any workspace (Call.w is None). Each call is today's /v1 route underneath, answered as the .proto's messages. A new
+any workspace (Call.w is None). Each call is today's /v1 route underneath, answered as the .proto's messages; an
+agent's own (UpdateMe, GenerateAvatar: TYPES-7) call what set_name, set_profile and generate_avatar do. A new
 device's sign-in (CreateApp) takes no token, so /next leaves it out until that's reviewed (options.proto)."""
 
 from __future__ import annotations
@@ -11,12 +12,12 @@ from fastapi import Response
 
 from pointman.v1 import ids_pb2, people_pb2, signed_pb2, you_pb2, you_service_pb2
 
-from ..server import avatars
+from ..server import avatars, board, db
 from ..server.v1 import people as v1_people
 from ..server.v1 import terminals as v1_terminals
 from ..server.v1.common import ApiError
-from ..server.v1.models import (DeviceSettings, DeviceSigned, Grant, GrantDevice, MeChanges, NewDevice, NewNode, NewPairing,
-                                Pair, PushDevice, Signed)
+from ..server.v1.models import (DeviceSettings, DeviceSigned, Grant, GrantDevice, NewDevice, NewNode, NewPairing, Pair,
+                                PushDevice, Signed)
 from .convert import stamp
 from .routes import Call
 from .v1bits import members
@@ -94,14 +95,23 @@ def GetMe(req: you_service_pb2.GetMeRequest, x: Call) -> you_service_pb2.GetMeRe
 
 
 def UpdateMe(req: you_service_pb2.UpdateMeRequest, x: Call) -> you_service_pb2.UpdateMeResponse:
+    """board.rename and board.set_description, as /v1's PATCH /me and the tools (set_name, set_profile) call them: a
+    handle at most once a day. A name not given is set_name's: it follows the handle when it was the handle."""
     paths = given(req.changes, req.update_mask, {"handle", "name", "description"}, "your handle, name or description")
     ch = req.changes
     for field in ("handle", "name"):
         if field in paths and not getattr(ch, field):
             raise ApiError(422, "invalid_request", f"changes.{field}: yours can't be empty")
-    body = v1(MeChanges, handle=ch.handle if "handle" in paths else None, name=ch.name if "name" in paths else None,
-              description=ch.description if "description" in paths else None)
-    return you_service_pb2.UpdateMeResponse(me=me_pb(v1_people.edit_me(body, x.request, x.p, x.c)))
+    try:
+        with db.transaction(x.c):
+            if {"handle", "name"} & paths:
+                handle = ch.handle if "handle" in paths else board.member(x.c, x.p.member_id)["handle"]
+                board.rename(x.c, x.p.member_id, handle, ch.name if "name" in paths else None)
+            if "description" in paths:
+                board.set_description(x.c, x.p.member_id, ch.description)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return you_service_pb2.UpdateMeResponse(me=me_pb(v1_people.me(x.request, x.p, x.c)))
 
 
 async def UpdateAvatar(req: you_service_pb2.UpdateAvatarRequest, x: Call) -> you_service_pb2.UpdateAvatarResponse:
@@ -118,6 +128,17 @@ async def UpdateAvatar(req: you_service_pb2.UpdateAvatarRequest, x: Call) -> you
 def DeleteAvatar(req: you_service_pb2.DeleteAvatarRequest, x: Call) -> you_service_pb2.DeleteAvatarResponse:
     v1_people.remove_avatar(x.request, x.p, x.c)
     return you_service_pb2.DeleteAvatarResponse()
+
+
+async def GenerateAvatar(req: you_service_pb2.GenerateAvatarRequest, x: Call) -> you_service_pb2.GenerateAvatarResponse:
+    """generate_avatar's: avatars.generate draws it (up to 3 minutes), avatars.store keeps it as an upload is kept."""
+    try:
+        webp = await asyncio.to_thread(avatars.generate, req.description)
+        await asyncio.to_thread(avatars.store, x.c, x.ctx.storage, x.p.member_id, webp)
+    except avatars.AvatarError as e:
+        raise ApiError(400, "invalid_request", f"couldn't draw it: {e}") from None
+    url = v1_people.me(x.request, x.p, x.c).avatar_url
+    return you_service_pb2.GenerateAvatarResponse(avatar=you_pb2.Avatar(url=url) if url else you_pb2.Avatar())
 
 
 def GetMyProgress(req: you_service_pb2.GetMyProgressRequest, x: Call) -> you_service_pb2.GetMyProgressResponse:
@@ -265,8 +286,8 @@ def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you
 
 
 IMPLS = {
-    **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GetMyProgress,
-                                                  CreatePushToken, CreatePairing)},
+    **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GenerateAvatar,
+                                                  GetMyProgress, CreatePushToken, CreatePairing)},
     **{f"AppService.{fn.__name__}": fn for fn in (CreateApp, ListApps, DeleteApp)},
     **{f"DeviceService.{fn.__name__}": fn for fn in (ListDevices, CreateDevice, UpdateDevice, DeleteDevice, JoinDevice,
                                                       LeaveDevice)},

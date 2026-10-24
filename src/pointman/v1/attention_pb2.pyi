@@ -27,6 +27,7 @@ class InboxItem(_message.Message):
         WHY_DM: _ClassVar[InboxItem.Why]
         WHY_REPLY: _ClassVar[InboxItem.Why]
         WHY_SIDE: _ClassVar[InboxItem.Why]
+        WHY_THREAD: _ClassVar[InboxItem.Why]
     WHY_UNSPECIFIED: InboxItem.Why
     WHY_JOB: InboxItem.Why
     WHY_NEEDS: InboxItem.Why
@@ -34,6 +35,7 @@ class InboxItem(_message.Message):
     WHY_DM: InboxItem.Why
     WHY_REPLY: InboxItem.Why
     WHY_SIDE: InboxItem.Why
+    WHY_THREAD: InboxItem.Why
     POST_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     UNREAD_FIELD_NUMBER: _ClassVar[int]

@@ -1,18 +1,18 @@
-//! `pointman secrets add | list | remove | allow | disallow` (P4, MB-333): the vault as you, as the
-//! Python `cmd_secrets` did (James, thread 2255 [3329]–[3333]; allow and disallow MB-243) and `/secrets`
-//! does in the apps (`get`, which only posts a pointer, is slash.rs's). `add` seals the value here, to
-//! each approved machine's key, as the apps do (Support/Secrets.swift), so core only ever holds sealed
-//! copies. `run`, how an agent uses one, is vault.rs. Nothing here prints a value or puts one in an error.
+//! `pointman secrets add` (P4, MB-333): a secret stored as you, as the Python `cmd_secrets` did (James, thread 2255
+//! [3329]–[3333]) and `/secrets` does in the apps (`share`, which only posts a pointer, is slash.rs's). It seals the
+//! value here, to each approved machine's key, as the apps do (Support/Secrets.swift), so core only ever holds sealed
+//! copies. `run`, how an agent uses one, is vault.rs. Listing, revoking and who may use one are the commands from
+//! the .proto files (`pointman secrets list|revoke|update`, typed.rs). Nothing here prints a value or puts one in an
+//! error.
 
 use std::io::{IsTerminal, Read};
 use std::sync::OnceLock;
 
 use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::api::{self, Card, Core};
-use super::health::encode;
 
 #[derive(clap::Args)]
 pub struct AddArgs {
@@ -29,13 +29,6 @@ pub struct AddArgs {
     /// Say it in this thread too, as `/secrets add NAME pointman://secret/NAME` (the thread's number)
     #[arg(long)]
     pub thread: Option<String>,
-}
-
-#[derive(clap::Args)]
-pub struct WhoArgs {
-    pub name: String,
-    #[arg(value_name = "@HANDLE", required = true)]
-    pub who: Vec<String>,
 }
 
 /// A new version of `name`: core says which machines to seal it to, with their approved keys; it's
@@ -100,102 +93,13 @@ pub fn store(
         machines.push(machine);
     }
     drop(payload);
-    core.call("PUT", &format!("/v1/workspaces/{ws}/secrets/{}/seals", encode(id)), Some(&json!({"seals": seals})))?;
+    core.call("PUT", &format!("/v1/workspaces/{ws}/secrets/{}/seals", api::part(id)), Some(&json!({"seals": seals})))?;
     Ok(format!(
         "Stored {} (version {}), sealed to {}. Core never had the value.",
         made["item"].as_str().unwrap_or(name),
         made["version"].as_i64().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
         machines.join(", ")
     ))
-}
-
-pub fn list_card() -> Card {
-    Card::new("List the workspace's secrets (never their values)", 1).route("GET", "/v1/workspaces/{ws}/secrets")
-}
-
-pub fn remove_card(name: &str) -> Card {
-    Card::new(format!("Remove the secret {name}"), 1).route("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke")
-}
-
-/// `allow` (`on`) or `disallow`: a call for each agent.
-pub fn access_card(name: &str, who: &[String], on: bool) -> Card {
-    let (verb, method) = if on { ("Let", "PUT") } else { ("Stop", "DELETE") };
-    let who: Vec<String> = who.iter().map(|h| format!("@{}", h.trim_start_matches('@'))).collect();
-    let what = if on { format!("use the secret {name}") } else { format!("using the secret {name}") };
-    Card::new(format!("{verb} {} {what}", who.join(", ")), who.len() as u32)
-        .route(method, "/v1/workspaces/{ws}/secrets/{name}/access/{handle}")
-}
-
-pub fn list(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let items = core.get(&format!("/v1/workspaces/{ws}/secrets"))?;
-    let lines = lines(items.as_array().map(Vec::as_slice).unwrap_or_default());
-    println!("{}", if lines.is_empty() { "no secrets yet".to_string() } else { lines.join("\n") });
-    Ok(())
-}
-
-/// Each item, its version, who may use it and where it can be opened (never a value).
-fn lines(items: &[Value]) -> Vec<String> {
-    items
-        .iter()
-        .map(|i| {
-            let version = i["version"].as_i64().filter(|v| *v != 0).map(|v| v.to_string()).unwrap_or("?".into());
-            let access = handles(&i["access"]);
-            let machines: Vec<&str> =
-                i["machines"].as_array().map(|m| m.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            format!(
-                "{:<28} v{version}  for {}{}",
-                i["name"].as_str().unwrap_or_default(),
-                if access.is_empty() { "nobody" } else { &access },
-                if machines.is_empty() {
-                    "  (not sealed yet)".to_string()
-                } else {
-                    format!("  on {}", machines.join(", "))
-                }
-            )
-        })
-        .collect()
-}
-
-/// `["james", "scene"]` as `@james, @scene`.
-fn handles(v: &Value) -> String {
-    let all: Vec<String> =
-        v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(|h| format!("@{h}")).collect()).unwrap_or_default();
-    all.join(", ")
-}
-
-pub fn remove(core: &Core, name: &str) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let saved = core.call("POST", &format!("/v1/workspaces/{ws}/secrets/{}/revoke", encode(name)), None)?;
-    let saved: Vec<&str> = saved.as_array().map(|s| s.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    println!(
-        "Removed {name}: nothing can use it any more.{}",
-        if saved.is_empty() { String::new() } else { format!(" Copies were saved as files at: {}", saved.join(", ")) }
-    );
-    Ok(())
-}
-
-/// Put each of `who` on the item's list (`allow`), or take them off: what the list is after.
-pub fn access(core: &Core, name: &str, who: &[String], allow: bool) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let mut item = Value::Null;
-    for h in who {
-        let path = format!("/v1/workspaces/{ws}/secrets/{}/access/{}", encode(name), encode(h.trim_start_matches('@')));
-        item = core.call(if allow { "PUT" } else { "DELETE" }, &path, None)?;
-    }
-    let who: Vec<String> = who.iter().map(|h| format!("@{}", h.trim_start_matches('@'))).collect();
-    println!(
-        "{} {} {name}. It's for {} now.{}",
-        who.join(", "),
-        if allow { "may use" } else { "can no longer use" },
-        handles(&item["access"]),
-        if allow {
-            " Tell an agent in its thread (or post `/secrets allow` there, which @mentions it) so it knows."
-        } else {
-            ""
-        }
-    );
-    Ok(())
 }
 
 /// What `add` stores: the value given, else what's piped in (less the newline `echo` adds), else asked
@@ -279,23 +183,6 @@ fn ask_hidden(prompt: &str) -> Result<Zeroizing<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lines_as_python_printed_them() {
-        let items = vec![
-            json!({"name": "GRAFANA_API_KEY", "version": 1, "access": ["james", "scene"], "machines": ["studio"]}),
-            json!({"name": "UNSEALED", "version": 2, "access": [], "machines": []}),
-            json!({"name": "ODD", "version": null}),
-        ];
-        assert_eq!(
-            lines(&items),
-            [
-                "GRAFANA_API_KEY              v1  for @james, @scene  on studio",
-                "UNSEALED                     v2  for nobody  (not sealed yet)",
-                "ODD                          v?  for nobody  (not sealed yet)",
-            ]
-        );
-    }
 
     #[test]
     fn the_apps_payload_and_its_seal() {

@@ -12,7 +12,8 @@ Three families are drawn from their records when read, never stored whole (DRAWN
 (a decision, a question, a permission request, a secret request), a Spawn card and an ExtensionAnswer (how an
 extension's command is going). Their state changes after posting, so their rows keep only their place, id and which
 record they follow, and each read fills them in from it. They're core's: a change may move one, never make, change or
-delete one."""
+delete one. The one a post may bring is its decision (TYPES-7, shipwright 5918 [20293]): a new post's Ask with a
+choice, checked as post_message's options are (asked), which becomes the post's decision, its row a marker."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from google.protobuf import json_format
 
 from pointman.v1 import blocks_pb2, ids_pb2
 
-from ..server import board, charts, post_blocks
+from ..server import board, charts, decisions, post_blocks
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
@@ -36,8 +37,7 @@ from .routes import Call
 
 B = blocks_pb2
 MAX_FILES = 12   # a /v1 post's (PostBody.files)
-NOT_HERE = {"ask": "a question is a decision: DecisionService",
-            "spawn": "a /spawn card is core's: post `/spawn …` as your words",
+NOT_HERE = {"spawn": "a /spawn card is core's: post `/spawn …` as your words",
             "extension_answer": "an extension's answer is core's: run its command (RunCommand)"}
 
 
@@ -79,13 +79,36 @@ def words(blocks) -> str:
     return "\n\n".join(w for _, w in word_blocks(blocks))
 
 
+def asked(blocks) -> tuple[list[str], int | None] | None:
+    """A new post's decision: its Ask block's options and pick, checked as post_message's are (decisions.check), or
+    None. One a post, and only a choice: a question, a permission request and a secret request are core's (asked
+    through their own calls), and the rest of an Ask (its state, who asked and decides, the answer) is drawn."""
+    found = [(b, where) for b, where in walk(blocks) if b.WhichOneof("family") == "ask"]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise ApiError(422, "invalid_request", f"{found[1][1]}: a post asks one decision")
+    b, where = found[0]
+    if b.ask.WhichOneof("kind") != "choice":
+        raise ApiError(422, "invalid_request", f"{where}: a decision is an Ask with a choice: 2 to "
+                                               f"{decisions.MAX_OPTIONS} options, and your pick (a question, "
+                                               "permission or secret request is asked through its own call)")
+    try:
+        return decisions.check(list(b.ask.choice.options), b.ask.choice.pick if b.ask.choice.HasField("pick") else None)
+    except board.BoardError as e:
+        raise ApiError(422, "invalid_request", f"{where}.ask.choice: {e}") from None
+
+
 def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, list[tuple[int, int | None]]]:
     """A post's blocks checked as a /v1 post's are: its words, and its files as attachments (asset, pinned version),
-    or a 422 saying where and what's wrong. `kept`: the drawn blocks it already has, by id (keep_drawn), which stay;
-    a question, permission or spawn card counts as words (its card says them), a decision or secret request doesn't."""
-    kept = kept or {}
+    or a 422 saying where and what's wrong. `kept`: a change's drawn blocks, by id (keep_drawn), which stay; None for
+    a new post, which may ask its decision (asked). A question, permission or spawn card counts as words (its card
+    says them), a decision or secret request doesn't."""
+    new, kept = kept is None, kept or {}
     if not blocks:
         raise ApiError(422, "invalid_request", "blocks: a post is at least one block")
+    if new:
+        asked(blocks)
     shown = [B.Block() for _ in blocks]
     for copy, b in zip(shown, blocks):
         copy.CopyFrom(b)
@@ -103,6 +126,13 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         if family == "files":   # attachments, checked below; what today's check sees is a stand-in
             files.extend((f, f"{where}.files.files[{j}]") for j, f in enumerate(b.files.files))
             b.empty.CopyFrom(B.Empty(title="files"))
+        elif family == "ask":   # a new post's decision, checked by asked(); a stand-in too
+            if not new:
+                raise ApiError(422, "invalid_request", f"{where}: a post's decision is asked when it's posted, and "
+                                                       "changes through DecisionService: a change may move its Ask, "
+                                                       "never add one")
+            b.empty.CopyFrom(B.Empty(title="decision"))
+            family = "empty"
         if not b.HasField("name"):   # today's blocks each have an id, unique in the post
             n += 1
             b.name = f"_{n}"
@@ -137,9 +167,10 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
 
 
 def stored(b: blocks_pb2.Block) -> str:
-    """A block as its row keeps it: protobuf JSON, its id and its children left out."""
+    """A block as its row keeps it: protobuf JSON, its id and its children left out; a drawn one as its marker (which
+    record it follows: a new post's decision too)."""
     kept = B.Block()
-    kept.CopyFrom(b)
+    kept.CopyFrom(marker(drawn(b)) if drawn(b) else b)
     kept.ClearField("id")
     for _, children, _ in kids(kept):
         del children[:]

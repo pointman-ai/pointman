@@ -986,7 +986,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
-            async with app.state.mcp.session_manager.run():
+            async with app.state.mcp.session_manager.run(), app.state.mcp.typed.session_manager.run():
                 try:
                     yield
                 finally:
@@ -3784,7 +3784,13 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     app.state.streams = streams
     # the calls from the .proto files (TYPES-4, docs/dev/types.md), under /next until the switch (TYPES-12)
     from ..typed import routes as typed_routes
-    app.mount(typed_routes.PREFIX, typed_routes.build(ctx, typed_routes.all_impls()))
+    next_app = typed_routes.build(ctx, typed_routes.all_impls())
+    # and their MCP tools at /next/mcp (TYPES-7): its one route, not a mount of everything, so a /next route asked with
+    # the wrong method still answers 405
+    next_app.router.routes.extend(mcp_server.typed.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False)).routes)
+    app.mount(typed_routes.PREFIX, next_app)
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)

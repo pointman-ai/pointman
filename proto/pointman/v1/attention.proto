@@ -39,6 +39,7 @@ message InboxItem {
     WHY_DM = 4;       // in a DM you're in
     WHY_REPLY = 5;    // it answers a post of yours
     WHY_SIDE = 6;     // in a side thread you follow
+    WHY_THREAD = 7;   // a person's post in a thread you're in: an agent's TakeInbox has these, as they wake it
   }
 }
 

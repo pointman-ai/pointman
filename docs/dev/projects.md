@@ -472,7 +472,7 @@ MB-537 (James, thread 2141 [16315], [16335]): archiving a board hides it from th
 restoring it brings it back as it was. Nothing is deleted (no purge for now).
 - **What leaves:** the project lists (`GET …/projects`, `items?level=project`, `/projects list`, `pointman
   projects list`), every workspace-wide items list (`q`, `mine`, `owner`…), task search (`find_items`,
-  `pointman tasks search`, the apps' task menu, the `search` tool's tasks) and auto mode: READY skips its
+  `pointman tasks list --query`, the apps' task menu, the `search` tool's tasks) and auto mode: READY skips its
   tasks, so none is announced and its items wake nobody.
 - **What stays:** everything, read by its key: `items/MB`, `items?project=MB` (and `parent=` under it), its
   file (`read_project` says "· archived <date>" on its first line), its tasks' threads and the posts about

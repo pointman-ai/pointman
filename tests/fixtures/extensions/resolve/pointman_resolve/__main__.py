@@ -132,7 +132,14 @@ def publish(build: media.Build, *, project: dict, asset_path: str, title: str, c
               "width": f.width, "height": f.height, "duration": f.duration} for f in build.files]
     body = {"project": project, "asset": {"path": asset_path, "title": title, "kind": kind or build.kind},
             "caption": caption, "meta": build.meta, "files": files, "by": "resolve", "post": post}
-    return ext.request(types.FilesPublishRequest(body=body), PUBLISH_WAIT).to_json()
+    got = ext.request(types.FilesPublishRequest(body=body), PUBLISH_WAIT)
+    # the file, its version and the post the node made, by their numbers (file_2636 is 2636), as kept before
+    return {"asset_id": _number(got.file), "version_id": _number(got.version), "message_id": _number(got.post)}
+
+
+def _number(ref) -> int | None:
+    tail = (ref.value if ref is not None else "").rsplit("_", 1)[-1]
+    return int(tail) if tail.isdigit() else None
 
 
 def project_for(resolve_project: str) -> dict:

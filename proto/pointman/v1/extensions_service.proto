@@ -13,6 +13,7 @@
 //   CreateMcpServer          POST   /v1/workspaces/{workspace}/mcp-servers
 //   UpdateMcpServer          PATCH  /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
 //   DeleteMcpServer          DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
+//   AskMcpServer             POST   /v1/workspaces/{workspace}/mcp-servers:ask
 //   CreateSignIn             POST   /v1/workspaces/{workspace}/signIns
 //   GrantAgentExtension      POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:grant
 //   RevokeAgentExtension     POST   /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke
@@ -99,6 +100,13 @@ service McpServerService {
   rpc DeleteMcpServer(DeleteMcpServerRequest) returns (DeleteMcpServerResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the
+  // person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in
+  // the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there.
+  // The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+  rpc AskMcpServer(AskMcpServerRequest) returns (AskMcpServerResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
   }
 }
 
@@ -256,6 +264,22 @@ message DeleteMcpServerRequest {
   ExtensionId mcp_server = 2 [(buf.validate.field).required = true];
 }
 message DeleteMcpServerResponse {}
+
+message AskMcpServerRequest {
+  WorkspaceId workspace = 1;
+  // The server: one of the workspace's by name, or "claude.ai <a connector's name>".
+  string server = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+  // What it's for, in a line.
+  string why = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
+  // The thread you're working in: the decision goes there.
+  ThreadId thread = 4 [(buf.validate.field).required = true];
+}
+message AskMcpServerResponse {
+  // The decision, in the thread.
+  PostId post = 1;
+  // What it asked for, as its full name ("claude.ai Google Drive").
+  string server = 2;
+}
 
 message CreateSignInRequest {
   WorkspaceId workspace = 1;

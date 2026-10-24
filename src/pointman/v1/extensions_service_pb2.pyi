@@ -212,6 +212,26 @@ class DeleteMcpServerResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class AskMcpServerRequest(_message.Message):
+    __slots__ = ("workspace", "server", "why", "thread")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    SERVER_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    server: str
+    why: str
+    thread: _ids_pb2.ThreadId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+
+class AskMcpServerResponse(_message.Message):
+    __slots__ = ("post", "server")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    SERVER_FIELD_NUMBER: _ClassVar[int]
+    post: _ids_pb2.PostId
+    server: str
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., server: _Optional[str] = ...) -> None: ...
+
 class CreateSignInRequest(_message.Message):
     __slots__ = ("workspace", "extension", "nodes", "form", "label")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
