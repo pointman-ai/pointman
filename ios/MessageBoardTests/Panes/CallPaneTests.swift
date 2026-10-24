@@ -310,7 +310,7 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(FakeCallSound.made.count, 1, "its sound started (a stand-in here)")
         pane.receive(["t": "pane_ctl", "id": "pane_40", "op": "closed", "reason": "node_gone"])
         XCTAssertTrue(FakeCallSound.made[0].stopped, "closed: the mic and voices stop")
-        XCTAssertTrue(pane.reopens, "its node came back without it: a new one opens")
+        XCTAssertFalse(pane.reopens, "a call is joined by asking, never again by itself")
 
         var again = PaneOpened(id: "pane_41", extension: "voice", open: "call", machine: "mac-m4", state: "opening")
         again.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
@@ -324,17 +324,80 @@ final class CallPaneTests: XCTestCase {
     }
 
     /// The manifest says call: it opens with its own key (kind `call`), not plain or as video
+    /// The manifest says call, and this device asked for one: it opens with its own key (kind `call`), not plain or as
+    /// video, and the ask is used up by it.
     func testACallPaneOpensAsACall() async throws {
         let before = ExtensionPanes.formats
         defer { ExtensionPanes.formats = before }
         ExtensionPanes.formats = ["voice/call": "call"]
         var asked: [String] = []
-        let opened = try await AppModel.openPane(PaneRequest(ext: "voice", open: "call", target: .object([:])), list: { [] },
-                                                 plain: { asked.append("plain"); throw TerminalProblem("no") },
-                                                 video: { asked.append("video"); throw TerminalProblem("no") },
-                                                 call: { asked.append("call"); return PaneOpened(id: "pane_40", extension: "voice") })
+        func open() async throws -> PaneOpened {
+            try await AppModel.openPane(PaneRequest(ext: "voice", open: "call", target: .object(["call": .string("call-1")])), list: { [] },
+                                        plain: { asked.append("plain"); throw TerminalProblem("no") },
+                                        video: { asked.append("video"); throw TerminalProblem("no") },
+                                        call: { asked.append("call"); return PaneOpened(id: "pane_40", extension: "voice") })
+        }
+        CallAsk.arm()                                                   // the Call menu, `/voice call` or Join, here
+        let opened = try await open()
         XCTAssertEqual(asked, ["call"])
         XCTAssertEqual(opened.id, "pane_40")
+        do {
+            _ = try await open()
+            XCTFail("one ask, one call")
+        } catch is CallNotJoined {}
+        XCTAssertEqual(asked, ["call"])
+    }
+
+    /// A call panel that comes back with a saved layout (a cold launch, the iPad's layout arriving late: loupe, 17032
+    /// [20398]) opens no call: the hub's open is refused before any key is sealed or core is asked, no session takes the
+    /// slot, no sound starts, and it isn't tried again. An ask past its two minutes doesn't count either. Join (an ask)
+    /// then opens it.
+    func testARestoredCallPaneOpensNoCall() async throws {
+        let before = ExtensionPanes.formats
+        defer { ExtensionPanes.formats = before }
+        ExtensionPanes.formats = ["voice/call": "call"]
+        var calls = 0
+        var sockets: [PaneHubTests.FakeSocket] = []
+        defer { sockets.forEach { $0.close() } }                        // its reader goes with it
+        let hub = PaneHub(connect: {
+            let s = PaneHubTests.FakeSocket()
+            sockets.append(s)
+            return s
+        }, open: { r in
+            try await AppModel.openPane(r, list: { [] }, plain: { throw TerminalProblem("not plain") },
+                                        video: { throw TerminalProblem("not video") }, call: {
+                calls += 1
+                var opened = PaneOpened(id: "pane_\(40 + calls)", extension: "voice", open: "call", machine: "mac-m4", state: "opening")
+                opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
+                return opened
+            })
+        }, close: { _ in })
+        let restored = PaneRequest(ext: "voice", open: "call", target: .object(["call": .string("call-1")]))
+        let slot = UUID()
+        _ = CallAsk.take()                                              // nothing asked in this run
+        do {
+            try await hub.open(restored, in: slot)
+            XCTFail("a restored call panel opened a call")
+        } catch is CallNotJoined {}
+        XCTAssertEqual(calls, 0, "no key sealed, core never asked")
+        XCTAssertNil(hub.session(slot), "nothing in its slot: the panel says it isn't joined here")
+        XCTAssertTrue(FakeCallSound.made.isEmpty, "no sound card, so no mic")
+
+        CallAsk.arm(now: Date().addingTimeInterval(-CallAsk.window - 1))  // asked, but too long ago
+        do {
+            try await hub.open(restored, in: slot)
+            XCTFail("a stale ask opened a call")
+        } catch is CallNotJoined {}
+        XCTAssertEqual(calls, 0)
+
+        CallAsk.arm()                                                   // Join
+        try await hub.open(restored, in: slot)
+        XCTAssertEqual(calls, 1)
+        let pane = try XCTUnwrap(hub.session(slot))
+        XCTAssertEqual(pane.format, .call)
+        pane.receive(["t": "pane_ctl", "id": pane.id, "op": "closed", "reason": "node_gone"])
+        XCTAssertFalse(pane.reopens, "closed under it, it isn't joined again by itself")
+        hub.close(slot)
     }
 
     // MARK: - the feed, on fake paths

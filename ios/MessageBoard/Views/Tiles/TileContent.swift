@@ -225,6 +225,8 @@ struct PaneTile: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     @State private var problem: String?
+    /// a call tile this device didn't ask to open (CallAsk): Join opens it
+    @State private var notJoined = false
 
     private var session: PaneSession? { model.paneHub?.session(panel.id) }
 
@@ -242,6 +244,9 @@ struct PaneTile: View {
                         }
                     }
                     .transition(.opacity)
+            } else if notJoined {
+                CallNotJoinedView(join: { CallAsk.arm(); Task { await open() } },
+                                  close: { withAnimation(.snappy(duration: 0.2)) { tiles.close(panel.id) } })
             } else if let problem {
                 ContentUnavailableView("Couldn't open this pane", systemImage: "exclamationmark.triangle", description: Text(problem))
             } else if let r = panel.content?.pane?.request(), let seen = model.paneHub?.preview(r) {
@@ -263,9 +268,11 @@ struct PaneTile: View {
         do {
             try await hub.open(r, in: panel.id)
             problem = nil
+            notJoined = false
         } catch is CancellationError {
             return
         } catch {
+            notJoined = error is CallNotJoined
             problem = LoadFailure(error).message
         }
     }

@@ -590,7 +590,8 @@ extension AppModel {
     /// for when it's not known (a layout restored before the list came); a list that doesn't come says why. A plain
     /// open that fails learns the formats again, since the ones kept here can be stale (James's iPad sent Screen
     /// plain, thread 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands. A
-    /// call pane (docs/dev/call.md) opens as a video one does, its key sealed with kind `call`.
+    /// call pane (docs/dev/call.md) opens as a video one does, its key sealed with kind `call`, and only when this device
+    /// asked for a call (CallAsk).
     static func openPane(_ r: PaneRequest, list: () async throws -> [BoardV1.Extension],
                          plain: () async throws -> PaneOpened, video: () async throws -> PaneOpened,
                          call: () async throws -> PaneOpened = { throw TerminalProblem("This app can't open a call here.") }) async throws -> PaneOpened {
@@ -603,13 +604,18 @@ extension AppModel {
         var format = ExtensionPanes.format(r.ext, r.open)
         let kept = format != nil
         if !kept { format = try await learned() }
+        /// a call only when this device asked for one (CallAsk): never one a layout brought back
+        func join() async throws -> PaneOpened {
+            guard CallAsk.take() else { throw CallNotJoined() }
+            return try await call()
+        }
         if format == .video { return try await video() }
-        if format == .call { return try await call() }
+        if format == .call { return try await join() }
         do { return try await plain() } catch is CancellationError { throw CancellationError() } catch {
             guard kept else { throw error }
             switch try? await learned() {
             case .video?: return try await video()
-            case .call?: return try await call()
+            case .call?: return try await join()
             default: throw error
             }
         }

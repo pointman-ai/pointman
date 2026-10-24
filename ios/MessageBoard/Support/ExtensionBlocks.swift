@@ -195,6 +195,7 @@ struct ExtensionPostBody: View {
         guard let api = model.api else { return }
         tapping = n
         failure = nil
+        if message.extensionAnswer?.id == "voice" { CallAsk.arm() }      // a call's Join: its answer opens the call here
         Task {
             do {
                 let running = try await api.tapAction(message: message.id, n: n)

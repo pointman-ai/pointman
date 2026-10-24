@@ -9,6 +9,8 @@ struct PanePanel: View {
     @Environment(Navigator.self) private var nav
     let panel: Panel
     @State private var problem: String?
+    /// a call panel this device didn't ask to open (CallAsk): Join opens it
+    @State private var notJoined = false
     @Environment(\.panelFocused) private var panelFocused
     /// a board pane's cards are asked to take the keys as its panel gets the focus (MB-619): they ask nothing of a
     /// trace or a page, which take the keys themselves
@@ -27,6 +29,9 @@ struct PanePanel: View {
             if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
                     .environment(\.paneLeave, { [nav, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { nav.panels.close(id) } })
+            } else if notJoined {
+                CallNotJoinedView(join: { CallAsk.arm(); Task { await open() } },
+                                  close: { withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) } })
             } else if let problem {
                 ContentUnavailableView {
                     Label("Couldn't open this pane", systemImage: "exclamationmark.triangle")
@@ -57,9 +62,11 @@ struct PanePanel: View {
         do {
             try await hub.open(r, in: panel.id)
             problem = nil
+            notJoined = false
         } catch is CancellationError {
             return
         } catch {
+            notJoined = error is CallNotJoined
             problem = LoadFailure(error).message
         }
     }

@@ -84,6 +84,7 @@ extension AppModel {
             u.result.map { OutgoingFile(name: u.name, kind: u.kind, assetId: $0.id, versionId: $0.versionId) }
         }
         do {
+            if post.body.hasPrefix("/voice ") { CallAsk.arm() }             // its answer may open a call here (VOICE-10)
             let m = try await api.reply(in: thread, body: post.body,
                                         attachments: files.map { ($0.assetId, Optional($0.versionId)) }, answer: post.answer)
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")

@@ -348,12 +348,12 @@ struct CallMenu: View {
     var body: some View {
         Menu {
             ForEach(agents, id: \.self) { handle in
-                Button { call(Self.command([handle])) } label: {
+                Button { CallAsk.arm(); call(Self.command([handle])) } label: {
                     Label("Call \(TodayText.member(handle, in: model)?.name ?? "@" + handle)", systemImage: "phone")
                 }
             }
             if agents.count > 1 {
-                Button { call(Self.command(Array(agents.prefix(3)))) } label: {
+                Button { CallAsk.arm(); call(Self.command(Array(agents.prefix(3)))) } label: {
                     Label("Call " + agents.prefix(3).map { "@" + $0 }.joined(separator: ", "), systemImage: "phone.badge.plus")
                 }
             }
@@ -380,5 +380,24 @@ struct CallMenu: View {
             if seen.count == 6 { break }
         }
         return seen
+    }
+}
+
+/// A call panel this device didn't ask to open: one a layout brought back (a cold launch, a layout that arrives late),
+/// or one opened on a device that shares its panes. No call, no mic, until Join (CallAsk).
+struct CallNotJoinedView: View {
+    let join: () -> Void
+    let close: (() -> Void)?
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Not in this call here", systemImage: "phone.down")
+        } description: {
+            Text("A call opens only when you start or join it on this device.")
+        } actions: {
+            Button("Join") { join() }.buttonStyle(.borderedProminent).accessibilityIdentifier("call-join")
+            if let close { Button("Close") { close() }.accessibilityIdentifier("call-close") }
+        }
+        .accessibilityIdentifier("call-not-joined")
     }
 }

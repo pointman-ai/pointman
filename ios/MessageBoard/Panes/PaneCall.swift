@@ -809,6 +809,31 @@ protocol CallSocket: FrameSocket {
     func receiveCallFrame() async throws -> Data
 }
 
+/// A call opens only when this device asked for one in this run (loupe, 17032 [20398]): the Call menu or `/voice …` sent
+/// from here, a voice post's button tapped here, or Join on a call panel. A call panel that comes back with a layout (a
+/// cold launch, a layout that arrives late, another device's shared one) asked for nothing, so it opens no call and no
+/// mic: it says so and offers Join (CallNotJoinedView). An ask is taken by the one open it lets through, or goes after
+/// two minutes (a command whose answer opened nothing).
+@MainActor
+enum CallAsk {
+    static var window: TimeInterval = 120
+    private static var at: Date?
+
+    static func arm(now: Date = Date()) { at = now }
+
+    /// true once, for an ask within the window; the ask is gone after either way
+    static func take(now: Date = Date()) -> Bool {
+        defer { at = nil }
+        guard let at else { return false }
+        return now.timeIntervalSince(at) <= window
+    }
+}
+
+/// A call pane's open refused because nobody on this device asked for a call.
+struct CallNotJoined: LocalizedError {
+    var errorDescription: String? { "Not joined on this device: start or join the call here to open it." }
+}
+
 extension AppModel {
     /// A call pane (docs/dev/call.md, "Opening one: exactly as a video pane"): its key sealed with kind `call`.
     func openCallPane(_ r: PaneRequest, api: API) async throws -> PaneOpened {
