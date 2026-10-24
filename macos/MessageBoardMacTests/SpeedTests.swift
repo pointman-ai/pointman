@@ -3,6 +3,24 @@ import SwiftUI
 import XCTest
 @testable import Message_Board
 
+/// An event as ListEvents sends it (typed, TYPES-11), as AppModel gets it: its id, where it happened, and `payload` under
+/// its kind's key (`run.updated` is `runUpdated`), with the people and threads it names.
+func typedEvent(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = nil, thread: Int? = nil) throws -> BoardEvent {
+    let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
+    let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+    var e: [String: Any] = ["id": ["value": cursor], "time": "2026-10-09T18:00:00Z", "workspace": ["value": "ws_1"], key: payload]
+    if let channel { e["channel"] = ["value": "ch_\(channel)"] }
+    if let thread { e["thread"] = ["value": "thr_\(thread)"] }
+    let linked: [String: Any] = [
+        "members": [["id": ["value": "mem_4"], "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"],
+                    ["id": ["value": "mem_5"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+        "threads": [["id": ["value": "thr_9"], "channel": ["value": "ch_3"], "title": "Runs"]]]
+    let page = try BoardV1.decode(Components.Schemas.ListEventsResponse.self,
+                                  from: JSONSerialization.data(withJSONObject: ["events": [e], "linked": linked]))
+    guard let one = page.events?.first.flatMap({ BoardEvent($0, linked: Linked(page.linked)) }) else { throw URLError(.cannotParseResponse) }
+    return one
+}
+
 /// MB-307/MB-310: requests tallied by route, and a sent post shown once.
 @MainActor
 final class SpeedTests: XCTestCase {
@@ -197,26 +215,19 @@ final class LiveRunsTests: XCTestCase {
 
     func testARunEventCarriesItsRunSoNothingIsAsked() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://runs-\(UUID().uuidString).example")!, token: "mb_test"))
-        let json: [String: Any] = ["at": "2026-10-09T18:00:00Z", "cursor": "ev_7", "workspace": "ws_1", "type": "run.updated",
-                                   "channel": "ch_3", "thread": "thr_9",
-                                   "run": ["id": "run_5", "status": "running", "channel": "ch_3", "thread": "thr_9",
-                                           "started_at": "2026-10-09T17:59:00Z",
-                                           "agent": ["id": "mem_4", "handle": "scene", "name": "Scene", "kind": "agent"]]]
-        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))])
+        func run(_ n: Int, thread: Int?, by: Int) -> [String: Any] {
+            var r: [String: Any] = ["id": ["value": "run_\(n)"], "state": "STATE_RUNNING", "channel": ["value": "ch_3"],
+                                    "startedAt": "2026-10-09T17:59:00Z", "agent": ["value": "mem_\(by)"]]
+            if let thread { r["thread"] = ["value": "thr_\(thread)"] }
+            return r
+        }
+        model.apply([try typedEvent("ev_7", "run.updated", ["run": run(5, thread: 9, by: 4)], channel: 3, thread: 9)])
         XCTAssertEqual(model.liveRuns[9]?.map(\.id), [5])
         XCTAssertNil(model.runRevs[9], "the thread doesn't ask for its runs")
-        var bare = json
-        bare["run"] = nil
-        bare["cursor"] = "ev_8"
-        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: bare))])
-        XCTAssertEqual(model.runRevs[9], "ev_8", "an older core's event without its run: the thread asks, as before")
+        model.apply([try typedEvent("ev_8", "run.updated", [:], channel: 3, thread: 9)])
+        XCTAssertEqual(model.runRevs[9], "ev_8", "an event without its run: the thread asks, as before")
         XCTAssertEqual(model.liveRunsAll.map(\.id), [5], "and the workspace's, for Today")
-        var threadless = json
-        threadless["thread"] = nil
-        threadless["cursor"] = "ev_9"
-        threadless["run"] = ["id": "run_6", "status": "running", "channel": "ch_3", "started_at": "2026-10-09T18:01:00Z",
-                             "agent": ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "agent"]]
-        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: threadless))])
+        model.apply([try typedEvent("ev_9", "run.updated", ["run": run(6, thread: nil, by: 5)], channel: 3)])
         XCTAssertEqual(model.liveRunsAll.map(\.id), [5, 6], "a run outside a thread counts for Today too")
     }
 }
@@ -286,11 +297,6 @@ extension PanelPlacementTests {
 /// MB-311: a post's event carries the badges, so the board isn't asked for them.
 @MainActor
 final class EventBadgeTests: XCTestCase {
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-08T06:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
-    }
 
     func testAPostsEventSetsItsChannelsBadgesAndTheInbox() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://badges-\(UUID().uuidString).example")!, token: "mb_test"))
@@ -298,8 +304,7 @@ final class EventBadgeTests: XCTestCase {
             try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
                 "id": id, "name": "c\(id)", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "c\(id)"]))
         }
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9",
-                                "counts": ["unread": 2, "mentions": 1, "inbox": 5]])])
+        model.apply([try typedEvent("ev_1", "post.created", ["counts": ["unread": 2, "mentions": 1, "inbox": 5]], channel: 3, thread: 9)])
         XCTAssertEqual(model.channels.first { $0.id == 3 }?.unread, 2)
         XCTAssertEqual(model.channels.first { $0.id == 3 }?.mentions, 1)
         XCTAssertEqual(model.channels.first { $0.id == 4 }?.unread, 0)
@@ -309,10 +314,9 @@ final class EventBadgeTests: XCTestCase {
 
     func testEventsNeverAskForTheBoard() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://badges-\(UUID().uuidString).example")!, token: "mb_test"))
-        model.apply([try event(["type": "work.updated"]), try event(["type": "item.moved"]), try event(["type": "agent.updated"])])
+        model.apply([try typedEvent("ev_1", "work.updated"), try typedEvent("ev_2", "item.moved"), try typedEvent("ev_3", "agent.updated")])
         XCTAssertFalse(model.boardReloadWaiting, "at-work rows, items and agents don't move the badges")
-        model.apply([try event(["type": "thread.read", "channel": "ch_3", "thread": "thr_9",
-                                "counts": ["unread": 0, "mentions": 0, "inbox": 0]])])
+        model.apply([try typedEvent("ev_4", "thread.read", ["counts": ["unread": 0, "mentions": 0, "inbox": 0]], channel: 3, thread: 9)])
         XCTAssertFalse(model.boardReloadWaiting, "a read carries its badges")
     }
 }

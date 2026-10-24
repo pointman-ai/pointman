@@ -13,14 +13,13 @@ import OpenAPIURLSession
 struct BoardV1 {
     typealias Me = OldComponents.Schemas.MeOut
     typealias Workspace = OldComponents.Schemas.WorkspaceOut
-    typealias Event = OldComponents.Schemas.EventOut
     typealias Post = OldComponents.Schemas.PostOut
     typealias Launch = OldComponents.Schemas.LaunchOut
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
     /// this app fell too far behind to catch up from events (then it reloads what it shows).
     struct Events {
-        let items: [Event]
+        let items: [BoardEvent]
         let next: String?
         let gap: Bool
     }
@@ -398,24 +397,6 @@ struct BoardV1 {
                 return (Extension.listed(got), got.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
-        }
-    }
-
-    /// What happened in a workspace since `after`, waiting up to `wait` seconds (at most 55) for
-    /// something: a long poll that answers as soon as anything happens. Without `after`, no events,
-    /// only the cursor to follow from. Call it on `BoardV1.following(_:)`, whose requests may wait.
-    /// Kinds the apps never use aren't sent (`ignored`), and kinds that can wait gather for
-    /// `gatherFor` seconds into one answer (`gathered`), while anything else answers at once.
-    func events(in ws: String, after: String?, wait: Double) async throws -> Events {
-        // and up to 500 a page (core's most), so coming back after a while catches up in few requests
-        let query = OldOperations.ListEvents.Input.Query(after: after, wait: wait, limit: 500, except: Self.ignored.joined(separator: ","),
-                                                       batch: Self.gathered.joined(separator: ","), batchWait: Self.gatherFor)
-        switch try await old.listEvents(path: .init(ws: ws), query: query) {
-        case .ok(let ok):
-            let page = try ok.body.json
-            return Events(items: page.items, next: page.next, gap: page.gap ?? false)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read the cursor.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 

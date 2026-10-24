@@ -925,7 +925,7 @@ final class AppModel {
                 }
                 apply(page.items)
                 for e in page.items {
-                    guard let post = LivePosts.message(e, members: members), post.message.author?.id != me?.id else { continue }
+                    guard let post = LivePosts.message(e), post.message.author?.id != me?.id else { continue }
                     Perf.mark("post \(post.message.id) arrived on events")
                     if let root = post.message.sideOf {          // in a side thread: there, and in the stream only if put there too
                         var side = sideArrived[root] ?? []
@@ -981,103 +981,98 @@ final class AppModel {
     }
 
     /// What a page of events changes: the channels they happened in, the badges, the machines.
-    func apply(_ events: [BoardV1.Event]) {
+    func apply(_ events: [BoardEvent]) {
         guard !events.isEmpty else { return }
         boardRev += 1
         var projectsChanged = false
         for e in events {
             // only what changes a channel's list: a run's step, a reaction, a thread's status or faces
             // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
-            if let ch = BoardV1.number(e.channel), Self.listEvents.contains(e._type) {
+            if let ch = e.channel, Self.listEvents.contains(e.type) {
                 channelRevs[ch] = e.cursor
             }
             // the channels, members, machines and Needs you as core says they are now, so none is asked
             // for on a timer (core's spec 3, panedev; ionet, thread 7376)
             if applyInPlace(e) { continue }
-            if e._type == "layout.updated" {
-                if var l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) {
+            if e.type == "layout.updated" {
+                if var l = e.layout, l.version > (paneLayout?.version ?? -1) {
                     if l.device == nil { l.device = paneLayout?.device }    // an event's layout is this device's
                     paneLayout = l
                 }
                 continue
             }
-            if e._type == "project.updated" {               // a project connected, made or taken away (MB-376)
+            if e.type == "project.updated" {               // a project connected, made or taken away (MB-376)
                 Task { await connectedProjects.load(api) }
                 projectsChanged = true
                 continue
             }
-            if ["item.created", "item.updated"].contains(e._type), e.item?.level == "project" {
+            if ["item.created", "item.updated"].contains(e.type), e.itemLevel == "project" {
                 projectsChanged = true                       // a project renamed or moved on, as the sidebars list it
             }
-            if e._type == "project.archived" || e._type == "project.restored" {   // here or anywhere (MB-537)
+            if e.type == "project.archived" || e.type == "project.restored" {   // here or anywhere (MB-537)
                 Task {
                     await connectedProjects.load(api)
                     await reloadProjects()
                 }
                 continue
             }
-            if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
-                if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
+            if e.type == "config.updated" {                 // your settings, changed on another device or in app.toml
+                if let c = e.config { adoptConfig(c) }
                 continue
             }
-            if e._type == "extension.updated" {             // one added, changed, granted or removed, here or by `pointman add`
+            if e.type == "extension.updated" {             // one added, changed, granted or removed, here or by `pointman add`
                 if extensions != nil || extensionsFailure != nil { Task { await refreshExtensions() } }
                 continue
             }
-            if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
+            if e.type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
                 Task { await refreshThemes(force: true) }
                 continue
             }
-            if e._type == "today.updated" {                 // the sections it names moved: Today reads just those
-                todayStore.changed(e.today?.sections, version: e.today?.version, self)
+            if e.type == "today.updated" {                  // the sections it names moved: Today reads just those
+                todayStore.changed(e.todaySections, self)
                 continue
             }
-            if e._type == "side.updated" {                  // a side thread's line: its replies now (docs/dev/replies.md)
-                if let root = BoardV1.number(e.root), let s = e.side {
-                    sides[root] = SideInfo(count: s.count, lastAt: BoardV1.seconds(s.lastAt), lastId: BoardV1.number(s.lastId),
-                                           people: s.people ?? [], unread: s.unread ?? 0)
-                }
+            if e.type == "side.updated" {                   // a side thread's line: its replies now (docs/dev/replies.md)
+                if let root = e.root, let s = e.side { sides[root] = s }
                 continue
             }
-            if e._type == "follow.updated" {                // one of yours followed, unfollowed, read or done
-                keepFollow(e.follow.flatMap(V1Models.follow), root: BoardV1.number(e.root))
+            if e.type == "follow.updated" {                 // one of yours followed, unfollowed, read or done
+                keepFollow(e.follow, root: e.root)
                 continue
             }
-            if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
+            if e.type == "run.updated", let run = e.run {
                 var all = liveRunsAll
                 all.removeAll { $0.id == run.id }
                 all.append(run)
                 liveRunsAll = Array(all.suffix(50))
             }
-            guard let thread = BoardV1.number(e.thread) else { continue }
-            switch e._type {
+            guard let thread = e.thread else { continue }
+            switch e.type {
             case "thread.status":
-                var lines: [StatusLine] = []
-                for l in e.status ?? [] { if let line = V1Models.statusLine(l) { lines.append(line) } }
+                let lines = e.status ?? []
                 if threadStatus[thread] != lines { threadStatus[thread] = lines }
             case "thread.present":
-                var here: [Presence] = []
-                for p in e.present ?? [] { if let one = V1Models.presence(p) { here.append(one) } }
+                let here = e.present ?? []
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 // a side thread's post: only that side thread reloads, unless it's in the stream too
-                if let root = BoardV1.number(e.post?.sideOf) {
+                if let root = e.post?.sideOf {
                     sideRevs[root] = e.cursor
                     if e.post?.alsoInThread != true { break }
                 }
                 threadRevs[thread] = e.cursor
             case "post.edited", "reaction.changed", "question.updated", "permission.updated":   // cards follow their pane, or their node
-                guard let post = e.post, var m = V1Models.message(post) else { break }
-                if let q = e.question { m.question = V1Models.question(q) }
-                if let p = e.permission { m.permission = V1Models.permission(p) }
+                guard var m = e.post else { break }
+                if let q = e.question { m.question = q }
+                if let p = e.permission { m.permission = p }
                 var list = edited[thread] ?? []
                 list.removeAll { $0.id == m.id }
                 list.append(m)
                 edited[thread] = Array(list.suffix(LivePosts.keep))
             case "post.deleted":
-                if let id = BoardV1.number(e.postId) { removed[thread, default: []].insert(id) }
+                if let id = e.postId { removed[thread, default: []].insert(id) }
             case "run.updated":
-                if let r = e.run, let run = V1Models.run(r) {
+                if let run = e.run {
                     var list = liveRuns[thread] ?? []
                     list.removeAll { $0.id == run.id }
                     list.append(run)
@@ -1105,14 +1100,14 @@ final class AppModel {
     /// A channel made, renamed, given a topic, archived, deleted or brought back; someone joining or changing
     /// their name, face or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list.
     /// True: it was one of these, and it's done.
-    private func applyInPlace(_ e: BoardV1.Event) -> Bool {
-        switch e._type {
+    private func applyInPlace(_ e: BoardEvent) -> Bool {
+        switch e.type {
         case "channel.updated", "channel.deleted", "channel.restored":
-            guard let id = BoardV1.number(e.channel) else { return true }
+            guard let id = e.channel else { return true }
             var list = channels
-            if e._type != "channel.deleted", let c = e.channelInfo.flatMap({ V1Models.channel($0, me: Directory.shared.me) }) {
+            if e.type != "channel.deleted", let c = e.channelInfo {
                 if let i = list.firstIndex(where: { $0.id == id }) { list[i] = c } else { list.append(c) }
-            } else if e._type == "channel.restored" {
+            } else if e.type == "channel.restored" {
                 Task { await refreshBoard() }               // one core didn't describe: the board has it
                 return true
             } else {
@@ -1123,14 +1118,13 @@ final class AppModel {
                 Directory.shared.learn(channels: list)
             }
         case "member.created", "member.updated":
-            guard let m = e.member else { return true }
-            let member = V1Models.member(m)
+            guard let member = e.member else { return true }
             var all = members
             if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }
             learn(all)
             if member.id == me?.id { me = member }
         case "agent.updated":                               // whether it wakes when mentioned; an open profile's settings
-            if let a = e.agent { agentUpdated = BoardV1.Agent(a) }
+            if let a = e.agent { agentUpdated = a }
             guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
             let m = members[i]
             guard m.wake != a.wakes else { return true }
@@ -1139,8 +1133,7 @@ final class AppModel {
                             lastSeen: m.lastSeen, wake: a.wakes, session: m.session, avatar: m.avatar)
             learn(all)
         case "node.updated":
-            guard let n = e.node else { return true }
-            let node = Nodes.node(n)
+            guard let node = e.node else { return true }
             var list = nodes ?? []
             if let i = list.firstIndex(where: { $0.id == node.id }) { list[i] = node } else { list.append(node) }
             if list != nodes { nodes = list }
@@ -1153,17 +1146,16 @@ final class AppModel {
             Task { await refreshDevices() }
         case "pane.controlled":                             // this Mac controlled from another device: its banner (EXT-60)
             guard let c = e.paneControl else { return true }
-            ControlledHere.shared.take(machine: c.machine, pane: c.pane, ext: c._extension, person: c.by?.person,
-                                       device: c.by?.device, until: c.until.map { Double($0) })
+            ControlledHere.shared.take(machine: c.machine, pane: c.pane, ext: c.ext, person: c.person, device: c.device, until: c.until)
         case "approval.created", "approval.updated":        // a command asking to act as you, and each change to it
-            if let a = e.approval { keepApproval(V1Models.approval(a)) }
+            if let a = e.approval { keepApproval(a) }
         case "needs_you.changed":
-            if let records = e.needsRecords { keepNeedsRecords(records.compactMap(V1Models.needRecord)) }   // a core before records sends none
+            if let records = e.needsRecords { keepNeedsRecords(records) }
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
-            keepNeedsYou(list.compactMap(V1Models.needsYou))
+            keepNeedsYou(list)
         case "run.updated":                                 // the runs behind the machines' health, then on as before
-            if let r = e.run, let run = V1Models.run(r) {
+            if let run = e.run {
                 healthRuns.removeAll { $0.id == run.id }
                 healthRuns = Array(([run] + healthRuns).prefix(30))      // as many as refreshStatus asks for
                 checkMachines()
@@ -1193,13 +1185,13 @@ final class AppModel {
     /// The badges after a page of events. A post's events carry them (`counts`: its channel's unread
     /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), and so does a read's, so the board
     /// is never asked for them; only Needs you is, at most every 15 s.
-    private func badges(from events: [BoardV1.Event]) {
+    private func badges(from events: [BoardEvent]) {
         var told = false, inbox = false
-        for e in events where Self.badgeEvents.contains(e._type) {
-            if e._type == "thread.read" || e._type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
+        for e in events where Self.badgeEvents.contains(e.type) {
+            if e.type == "thread.read" || e.type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
             guard let c = e.counts else { continue }
             told = true
-            if let ch = BoardV1.number(e.channel), let i = channels.firstIndex(where: { $0.id == ch }) {
+            if let ch = e.channel, let i = channels.firstIndex(where: { $0.id == ch }) {
                 var now = channels[i]
                 now.unread = c.unread
                 now.mentions = c.mentions
@@ -1212,7 +1204,7 @@ final class AppModel {
                 inbox = true
             }
         }
-        let cards = events.contains { $0._type == "question.updated" || $0._type == "permission.updated" }
+        let cards = events.contains { $0.type == "question.updated" || $0.type == "permission.updated" }
         if inbox || cards { inboxRev += 1 }
         if events.contains(where: { $0.counts?.needsYou != nil }) { needsYouInEvents = true }
         if needsYouInEvents { if inboxMoved { inboxAheadSoon() } }

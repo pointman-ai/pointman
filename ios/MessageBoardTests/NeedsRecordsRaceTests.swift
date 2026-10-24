@@ -11,13 +11,16 @@ import XCTest
 final class NeedsRecordsRaceTests: XCTestCase {
     private let doneID = "agents/shipwright/deploy"
 
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-13T09:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    /// needs_you.changed as ListEvents sends it, with these records
+    private func changed(_ cursor: String, _ records: [Any]) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, "needs_you.changed", ["records": records]))
     }
 
-    private var coreList: [Any] { (try? JSONSerialization.jsonObject(with: Data(NeedsRecordsTests.core.utf8))) as? [Any] ?? [] }
+    /// the records as the typed calls carry them (NeedsRecordsTests' `typed` list)
+    private var coreList: [Any] {
+        ((try? JSONSerialization.jsonObject(with: Data(NeedsRecordsTests.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
+    }
+    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
 
     /// DiskCache writes on its own queue: what's on disk once it has caught up (or 2 s on)
     private func cached(_ api: API?, has id: String) async throws -> [String] {
@@ -82,8 +85,8 @@ final class NeedsRecordsRaceTests: XCTestCase {
 
         let seeing = Task { await model.markSeen(done) }
         try await Task.sleep(for: .milliseconds(150))
-        let without = coreList.filter { ($0 as? [String: Any])?["id"] as? String != doneID }
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": without])])
+        let without = coreList.filter { self.id($0) != doneID }
+        model.apply([try changed("ev_2", without)])
         XCTAssertFalse(model.needsRecords.contains { $0.id == doneID }, "core's newest list doesn't have it")
         await seeing.value
 
@@ -115,15 +118,13 @@ final class NeedsRecordsRaceTests: XCTestCase {
 
     // MARK: every way records come (ss-oai, [9388]): a page of events and the fallback refresh, across a sign-in
 
-    private let otherList = #"[{"id": "nixos/health/disk", "state": "error", "title": "Disk nearly full", "version": 2, "updated_at": "2026-10-13T09:10:00Z"}]"#
-    /// the same, as the typed ListNeedRecords answers it (events keep /v1's until TYPES-6)
+    /// B's one record, as the typed ListNeedRecords answers it
     private let otherTyped = #"{"needRecords": [{"id": {"value": "nixos/health/disk"}, "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
 
-    /// A page of needs_you.changed with these records, as GET …/events answers
+    /// A page of needs_you.changed with these records, as ListEvents answers
     private func page(_ records: [Any], next: String) -> String {
-        let event: [String: Any] = ["type": "needs_you.changed", "at": "2026-10-13T09:20:00Z", "cursor": next, "workspace": "ws_1",
-                                    "needs_records": records]
-        return String(data: try! JSONSerialization.data(withJSONObject: ["items": [event], "next": next]), encoding: .utf8)!
+        let event = Typed.event(next, "needs_you.changed", ["records": records])
+        return String(decoding: Typed.json(["events": [event], "next": ["value": next]]), as: UTF8.self)
     }
 
     private func until(_ what: String, seconds: Double = 5, _ done: () -> Bool) async throws {
@@ -236,7 +237,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
         let model = AppModel(api: api)
         let refreshing = Task { await model.refreshBoard() }
         try await until("the records asked for") { core.sent.contains { $0.hasSuffix("/needRecords") } }
-        model.apply([try event(["type": "needs_you.changed", "cursor": "a_2", "needs_records": Array(coreList.prefix(1))])])
+        model.apply([try changed("a_2", Array(coreList.prefix(1)))])
         core.release("/needRecords")
         await refreshing.value
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"], "the event's list, newer")
@@ -286,7 +287,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         case let p where p.hasSuffix("/events"):
             if let next = lock.withLock({ pages.isEmpty ? nil : pages.removeFirst() }) { return ok(next) }
             try await Task.sleep(for: .seconds(60))                          // nothing new: the long poll waits
-            return ok(#"{"items": [], "next": "\#(name)_9"}"#)
+            return ok(#"{"next": {"value": "\#(name)_9"}}"#)
         default:
             return (HTTPResponse(status: .notFound, headerFields: [.contentType: "application/json"]),
                     HTTPBody(Data(#"{"error": {"code": "not_found", "message": "no such route"}}"#.utf8)))

@@ -39,3 +39,19 @@ enum TypedJSON {
 
     static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 }
+
+extension TypedJSON {
+    /// An event as ListEvents sends it, as AppModel gets it: its id, where it happened, and `payload` under its kind's
+    /// key (`needs_you.changed` is `needsYouChanged`), with what it names in `linked`. Nil if it doesn't decode.
+    static func event(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = nil, thread: Int? = nil,
+                      linked: [String: Any] = [:]) -> BoardEvent? {
+        let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
+        let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+        var e: [String: Any] = ["id": ["value": cursor], "time": "2026-10-22T07:00:00Z", "workspace": id("ws", 1), key: payload]
+        if let channel { e["channel"] = id("ch", channel) }
+        if let thread { e["thread"] = id("thr", thread) }
+        guard let page = try? BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: data(["events": [e], "linked": linked]))
+        else { return nil }
+        return page.events?.first.flatMap { BoardEvent($0, linked: Linked(page.linked)) }
+    }
+}

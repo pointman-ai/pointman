@@ -161,3 +161,30 @@ extension Typed {
     /// An answer as text, for stand-ins that answer strings.
     static func string(_ object: Any) -> String { String(decoding: json(object), as: UTF8.self) }
 }
+
+extension Typed {
+    /// An event as ListEvents sends it: its id (the cursor), where it happened, and `payload` under its kind's key
+    /// (`post.created` is `postCreated`).
+    static func event(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = nil,
+                      thread: Int? = nil) -> [String: Any] {
+        let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
+        let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+        var e: [String: Any] = ["id": ["value": cursor], "time": at, "workspace": id("ws", 1), key: payload]
+        if let channel { e["channel"] = id("ch", channel) }
+        if let thread { e["thread"] = id("thr", thread) }
+        return e
+    }
+
+    /// Events as AppModel gets them from a page of ListEvents, with what the page links.
+    static func events(_ list: [[String: Any]], linked: [String: Any] = linked()) throws -> [BoardEvent] {
+        let page = try BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: json(["events": list, "linked": linked]))
+        let l = Linked(page.linked)
+        return (page.events ?? []).compactMap { BoardEvent($0, linked: l) }
+    }
+
+    /// One event, as AppModel gets it.
+    static func boardEvent(_ e: [String: Any], linked: [String: Any] = linked()) throws -> BoardEvent {
+        guard let one = try events([e], linked: linked).first else { throw URLError(.cannotParseResponse) }
+        return one
+    }
+}

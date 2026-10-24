@@ -15,22 +15,25 @@ final class LiveEventsTests: XCTestCase {
         return model
     }
 
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-10T16:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    /// An event as ListEvents sends it (in channel 3's thread 9 unless said), as AppModel gets it.
+    private func event(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = 3,
+                       thread: Int? = 9, linked: [String: Any] = Typed.linked()) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, kind, payload, channel: channel, thread: thread), linked: linked)
+    }
+
+    private func counts(unread: Int, mentions: Int, inbox: Int, needsYou: Int? = nil) -> [String: Any] {
+        var c: [String: Any] = ["unread": unread, "mentions": mentions, "inbox": inbox]
+        if let needsYou { c["needsYou"] = needsYou }
+        return c
     }
 
     /// A run's step, a reaction or a thread's status reloaded an open channel's list each time (13-20 a
     /// minute on James's Mac): only what the list shows moves it.
     func testOnlyWhatAChannelListsMovesItsList() throws {
         let model = try model()
-        model.apply([try event(["type": "run.updated", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_2"]),
-                     try event(["type": "reaction.changed", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_3"]),
-                     try event(["type": "thread.status", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_4"])])
+        model.apply([try event("ev_2", "run.updated"), try event("ev_3", "reaction.changed"), try event("ev_4", "thread.status")])
         XCTAssertNil(model.channelRevs[3], "nothing the list shows changed")
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_5",
-                                "counts": ["unread": 1, "mentions": 0, "inbox": 0]])])
+        model.apply([try event("ev_5", "post.created", ["counts": counts(unread: 1, mentions: 0, inbox: 0)])])
         XCTAssertEqual(model.channelRevs[3], "ev_5")
     }
 
@@ -38,28 +41,24 @@ final class LiveEventsTests: XCTestCase {
     /// goes, or a card changes.
     func testTheInboxMovesOnlyForWhatCanChangeIt() throws {
         let model = try model()
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_2",
-                                "counts": ["unread": 1, "mentions": 0, "inbox": 0]]),
-                     try event(["type": "run.updated", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_3"])])
+        model.apply([try event("ev_2", "post.created", ["counts": counts(unread: 1, mentions: 0, inbox: 0)]),
+                     try event("ev_3", "run.updated")])
         XCTAssertEqual(model.inboxRev, 0, "a post that isn't for you, and a run's step")
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_4",
-                                "counts": ["unread": 2, "mentions": 1, "inbox": 1]])])
+        model.apply([try event("ev_4", "post.created", ["counts": counts(unread: 2, mentions: 1, inbox: 1)])])
         XCTAssertEqual(model.inboxRev, 1, "one for you")
         XCTAssertEqual(model.inboxUnread, 1)
-        model.apply([try event(["type": "thread.read", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_5",
-                                "counts": ["unread": 0, "mentions": 0, "inbox": 1]])])
+        model.apply([try event("ev_5", "thread.read", ["counts": counts(unread: 0, mentions: 0, inbox: 1)])])
         XCTAssertEqual(model.inboxRev, 2, "a read clears its dot")
     }
 
-    /// A channel made, renamed or archived comes as channel.updated, with the channel as …/channels lists it.
+    /// A channel made, renamed or archived comes as channel.updated, with the channel as ListChannels lists it.
     func testChannelEventsChangeTheListInPlace() throws {
         let model = try model()
-        let made: [String: Any] = ["id": "ch_8", "name": "launch", "kind": "channel", "topic": "the first screen",
-                                   "unread": 0, "mentions": 0, "thread_count": 0]
-        model.apply([try event(["type": "channel.updated", "channel": "ch_8", "channel_info": made, "cursor": "ev_2"])])
+        let made: [String: Any] = ["id": Typed.id("ch", 8), "name": "launch", "kind": "KIND_CHANNEL", "topic": "the first screen"]
+        model.apply([try event("ev_2", "channel.updated", ["channel": made], channel: 8, thread: nil)])
         XCTAssertEqual(model.channels.map(\.id), [3, 4, 8])
         XCTAssertEqual(model.channels.last?.topic, "the first screen")
-        model.apply([try event(["type": "channel.updated", "channel": "ch_3", "cursor": "ev_3"])])
+        model.apply([try event("ev_3", "channel.updated", [:], channel: 3, thread: nil)])
         XCTAssertEqual(model.channels.map(\.id), [4, 8], "archived")
         XCTAssertFalse(model.boardReloadWaiting, "nothing asked")
     }
@@ -68,14 +67,14 @@ final class LiveEventsTests: XCTestCase {
     func testMemberAndAgentEventsChangeMembersInPlace() throws {
         let model = try model()
         func member(_ name: String) -> [String: Any] {
-            ["id": "mem_7", "handle": "scout", "name": name, "kind": "agent", "online": false]
+            ["id": Typed.id("mem", 7), "member": ["id": Typed.id("mem", 7), "handle": "scout", "name": name, "kind": "KIND_AGENT"]]
         }
-        model.apply([try event(["type": "member.created", "member": member("Scout"), "cursor": "ev_2"])])
+        model.apply([try event("ev_2", "member.created", member("Scout"), channel: nil, thread: nil)])
         XCTAssertEqual(model.members.map(\.name), ["Scout"])
-        model.apply([try event(["type": "member.updated", "member": member("Scout the Second"), "cursor": "ev_3"])])
+        model.apply([try event("ev_3", "member.updated", member("Scout the Second"), channel: nil, thread: nil)])
         XCTAssertEqual(model.members.map(\.name), ["Scout the Second"])
-        let agent: [String: Any] = ["id": "mem_7", "handle": "scout", "name": "Scout the Second", "wakes": true]
-        model.apply([try event(["type": "agent.updated", "agent": agent, "cursor": "ev_4"])])
+        let agent: [String: Any] = ["id": Typed.id("mem", 7), "handle": "scout", "name": "Scout the Second", "wakes": true]
+        model.apply([try event("ev_4", "agent.updated", ["agent": agent], channel: nil, thread: nil)])
         XCTAssertEqual(model.members.first?.wake, true)
     }
 
@@ -84,10 +83,9 @@ final class LiveEventsTests: XCTestCase {
     func testNeedsYouComesOnTheEvents() throws {
         let model = try model()
         XCTAssertFalse(model.needsYouInEvents)
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9", "cursor": "ev_2",
-                                "counts": ["unread": 1, "mentions": 1, "inbox": 1, "needs_you": 0]])])
+        model.apply([try event("ev_2", "post.created", ["counts": counts(unread: 1, mentions: 1, inbox: 1, needsYou: 0)])])
         XCTAssertTrue(model.needsYouInEvents)
-        model.apply([try event(["type": "needs_you.changed", "needs_you": [], "cursor": "ev_3"])])
+        model.apply([try event("ev_3", "needs_you.changed", channel: nil, thread: nil)])   // empty: protobuf leaves the list out
         XCTAssertEqual(model.needsYou, 0)
     }
 
@@ -95,16 +93,14 @@ final class LiveEventsTests: XCTestCase {
     /// badge of 1 on Today's tab, and answered, none. Nothing is asked for.
     func testTodaysBadgeComesOnTheEvents() throws {
         let model = try model()
-        let author: [String: Any] = ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "agent"]
         let waiting: [String: Any] = [
-            "kind": "question",
-            "post": ["id": "post_812", "thread": "thr_40", "channel": "ch_3", "author": author, "text": "@james which one?",
-                     "created_at": "2026-10-21T09:00:00Z"],
-            "thread": ["id": "thr_40", "channel": "ch_3", "created_at": "2026-10-21T08:00:00Z", "replies": 1, "title": "Badges"]]
-        model.apply([try event(["type": "needs_you.changed", "needs_you": [waiting], "cursor": "ev_2"])])
+            "kind": "KIND_QUESTION",
+            "post": Typed.post(812, thread: 40, author: 2, text: "@james which one?", at: "2026-10-21T09:00:00Z")]
+        let linked = Typed.linked(threads: [Typed.threadSummary(40, channel: 3, title: "Badges")])
+        model.apply([try event("ev_2", "needs_you.changed", ["items": [waiting]], channel: nil, thread: nil, linked: linked)])
         XCTAssertEqual(model.badge(.today), 1)
         XCTAssertEqual(model.badge(.needsYou), 1)
-        model.apply([try event(["type": "needs_you.changed", "needs_you": [], "cursor": "ev_3"])])
+        model.apply([try event("ev_3", "needs_you.changed", channel: nil, thread: nil)])
         XCTAssertEqual(model.badge(.today), 0, "answered: no badge")
         XCTAssertFalse(model.boardReloadWaiting, "nothing asked")
     }
@@ -116,7 +112,7 @@ final class LiveEventsTests: XCTestCase {
         model.todayStore.core = { _ in core }
         model.todayStore.launch = { _ in nil }     // no launch to wait for: Today is read from core
         model.todayStore.appeared(model)
-        model.apply([try event(["type": "today.updated", "cursor": "ev_4"])])
+        model.apply([try event("ev_4", "today.updated", channel: nil, thread: nil)])
         for _ in 0..<100 where core.reads.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(core.reads.count, 1)
         XCTAssertEqual(model.todayStore.base?.sections.map(\.id), ["rings", "needs_you", "todos", "done"])

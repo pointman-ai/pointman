@@ -45,18 +45,21 @@ final class NeedsRecordsTests: XCTestCase {
         try JSONDecoder().decode([OldComponents.Schemas.NeedRecordOut].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
     }
 
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-13T09:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    /// needs_you.changed as ListEvents sends it: these records (and no posts waiting).
+    private func changed(_ cursor: String, _ records: [Any]) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, "needs_you.changed", records.isEmpty ? [:] : ["records": records]))
     }
 
-    private var coreList: [Any] { (try? JSONSerialization.jsonObject(with: Data(Self.core.utf8))) as? [Any] ?? [] }
+    /// the records as the typed calls carry them (`typed`'s list)
+    private var coreList: [Any] {
+        ((try? JSONSerialization.jsonObject(with: Data(Self.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
+    }
+    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
 
     /// core's records without the one with this id, as JSON
     private func coreJSON(without id: String) -> String {
-        let rest = coreList.filter { ($0 as? [String: Any])?["id"] as? String != id }
-        return String(data: try! JSONSerialization.data(withJSONObject: rest), encoding: .utf8)!
+        let rest = coreList.filter { self.id($0) != id }
+        return String(data: try! JSONSerialization.data(withJSONObject: ["needRecords": rest]), encoding: .utf8)!
     }
 
     private func board() -> API {
@@ -150,23 +153,21 @@ final class NeedsRecordsTests: XCTestCase {
 
     // MARK: events
 
-    /// needs_you.changed brings the records beside the posts: the list is core's each time, the badge counts both,
-    /// and an event without records (a core before them) leaves them as they were.
+    /// needs_you.changed brings the records beside the posts: both lists are core's each time (one left out is empty,
+    /// as protobuf's JSON leaves an empty list out), and the badge counts both.
     func testEventsBringTheRecordsAndTheBadgeCountsThem() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
         model.keepNeedsYou([try post(1, at: 100)])
         XCTAssertEqual(model.needsYou, 1)
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        model.apply([try changed("ev_2", coreList)])
         XCTAssertEqual(model.needsRecords.count, 4)
-        XCTAssertEqual(model.needsYou, 5, "the post and four records: core's count is posts only")
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": Array(coreList.prefix(1))])])
+        XCTAssertEqual(model.needsYou, 4, "four records, and no posts waiting now: the event's list is core's")
+        model.apply([try changed("ev_3", Array(coreList.prefix(1)))])
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
-        XCTAssertEqual(model.needsYou, 2)
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_4"])])
-        XCTAssertEqual(model.needsRecords.count, 1, "no records in the event: kept")
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_5", "needs_records": [] as [Any]])])
-        XCTAssertTrue(model.needsRecords.isEmpty)
         XCTAssertEqual(model.needsYou, 1)
+        model.apply([try changed("ev_4", [])])
+        XCTAssertTrue(model.needsRecords.isEmpty)
+        XCTAssertEqual(model.needsYou, 0)
     }
 
     // MARK: seen
@@ -192,13 +193,13 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(model.needsYou, 3)
         XCTAssertNil(model.notice)
 
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        model.apply([try changed("ev_2", coreList)])
         XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "an event from before the seen doesn't bring it back")
         var again = coreList
         var ranAgain = try XCTUnwrap(again[3] as? [String: Any])
-        ranAgain["version"] = 8
+        ranAgain["version"] = "8"
         again[3] = ranAgain
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": again])])
+        model.apply([try changed("ev_3", again)])
         XCTAssertEqual(model.needsRecords.first { $0.id == done.id }?.version, 8, "it ran again: shown again")
     }
 
@@ -229,8 +230,8 @@ final class NeedsRecordsTests: XCTestCase {
         let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
         let seeing = Task { await model.markSeen(done) }
         try await Task.sleep(for: .milliseconds(100))
-        let gone = coreList.filter { ($0 as? [String: Any])?["id"] as? String != done.id }
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": gone])])
+        let gone = coreList.filter { self.id($0) != done.id }
+        model.apply([try changed("ev_2", gone)])
         core.getStatus = 500                                               // nothing more from core after the seen fails
         await seeing.value
         XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "the event took it")
@@ -293,7 +294,7 @@ final class NeedsRecordsTests: XCTestCase {
         let model = AppModel(api: api)
         let asking = Task { await model.loadNeedsRecords() }
         try await Task.sleep(for: .milliseconds(150))
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": Array(coreList.prefix(1))])])
+        model.apply([try changed("ev_2", Array(coreList.prefix(1)))])
         await asking.value
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
         await model.loadNeedsRecords()

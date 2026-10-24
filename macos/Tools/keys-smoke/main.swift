@@ -4210,15 +4210,11 @@ Task { @MainActor in
     @MainActor func focusChecks() async {
         // 7. James's keys (thread 1018 [7106]): ⌥H ⌥L set with `pointman config set`, so they come as a config.updated;
         // they move the focus from a panel, from the reply box and from a terminal, where ⌃W stays the shell's
-        let sent = [
-            "type": "config.updated", "workspace": "ws_1", "cursor": "999", "at": "2026-10-10T08:53:00Z",
-            "config": ["version": 120, "set": ["app.keys.panels.focus_left", "app.keys.panels.focus_right"],
-                       "updated_at": "2026-10-10T08:53:00Z", "updated_by": "james",
-                       "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]],
-        ] as [String: Any]
-        let event: BoardV1.Event
-        do { event = try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: sent)) }
-        catch { stop("a config.updated doesn't decode: \(error)") }
+        let config: [String: Any] = ["version": 120, "updatedBy": TypedJSON.id("mem", 9),
+                                     "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]]
+        guard let event = TypedJSON.event("999", "config.updated", ["config": config], linked: ["members": [TypedJSON.james]]) else {
+            stop("a config.updated doesn't decode")
+        }
         model.apply([event])
         await settle(0.3)
         check("a config.updated gives ⌥H and ⌥L", Keys.shared.keys("panels.focus_left").map(\.description) == ["opt+h"]

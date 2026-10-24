@@ -460,8 +460,7 @@ final class McpServersTests: XCTestCase {
         defer { core.stop() }
         let api = API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "mb_owner_\(core.port)")
         let model = AppModel(api: api)
-        let updated = try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: [
-            "type": "extension.updated", "at": "2026-10-15T01:00:00Z", "cursor": "ev_2", "workspace": "ws_7"]))
+        let updated = try Typed.boardEvent(Typed.event("ev_2", "extension.updated", ["extension": ["value": "linear"]]))
         model.apply([updated])
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(core.asked.contains { $0.line.hasSuffix("/extensions") }, "nothing shows the list yet")

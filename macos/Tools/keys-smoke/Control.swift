@@ -232,13 +232,11 @@ final class ControlSocket: TermSocket {
         banner.area = keptArea
     }
     banner.start(model: { model })
-    func event(_ machine: String, until: Double?) -> BoardV1.Event? {
-        var control: [String: Any] = ["machine": machine, "extension": "screen", "pane": "pane_31",
-                                      "by": ["person": "james", "device": "James's iPad"]]
-        control["until"] = until.map { Int($0) } ?? NSNull()
-        let json: [String: Any] = ["cursor": "c1", "type": "pane.controlled", "at": "2026-10-22T07:00:00Z", "workspace": "ws_1",
-                                   "pane_control": control]
-        return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(BoardV1.Event.self, from: $0) }
+    func event(_ machine: String, until: Double?) -> BoardEvent? {   // pane.controlled, as ListEvents sends it (TYPES-11)
+        var control: [String: Any] = ["machine": ["value": machine], "extension": ["value": "screen"], "pane": ["value": "pane_31"],
+                                      "by": TypedJSON.id("mem", 9), "device": "James's iPad"]
+        if let until { control["until"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: until)) }
+        return TypedJSON.event("c1", "pane.controlled", control, linked: ["members": [TypedJSON.james]])
     }
     if let other = event("mac-m4", until: Date().timeIntervalSince1970 + 3600) { model.apply([other]) }
     await settle(0.4)

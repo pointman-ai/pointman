@@ -2514,22 +2514,36 @@ final class ExtensionsSettingsTests: XCTestCase {
 
 /// Posts as they arrive on API v1's events (Support/LivePosts.swift, shared with iOS).
 final class LivePostsTests: XCTestCase {
+    /// A post's event as ListEvents sends it (typed, TYPES-11): its words, its reactions and whom its words name beside
+    /// it, its files as a Files block, a decision as an Ask.
     private func event(_ type: String = "post.created", id: String = "post_1901", thread: String = "thr_868",
-                       files: Bool = false, decision: Bool = false) throws -> BoardV1.Event {
-        var post: [String: Any] = ["id": id, "thread": thread, "channel": "ch_3", "text": "The Rust node is live.",
-                                   "created_at": "2026-10-03T15:00:00Z", "mentions": ["james"],
-                                   "files": files ? [["id": "file_12", "name": "render.png", "kind": "image"]] : [],
-                                   "reactions": [["emoji": "👀", "count": 2, "by": ["james", "scene"], "mine": true]],
-                                   "author": ["id": "mem_4", "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
-        if decision { post["decision"] = ["options": ["Yes", "No"], "status": "open", "asker": "boardsmith", "for": ["mem_9"], "pick": 1] }
-        let json: [String: Any] = ["type": type, "cursor": "evt_1", "at": "2026-10-03T15:00:00Z", "workspace": "ws_1",
-                                   "thread": thread, "channel": "ch_3", "post": post]
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))
+                       files: Bool = false, decision: Bool = false) throws -> BoardEvent {
+        var blocks: [[String: Any]] = [["text": ["markdown": "The Rust node is live."]]]
+        if files { blocks.append(["files": ["files": [["file": ["value": "file_12"]]]]]) }
+        if decision { blocks.append(["ask": ["choice": ["options": ["Yes", "No"], "pick": 1], "state": "STATE_OPEN",
+                                             "asker": ["value": "mem_4"], "decides": [["value": "mem_9"]]]]) }
+        let post: [String: Any] = ["id": ["value": id], "thread": ["value": thread], "author": ["value": "mem_4"],
+                                   "createdAt": "2026-10-03T15:00:00Z", "blocks": blocks]
+        let activity: [String: Any] = ["post": ["value": id], "reactions": [["emoji": "👀", "by": [["value": "mem_9"], ["value": "mem_6"]]]],
+                                       "refs": [["start": 0, "end": 6, "written": "@james", "object": ["member": ["value": "mem_9"]]]]]
+        let key = type == "post.created" ? "postCreated" : "postEdited"
+        let page: [String: Any] = [
+            "events": [["id": ["value": "evt_1"], "time": "2026-10-03T15:00:00Z", "workspace": ["value": "ws_1"],
+                        "thread": ["value": thread], "channel": ["value": "ch_3"], key: ["post": post, "activity": activity]]],
+            "linked": ["members": [["id": ["value": "mem_4"], "handle": "boardsmith", "name": "Boardsmith", "kind": "KIND_AGENT"],
+                                   ["id": ["value": "mem_9"], "handle": "james", "name": "James", "kind": "KIND_PERSON"],
+                                   ["id": ["value": "mem_6"], "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"]],
+                       "threads": [["id": ["value": thread], "channel": ["value": "ch_3"], "title": "Rust node"]],
+                       "files": [["id": ["value": "file_12"], "name": "render.png", "kind": "image"]]]]
+        let got = try BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: JSONSerialization.data(withJSONObject: page))
+        return try XCTUnwrap(got.events?.first.flatMap { BoardEvent($0, linked: Linked(got.linked)) })
     }
 
     func testAPlainPostIsShownFromItsEvent() throws {
         let known = Member(id: 4, handle: "boardsmith", name: "Boardsmith", kind: "agent", description: "nodes", lastSeen: nil, wake: true)
-        let hit = try XCTUnwrap(LivePosts.message(try event(), members: [known]))
+        Directory.shared.learn(members: [known])                        // as AppModel keeps the members it has
+        Directory.shared.learn(me: "james")
+        let hit = try XCTUnwrap(LivePosts.message(try event()))
         XCTAssertEqual(hit.thread, 868)
         XCTAssertEqual(hit.message.id, 1901)
         XCTAssertEqual(hit.message.threadId, 868)
@@ -2538,18 +2552,18 @@ final class LivePostsTests: XCTestCase {
         XCTAssertEqual(hit.message.reactions, [Reaction(emoji: "👀", count: 2, handles: ["james", "scene"], mine: true)])
         XCTAssertEqual(hit.message.mentions, ["james"])
         // a thread's first post has no thread id, as /api has it
-        XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"), members: [])).message.threadId)
+        XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"))).message.threadId)
     }
 
     func testWhatCantBeDrawnWholeWaitsForTheReload() throws {
-        XCTAssertNil(LivePosts.message(try event(files: true), members: []))
-        XCTAssertNil(LivePosts.message(try event(decision: true), members: []))
-        XCTAssertNil(LivePosts.message(try event("post.edited"), members: []))
+        XCTAssertNil(LivePosts.message(try event(files: true)))
+        XCTAssertNil(LivePosts.message(try event(decision: true)))
+        XCTAssertNil(LivePosts.message(try event("post.edited")))
     }
 
     func testArrivalsMergeInOrderWithoutRepeats() throws {
-        let a = try XCTUnwrap(LivePosts.message(try event(id: "post_1901"), members: [])).message
-        let b = try XCTUnwrap(LivePosts.message(try event(id: "post_1902"), members: [])).message
+        let a = try XCTUnwrap(LivePosts.message(try event(id: "post_1901"))).message
+        let b = try XCTUnwrap(LivePosts.message(try event(id: "post_1902"))).message
         XCTAssertNil(LivePosts.merged([a, b], with: [a]))               // nothing new: leave the thread alone
         XCTAssertEqual(LivePosts.merged([a], with: [b, a])?.map(\.id), [1901, 1902])
         XCTAssertEqual(LivePosts.merged([b], with: [a])?.map(\.id), [1901, 1902])

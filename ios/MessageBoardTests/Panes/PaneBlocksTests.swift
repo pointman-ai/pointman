@@ -449,8 +449,10 @@ final class PostComponentsTests: XCTestCase {
 
     /// A post arriving in an event is drawn whole, its components with it.
     func testALivePostCarriesThem() throws {
-        let event = try JSONDecoder().decode(BoardV1.Event.self, from: Data(#"{"cursor": "7", "type": "post.created", "at": "\#(PostFixture.at)", "workspace": "ws_1", "post": \#(PostFixture.post(908, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 47, blocks: PostFixture.report))}"#.utf8))
-        let live = try XCTUnwrap(LivePosts.message(event, members: []))
+        let post = try PostFixture.typedPost(908, by: "shipwright", PostFixture.reportText, minute: 47, blocks: PostFixture.typedReport)
+        let event = try Typed.boardEvent(Typed.event("7", "post.created", ["post": post], channel: 3, thread: 649),
+                                         linked: PostFixture.typedLinked("shipwright", "Shipwright"))
+        let live = try XCTUnwrap(LivePosts.message(event))
         XCTAssertEqual(live.message.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
         XCTAssertEqual(live.message.body, PostFixture.reportText)
     }
