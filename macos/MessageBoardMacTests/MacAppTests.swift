@@ -2739,6 +2739,8 @@ final class DocsTests: XCTestCase {
 @MainActor
 final class SettingsScrollTests: XCTestCase {
     func testSettingsScrolls() async throws {
+        XCTAssertEqual(SettingsNav.pageKey, "settingsPage.tests")      // never the page you left open
+        SettingsNav.shared.page = .appearance          // a page longer than the window (Settings opens on the last one)
         let host = NSHostingView(rootView: SettingsView().environment(AppModel()).lookScheme()
             .background(Color(nsColor: .windowBackgroundColor)))
         XCTAssertLessThanOrEqual(host.fittingSize.height, 721, "a height of its own, not the whole form's")
