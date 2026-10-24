@@ -17,7 +17,7 @@ from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a 
 
 VECTOR = json.loads((Path(__file__).parent / "fixtures" / "approval_vector.json").read_text())
 ASK = {"machine": "studio", "command": "pm import-mcp", "summary": "Bring in 1 MCP server from ~/.claude.json",
-       "routes": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/{name}"}], "limit": 2}
+       "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/mcp-servers"}], "limit": 2}    # CreateMcpServer
 
 
 def test_the_apps_shared_vector():
@@ -41,10 +41,12 @@ def test_the_apps_shared_vector():
 
 
 def james_device(core):
-    """James's phone's key, registered and pinned on studio (in): (its key, its fingerprint)."""
+    """James's phone's key, registered (CreateDevice) and pinned on studio (in): (its key, its fingerprint)."""
     k, public = device_key()
-    fp = core["c"].post("/v1/me/devices", headers=core["james"],
-                        json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
+    r = core["c"].post("/v1/me/devices", headers=core["james"],
+                       json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    assert r.status_code == 201, r.text
+    fp = r.json()["device"]["fingerprint"]
     pin(core["c"], core["mac"], fp)
     return k, fp
 
@@ -217,12 +219,13 @@ READ = {"machine": "studio", "command": "pm", "kind": "read",
 
 
 def approved_read(core, **ask) -> dict:
+    """A read card studio asks for, approved by James's phone (ApproveApproval): the typed card."""
     c, james = core["c"], core["james"]
     k, fp = james_device(core)
     a = c.post("/v1/node/approvals", headers=core["mac"], json={**READ, **ask}).json()
-    r = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james, json=signed(k, fp, a))
+    r = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a))
     assert r.status_code == 200, r.text
-    return r.json()
+    return r.json()["approval"]
 
 
 def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):

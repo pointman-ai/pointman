@@ -24,10 +24,10 @@ def setup(env):
 
 
 def linear(c, james, **more):
-    """The workspace's linear server, for no agent yet."""
-    r = c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp", **more},
-              headers=james)
-    assert r.status_code == 200, r.text
+    """The workspace's linear server, for no agent yet (CreateMcpServer; `more`: McpServer's fields)."""
+    r = c.post("/v1/workspaces/ws_1/mcp-servers", headers=james, json={"name": "linear", "mcpServer": {
+        "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", **more}})
+    assert r.status_code == 201, r.text
 
 
 def linear_agents(c, james) -> list[str]:
@@ -62,7 +62,7 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
-    linear(c, james, nodes=["laptop"])
+    linear(c, james, nodes=[{"value": "laptop"}])
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "isn't on studio" in text
 
