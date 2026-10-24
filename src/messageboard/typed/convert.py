@@ -320,13 +320,18 @@ def linked(x, *messages) -> common_pb2.Linked:
     # a member of the workspace, or one who wrote something here the reader can see (someone taken out of it since:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
-    for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name FROM members m WHERE m.id IN ({marks(people)})
+    sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
+    for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
+                           WHERE m.id IN ({marks(people)})
                            AND (m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
                                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
                                            WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
                            ORDER BY m.id""", (*people, w.id, *args)) if people else []:
-        out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"],
-                        kind=people_pb2.Member.KIND_AGENT if r["kind"] == "agent" else people_pb2.Member.KIND_PERSON)
+        s = out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"],
+                            kind=people_pb2.Member.KIND_AGENT if r["kind"] == "agent"
+                            else people_pb2.Member.KIND_PERSON)
+        if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
+            s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
     # uploads, or a project's own that nobody posted
     files = sorted({number(f) for f in found["file"]} - {None})
