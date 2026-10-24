@@ -647,13 +647,18 @@ fn answer(
                 .collect();
         return Some((Duration::ZERO, 200, json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries})));
     }
-    // what each extension's presence looks like on each platform (the heartbeat's `detected`)
-    if method == "GET" && path == "/v1/extensions/detect" {
+    // what each extension's presence looks like on each platform (the heartbeat's `detected`): each package's
+    // `detect`, as ListPackages gives them
+    if method == "GET" && path == "/v1/packages" {
+        let package = |id: &str, detect: Value| json!({"id": {"value": id}, "name": id, "detect": detect});
         return Some((
             Duration::ZERO,
             200,
-            json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/Resolve.app"]},
-                   "unlisted": {"macos": ["/"], "linux": ["/"]}}),
+            json!({"packages": [
+                package("blender", json!({"macos": ["/"], "linux": ["/"]})),
+                package("resolve", json!({"macos": ["/nonexistent/Resolve.app"]})),
+                package("unlisted", json!({"macos": ["/"], "linux": ["/"]})),
+            ]}),
         ));
     }
     if method == "PATCH" && path.starts_with("/api/requests/") {
