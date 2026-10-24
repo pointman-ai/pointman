@@ -385,7 +385,7 @@ def unregistered_records(agents: list[dict]) -> list[dict]:
                f"{it} only while {its} session is open. Register {it} where {runs} ({where}) and a mention wakes "
                f"{it} there.")
         if later:
-            msg += f" {len(later)} more: run pointman agents register on {machine}."
+            msg += f" {len(later)} more: on {machine}, pointman agents register <agent> --machine {machine} --folder F."
         out.append({"key": f"{UNREGISTERED_KEY}/{_segment(machine)}", "state": "blocked", "kind": "setup",
                     "app": "pointman", "title": title[:192], "msg": msg[:2048],
                     "actions": [{"title": "Register", "type": "job", "kind": "agents.register", "machine": machine,
@@ -397,7 +397,7 @@ def unregistered_records(agents: list[dict]) -> list[dict]:
                     "title": (f"Nothing wakes @{handles[0]}" if one else f"Nothing wakes {len(handles)} agents")[:192],
                     "msg": (f"{_named(handles)} {'posts' if one else 'post'} on the board, but nothing wakes "
                             f"{'it' if one else 'them'}, and core can't tell where {'it runs' if one else 'they run'}. "
-                            f"Register each where it runs: pointman agents register <handle> --machine M --folder F."
+                            f"Register each where it runs: pointman agents register <agent> --machine M --folder F."
                             )[:2048],
                     "actions": []})
     return out

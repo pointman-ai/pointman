@@ -135,7 +135,7 @@ fn each_slash_command_as_you_in_the_same_words() {
         (vec!["agent", "cairn", "notes", "Ship", "on", "Fridays."], "/agent cairn notes Ship on Fridays.", None),
         (vec!["agent", "cairn", "profile", "none"], "/agent cairn profile none", None),
         (vec!["machine", "rename", "James's Mac", "studio"], "/machine rename 'James'\\''s Mac' studio", None),
-        (vec!["secrets", "share", "DEER_API_KEY", "--thread", "812"], "/secrets get DEER_API_KEY", Some("thr_812")),
+        (vec!["secrets", "share", "DEER_API_KEY", "--thread", "812"], "/secrets share DEER_API_KEY", Some("thr_812")),
     ];
     let mut answers = vec![];
     for (i, _) in cases.iter().enumerate() {

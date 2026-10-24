@@ -512,7 +512,7 @@ enum VaultCmd {
     // P4 (MB-333): the vault as you, in cli/secrets.rs
     /// Store a secret, sealed here: pointman secrets add NAME "$VALUE" (no value: it asks, or reads a pipe)
     Add(cli::secrets::AddArgs),
-    /// Same as /secrets get: one that's stored already, its chip posted in a thread as you, to reveal and copy in
+    /// Same as /secrets share: one that's stored already, its chip posted in a thread as you, to reveal and copy in
     /// the apps (never its value)
     Share {
         name: String,
@@ -789,7 +789,7 @@ fn main() -> Result<()> {
         // P4 (MB-333): secrets add | share, as you
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Share { name, thread } }) => {
-            cli::slash::run_here(cli::slash::secrets_get(&name, &thread))
+            cli::slash::run_here(cli::slash::secrets_share(&name, &thread))
         }
         // end P4
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
