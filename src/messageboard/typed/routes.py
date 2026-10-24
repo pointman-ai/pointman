@@ -28,6 +28,7 @@ from pointman.v1 import options_pb2
 from ..server import node_binding
 from ..server.v1.common import ApiError, Workspace, bounded, caller, conn, install_errors, workspace
 from .doors import descriptors, doors
+from .jsonout import as_json
 
 PREFIX = "/next"
 
@@ -105,10 +106,11 @@ def from_text(field, text: str):
 
 def from_query(fields: dict, params) -> dict:
     """A GET's or DELETE's query as its request's JSON: each value as its field's type (from_text), a repeated field's
-    every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py)."""
+    every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py). A request with
+    no `page` has its own `after` or `limit` (ListEvents' cursor, GetThread's limit), taken as its other fields are."""
     given = dict(params)
-    page = {k: given.pop(k) for k in ("after", "limit") if k in given}
-    if page and "page" in fields:
+    page = {k: given.pop(k) for k in ("after", "limit") if k in given} if "page" in fields else {}
+    if page:
         given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
     for name, value in list(given.items()):
         f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)
@@ -173,15 +175,21 @@ def served(path: str) -> str:
     return re.sub(r"\{(\w+)\.(\w+)\}", r"{\1__\2}", path)
 
 
+def nobody():
+    """The principal of a call for anyone: none, whatever token comes with it."""
+    return None
+
+
 def endpoint(desc, door: dict, fn: Callable):
     req_cls, callers = message(desc.input_type), door["callers"]
     fields = {f.name: f for f in req_cls.DESCRIPTOR.fields}
-    if "anyone" in callers:   # (no token: sign-in's calls, served once their limits are reviewed: options.proto)
-        raise RuntimeError(f"{door['method']} is for anyone, which /next doesn't serve yet")
-    allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers}
+    # a call for anyone (a new device's sign-in) takes no token, and its call is /v1's own, so its wrong codes count
+    # against the address there as /v1's do; it's called with no principal (Call.p None)
+    anyone = "anyone" in callers
+    allowed = {{"people": 1, "agents": 2, "nodes": 3}[c] for c in callers if c != "anyone"}
 
-    async def handle(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
-        if kind_of(p) not in allowed:
+    async def handle(request: Request, p=Depends(nobody if anyone else caller), c: sqlite3.Connection = Depends(conn)):
+        if not anyone and kind_of(p) not in allowed:
             raise ApiError(403, "forbidden", f"{door['method']} is for {' and '.join(callers)}")
         if door["http"] in ("POST", "PATCH"):
             try:
@@ -218,7 +226,7 @@ def endpoint(desc, door: dict, fn: Callable):
         out = fn(req, Call(request, c, w, p))
         if inspect.isawaitable(out):   # an implementation may be async (a long poll)
             out = await out
-        return JSONResponse(json_format.MessageToDict(out), status_code=201 if door["method"].startswith("Create") else 200)
+        return JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
 
     handle.__name__ = door["method"]
     return handle

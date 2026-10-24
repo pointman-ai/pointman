@@ -308,7 +308,12 @@ impl Health {
         }
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
-        out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
+        out.extend(
+            own.parts
+                .iter()
+                .filter(|p| p.id == SESSIONS_PART)
+                .map(|p| crate::socketwire::answer(p, &super::PART_NULLS).to_value()),
+        );
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
@@ -528,7 +533,7 @@ impl Health {
         }
         if pid == NODE_PART || pid == SESSIONS_PART {
             return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
-                .map(|v| (short(&v["message"], 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
+                .map(|v| (short(&Value::from(v.message), 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
         }
         if let Some(name) = pid.strip_prefix("client/") {
             let (env, name, action) = (self.env(), name.to_string(), action.to_string());

@@ -5,6 +5,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
@@ -86,6 +87,18 @@ service ThreadFileService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
+}
+
+// A thread's watches of PRs' CI (/github watch, unwatch, watching), each a person's or an agent's.
+service GithubWatchService {
+  // Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for
+  // you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's
+  // owner for this workspace.
+  rpc CreateGithubWatch(CreateGithubWatchRequest) returns (CreateGithubWatchResponse);
+  // The PRs this thread is watching, first first.
+  rpc ListGithubWatches(ListGithubWatchesRequest) returns (ListGithubWatchesResponse);
+  // Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+  rpc DeleteGithubWatch(DeleteGithubWatchRequest) returns (DeleteGithubWatchResponse);
 }
 
 service CommandService {
@@ -171,6 +184,10 @@ message GetThreadRequest {
   bool include_pins = 4;
   // With include_posts: how many, 1 to 200 (50 when unset).
   optional int32 limit = 5 [(buf.validate.field).int32 = {gte: 1, lte: 200}];
+  // Agents' runs going on in it too, newest first.
+  bool include_runs = 6;
+  // Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
+  bool include_available = 7;
 }
 message CreateThreadRequest {
   WorkspaceId workspace = 1;
@@ -236,6 +253,40 @@ message ListThreadFilesRequest {
 message ListThreadFilesResponse {
   repeated ThreadFile thread_files = 1;
   Linked linked = 2;   // each file's name, kind and picture
+}
+message CreateGithubWatchRequest {
+  WorkspaceId workspace = 1;
+  // The thread the result comes to.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
+  string pr = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300, pattern: "^\\S+$"}];
+}
+message CreateGithubWatchResponse {
+  // The watch; unset when the PR's CI had already finished, and the note says how.
+  optional GithubWatch github_watch = 1;
+  // The note it posted in the thread.
+  PostId post = 2;
+  Linked linked = 3;
+}
+message ListGithubWatchesRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+message ListGithubWatchesResponse {
+  repeated GithubWatch github_watches = 1;
+  Linked linked = 2;   // who asked
+}
+message DeleteGithubWatchRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // The watch.
+  GithubWatchId github_watch = 3 [(buf.validate.field).required = true];
+}
+message DeleteGithubWatchResponse {
+  // The note it posted in the thread.
+  PostId post = 1;
 }
 message ListCommandsRequest {
   WorkspaceId workspace = 1;
@@ -305,6 +356,8 @@ message GetThreadResponse {
   repeated PostActivity activity = 6;
   optional string earlier = 7;        // include_posts: ListPosts' `after` for the posts before those, with order newest
   repeated ThreadPin pins = 8;        // include_pins: links pinned to it, first first
+  repeated Run runs = 9;              // include_runs: agents' runs going on in it, newest first
+  repeated Available available = 10;  // include_available: whom the reply box suggests for @, best first
 }
 
 // What CreateThread answers: the thread, with the summaries of what it links.

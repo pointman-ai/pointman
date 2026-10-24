@@ -157,9 +157,10 @@ def DeletePost(req: posts_service_pb2.DeletePostRequest, x: Call) -> posts_servi
 # ---------------------------------------------------------------- a post's blocks, one at a time
 
 
-def changed(x: Call, post: str, tree: list[dict], mid: int, placeholders: set[str]):
-    """A post's blocks after one change: saved, and the post read back."""
-    blockrows.save(x, mid, blockrows.as_blocks(tree), placeholders)
+def changed(x: Call, post: str, edit):
+    """A post's blocks after one change, `edit(tree)` on them as JSON: read and saved in one transaction
+    (blockrows.change), then the post read back."""
+    blockrows.change(x, post, lambda blocks, _: blockrows.as_blocks(edit(blockrows.as_dicts(blocks))))
     q = v1_conv.get_post(post, w=x.w, p=x.p, c=x.c, x=x.ctx).post
     [out], _ = posts_pb(x.c, [q])
     return out, convert.linked(x, out)
@@ -169,51 +170,58 @@ def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_ser
     """A new block after another (in the same list: a stack's children, a post's own), or first in the post."""
     if req.block.HasField("id"):
         raise ApiError(422, "invalid_request", "block.id: a new block's id is core's: leave it out")
-    mid, blocks, placeholders = blockrows.current(x, req.post.value)
-    tree = blockrows.as_dicts(blocks)
-    where, at = blockrows.place(tree, req.after.value, "block to put it after") if req.HasField("after") else (tree, -1)
-    where.insert(at + 1, blockrows.as_dicts([req.block])[0])
-    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+
+    def edit(tree):
+        where, at = blockrows.place(tree, req.after.value, "block to put it after") if req.HasField("after") else (tree, -1)
+        where.insert(at + 1, blockrows.as_dicts([req.block])[0])
+        return tree
+
+    post, linked = changed(x, req.post.value, edit)
     return posts_service_pb2.CreateBlockResponse(post=post, linked=linked)
 
 
 def UpdateBlock(req: posts_service_pb2.UpdateBlockRequest, x: Call) -> posts_service_pb2.UpdateBlockResponse:
-    """A block replaced, its id saying which: its children given with their ids keep them."""
+    """A block replaced, its id saying which: its children sent with their ids keep them, and a layout sent with no
+    children keeps the ones it has (cairn, 5918 [19877])."""
     if not req.block.HasField("id"):
         raise ApiError(422, "invalid_request", "block.id: which block: its id")
-    mid, blocks, placeholders = blockrows.current(x, req.post.value)
-    tree = blockrows.as_dicts(blocks)
-    where, at = blockrows.place(tree, req.block.id.value)
-    where[at] = blockrows.as_dicts([req.block])[0]
-    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+
+    def edit(tree):
+        where, at = blockrows.place(tree, req.block.id.value)
+        where[at] = blockrows.kept_children(where[at], blockrows.as_dicts([req.block])[0])
+        return tree
+
+    post, linked = changed(x, req.post.value, edit)
     return posts_service_pb2.UpdateBlockResponse(post=post, linked=linked)
 
 
 def DeleteBlock(req: posts_service_pb2.DeleteBlockRequest, x: Call) -> posts_service_pb2.DeleteBlockResponse:
-    mid, blocks, placeholders = blockrows.current(x, req.post.value)
-    tree = blockrows.as_dicts(blocks)
-    where, at = blockrows.place(tree, req.block.value)
-    del where[at]
-    if not tree:
-        raise ApiError(422, "invalid_request", "block: it's the post's last: delete the post instead")
-    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    def edit(tree):
+        where, at = blockrows.place(tree, req.block.value)
+        del where[at]
+        if not tree:
+            raise ApiError(422, "invalid_request", "block: it's the post's last: delete the post instead")
+        return tree
+
+    post, linked = changed(x, req.post.value, edit)
     return posts_service_pb2.DeleteBlockResponse(post=post, linked=linked)
 
 
 def MoveBlock(req: posts_service_pb2.MoveBlockRequest, x: Call) -> posts_service_pb2.MoveBlockResponse:
     """A block put after another (into that one's list), or first among its own."""
-    mid, blocks, placeholders = blockrows.current(x, req.post.value)
-    tree = blockrows.as_dicts(blocks)
-    where, at = blockrows.place(tree, req.block.value)
-    moving = where.pop(at)
-    if req.HasField("after"):
-        if req.after.value == req.block.value or blockrows.find([moving], req.after.value) is not None:
-            raise ApiError(422, "invalid_request", "after: a block can't go after itself or inside itself")
-        where, at = blockrows.place(tree, req.after.value, "block to put it after")
-        where.insert(at + 1, moving)
-    else:
-        where.insert(0, moving)
-    post, linked = changed(x, req.post.value, tree, mid, placeholders)
+    def edit(tree):
+        where, at = blockrows.place(tree, req.block.value)
+        moving = where.pop(at)
+        if req.HasField("after"):
+            if req.after.value == req.block.value or blockrows.find([moving], req.after.value) is not None:
+                raise ApiError(422, "invalid_request", "after: a block can't go after itself or inside itself")
+            where, at = blockrows.place(tree, req.after.value, "block to put it after")
+            where.insert(at + 1, moving)
+        else:
+            where.insert(0, moving)
+        return tree
+
+    post, linked = changed(x, req.post.value, edit)
     return posts_service_pb2.MoveBlockResponse(post=post, linked=linked)
 
 
