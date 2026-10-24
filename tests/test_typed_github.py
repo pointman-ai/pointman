@@ -5,13 +5,13 @@ channel following one, a link's live state, the App's offer, a repo's rename and
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_github_app import fake, made, state_of  # noqa: F401  (fixtures)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 REPO = "pointman-ai/message-board"
 
 
 def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     c, james, scene = made["client"], made["james"], made["env"]["scene"]
-    r = c.get("/next/v1/github", headers=james)
+    r = c.get("/v1/github", headers=james)
     assert r.status_code == 200, r.text
     gh = r.json()["github"]
     assert gh["hookUrl"] == "http://testserver/v1/hooks/github" and gh["connected"] and "pull_request" in gh["events"]
@@ -42,8 +42,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"value": f"ch_{general}"}]
     r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": "pointman-ai/elsewhere",
                                                                          "channel": {"value": f"ch_{general}"}}})
-    assert r.status_code == c.post("/v1/workspaces/ws_1/github/follows", headers=james,
-                                   json={"repo": "pointman-ai/elsewhere", "channel": f"ch_{general}"}).status_code != 201
+    assert r.status_code == 400 and "doesn't include pointman-ai/elsewhere" in r.text, r.text   # (not the App's)
     assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 200
     assert c.get(f"{NEXT}/github/follows", headers=james).json() == {"linked": {}}
     assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 404
@@ -66,12 +65,12 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
 
 def test_the_app_offered_once_and_a_repo_renamed(env, fake):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert "app" not in c.get("/next/v1/github", headers=james).json()["github"]
+    assert "app" not in c.get("/v1/github", headers=james).json()["github"]
     r = c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"})
     assert r.status_code == 200, r.text
     thread = r.json()["thread"]["value"]
     assert r.json()["sentTo"]["value"].startswith("mem_") and thread.startswith("thr_")
-    assert c.get(f"/v1/workspaces/ws_1/threads/{thread}", headers=james).json()["title"] == "Create the GitHub App"
+    assert c.get(f"{NEXT}/threads/{thread}", headers=james).json()["thread"]["title"] == "Create the GitHub App"
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"}).status_code == 409
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "../x"}).status_code == 422
 
@@ -84,21 +83,21 @@ def test_the_app_offered_once_and_a_repo_renamed(env, fake):  # noqa: F811
     r = c.post(f"{NEXT}/github/repos:rename", headers=james, json=old)
     assert r.status_code == 200 and r.json() == new, r.text          # nothing kept under the old name yet
 
-    # without the App's installation there's nothing to connect a link or an issue to: as /v1 says
+    # without the App's installation there's nothing to connect a link or an issue to, and no repos
     r = c.get(f"{NEXT}/github/link", headers=james, params={"url": f"https://github.com/{REPO}/pull/42"})
-    assert r.status_code == c.get("/v1/workspaces/ws_1/github/link", headers=james,
-                                  params={"url": f"https://github.com/{REPO}/pull/42"}).status_code >= 400
-    assert c.get(f"{NEXT}/github/repos", headers=james).status_code == \
-        c.get("/v1/workspaces/ws_1/github/repos", headers=james).status_code
+    assert r.status_code == 404 and "isn't installed" in r.text, r.text
+    r = c.get(f"{NEXT}/github/repos", headers=james)
+    assert r.status_code == 200 and r.json().get("repos", []) == [], r.text
 
 
 def test_a_tasks_issue(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Typed", "parent": "MB"}, headers=james)
+    assert c.post(f"{NEXT}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
+                  headers=james).status_code == 201
+    assert c.post(f"{NEXT}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Typed"}}},
+                  headers=james).status_code == 201
     r = c.post(f"{NEXT}/tasks/MB-1/github-issues", headers=james, json={"repo": REPO})
-    v1 = c.post("/v1/workspaces/ws_1/items/MB-1/github-issue", headers=james, json={"repo": REPO})
-    assert r.status_code == v1.status_code == 409 and "installed" in r.text, r.text   # no App on the repo's owner
+    assert r.status_code == 409 and "installed" in r.text, r.text   # no App on the repo's owner
     assert c.post(f"{NEXT}/tasks/MB-99/github-issues", headers=james, json={}).status_code == 404
     assert c.post(f"{NEXT}/tasks/MB-1/github-issues", headers=james, json={"repo": "nope"}).status_code == 422
     assert c.post(f"{NEXT}/tasks/MB-1/github-issues", headers=env["mac"], json={}).status_code == 403   # a node

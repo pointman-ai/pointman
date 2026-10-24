@@ -1159,6 +1159,7 @@ mod tests {
             kind: "health.check".into(),
             params: json!({}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: Some("loupe".into()),
         };
         let out = h.perform(&cmd).await;
@@ -1191,7 +1192,8 @@ mod tests {
         assert_eq!(fake.pids(), [501]);
         // and a newer build out besides: its update quits the old one too
         fake.web.lock().unwrap().insert(appswap::FEED.into(), appswap::Fake::list("300"));
-        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_by: None };
+        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_at: None,
+                            created_by: None };
         let parts = h.perform(&cmd).await.result.unwrap()["parts"].as_array().unwrap().clone();
         assert_eq!(
             (parts[0]["needs"].clone(), parts[0]["latest"].clone()),

@@ -6,17 +6,29 @@ sealed control); core routes by what the node last said, and audits each drive w
 import json
 import threading
 import time
+from datetime import datetime, timezone
 
+from google.protobuf import json_format
+
+from messageboard.typed.panes import Layout, windows_dict
 from tests.test_board import call
-from tests.test_terminals import APP, NODE, core, next_of, pair_from, rows, sealed_key, stream  # noqa: F401  (core: a fixture)
+from tests.test_terminals import (APP, NODE, TERMS, core, next_of, pair_from, rows, sealed_key, shell,  # noqa: F401
+                                  stream, terminal)  # (core: a fixture)
 
 DRIVER_NODE = {**NODE, "kinds": [*NODE["kinds"], "terminal.drive"]}
 
 
+def layout(core) -> dict:
+    """GetPaneLayout's layout, its windows as core keeps them (typed/panes.py's windows_dict)."""
+    r = core["c"].get("/v1/workspaces/ws_1/layout", headers=core["james"])
+    assert r.status_code == 200, r.text
+    lay = r.json()["layout"]
+    return {**lay, "windows": windows_dict([json_format.ParseDict(w, Layout.Window()) for w in lay.get("windows", [])])}
+
+
 def layout_pane(core, n=0):
-    lay = core["c"].get("/v1/workspaces/ws_1/layout", headers=core["james"]).json()
     from messageboard.server import pane_agents
-    return [p for _, p in pane_agents.tree_panes(lay["windows"][0]["tabs"][0]["root"])][n]
+    return [p for _, p in pane_agents.tree_panes(layout(core)["windows"][0]["tabs"][0]["root"])][n]
 
 
 def open_shell(core, node, **over):
@@ -27,13 +39,11 @@ def open_shell(core, node, **over):
     assert pane["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "driver": "scene"}
     assert "ask" not in pane and len(pane["ref"]) >= 16          # no card, no tap (James, 1018 [7321])
     key, _ = sealed_key()
-    body = {"machine": "studio", "kind": "shell", "folder": "~/x", "cols": 80, "rows": 24, "sealed_key": key,
-            "driver": pane["terminal"]["driver"], "pane_ref": pane["ref"], **over}
-    r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=core["james"], json=body)
-    assert r.status_code == 201, r.text
+    body = shell(key, folder="~/x", driver={"handle": pane["terminal"]["driver"]}, paneRef=pane["ref"], **over)
+    tid = terminal(core["c"].post(TERMS, headers=core["james"], json=body))["id"]
     cmd = next_of(node, "command")
     assert cmd["kind"] == "terminal.open"
-    return r.json()["id"], cmd
+    return tid, cmd
 
 
 def tool(core, name, **args):
@@ -83,9 +93,8 @@ def test_an_agent_opens_a_shell_and_types_in_it_while_the_person_watches(core):
         # the same pane on another device sharing the layout: the first to open it holds it (the same app
         # opening it again closes its own first: test_terminals, ttyapp in thread 6653 [7836])
         key, _ = sealed_key()
-        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=pair_from(core["c"], core["james"], "Mac app"), json={
-            "machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key, "driver": "scene",
-            "pane_ref": layout_pane(core)["ref"]})
+        r = core["c"].post(TERMS, headers=pair_from(core["c"], core["james"], "Mac app"), json=shell(
+            key, driver={"handle": "scene"}, paneRef=layout_pane(core)["ref"]))
         assert r.status_code == 409 and "another of your devices" in r.text
     audit = [json.loads(r["detail"]) for r in rows(core, "SELECT detail FROM audit WHERE action = 'terminal.driven' ORDER BY id")]
     assert [a["op"] for a in audit] == ["send", "wait", "read"] and audit[0]["bytes"] == len("ls -la") + len("Enter")
@@ -125,15 +134,13 @@ def test_the_node_says_who_may_drive_and_core_routes_by_it(core):
 def test_a_driver_is_signed_with_the_open_and_only_a_shell_has_one(core):
     with stream(core["c"], core["mac"], DRIVER_NODE):
         key, _ = sealed_key()
-        base = {"machine": "studio", "cols": 80, "rows": 24, "sealed_key": key}
-        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=core["james"],
-                           json={**base, "kind": "session", "handle": "scene", "driver": "scene"})
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, kind="KIND_SESSION", agent={"handle": "scene"},
+                                                                    driver={"handle": "scene"}))
         assert r.status_code == 400 and "only a shell" in r.text
-        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=core["james"],
-                           json={**base, "kind": "shell", "driver": "nobody"})
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"handle": "nobody"}))
         assert r.status_code == 404
-        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=core["james"],
-                           json={**base, "kind": "shell", "driver": "scene", "driver_until": int(time.time()) + 9 * 3600})
+        later = datetime.fromtimestamp(int(time.time()) + 9 * 3600, timezone.utc).isoformat().replace("+00:00", "Z")
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"handle": "scene"}, driverUntil=later))
         assert r.status_code == 400 and "8 hours" in r.text
 
 
@@ -168,10 +175,10 @@ def test_an_agent_opens_a_shell_that_starts_a_program(core):
     for bad in ("nvim .\nrm -rf ~", "", "x" * 1025, 7):
         text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "command": bad})
         assert err and "shell: command, " in text, (bad, text)
-    lay = core["c"].get("/v1/workspaces/ws_1/layout", headers=core["james"]).json()
+    lay = layout(core)
     pane = lay["windows"][0]["tabs"][0]["root"]["pane"]
     for term in ({**pane["terminal"], "command": "ls\nrm"}, {"kind": "session", "handle": "scene", "command": "ls"}):
         tabs = [{"title": "x", "root": {"pane": {**pane, "terminal": term}}}]
-        r = core["c"].put("/v1/workspaces/ws_1/layout", headers=core["james"],
-                          json={"version": lay["version"], "windows": [{"tabs": tabs}]})
+        r = core["c"].patch("/v1/workspaces/ws_1/layout", headers=core["james"],
+                            json={"version": lay["version"], "windows": [{"tabs": tabs}]})
         assert r.status_code == 400 and "a terminal's command is a shell's" in r.text, r.text

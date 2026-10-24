@@ -4,7 +4,7 @@ own app; anyone in the thread reads a question."""
 
 from tests.test_terminals import NODE, OPTIONS, ask, core, next_of, sealed_key, stream  # noqa: F401  (core: a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def test_a_question_answered_through_the_typed_routes(core):  # noqa: F811

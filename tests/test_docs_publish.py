@@ -50,9 +50,9 @@ def test_through_githubs_webhook(env, monkeypatch):  # noqa: F811
 def test_core_keeps_each_page_and_lists_them(env):  # noqa: F811
     c, mac = env["client"], env["mac"]
     james = app_token(env["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/docs/publish", headers=james)
-    assert r.status_code == 202
-    rid = int(r.json()["job"].removeprefix("job_"))
+    r = c.post("/v1/workspaces/ws_1/docs:publish", json={}, headers=james)
+    assert r.status_code == 200, r.text
+    rid = int(r.json()["job"]["value"].removeprefix("job_"))
     job = c.post("/api/requests/claim", json={"kinds": ["docs.publish"], "machine": "studio"}, headers=mac).json()
     assert job["id"] == rid and job["params"]["commit"] == "main" and job["params"]["person"] == "james"
     pages = [{"name": "index", "title": "Pointman developer docs", "source": None, "sha": "1",
@@ -63,15 +63,15 @@ def test_core_keeps_each_page_and_lists_them(env):  # noqa: F811
              {"name": "../evil", "url": "https://x"}, {"name": "bad", "url": "javascript:alert(1)"}]
     c.patch(f"/api/requests/{rid}", json={"status": "done", "message": "Published 2 of 2",
                                           "result": {"commit": SHA, "pages": pages}}, headers=mac)
-    got = c.get("/v1/workspaces/ws_1/docs", headers=james).json()
+    got = c.get("/v1/workspaces/ws_1/docs", headers=james).json()["docs"]
     assert [d["name"] for d in got] == ["index", "extensions"]
     ext = got[1]
-    assert ext["github_url"] == "https://github.com/pointman-ai/pointman/blob/main/docs/dev/extensions.md"
-    assert ext["page_url"] == "https://spacesheep.dev/@james/message-board-extensions" and ext["commit"] == SHA
+    assert ext["githubUrl"] == "https://github.com/pointman-ai/pointman/blob/main/docs/dev/extensions.md"
+    assert ext["pageUrl"] == "https://spacesheep.dev/@james/message-board-extensions" and ext["commit"] == SHA
     # the next publish knows what's there, so the node redeploys only what changed
-    r = c.post("/v1/workspaces/ws_1/docs/publish", headers=james)
+    r = c.post("/v1/workspaces/ws_1/docs:publish", json={}, headers=james)
     nxt = c.post("/api/requests/claim", json={"kinds": ["docs.publish"], "machine": "studio"}, headers=mac).json()
-    assert nxt["params"]["pages"]["extensions"] == {"url": ext["page_url"], "space": "u2", "sha": "2"}
+    assert nxt["params"]["pages"]["extensions"] == {"url": ext["pageUrl"], "space": "u2", "sha": "2"}
 
 
 def test_guests_cant_publish(env):  # noqa: F811
@@ -81,5 +81,5 @@ def test_guests_cant_publish(env):  # noqa: F811
         conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = ?", (scene,))
     finally:
         conn.close()
-    r = env["client"].post("/v1/workspaces/ws_1/docs/publish", headers=app_token(env["data"], "scene", "x"))
-    assert r.status_code == 403
+    r = env["client"].post("/v1/workspaces/ws_1/docs:publish", json={}, headers=app_token(env["data"], "scene", "x"))
+    assert r.status_code == 403, r.text

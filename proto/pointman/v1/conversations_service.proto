@@ -130,8 +130,9 @@ message GetChannelRequest {
 }
 message CreateChannelRequest {
   WorkspaceId workspace = 1;
-  // Its name, without the #: lower case, dashes for spaces.
-  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
+  // look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
+  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
   // What it's for, in a line.
   optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
 }
@@ -139,8 +140,9 @@ message UpdateChannelRequest {
   WorkspaceId workspace = 1;
   // The channel.
   ChannelId channel = 2 [(buf.validate.field).required = true];
-  // Its new name, without the #: lower case, dashes for spaces.
-  string name = 3 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
+  // look-dev), then letters, numbers, - and _, up to 64.
+  string name = 3 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
 }
 message DeleteChannelRequest {
   WorkspaceId workspace = 1;

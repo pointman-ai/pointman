@@ -48,8 +48,9 @@ def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
                                                     "mime": "image/png"}], post={"request_id": req["id"]})
     a = c.get(f"/api/assets/{out['asset_id']}", headers=james).json()
     assert a["versions"][0]["meta"]["link"]["label"] == "Open in Claude"
-    v1 = c.get(f"/v1/workspaces/ws_1/files/file_{out['asset_id']}", headers=app_token(env["data"], "james", "x")).json()
-    assert v1["latest"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
+    r = c.get(f"/v1/workspaces/ws_1/files/file_{out['asset_id']}", headers=app_token(env["data"], "james", "x"))
+    assert r.status_code == 200, r.text
+    assert r.json()["file"]["latest"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
     text, _ = call(c, scene, "get_asset", asset_id=out["asset_id"])
     assert "Open in Claude: https://claude.ai/design/p/0f3c" in text
 
@@ -77,8 +78,9 @@ def test_no_one_is_marked_as_making_designs(env):  # noqa: F811
     members = {m["handle"]: m for m in c.get("/api/members", headers=james).json()}
     assert "designs" not in members["editor"]
     assert "designs" not in c.get("/api/members/editor/profile", headers=james).json()["member"]
-    v1 = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members",
-                                        headers=app_token(env["data"], "james", "x")).json()}
-    assert "designs" not in v1["editor"]
+    r = c.get("/v1/workspaces/ws_1/members", headers=app_token(env["data"], "james", "x"))
+    assert r.status_code == 200, r.text
+    typed = {m["handle"]: m for m in r.json()["members"]}
+    assert "editor" in typed and "design" not in str(typed["editor"]).lower()
     text, _ = call(c, scene, "who_is_available")
     assert "can make designs" not in text

@@ -7,7 +7,7 @@ import json
 from messageboard.server import db
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def test_a_sync_through_the_typed_routes(env):  # noqa: F811
@@ -32,8 +32,6 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     assert first["syncs"] == [again.json()["sync"]] and first["page"]["next"] == again.json()["sync"]["id"]["value"]
     rest = c.get(f"{NEXT}/syncs", headers=james, params={"after": first["page"]["next"]}).json()
     assert rest["syncs"] == [sync] and "page" not in rest
-    assert [s["id"] for s in c.get("/v1/workspaces/ws_1/syncs", headers=james).json()] == \
-        [s["id"]["value"] for s in listed["syncs"]]
 
     assert c.delete(f"{NEXT}/syncs/{sync['id']['value']}", headers=james).status_code == 200
     assert [s["id"] for s in c.get(f"{NEXT}/syncs", headers=james).json()["syncs"]] == [again.json()["sync"]["id"]]

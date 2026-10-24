@@ -18,8 +18,10 @@ W = "/v1/workspaces/ws_1"
 
 
 def alerts(c, h) -> dict[str, tuple[str, bool]]:
-    """Each inbox post's id: (why it's there, whether it notifies)."""
-    return {i["post"]["id"]: (i["why"], i["alert"]) for i in c.get(f"{W}/inbox", headers=h).json()["items"]}
+    """Each inbox post's id (ListInbox's): (why it's there, whether it notifies)."""
+    r = c.get(f"{W}/inbox", headers=h)
+    assert r.status_code == 200, r.text
+    return {i["post"]["id"]["value"]: (i["why"], i.get("alert", False)) for i in r.json().get("items", [])}
 
 
 def sent_to(env, monkeypatch) -> list[dict]:
@@ -41,8 +43,8 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     more = say(c, scene, t["id"], "and the rim light", side_of=q["id"])
     mention = say(c, scene, t["id"], "@james can you check the cut?")
     called = say(c, scene, t["id"], "@james done, see above", reply_to=first(t))   # a reply that mentions him
-    dm = c.post(f"{W}/dms", json={"with": ["james"]}, headers=scene).json()
-    dm_thread = c.post(f"{W}/channels/{dm['id']}/threads", json={"title": "hi", "text": "a word"}, headers=scene).json()
+    dm = c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene).json()["channel"]
+    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
     text, err = call(c, scene, "post_message", text="please approve the deploy", thread_id=n(first(t)), needs=["james"])
     assert not err, text
     needed = f"post_{text.split('[')[1].split(']')[0]}"
@@ -52,12 +54,13 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     decision = f"post_{text.split('[')[1].split(']')[0]}"
 
     assert alerts(c, james) == {
-        reply["id"]: ("reply", False), side["id"]: ("reply", False), more["id"]: ("side", False),
-        mention["id"]: ("mention", True), called["id"]: ("mention", True), first(dm_thread): ("dm", True),
-        needed: ("needs", True), decision: ("needs", True)}
+        reply["id"]["value"]: ("WHY_REPLY", False), side["id"]["value"]: ("WHY_REPLY", False),
+        more["id"]["value"]: ("WHY_SIDE", False), mention["id"]["value"]: ("WHY_MENTION", True),
+        called["id"]["value"]: ("WHY_MENTION", True), first(dm_thread): ("WHY_DM", True),
+        needed: ("WHY_NEEDS", True), decision: ("WHY_NEEDS", True)}
     # his own posts never notify him, and a plain post in his thread isn't in his inbox at all
     plain = say(c, scene, t["id"], "a plain post in james's thread")
-    assert plain["id"] not in alerts(c, james) and q["id"] not in alerts(c, james)
+    assert plain["id"]["value"] not in alerts(c, james) and q["id"]["value"] not in alerts(c, james)
 
 
 def test_everything_in_needs_you_notifies(env):  # noqa: F811
@@ -76,8 +79,8 @@ def test_everything_in_needs_you_notifies(env):  # noqa: F811
         decisions.attach(conn, n(asked["id"]), ["SDXL", "FLUX"], 2)
     finally:
         conn.close()
-    needs = [x["post"]["id"] for x in c.get(f"{W}/needs-you", headers=james).json()]
-    assert {asked["id"], question["id"], request["id"]} <= set(needs) and len(needs) == 4
+    needs = [x["post"]["id"]["value"] for x in c.get(f"{W}/needsYou", headers=james).json().get("items", [])]
+    assert {asked["id"]["value"], question["id"]["value"], request["id"]["value"]} <= set(needs) and len(needs) == 4
     got = alerts(c, james)
     assert all(got[p][1] for p in needs), {p: got.get(p) for p in needs}
 
@@ -95,13 +98,15 @@ def test_a_record_notifies_while_its_blocked_on_you_or_failed(env):  # noqa: F81
                   {**base, "id": "studio/sessions/editor/error", "state": "error", "title": "it failed"},
                   {**base, "id": "studio/checks/render", "state": "done", "title": "cargo build"},
                   {**base, "id": "studio/checks/shell", "state": "working"}).status_code == 200
-    assert {r["id"]: r["alert"] for r in mine(env)} == {
+    assert {r["id"]["value"]: r.get("alert", False) for r in mine(env)} == {
         "studio/sessions/scene/auth": True, "studio/sessions/scene/permission": True,
         "studio/sessions/editor/error": True, "studio/checks/render": False}
     # the event carries the same
-    items = env["client"].get(f"{W}/events", params={"after": since, "limit": 500}, headers=env["james"]).json()["items"]
-    [last] = [e for e in items if e["type"] == "needs_you.changed"][-1:]
-    assert {r["id"]: r["alert"] for r in last["needs_records"]}["studio/checks/render"] is False
+    r = env["client"].get(f"{W}/events", params={"after": since, "limit": 500}, headers=env["james"])
+    assert r.status_code == 200, r.text
+    [last] = [e["needsYouChanged"] for e in r.json().get("events", []) if "needsYouChanged" in e][-1:]
+    records = {x["id"]["value"]: x.get("alert", False) for x in last.get("records", [])}
+    assert records["studio/checks/render"] is False and records["studio/sessions/scene/auth"] is True
 
 
 def test_a_file_shared_and_a_job_ending_push_nobody(env, monkeypatch):  # noqa: F811
@@ -135,7 +140,7 @@ def test_a_machines_new_key_pushes_its_owner_only(env, monkeypatch):  # noqa: F8
     finally:
         conn.close()
     assert [(s["title"], s["member_id"]) for s in sent] == [("Approve studio?", owner)]
-    assert c.get(f"{W}/inbox", headers=env["james"]).json()["items"][0]["alert"]       # and the DM about it notifies
+    assert c.get(f"{W}/inbox", headers=env["james"]).json()["items"][0]["alert"] is True   # the DM about it notifies
 
 
 def test_a_push_is_one_persons_devices(env, monkeypatch):  # noqa: F811
@@ -144,8 +149,9 @@ def test_a_push_is_one_persons_devices(env, monkeypatch):  # noqa: F811
     data = env["data"]
     ada = make_token(data, "ada", "member", "human")
     for h, token in ((env["james"], "aaaa1111"), (ada, "bbbb2222")):
-        assert env["client"].post("/v1/me/push", json={"token": token, "environment": "development"},
-                                  headers=h).status_code == 200
+        r = env["client"].post("/v1/me/pushTokens", headers=h, json={
+            "pushToken": {"token": token, "environment": "ENVIRONMENT_DEVELOPMENT"}})
+        assert r.status_code == 201, r.text
     conn = db.connect(data / "board.db")
     try:
         james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]

@@ -7,20 +7,27 @@ from messageboard.server import db, vault
 from tests import sealing
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_projects import member, ok
 
-RUN = "/v1/workspaces/ws_1/commands/run"
+BASE = "/v1/workspaces/ws_1"
 
 
 def run(c, who, text):
-    return c.post(RUN, json={"text": text}, headers=who)
+    """RunCommand: the line's command (after its /) and the rest of it."""
+    name, _, args = text.removeprefix("/").partition(" ")
+    return c.post(f"{BASE}/commands/{name}:run", json={"args": args}, headers=who)
+
+
+def commands(c, who) -> dict:
+    return {x["name"]: x for x in ok(c.get(f"{BASE}/commands", headers=who))["commands"]}
 
 
 def test_the_menu_shows_them_to_owners_and_admins(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    mine = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
-    assert {"member", "token", "machine", "pair"} <= set(mine) and all(mine[n]["private"] for n in ("member", "pair"))
-    assert not mine["spawn"]["private"]
-    theirs = {x["name"] for x in c.get("/v1/workspaces/ws_1/commands", headers=scene).json()}
+    mine = commands(c, james)
+    assert {"member", "token", "machine", "pair"} <= set(mine) and all(mine[n].get("private") for n in ("member", "pair"))
+    assert not mine["spawn"].get("private")
+    theirs = set(commands(c, scene))
     assert not {"member", "token", "machine", "pair"} & theirs
 
 
@@ -57,9 +64,9 @@ def test_owners_run_them_privately_as_themselves(env):  # noqa: F811
     new = [r["body"] for r in conn.execute("SELECT body FROM messages ORDER BY id OFFSET ?", (posts,)).fetchall()]
     assert len(new) == 1 and new[0].startswith("🔑 **studio** wants to join the vault") and \
         f"/machine approve studio {fp}" in new[0]
-    actions = [(a["action"], a["by"]) for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]]
+    actions = [(a["action"], a.get("by")) for a in ok(c.get(f"{BASE}/auditEvents", headers=james))["auditEvents"]]
     for action in ("token.create", "token.revoke", "member.tokens_revoked", "machine.approve", "machine.reject"):
-        assert (action, "james") in actions, action
+        assert (action, {"value": member(env, "james")}) in actions, action
 
 
 def test_only_owners_and_admins_from_an_app(env):  # noqa: F811
@@ -67,5 +74,6 @@ def test_only_owners_and_admins_from_an_app(env):  # noqa: F811
     olive = make_token(env["data"], "olive", "member", "human")
     for who in (env["scene"], env["mac"], olive):
         assert run(c, who, "/token create sneaky admin").status_code == 403, who
-    for bad in ("/nonsense", "member list", "/member frob x", '/member add "unclosed'):
+    for bad in ("/nonsense", "/member frob x", '/member add "unclosed'):
         assert run(c, james, bad).status_code == 400, bad
+    assert run(c, james, "/Member list").status_code == 422                 # (a command's name: lowercase)

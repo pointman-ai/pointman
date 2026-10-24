@@ -129,3 +129,16 @@ def test_a_chart_spec_round_trips_in_its_checked_form():
 def test_the_handles_blocks_name():
     blocks = [d for d, _ in KINDS]
     assert handles(blocks) == {"cairn", "james"}
+
+
+def test_a_list_without_a_style_and_a_chart_without_a_palette_read_as_the_defaults():
+    """What a typed client leaves unset reads as the apps' defaults: a list's rows, and a line (or any chart but a
+    stat or table) in the categorical palette (typesmcp, thread 20439 [20687]): neither a bare error nor a refusal."""
+    listed = json_format.ParseDict({"list": {"items": [{"id": "a", "title": "PR 42"}]}}, blocks_pb2.Block())
+    assert block_dict(listed) == {"type": "list", "items": [{"id": "a", "title": "PR 42"}]}
+    line = json_format.ParseDict({"chart": {
+        "type": "TYPE_LINE", "title": "Loss", "data": {"columns": ["step", "loss"], "rows": [[0, 2.3], [1, 1.9]]},
+        "encoding": {"x": {"field": "step", "type": "FIELD_TYPE_QUANTITATIVE"},
+                     "y": {"field": "loss", "type": "FIELD_TYPE_QUANTITATIVE"}}}}, blocks_pb2.Block())
+    d = block_dict(line)
+    assert d["type"] == "chart" and d["spec"]["palette"] == "categorical" and d["spec"]["type"] == "line"

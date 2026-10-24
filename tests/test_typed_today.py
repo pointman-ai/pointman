@@ -3,6 +3,7 @@ under /next until the switch, answer as today's /v1 does underneath, in protobuf
 history's days paged by day, Today's sections as blocks.proto's families with their names and the members their cards
 show, and inputs back. Both are a person's: an agent gets none of them."""
 
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -12,7 +13,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_today import TZ, make_person, seeded, set_times
 
-NEXT = "/next/v1"
+NEXT = "/v1"
 TODAY = f"{NEXT}/workspaces/ws_1/today"
 
 
@@ -44,9 +45,8 @@ def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     b = create(c, james, "Review the apps' half", link="messageboard://thread/7945?post=7958")
     d = create(c, james, "Tell scene", after={"value": a["id"]["value"]})
     assert texts(todos(c, james)["open"]) == ["Write the contract", "Tell scene", "Review the apps' half"]
-    # the same todos through today's /v1: one list, the same ids
-    assert [t["id"] for t in c.get("/v1/me/todos", headers=james, params=TZ).json()["open"]] == \
-        [a["id"]["value"], d["id"]["value"], b["id"]["value"]]
+    # one list, the same ids
+    assert [t["id"] for t in todos(c, james)["open"]] == [a["id"], d["id"], b["id"]]
     assert todos(c, james)["day"] == ymd(datetime.now(ZoneInfo("Europe/London")).date())
 
     path = f"{NEXT}/me/todos/{b['id']['value']}"
@@ -84,15 +84,17 @@ def test_a_past_day_and_the_historys_days_paged(env):  # noqa: F811
     assert then["day"] == ymd(yesterday)
     assert texts(then["open"]) == ["Write the contract"] and texts(then["done"]) == ["Ship the core half"]
 
-    v1 = c.get("/v1/me/todos/days", headers=james, params=TZ).json()
+    # the history's days count both, newest first, leaving out days with neither
+    two_ago = (now - timedelta(days=2)).date()
     r = c.get(f"{NEXT}/me/todoDays", headers=james, params={**TZ, "limit": 2})
     assert r.status_code == 200, r.text
     page = r.json()
     assert [(d["day"], d.get("done", 0), d.get("open", 0)) for d in page["todoDays"]] == \
-        [(ymd(datetime.fromisoformat(d["day"])), d["done"], d["open"]) for d in v1[:2]]
-    assert page["page"]["next"] == v1[1]["day"]
+        [(ymd(now.date()), 0, 1), (ymd(yesterday), 1, 1)]
+    assert page["page"]["next"] == yesterday.isoformat()
     rest = c.get(f"{NEXT}/me/todoDays", headers=james, params={**TZ, "after": page["page"]["next"]}).json()
-    assert [d["day"] for d in rest["todoDays"]] == [ymd(datetime.fromisoformat(d["day"])) for d in v1[2:]]
+    assert [(d["day"], d.get("done", 0), d.get("open", 0)) for d in rest["todoDays"]] == \
+        [(ymd(two_ago), 0, 2), (ymd(before), 0, 2)]
     assert "next" not in rest.get("page", {})                   # the last page
     assert c.get(f"{NEXT}/me/todoDays", headers=james, params={**TZ, "limit": 367}).status_code == 422
 
@@ -136,18 +138,18 @@ def by_name(blocks) -> dict:
 
 
 def test_today_through_the_typed_routes(env):  # noqa: F811
-    """Each of core's sections as blocks.proto's families, named as Today names them, with what /v1 has of them."""
+    """Each of core's sections as blocks.proto's families, named as Today names them."""
     c, james = env["client"], env["james"]
     s = seeded(env)
     create(c, james, "Pick the model")
     r = c.get(TODAY, headers=james, params=TZ)
     assert r.status_code == 200, r.text
     out = r.json()
-    today, v1 = out["today"], c.get("/v1/workspaces/ws_1/today", headers=james, params=TZ).json()
+    today = out["today"]
     assert [x["id"] for x in today["sections"]] == ["rings", "needs_you", "todos", "done"]
     assert [x.get("title") for x in today["sections"]] == [None, "Waiting on you", "Todos", "Done today"]
-    assert today["version"] == {"value": f"evt_{v1['version']}"}
-    assert today["day"] == ymd(datetime.fromisoformat(v1["day"]))
+    assert re.fullmatch(r"evt_\d+", today["version"]["value"])   # the newest event it's made from
+    assert today["day"] == ymd(datetime.now(ZoneInfo(TZ["tz"])).date())
     members = {m["handle"]: m for m in out["linked"]["members"]}
     scene, james_id = members["scene"], members["james"]
     assert scene["kind"] == "KIND_AGENT" and scene["id"]["value"].startswith("mem_")
@@ -218,8 +220,9 @@ def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
 
 def test_your_order_the_sections_asked_for_and_those_you_could_add(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {
         "app.today.sections": ["todos", "done", "pinned"]}})
+    assert r.status_code == 200, r.text
     got = c.get(TODAY, headers=james, params={**TZ, "sections": ["done", "rings", "pinned"]})
     assert got.status_code == 200, got.text
     assert [x["id"] for x in got.json()["today"]["sections"]] == ["done", "pinned"]   # in your order, only yours
@@ -287,8 +290,9 @@ def test_an_extensions_section_is_the_pane_it_opens(core):  # noqa: F811
     reviews = {"id": "reviews", "title": "Reviews", "pane": "view", "target": {"url": "https://github.com/x"}}
     report = {"id": "github", "version": "0.1.0", "state": "running", "today": [reviews]}
     with stream(c, core["mac"], {**NODE, "extensions": [report]}):
-        c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+        r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {
             "app.today.sections": ["ext:github/reviews", "todos"]}})
+        assert r.status_code == 200, r.text
         r = c.get(TODAY, headers=james, params={**TZ, "available": "1"})
         assert r.status_code == 200, r.text
         out = r.json()
@@ -298,8 +302,8 @@ def test_an_extensions_section_is_the_pane_it_opens(core):  # noqa: F811
 
 
 def test_the_typed_today_doors(env):  # noqa: F811
-    """Each call's path and method, as /next/openapi.json gives them from the doors."""
-    d = env["client"].get("/next/openapi.json").json()["paths"]
+    """Each call's path and method, as /v1/openapi.json gives them from the doors."""
+    d = env["client"].get("/v1/openapi.json").json()["paths"]
     assert set(d["/v1/me/todos"]) == {"get", "post"} and set(d["/v1/me/todos/{todo}"]) == {"patch", "delete"}
     assert set(d["/v1/me/todoDays"]) == {"get"} and set(d["/v1/workspaces/{workspace}/today"]) == {"get"}
     assert set(d["/v1/workspaces/{workspace}/today/sections/{today_section}:input"]) == {"post"}

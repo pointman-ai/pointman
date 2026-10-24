@@ -17,23 +17,52 @@ def iso(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def ok(r, status: int = 200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
 def general(c, headers) -> str:
-    return next(ch["id"] for ch in c.get(f"{BASE}/channels", headers=headers).json() if ch["name"] == "general")
+    """#general's id (ch_1)."""
+    return next(ch["id"]["value"] for ch in ok(c.get(f"{BASE}/channels", headers=headers))["channels"]
+                if ch.get("name") == "general")
+
+
+def words(text: str) -> list[dict]:
+    return [{"text": {"markdown": text}}]
+
+
+def new_thread(c, headers, title: str, text: str, channel: str | None = None) -> dict:
+    """A thread in `channel` (#general unless given), started with these words: CreateThread's thread."""
+    body = {"channel": {"value": channel or general(c, headers)}, "title": title, "blocks": words(text)}
+    return ok(c.post(f"{BASE}/threads", json=body, headers=headers), 201)["thread"]
+
+
+def new_post(c, headers, thread: str, text: str) -> dict:
+    """A reply in the thread (thr_12): CreatePost's post."""
+    body = {"thread": {"value": thread}, "blocks": words(text)}
+    return ok(c.post(f"{BASE}/posts", json=body, headers=headers), 201)["post"]
+
+
+def new_task(c, headers, title: str, project: str = "MB") -> dict:
+    body = {"project": {"key": project}, "task": {"work": {"title": title}}}
+    return ok(c.post(f"{BASE}/tasks", json=body, headers=headers), 201)["task"]
 
 
 def seeded(env) -> dict:
-    """A thread that mentions james, a decision for him, a run going on and a task done."""
+    """A thread that mentions james, a decision for him, a run going on and a task done: each by its id (thr_12,
+    post_34, task_5), the post with when it was made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = c.post(f"{BASE}/channels/{general(c, james)}/threads", json={"title": "Relight", "text": "go @scene"},
-               headers=james).json()
-    asked = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james which model?"}, headers=scene).json()
+    t = new_thread(c, james, "Relight", "go @scene")["id"]["value"]
+    asked = new_post(c, scene, t, "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
-    decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
-    run = open_run(env["data"], "scene", int(t["id"][4:]), "s1")
-    c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    task = c.post(f"{BASE}/items", json={"level": "task", "title": "Launch", "parent": "MB"}, headers=james).json()
-    return {"thread": t, "asked": asked, "run": run, "task": task, "conn": conn}
+    decisions.attach(conn, int(asked["id"]["value"][5:]), ["SDXL", "FLUX"], 2)
+    run = open_run(env["data"], "scene", int(t[4:]), "s1")
+    ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
+    task = new_task(c, james, "Launch")
+    return {"thread": {"id": t}, "asked": {"id": asked["id"]["value"], "created_at": asked["createdAt"]}, "run": run,
+            "task": {"id": task["id"]["value"], "ref": task["ref"]}, "conn": conn}
 
 
 def without(d: dict, *keys) -> dict:
@@ -43,43 +72,46 @@ def without(d: dict, *keys) -> dict:
 def test_each_part_is_its_own_routes_answer(env):
     c, james = env["client"], env["james"]
     s = seeded(env)
-    before = c.get(f"{BASE}/events", headers=james).json()["next"]
-    r = c.get(f"{BASE}/launch", headers=james)
-    assert r.status_code == 200, r.text
-    out = r.json()
-    assert out["errors"] == {}
+    before = ok(c.get(f"{BASE}/events", headers=james))["next"]["value"]
+    out = ok(c.get(f"{BASE}/launch", headers=james))["launch"]
+    assert "errors" not in out, out.get("errors")
     # the newest event when it was read (core's own, like needs_you.changed, can follow at any moment)
-    after = c.get(f"{BASE}/events", headers=james).json()["next"]
-    assert int(before[4:]) <= int(out["cursor"][4:]) <= int(after[4:])
-    same = {"me": "/v1/me", "agents": f"{BASE}/agents", "channels": f"{BASE}/channels",
-            "needs_you": f"{BASE}/needs-you", "nodes": f"{BASE}/nodes", "machine_keys": f"{BASE}/machines",
-            "config": "/v1/me/config", "layout": f"{BASE}/layout", "docs": f"{BASE}/docs",
-            "extensions": f"{BASE}/extensions", "projects": f"{BASE}/projects",
-            "runs": f"{BASE}/runs?active=true&limit=100", "inbox": f"{BASE}/inbox?limit=100"}
-    for part, route in same.items():
-        assert out[part] == c.get(route, headers=james).json(), part
+    after = ok(c.get(f"{BASE}/events", headers=james))["next"]["value"]
+    assert int(before[4:]) <= int(out["cursor"]["value"][4:]) <= int(after[4:])
+    same = {"me": ("/v1/me", {}), "agents": (f"{BASE}/agents", {"limit": 200}), "channels": (f"{BASE}/channels", {}),
+            "needsYou": (f"{BASE}/needsYou", {}), "nodes": (f"{BASE}/nodes", {"limit": 200}),
+            "machines": (f"{BASE}/machines", {"limit": 200}), "config": ("/v1/me/config", {}),
+            "layout": (f"{BASE}/layout", {}), "docs": (f"{BASE}/docs", {}),
+            "extensions": (f"{BASE}/extensions", {"limit": 200}), "projects": (f"{BASE}/projects", {}),
+            "runs": (f"{BASE}/runs", {"active": "true", "limit": 100}), "inbox": (f"{BASE}/inbox", {"limit": 100})}
+    for part, (route, params) in same.items():
+        assert out[part] == ok(c.get(route, params=params, headers=james)), part
     # (who was seen last moves with each request)
-    assert [without(m, "last_seen_at") for m in out["members"]] == \
-        [without(m, "last_seen_at") for m in c.get(f"{BASE}/members", headers=james).json()]
-    assert without(out["status"], "time") == without(c.get(f"{BASE}/status", headers=james).json(), "time")
-    assert out["themes"] == {"version": c.get("/v1/me/themes", headers=james).json()["version"]}
-    assert out["closed"] is None                          # (only with `since`)
+    members = ok(c.get(f"{BASE}/members", params={"limit": 500}, headers=james))
+    assert [without(m, "lastSeenAt") for m in out["members"]["members"]] == \
+        [without(m, "lastSeenAt") for m in members["members"]]
+    status = ok(c.get(f"{BASE}/status", headers=james))["workspaceStatus"]
+    assert without(out["status"]["workspaceStatus"], "time") == without(status, "time")
+    assert out["themesVersion"] == ok(c.get("/v1/me/themes", headers=james)).get("version", 0)
+    assert "closed" not in out and "today" not in out     # (only with `since`, and `tz`)
     # what each part holds, so a part answering empty can't pass
-    assert out["me"]["handle"] == "james" and {m["handle"] for m in out["members"]} >= {"james", "scene"}
-    assert out["needs_you"][0]["post"]["id"] == s["asked"]["id"]
-    assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
-    assert [x["id"] for x in out["runs"]["items"]] == [f"run_{s['run']}"]
-    assert "general" in {ch["name"] for ch in out["channels"]} and out["projects"][0]["key"] == "MB"
+    assert out["me"]["me"]["handle"] == "james"
+    assert {m["handle"] for m in out["members"]["members"]} >= {"james", "scene"}
+    assert out["needsYou"]["items"][0]["post"]["id"] == {"value": s["asked"]["id"]}
+    assert out["inbox"]["items"][0]["post"]["id"] == {"value": s["asked"]["id"]}
+    assert [x["id"] for x in out["runs"]["runs"]] == [{"value": f"run_{s['run']}"}]
+    assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
+    assert out["projects"]["projects"][0]["key"] == "MB"
 
 
 def test_only_some_parts(env):
     c, james = env["client"], env["james"]
     seeded(env)
-    out = c.get(f"{BASE}/launch", params={"only": "me, channels"}, headers=james).json()
-    assert out["me"]["handle"] == "james" and out["channels"] and out["cursor"].startswith("evt_")
-    assert all(v is None for k, v in out.items() if k not in ("me", "channels", "cursor", "errors"))
-    r = c.get(f"{BASE}/launch", params={"only": "me,everything"}, headers=james)
-    assert r.status_code == 400 and "everything?" in r.json()["error"]["message"]
+    out = ok(c.get(f"{BASE}/launch", params=[("only", "me"), ("only", "channels")], headers=james))["launch"]
+    assert out["me"]["me"]["handle"] == "james" and out["channels"]["channels"]
+    assert out["cursor"]["value"].startswith("evt_") and set(out) == {"me", "channels", "cursor"}
+    r = c.get(f"{BASE}/launch", params=[("only", "me"), ("only", "everything")], headers=james)
+    assert r.status_code == 400 and "everything" in r.json()["error"]["message"], r.text
     assert c.get(f"{BASE}/launch", params={"since": "yesterday"}, headers=james).status_code == 400
 
 
@@ -96,47 +128,49 @@ def test_since_sets_runs_inbox_and_closed(env):
     conn.execute("UPDATE agent_runs SET status = 'done', started_at = ?, finished_at = ? WHERE id = ?",
                  (midnight - 600, midnight + 60, done))
     # a post for james from before midnight and one after
-    before = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james last night"}, headers=scene).json()
-    conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (midnight - 60, int(before["id"][5:])))
-    after = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james this morning"}, headers=scene).json()
+    before = new_post(c, scene, t["id"], "@james last night")["id"]
+    conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (midnight - 60, int(before["value"][5:])))
+    after = new_post(c, scene, t["id"], "@james this morning")["id"]
     # tasks done before and after midnight, one dropped after it, one still open (seeded)
-    tasks = [c.post(f"{BASE}/items", json={"level": "task", "title": f"Task {n}", "parent": "MB"},
-                    headers=james).json() for n in range(3)]
+    tasks = [new_task(c, james, f"Task {n}") for n in range(3)]
     for task, category, at in zip(tasks, ("done", "done", "dropped"), (midnight - 60, midnight + 60, midnight + 90)):
-        conn.execute("UPDATE items SET category = ?, closed_at = ? WHERE id = ?", (category, at, int(task["id"][5:])))
+        conn.execute("UPDATE items SET category = ?, closed_at = ? WHERE id = ?",
+                     (category, at, int(task["id"]["value"][5:])))
 
-    out = c.get(f"{BASE}/launch", params={"since": iso(midnight)}, headers=james).json()
-    assert out["errors"] == {}
-    assert {x["id"] for x in out["runs"]["items"]} == {f"run_{s['run']}", f"run_{done}"}
-    assert out["runs"] == c.get(f"{BASE}/runs", params={"since": iso(midnight), "limit": 100}, headers=james).json()
+    out = ok(c.get(f"{BASE}/launch", params={"since": iso(midnight)}, headers=james))["launch"]
+    assert "errors" not in out, out["errors"]
+    assert {x["id"]["value"] for x in out["runs"]["runs"]} == {f"run_{s['run']}", f"run_{done}"}
+    assert out["runs"] == ok(c.get(f"{BASE}/runs", params={"since": iso(midnight), "limit": 100}, headers=james))
     inbox = [x["post"]["id"] for x in out["inbox"]["items"]]
-    assert after["id"] in inbox and s["asked"]["id"] in inbox and before["id"] not in inbox
-    assert out["inbox"] == c.get(f"{BASE}/inbox", params={"since": iso(midnight), "limit": 200}, headers=james).json()
-    assert [x["id"] for x in out["closed"]["items"]] == [tasks[1]["id"]]
-    assert out["closed"] == c.get(f"{BASE}/items", params={"level": "task", "category": "done", "limit": 500,
-                                                           "closed_since": iso(midnight)}, headers=james).json()
+    assert after in inbox and {"value": s["asked"]["id"]} in inbox and before not in inbox
+    assert out["inbox"] == ok(c.get(f"{BASE}/inbox", params={"since": iso(midnight), "limit": 200}, headers=james))
+    assert [x["id"] for x in out["closed"]["tasks"]] == [tasks[1]["id"]]
+    assert out["closed"] == ok(c.get(f"{BASE}/tasks", params={"category": "CATEGORY_DONE", "limit": 500,
+                                                             "closedSince": iso(midnight)}, headers=james))
 
 
 def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     c, james = env["client"], env["james"]
     seeded(env)
 
-    def broken(*_):
+    def broken(*_, **__):
         raise RuntimeError("the disk is on fire")
 
     monkeypatch.setattr(people, "status", broken)
-    out = c.get(f"{BASE}/launch", headers=james).json()
-    assert out["status"] is None and out["errors"] == {"status": "couldn't be read (RuntimeError)"}
-    assert out["me"]["handle"] == "james" and out["channels"] and out["nodes"] is not None
+    out = ok(c.get(f"{BASE}/launch", headers=james))["launch"]
+    assert "status" not in out
+    assert out["errors"] == [{"part": "PART_STATUS", "message": "couldn't be read (RuntimeError)"}]
+    assert out["me"]["me"]["handle"] == "james" and out["channels"]["channels"] and "nodes" in out
     # an agent's token: what only a person's app reads is refused, and the rest comes
-    agent = c.get(f"{BASE}/launch", headers=env["scene"]).json()
-    assert set(agent["errors"]) == {"status", "machine_keys", "config", "themes", "layout"}
-    assert agent["errors"]["config"] == "this needs an app signed in as a person"
-    assert agent["me"]["handle"] == "scene" and agent["channels"]
+    agent = ok(c.get(f"{BASE}/launch", headers=env["scene"]))["launch"]
+    refused = {e["part"]: e["message"] for e in agent["errors"]}
+    assert set(refused) == {"PART_STATUS", "PART_MACHINES", "PART_CONFIG", "PART_THEMES", "PART_LAYOUT", "PART_TODAY"}
+    assert refused["PART_CONFIG"] == "GetConfig is for people"
+    assert agent["me"]["me"]["handle"] == "scene" and agent["channels"]["channels"]
     # a node's token reads as its machine's member, an agent (MB-549)
-    node = c.get(f"{BASE}/launch", headers=env["mac"]).json()
-    assert set(node["errors"]) == {"status", "machine_keys", "config", "themes", "layout"}
-    assert node["me"]["handle"] == "mac" and node["channels"]
+    node = ok(c.get(f"{BASE}/launch", headers=env["mac"]))["launch"]
+    assert {e["part"] for e in node["errors"]} == set(refused)
+    assert node["me"]["me"]["handle"] == "mac" and node["channels"]["channels"]
 
 
 def test_it_stays_quick_as_the_board_grows(env):
@@ -151,28 +185,26 @@ def test_it_stays_quick_as_the_board_grows(env):
         from messageboard.server import decisions
         for _ in range(n):
             k = conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
-            ch = c.post(f"{BASE}/channels", json={"name": f"room-{k}"}, headers=james).json()["id"]
-            t = c.post(f"{BASE}/channels/{ch}/threads", json={"title": f"Topic {k}", "text": "@scene look"},
-                       headers=james).json()
+            ch = ok(c.post(f"{BASE}/channels", json={"name": f"room-{k}"}, headers=james), 201)
+            t = new_thread(c, james, f"Topic {k}", "@scene look", channel=ch["channel"]["id"]["value"])["id"]["value"]
             for _ in range(3):
-                asked = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james which?"}, headers=scene).json()
-            decisions.attach(conn, int(asked["id"][5:]), ["A", "B"], 1)
-            open_run(env["data"], "scene", int(t["id"][4:]))
-            task = c.post(f"{BASE}/items", json={"level": "task", "title": f"Task {k}", "parent": "MB"},
-                          headers=james).json()
+                asked = new_post(c, scene, t, "@james which?")["id"]["value"]
+            decisions.attach(conn, int(asked[5:]), ["A", "B"], 1)
+            open_run(env["data"], "scene", int(t[4:]))
+            task = new_task(c, james, f"Task {k}")
             conn.execute("UPDATE items SET category = 'done', closed_at = ? WHERE id = ?",
-                         (time.time(), int(task["id"][5:])))
+                         (time.time(), int(task["id"]["value"][5:])))
 
     grow(1)                                            # one of everything, so no part is empty
     c.get(f"{BASE}/launch", params=since, headers=james)                   # (the token's first call notes it)
     small = statements(c.get(f"{BASE}/launch", params=since, headers=james))
     grow(6)
     r = c.get(f"{BASE}/launch", params=since, headers=james)
-    out = r.json()
-    assert out["errors"] == {} and len(out["channels"]) >= 8 and len(out["closed"]["items"]) == 7
-    assert len(out["needs_you"]) >= 8 and len(out["runs"]["items"]) == 8
+    out = ok(r)["launch"]
+    assert "errors" not in out and len(out["channels"]["channels"]) >= 8 and len(out["closed"]["tasks"]) == 7
+    assert len(out["needsYou"]["items"]) >= 8 and len(out["runs"]["runs"]) == 8
     big = statements(r)
     assert big <= small, (small, big)
-    # 100, and 2 for its posts' references (MB-613) and 2 for whether you pinned them (MB-624): a fixed cost, however
-    # many posts
-    assert big <= 104, big
+    # typed GetLaunch's fixed cost, however many posts: 147 (/v1's launch was 104: 100, and 2 for its posts' references,
+    # MB-613, and 2 for whether you pinned them, MB-624); TYPES-15 brings it back down
+    assert big <= 147, big
