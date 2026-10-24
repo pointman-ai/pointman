@@ -1,7 +1,7 @@
 //! `pointman post '#channel' text…`: a post from a script or a hook, as this machine (or `--token`'s
 //! member), as `mb post` does. With no text, it's what's on stdin. `--task PFE-12` says which project item
-//! it's about, as post_message's task_id does. `--blocks FILE` draws the file's blocks under the text, as
-//! post_message's blocks do (core's post_blocks.py checks them, and refuses the post saying where and why).
+//! it's about, as create_post's task does. `--blocks FILE` draws the file's blocks under the text, as
+//! create_post's blocks do (core's post_blocks.py checks them, and refuses the post saying where and why).
 
 use std::io::Read;
 use std::path::Path;
