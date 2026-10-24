@@ -21,7 +21,6 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 /// Every (method, path) the CLI calls, with `{x}` for a part that varies, but for the methods' routes from the .proto
 /// files, which their doors give (typed.rs).
 pub const PATHS: &[(&str, &str)] = &[
-    ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
     ("GET", "/v1/node/devices"),
@@ -30,21 +29,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
-    ("GET", "/v1/workspaces/{ws}/health"),
-    ("GET", "/v1/workspaces/{ws}/nodes"),
-    ("GET", "/v1/workspaces/{ws}/extensions"),
-    ("GET", "/v1/workspaces/{ws}/machines"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
-    ("POST", "/v1/workspaces/{ws}/health/check"),
-    ("POST", "/v1/workspaces/{ws}/health/fix"), // `upgrade`'s restarts (cli/extensions.rs)
-    // P4
-    ("GET", "/v1/workspaces/{ws}/secrets"),
-    ("POST", "/v1/workspaces/{ws}/secrets"),
-    ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
-    // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
-    ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
     // and the profile it's spawned from (AP1, MB-399; thread 7431 [13122])
     ("GET", "/v1/node/agent/mcp-servers"),
@@ -62,53 +46,22 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/uploads/{id}/complete"),
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
-    ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("GET", "/v1/workspaces/{ws}/projects.toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects.toml"),
-    // FLOW-5: `pointman workflows edit`
-    ("GET", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    // MB-379: `core ext remove`, as you
-    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
-    // P1: extensions (extensions.rs): core's catalogue and packages with the node's token, the node's own
-    // builds, and what only an owner asks
-    ("GET", "/v1/extensions"),
-    ("GET", "/v1/extensions/{ext}/versions"),
+    // P1: extensions (extensions.rs): a package's bytes with the node's token (its catalogue is ListPackages), and
+    // the node's own builds
     ("GET", "/v1/extensions/{ext}/package"),
     ("GET", "/v1/node/binary/{platform}"),
-    ("POST", "/v1/workspaces/{ws}/extensions"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
     // MB-382: what the node calls over its stream to keep ~/.config/pointman/themes/ in step (themes.rs),
     // here so core's test checks it serves them
     ("GET", "/v1/node/themes"),
     ("PUT", "/v1/node/themes/{id}"),
     ("DELETE", "/v1/node/themes/{id}"),
-    // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
-    ("POST", "/v1/workspaces/{ws}/permissions"),
-    ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
     // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
-    // a job core runs on a node (an extension's install, a health check), followed until it's done
-    ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
-    // thread 10562 [11221]: jobs followed through a card, a look at the open ones each round
-    ("GET", "/v1/workspaces/{ws}/jobs"),
-    // `member list`, with the node's token, since the admin routes never go on a card ([11241])
-    ("GET", "/v1/workspaces/{ws}/members"),
-    // MB-366: your app settings (`pointman config`)
-    ("GET", "/v1/me/config"),
-    ("PUT", "/v1/me/config"),
+    // MB-366: your app settings (`pointman config`) with this machine's own token
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
-    // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)
-    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
-    // thread 7431 [13755]: an extension's own slash commands, from core's table (`pointman rota usage`)
-    ("GET", "/v1/workspaces/{ws}/commands"),
     // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
     // so core's test checks it serves them
     ("POST", "/v1/node/approvals"),
@@ -385,7 +338,8 @@ impl Person {
             }
             bail!("{method} {path}: {e}");
         }
-        let said: SocketPersonCallAnswer = socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
+        let said: SocketPersonCallAnswer =
+            socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
         let status = said.status.and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
         let body = said.body.filter(|b| b != "null");
         Ok((status, body.unwrap_or_default()))
@@ -473,8 +427,9 @@ pub fn workspace(core: &Core) -> Result<String> {
     if let Some(ws) = &core.ws {
         return Ok(ws.clone());
     }
-    let me = core.get("/v1/me")?;
-    match me["workspaces"].get(0).and_then(|w| w["id"].as_str()) {
+    // MeService.GetMe, its route as the paths below have it (typed.rs's `call` needs the workspace this finds)
+    let me = core.get(&format!("{}/v1/me", super::typed::BASE))?;
+    match me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) {
         Some(id) => Ok(id.to_string()),
         None => bail!("this token's person isn't in a workspace"),
     }

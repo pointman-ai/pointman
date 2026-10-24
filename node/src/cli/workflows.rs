@@ -14,7 +14,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
-use super::api::{self, Core};
+use super::api::Core;
 use crate::config;
 
 #[derive(Args)]
@@ -69,26 +69,45 @@ impl Client {
             None => super::board()?.server,
         };
         let core = Core::new(&server, &token)?;
-        let me = core.get("/v1/me")?;
-        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"].as_str()).map(str::to_string) else {
+        let me = super::typed::call(&core, "MeService.GetMe", json!({}))?;
+        let me = &me["me"];
+        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()).map(str::to_string) else {
             bail!("this token's member isn't in a workspace")
         };
         Ok(Client { core, ws, me: plain(&me["handle"]) })
     }
 
-    fn url(&self, rest: &str) -> String {
-        format!("/v1/workspaces/{}/workflows{rest}", self.ws)
+    /// One of WorkflowService's calls on the workflow `name`, in this workspace.
+    fn send(&self, method: &str, name: &str, mut req: Value) -> Result<(u16, Value)> {
+        req["workspace"] = json!({"value": self.ws});
+        req["workflow"] = json!({"name": name});
+        super::typed::send(&self.core, &format!("WorkflowService.{method}"), req)
     }
 
-    /// The workflow's file: its name, revision, text, whether it's on and which revision runs.
+    /// The workflow's file, as its revision line reads it: its revision, text, who saved it, whether it's on and
+    /// which revision runs.
     fn file(&self, name: &str) -> Result<Option<Value>> {
-        let (status, out) = self.core.request("GET", &self.url(&format!("/{}/toml", api::part(name))), None, &[])?;
+        let (status, out) = self.send("GetWorkflow", name, json!({}))?;
         match status {
-            200 => Ok(Some(out)),
+            200 => Ok(Some(as_file(&out))),
             404 => Ok(None),
             _ => bail!("server: {}", plain(&out["message"])),
         }
     }
+}
+
+/// GetWorkflow's answer as a file's fields: its revision and text, the handle of who saved it (from `linked`),
+/// whether it's on and which revision runs.
+fn as_file(out: &Value) -> Value {
+    let (w, f) = (&out["workflow"], &out["file"]);
+    let by = out["linked"]["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| f["savedBy"]["value"].is_string() && m["id"]["value"] == f["savedBy"]["value"])
+        .map(|m| m["handle"].clone());
+    json!({"revision": f["revision"].as_i64().unwrap_or(0), "text": f["text"], "saved_by": by,
+           "on": w["on"] == true, "live_revision": w["liveRevision"]})
 }
 
 const NEEDS_TOKEN: &str = "pointman workflows edit saves as whoever's token it's given, and a person's save \
@@ -171,9 +190,11 @@ fn edit(c: &Client, name: &str, given: Option<(Option<PathBuf>, String)>, force:
     let head = read_revision_line(&text);
     let body = head.as_ref().map(|h| &text[h.2..]).unwrap_or(&text);
     let tag = head.as_ref().filter(|_| !force).map(|h| h.1.clone());
-    let headers: Vec<(&str, &str)> = tag.as_deref().map(|t| vec![("If-Match", t)]).unwrap_or_default();
-    let url = c.url(&format!("/{}/toml", api::part(name)));
-    let (status, out) = c.core.request("PUT", &url, Some(&json!({"text": body})), &headers)?;
+    let mut req = json!({"text": body});
+    if let Some(t) = &tag {
+        req["revision"] = json!(t.parse::<i32>().with_context(|| format!("revision {t}: too large"))?);
+    }
+    let (status, out) = c.send("SaveWorkflow", name, req)?;
     let shown = kept.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "stdin".into());
     let again = |why: &str| -> String {
         match &kept {
@@ -227,17 +248,19 @@ fn edit(c: &Client, name: &str, given: Option<(Option<PathBuf>, String)>, force:
     Ok(())
 }
 
-/// What core said of a save, as a file's fields (for its revision line).
+/// What core said of a save (SaveWorkflow's `workflow`), as a file's fields (for its revision line).
 fn saved_as_file(out: &Value) -> Value {
-    json!({"revision": out["revision"], "on": out["on"], "live_revision": out["live_revision"]})
+    let w = &out["workflow"];
+    json!({"revision": w["revision"].as_i64().unwrap_or(0), "on": w["on"] == true, "live_revision": w["liveRevision"]})
 }
 
 /// Whose save it was, and what runs now.
 fn saved(name: &str, me: &str, out: &Value) -> String {
-    let revision = plain(&out["revision"]);
+    let w = &out["workflow"];
+    let revision = w["revision"].as_i64().unwrap_or(0);
     if out["draft"] == true {
-        let runs = match out["live_revision"].as_i64() {
-            Some(l) if out["on"] == true => format!("revision {l} keeps running"),
+        let runs = match w["liveRevision"].as_i64() {
+            Some(l) if w["on"] == true => format!("revision {l} keeps running"),
             _ => "it isn't on".into(),
         };
         return format!(
@@ -245,7 +268,7 @@ fn saved(name: &str, me: &str, out: &Value) -> String {
              on in the apps, or by saving it with their own token."
         );
     }
-    if out["on"] == true {
+    if w["on"] == true {
         format!("Saved {name} revision {revision} as @{me}: it's on, and runs as @{me}.")
     } else {
         format!("Saved {name} revision {revision} as @{me}: it's off.")
@@ -317,14 +340,20 @@ mod tests {
     fn states_and_saves_in_words() {
         assert_eq!(state(false, Some(2), None), "off, revision 2");
         assert_eq!(state(true, Some(3), Some(3)), "on, revision 3");
-        let draft = json!({"revision": 6, "on": true, "draft": true, "live_revision": 5, "saved": true});
+        let draft = json!({"workflow": {"revision": 6, "on": true, "liveRevision": 5}, "draft": true, "saved": true});
         assert_eq!(
             saved("canary", "pm-cli", &draft),
             "Saved canary revision 6 as @pm-cli, a draft: it switches nothing, and revision 5 keeps running. A person \
              switches it on in the apps, or by saving it with their own token."
         );
-        let mine = json!({"revision": 7, "on": true, "draft": false, "live_revision": 7, "saved": true});
+        let mine = json!({"workflow": {"revision": 7, "on": true, "liveRevision": 7}, "saved": true});
         assert_eq!(saved("canary", "james", &mine), "Saved canary revision 7 as @james: it's on, and runs as @james.");
+        let off = json!({"workflow": {"revision": 1}, "draft": true, "saved": true});
+        assert_eq!(
+            saved("canary", "pm-cli", &off),
+            "Saved canary revision 1 as @pm-cli, a draft: it switches nothing, and it isn't on. A person switches it on \
+             in the apps, or by saving it with their own token."
+        );
     }
 
     #[test]

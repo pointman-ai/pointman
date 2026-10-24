@@ -357,6 +357,12 @@ pub fn detected(table: &Value) -> Vec<String> {
     out
 }
 
+/// A page of ListPackages' answer as the detect table [`detected`] reads: each package's `detect`, by its id.
+fn packages_detect(page: &Value) -> Map<String, Value> {
+    let packages = page["packages"].as_array().into_iter().flatten();
+    packages.filter_map(|p| Some((p["id"]["value"].as_str()?.to_string(), p["detect"].clone()))).collect()
+}
+
 /// The agents this machine wakes, by handle: wake.toml's and those with a token file here (an agent the
 /// Rust node spawned has only that, MB-349), each once, sorted.
 pub fn agents(wake_toml: &Path, agents_dir: &Path) -> Vec<String> {
@@ -458,10 +464,22 @@ impl Reports {
         info
     }
 
-    /// Core's detect paths for each extension (`/v1/extensions/detect`); None when it can't say.
+    /// Core's detect paths for each extension, `{id: {macos: […], linux: […]}}`: each package's `detect`, as
+    /// PackageService.ListPackages gives them (GET /v1/packages, every page); None when it can't say.
     async fn detect_table(&self) -> Option<Value> {
-        let r = self.stream.call("GET", "/v1/extensions/detect", &Map::new(), &BTreeMap::new(), None).await.ok()?;
-        (r.status == 200).then(|| r.body.and_then(|b| serde_json::from_str(b.get()).ok())).flatten()
+        let (mut table, mut query) = (Map::new(), Map::new());
+        loop {
+            let r = self.stream.call("GET", "/v1/packages", &query, &BTreeMap::new(), None).await.ok()?;
+            let page = (r.status == 200).then(|| r.body.and_then(|b| serde_json::from_str::<Value>(b.get()).ok()));
+            let page = page.flatten()?;
+            table.extend(packages_detect(&page));
+            match page["page"]["next"].as_str() {
+                Some(next) if query.get("after").and_then(Value::as_str) != Some(next) => {
+                    query.insert("after".into(), json!(next))
+                }
+                _ => return Some(Value::Object(table)),
+            };
+        }
     }
 
     async fn heartbeat(self: Arc<Self>) {
@@ -778,8 +796,12 @@ mod tests {
     #[test]
     fn the_heartbeat_says_what_the_python_node_s_did() {
         let d = scratch("heartbeat");
-        let table = json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/x"]},
-                           "unlisted": {"macos": ["/"], "linux": ["/"]}});
+        let page = json!({"packages": [
+            {"id": {"value": "blender"}, "name": "Blender", "detect": {"macos": ["/"], "linux": ["/"]}},
+            {"id": {"value": "resolve"}, "detect": {"macos": ["/nonexistent/x"]}},
+            {"id": {"value": "rota"}, "name": "Rota"},
+            {"id": {"value": "unlisted"}, "detect": {"macos": ["/"], "linux": ["/"]}}]});
+        let table = Value::Object(packages_detect(&page));
         assert_eq!(detected(&table), ["blender", "unlisted"], "its detect path is here: no allowlist names it");
         assert!(detected(&Value::Null).is_empty());
         let p = platform();

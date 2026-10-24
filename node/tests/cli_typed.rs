@@ -112,7 +112,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"handle": "typesrust", "workspaces": [{"id": "ws_1", "name": "Pointman"}]}))
+    (200, json!({"me": {"handle": "typesrust", "workspaces": [{"id": {"value": "ws_1"}, "name": "Pointman"}]}}))
 }
 
 fn post(id: &str, words: &str) -> Value {
@@ -146,7 +146,7 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), answer);
     let got = core.got();
     let calls: Vec<String> = got.iter().map(|g| format!("{} {}", g.method, g.path)).collect();
-    assert_eq!(calls, ["GET /v1/me", "POST /next/v1/workspaces/ws_1/posts"]);
+    assert_eq!(calls, ["GET /v1/me", "POST /v1/workspaces/ws_1/posts"]);
     assert!(got.iter().all(|g| g.auth == format!("Bearer {AGENT}")), "the agent's token, not the machine's");
     assert_eq!(
         got[1].body,
@@ -177,9 +177,9 @@ fn reads_go_in_the_query_and_the_path() {
         calls,
         [
             "GET /v1/me",
-            "GET /next/v1/workspaces/ws_1/posts?thread=thr_5918&after=c1&limit=2",
+            "GET /v1/workspaces/ws_1/posts?thread=thr_5918&after=c1&limit=2",
             "GET /v1/me",
-            "GET /next/v1/workspaces/ws_1/posts/post_2"
+            "GET /v1/workspaces/ws_1/posts/post_2"
         ]
     );
     assert!(got.iter().all(|g| g.auth == format!("Bearer {AGENT}")), "agent.toml's projects_token");
