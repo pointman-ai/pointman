@@ -172,6 +172,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
+      # your pinned posts and side threads: the tint, the menus, Pinned, its keys (MB-624)
+      - path: ../ios/MessageBoard/Support/PostPins.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Engagements.swift

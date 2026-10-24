@@ -24,9 +24,12 @@ struct SidebarLayout: Equatable {
         case inbox, extensions, board, projects, usage, machines
         /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
         case workflows
+        /// your pinned posts and side threads (MB-624, Support/PostPins.swift)
+        case pinned
     }
 
-    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .board]
+    /// Pinned before Board (MB-624: James asked for a Pinned panel, so it's there without a trip to Settings)
+    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .pinned, .board]
 
     /// The sections that fold.
     enum Section: String, CaseIterable {

@@ -1046,7 +1046,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             conn.close()
 
-    def token_principal(authorization: str | None = Header(default=None),
+    def token_principal(request: Request, authorization: str | None = Header(default=None),
                         conn: sqlite3.Connection = Depends(get_db)) -> Principal:
         """Whoever's token it is, agents included (only a session's channel uses this alone)."""
         if not authorization or not authorization.lower().startswith("bearer "):
@@ -1055,6 +1055,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         p = principal_for_token(conn, token)
         if p is None:
             raise HTTPException(401, "unknown token")
+        if p.token_kind == "read" and request.method != "GET":   # a read card's only reads, here as on /v1 (PT-11)
+            raise HTTPException(403, "a read-only approval only reads")
         return p
 
     def principal(p: Principal = Depends(token_principal)) -> Principal:

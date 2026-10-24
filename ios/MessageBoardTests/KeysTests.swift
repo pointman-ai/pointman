@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 196)
+        XCTAssertEqual(keys.actions.count, 206)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
-                        "In the Thread List", "In Needs You", "On a Selected Post", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
+                        "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
                         "In Workflows", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -177,6 +177,16 @@ final class KeysTests: XCTestCase {
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
+            // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
+            // its side thread; and Pinned's own list keys, as the other lists', ⌫ or ⇧P unpinning
+            "post.pin": ["shift+p"], "post.pin_side": ["opt+shift+p"],
+            "pinned.next": ["j", "down"], "pinned.previous": ["k", "up"], "pinned.first": ["g>g", "home"], "pinned.last": ["shift+g", "end"],
+            "pinned.open": ["enter", "l"], "pinned.unpin": ["delete", "shift+p"],
+            // moving the selected task to another project (MB-627, thread 5918): ⌥⌘P, P for project, beside the task keys' ⌥⌘
+            "task.move_project": ["opt+cmd+p"],
+            // a thread's status lines, folded into one pill above the reply box, opened or folded again (MB-629, thread 649): ⌥⌘S,
+            // S for status
+            "thread.status": ["opt+cmd+s"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

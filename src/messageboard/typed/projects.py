@@ -36,7 +36,6 @@ PREFIX = {"task": "task", "epic": "epic", "project": "project", "initiative": "i
 FIELD = {"task": "task", "epic": "epic", "project": "project", "initiative": "initiative"}   # ItemRef's and ObjectId's
 CATEGORIES = ("triage", "backlog", "todo", "active", "review", "done", "dropped")
 EVERY = field_mask_pb2.FieldMask()   # no mask: the fields given
-MOVES = "project" in ItemChanges.model_fields   # MB-625: a task or epic moves to another project, keeping its id
 
 
 def marks(ids) -> str:
@@ -168,7 +167,7 @@ class Typed:
         self.handle_ids = {r[1]: r[0] for r in c.execute(
             f"SELECT id, handle FROM members WHERE handle IN ({marks(handles)})", list(handles))} if handles else {}
         self.past: dict[int, list[str]] = {}   # refs a move to another project left behind (MB-625)
-        if ids and MOVES:
+        if ids:
             for r in c.execute(f"SELECT item_id, ref FROM item_refs WHERE item_id IN ({marks(ids)}) ORDER BY until", ids):
                 self.past.setdefault(r[0], []).append(r[1])
         self.children: dict[int, list[int]] = {}
@@ -662,10 +661,7 @@ def discussed(level: str) -> Callable:
 
 
 def MoveTask(req: ps.MoveTaskRequest, x: Call) -> ps.MoveTaskResponse:
-    """/v1's item PATCH with `project` (MB-625), which this branch has once main is merged into it; until then, said."""
-    if not MOVES:
-        raise ApiError(501, "not_implemented", "moving a task to another project comes with MB-625, not on this "
-                                                "branch yet")
+    """/v1's item PATCH with `project` (MB-625): the same id, a ref there, the old one still opening it."""
     names = Names(x.c, x.w.id)
     it = found(x, "task", names.item(req.task))
     fields = {"project": names.item(req.to), **({"parent": names.item(req.epic)} if req.HasField("epic") else {})}

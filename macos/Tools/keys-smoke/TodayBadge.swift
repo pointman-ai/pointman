@@ -13,7 +13,7 @@ import SwiftUI
     model.me = base.me
     model.members = base.members
     model.channels = base.channels
-    model.config = AppConfig(version: 1)            // the default sidebar (Today, Needs you, Extensions, Board) and Today
+    model.config = AppConfig(version: 1)            // the default sidebar (Today, Needs you, Extensions, Pinned, Board) and Today
     let nav = Navigator()
     nav.sidebar = .channel(3)                       // Today's row not picked: nothing of the accent in it
     let window = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 640, height: 520),

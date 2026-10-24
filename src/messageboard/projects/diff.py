@@ -38,6 +38,11 @@ def _local(items: list[dict], slug_of: dict[str, str]) -> list[dict]:
     return out
 
 
+def _same(a: dict, b: dict) -> bool:
+    """The same item as written, an empty field the same as a missing one."""
+    return all(_clean(a.get(k)) == _clean(b.get(k)) for k in set(a) | set(b))
+
+
 def _index(items: list[dict] | None) -> tuple[dict, dict]:
     by_ref, by_slug = {}, {}
     for i in items or ():
@@ -70,8 +75,12 @@ def diff(parsed: list[dict], current: list[dict], base: list[dict] | None = None
         c = _match(p, cur_ref, cur_slug)
         if c is None:
             if p.get("ref"):
+                b = base_ref.get(p["ref"])
+                if b is not None and _same(p, b):
+                    continue   # it left the project since the file was read (moved to another, MB-625), untouched here
                 conflicts.append({"ref": p["ref"], "field": "ref",
-                                  "message": f"{p['ref']} isn't an item in this project"})
+                                  "message": f"{p['ref']} isn't an item in this project"
+                                             + (" any more: it moved or went since that revision" if b else "")})
                 continue
             fields = {k: v for k, v in p.items() if k not in ("slug", "level") and _clean(v) is not None}
             creates.append({"op": "create", "slug": p["slug"], "level": p["level"], "fields": fields})

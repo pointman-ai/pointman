@@ -145,10 +145,12 @@ struct BoardSplitView: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+                PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
                 ArrangedToast(sync: nav.layoutSync(model))
             }
             .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
             .animation(.smooth, value: model.needsPending)
+            .animation(.smooth, value: model.pins.undo)
         }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it
         .task { await Notifier.requestPermission() }
@@ -685,6 +687,8 @@ struct Sidebar: View {
             panelRow(.extensions) { Label(PanelKind.extensions.title, systemImage: PanelKind.extensions.symbol) }
         case .usage:
             panelRow(.list(.usage)) { Label(PanelList.usage.title, systemImage: PanelList.usage.symbol) }
+        case .pinned:                                 // your pinned posts and side threads (MB-624)
+            panelRow(.list(.pinned)) { Label(PanelList.pinned.title, systemImage: PanelList.pinned.symbol) }
         case .machines:
             panelRow(.list(.machines)) {          // red while something's wrong with a machine
                 Label(PanelList.machines.title, systemImage: PanelList.machines.symbol)

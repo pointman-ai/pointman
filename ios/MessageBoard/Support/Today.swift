@@ -74,6 +74,7 @@ enum TodayText {
         case "snooze": "clock"
         case "delete": "trash"
         case "dismiss", "hide": "xmark"
+        case "unpin": "pin.slash"
         default: "hand.tap"
         }
     }
@@ -285,6 +286,12 @@ struct TodayView: View {
             guard let route = AppModel.route(for: url) else { return openElsewhere(url) }
             if case .thread(let id, let focus) = route, focus == id {      // a post: its thread, never its number
                 Task { if let jump = await model.place(of: id) { open(.thread(jump.thread, focus: jump.post)) } }
+            } else if case .side(let thread, let root) = route {          // a side pin's (MB-624): its thread, its side thread on it
+                #if os(iOS)
+                model.show(PostJump(thread: thread, post: root, root: root), in: .today)
+                #else
+                open(route)
+                #endif
             } else {
                 open(route)
             }

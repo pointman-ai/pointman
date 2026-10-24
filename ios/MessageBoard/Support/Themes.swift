@@ -470,7 +470,8 @@ struct Theme: Identifiable, Equatable {
             family: string(theme, "family"), unlock: ThemeUnlock(string(theme, "unlock")), order: order, font: font,
             sky: Sky(stops: stops, surface: color(sky, "surface"), edge: color(sky, "edge"), track: color(sky, "track"), glows: glows),
             hues: Hues(accent: color(hues, "accent"), highlight: color(hues, "highlight"), alert: color(hues, "alert"),
-                       warm: color(hues, "warm"), done: color(hues, "done"), ink: color(hues, "ink"),
+                       warm: color(hues, "warm"), done: color(hues, "done"),
+                       pinned: color(hues, hues["pinned"] == nil ? "warm" : "pinned"), ink: color(hues, "ink"),
                        alertInk: color(hues, "alert_ink"), series: colors(hues, "series")),
             syntax: syntax, terminal: terminal, scene: scene, glow: glow, builtIn: builtIn, source: text))
     }

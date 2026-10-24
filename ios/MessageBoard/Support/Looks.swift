@@ -300,6 +300,8 @@ struct Hues {
     var warm: Color = .orange
     /// done, or here now
     var done: Color = .green
+    /// a post you pinned (MB-624): its tint and its pin; a theme that doesn't say, its warm
+    var pinned: Color = .orange
     /// text and icons on the accent (a count badge, a button): the board's own is Ink's opposite; dark on
     /// pastels and neon
     var ink: Color = .white
@@ -314,7 +316,7 @@ struct Hues {
         let a = Color.adaptive
         return Hues(accent: a(light.accent, dark.accent), highlight: a(light.highlight, dark.highlight),
                     alert: a(light.alert, dark.alert), warm: a(light.warm, dark.warm), done: a(light.done, dark.done),
-                    ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
+                    pinned: a(light.pinned, dark.pinned), ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
                     series: (0..<max(light.series.count, dark.series.count)).map {
                         a(light.series[$0 % light.series.count], dark.series[$0 % dark.series.count])
                     })

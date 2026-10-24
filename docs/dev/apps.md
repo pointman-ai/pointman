@@ -185,6 +185,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
 | Archived projects (MB-537) | Projects: long-press a board → Archive Project…; its folded Archived section, each board with when it was archived and Restore | the sidebar's Projects: a row's menu, the panel's ⋯ or the board's header → Archive Project…, or ⇧⌘A (`project.archive`) on the focused board or the sidebar's row; Archived under Projects, folded each launch |
 | Closing and deleting a task (MB-576) | long-press a card (the board, the Schedule, My work), or a card's ⋯ → Close as › Done / Not needed / Duplicate of…, Delete… | a card's menu or its card's ⋯, or ⌥⌘↩ / ⌥⌘X / ⌥⌘O / ⌥⌘⌫ (`task.*`) on the focused board's selected card or a task's card on its own |
+| Moving a task to another project (MB-627) | long-press a task (its card on the board, My work, the Schedule, the Timeline and Roadmap), or a card's ⋯ → Move to Project… | a task's menu or its card's ⋯, or ⌥⌘P (`task.move_project`) on the focused board's selected card or a task's card on its own: a `KeyPicker` of projects, then of epics there |
 | A task's references (MB-610) | tap one: a Need, Under, a person, the status chip, a mover; or the card's ⋯ → Open a Reference… | click one, or ⌥⌘L (`task.references`) on the focused board's selected card or a task's card on its own: a `KeyPicker` of them |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
@@ -200,6 +201,24 @@ closed task (core refuses "it's already Done") and on an archived board, which i
 `DELETE …/items/{item}`; the board drops it and an open card puts itself away. Both asks live on each app's root
 (`TaskCloseAsks`), and in a card's sheet on iOS. Core's refusals show in its words, the card left as it was. A closed
 task's card says how it closed (`OutcomeChip`): "Not needed", or "Duplicate of MB-123", which opens the original.
+
+### Moving a task to another project
+
+James, thread 5918 [19407] (MB-627; core's half is MB-625, docs/dev/projects.md, "Moving a task to another project"). A
+task's menu (`TaskCloseItems`, so wherever a task shows: its board card, My work, the Schedule, the Timeline and Roadmap
+rows, its card's ⋯) starts with **Move to Project…**; ⌥⌘P on the Mac. It asks in two `KeyPicker`s (`MovePicker`): the
+live projects but its own, then None (straight under the project) and that project's open epics, under a line saying
+what changes ("MB-12 gets a VOICE ref, its sprint and milestone are cleared, its 3 subtasks move with it";
+`ProjectsModel.moveLine` names only what it has). Esc goes back a step. The pick is the item PATCH, `project` and
+`parent`, with its revision as If-Match (`BoardV1.transfer`). Core's answer is the task as it is now: its card shows the
+new ref at once, the old board drops it, the new one (if loaded) gains it, and what was under it is read again. Every
+`item.moved` with `to_ref`, from anywhere, does the same (`ProjectsModel.transferred`). Old refs stay in
+`ProjectsModel.formerRefs`, so `item("MB-12")` still finds VOICE-7, and a link opening it by the old ref learns it from
+core's answer. Its own thread stays in the old project's channel: the card opens `item.thread`, never one looked up by
+project (cairn, thread 5918). Off on an archived board; core's refusals (an archived project, an epic elsewhere, a
+guest) show in its words, and a stale revision's 409 says someone changed it and reads it again, so trying again works.
+The move shows in its card's activity as "james moved it to VOICE · MB-12 is now VOICE-7", with no Undo (core moves it
+back instead).
 
 ### A task's references
 
@@ -252,7 +271,7 @@ Top to bottom, `ThreadView` draws:
 2. **Sync notice.** For an auto-synced thread, the synced path and a **Stop** button (`DELETE /api/syncs/{id}`).
 3. **Posts.** `MessageRow`, with a `DayDivider` between days. Consecutive posts by one author within 5 minutes share a header. A thread opens at your first unread post, under a "12 new" line (`Support/ReadPlace.swift`: worked out from the thread's `unread` before opening marks it read), unless it was opened at a post (`focus`).
 4. **Your unsent posts** (`Support/Outbox.swift`). Sending puts the post here at once, greyed, from `model.outbox[thread]`, and empties the box. When the board has it, it becomes a normal post. If it fails it stays as "Not sent" with the reason, **Retry**, **Edit** (back into the reply box) and **Delete**, even if you leave the thread.
-5. **Working rows**, pinned just above the composer, where **Stop** is in reach. `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`). When the agent gave an estimate in one of its posts during the run ("About 40 min", "~1 h"), the row shows "14 of ~40 min" with a bar, orange and "running long" past 1.5× it (`Support/Estimate.swift`).
+5. **Working rows**, pinned just above the composer, where **Stop** is in reach. `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`). When the agent gave an estimate in one of its posts during the run ("About 40 min", "~1 h"), the row shows "14 of ~40 min" with a bar, orange and "running long" past 1.5× it (`Support/Estimate.swift`). With the thread's status lines (waiting on someone, late, stuck, offline: `Support/ThreadStatus.swift`), one shows as its row; more fold into one pill (`ThreadStatusFold`, MB-629), counted by kind, most urgent first ("2 late · 2 waiting · 6 working"), in the most urgent's tint. A tap (on the Mac also ⌥⌘S, `thread.status`) opens their rows above it; a tap folds them, as does a swipe down on the pill or on rows that fit (rows past 420 pt scroll, and a drag there scrolls them), and so does putting the cursor in the reply box on the iPhone. It stays open, per thread, until the set of lines changes (`StatusPills`); a new line lights the pill for a moment rather than pushing the thread up.
 6. **Composer** (section 6).
 
 A failed reaction, edit, delete, rename, unpin or Stop shows as a notice (`model.notice`), never silently.
