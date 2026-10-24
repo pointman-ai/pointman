@@ -1035,9 +1035,14 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
     })
 }
 
-fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
-    let extensions: Vec<Value> = o
-        .extensions
+/// `{kinds?, extensions?}` as an offer (the socket's update line): what it holds, None when it isn't one.
+pub(crate) fn offer_of(v: &Value) -> Option<pb::NodeOffer> {
+    offer(v.as_object()?)
+}
+
+/// An offer's extensions as the stream and the socket write them.
+pub(crate) fn extensions_out(extensions: &[node_offer::Extension]) -> Vec<Value> {
+    extensions
         .iter()
         .map(|e| {
             let mut x = json!({"id": e.id.value, "version": e.version, "state": e.state});
@@ -1051,7 +1056,11 @@ fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
             }
             x
         })
-        .collect();
+        .collect()
+}
+
+fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
+    let extensions = extensions_out(&o.extensions);
     let clients: Vec<Value> =
         o.clients.iter().map(|c| json!({"id": c.id, "version": c.version, "how": c.how})).collect();
     out.insert("kinds".into(), o.kinds.clone().into());

@@ -233,3 +233,20 @@ def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F8
     ok(c.post(f"{NEXT}/posts/{post['id']['value']}/blocks", headers=scene, json={"block": words("More")}), 201)
     ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=scene, json={"blocks": [words("Whole")]}))
     assert seen == [True, True]
+
+
+def test_a_rename_reaches_a_posts_text_blocks(env):  # noqa: F811
+    """@old in a post becomes @new when its author renames, in its text blocks as in its body (typesmovein, [20069])."""
+    from messageboard.server import board
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    post = create(c, james, thread(c, james), words("Over to @scene."), STATS, words("Thanks, @scene"))
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        board.rename(conn, conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], "cutter")
+    finally:
+        conn.close()
+    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
+    assert [b["text"]["markdown"] for b in got["blocks"] if "text" in b] == ["Over to @cutter.", "Thanks, @cutter"]
+    assert ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]["text"] == \
+        "Over to @cutter.\n\nThanks, @cutter"

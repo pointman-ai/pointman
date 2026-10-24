@@ -698,8 +698,8 @@ class Code(Message):
             path: str = ""
             previous_path: str | None = None
             status: str = ""
-            additions: int = 0
-            deletions: int = 0
+            additions: int | None = None
+            deletions: int | None = None
             patch: str = ""
 
         files: list[Code.Diff.FileDiff] = _field(default_factory=list)
@@ -2131,7 +2131,7 @@ List._SPEC = (('style', 'style', 'enum', List.Style, 'one', None), ('items', 'it
 Files.FileRef._SPEC = (('file', 'file', 'message', FileId, 'opt', None), ('version', 'version', 'message', FileVersionId, 'opt', None), ('alt', 'alt', 'string', None, 'opt', None), ('width', 'width', 'double', None, 'opt', None), ('height', 'height', 'double', None, 'opt', None))
 Files._SPEC = (('files', 'files', 'message', Files.FileRef, 'rep', None),)
 Code.Source._SPEC = (('text', 'text', 'string', None, 'one', None), ('language', 'language', 'string', None, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('first_line', 'firstLine', 'int32', None, 'opt', None), ('from_line', 'fromLine', 'int32', None, 'opt', None), ('to_line', 'toLine', 'int32', None, 'opt', None))
-Code.Diff.FileDiff._SPEC = (('path', 'path', 'string', None, 'one', None), ('previous_path', 'previousPath', 'string', None, 'opt', None), ('status', 'status', 'string', None, 'one', None), ('additions', 'additions', 'int32', None, 'one', None), ('deletions', 'deletions', 'int32', None, 'one', None), ('patch', 'patch', 'string', None, 'one', None))
+Code.Diff.FileDiff._SPEC = (('path', 'path', 'string', None, 'one', None), ('previous_path', 'previousPath', 'string', None, 'opt', None), ('status', 'status', 'string', None, 'one', None), ('additions', 'additions', 'int32', None, 'opt', None), ('deletions', 'deletions', 'int32', None, 'opt', None), ('patch', 'patch', 'string', None, 'one', None))
 Code.Diff._SPEC = (('files', 'files', 'message', Code.Diff.FileDiff, 'rep', None),)
 Code._SPEC = (('source', 'source', 'message', Code.Source, 'opt', 'kind'), ('diff', 'diff', 'message', Code.Diff, 'opt', 'kind'))
 Code._ONEOFS = {'kind': ('source', 'diff')}

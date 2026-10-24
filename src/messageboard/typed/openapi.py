@@ -110,6 +110,8 @@ def spec(impls) -> dict:
                           for g in messages[f.type_name][0].field if g.name == name), None)
         if field is None:
             return {"type": "string"}
+        if field.type_name == ".google.type.Date":   # its text, as from_query reads it: ?day=2026-10-11 (typesapps, [20158])
+            return {"type": "string", "format": "date"}
         if field.type == F.TYPE_MESSAGE and field.type_name not in WELL_KNOWN and field.type_name not in NAMED:
             one = {"type": "string"}   # an id or a ref, given as its text
             return {"type": "array", "items": one} if field.label == F.LABEL_REPEATED else one
