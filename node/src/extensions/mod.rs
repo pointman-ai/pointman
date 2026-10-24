@@ -2925,9 +2925,11 @@ for line in sys.stdin:
             let out = x.perform(&job(kind, crate::jobs::fixture_params(kind))).await;
             assert_eq!(out.message, format!("no extension here takes {kind} jobs"));
             assert_eq!(bare_result(kind, fixture["result"].clone()), fixture["result"], "{kind}");
-            // its extension is handed today's JSON, as the fixture has it
+            // its extension is handed today's JSON, as the fixture has it (a null is the same as leaving it out)
             let handed = ext_params(kind, &crate::jobs::fixture_params(kind)).unwrap();
-            assert_eq!(handed, fixture["params"], "{kind}");
+            let mut want = fixture["params"].clone();
+            want.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+            assert_eq!(handed, want, "{kind}");
         }
         let out = x.perform(&job("publish", json!({"path": ["a.png"]}))).await;
         assert!(out.status == "failed" && out.message.starts_with("PublishParams: "), "{}", out.message);
