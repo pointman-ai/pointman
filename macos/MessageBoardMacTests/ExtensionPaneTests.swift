@@ -7,9 +7,9 @@ import SwiftUI
 /// no node runs rota, one line says so. Drawn off screen; the renders go to the log (logPNG).
 @MainActor
 final class ExtensionPaneTests: XCTestCase {
-    final class Quiet: TermSocket {
-        func send(_ frame: [String: Any]) {}
-        func receive() async throws -> [String: Any] { try await Task.sleep(for: .seconds(3600)); return [:] }
+    final class Quiet: CoreSocket {
+        func send(_ frame: Frame) {}
+        func receive() async throws -> Frame { try await Task.sleep(for: .seconds(3600)); return Frame() }
         func close() {}
     }
 
@@ -26,10 +26,11 @@ final class ExtensionPaneTests: XCTestCase {
             ["type": "meter", "id": "week:home", "label": "Weekly", "value": 40.0, "max": 100, "tone": "good", "note": "resets Mon 09:00"]]],
         ["type": "actions", "id": "actions", "buttons": [["id": "swap", "title": "Swap now"], ["id": "use:home", "title": "Start runs on home"]]]] as [Any])!
 
-    private func model(_ open: @escaping (PaneRequest) async throws -> PaneOpened) -> AppModel {
+    private func model(connect: @escaping () async throws -> CoreSocket = { Quiet() },
+                       _ open: @escaping (PaneRequest) async throws -> PaneOpened) -> AppModel {
         let api = API(baseURL: URL(string: "https://accounts-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        model.paneHubFor = (api.token, PaneHub(connect: { Quiet() }, open: open))
+        model.paneHubFor = (api.token, PaneHub(connect: connect, open: open))
         return model
     }
 
@@ -80,5 +81,22 @@ final class ExtensionPaneTests: XCTestCase {
         let shown = try await render(none, "none")
         XCTAssertFalse(shown, "no pane: the line saying no node runs rota")
         XCTAssertTrue(try XCTUnwrap(none.paneHub).isUnavailable("rota"), "asked again in a minute")
+    }
+
+    /// Core turned this app's stream down (TYPES-12: an app from before the switch, or one it can't talk to): the
+    /// panel says core's words in place of the pane, and doesn't ask again.
+    func testARefusedStreamSaysWhy() async throws {
+        let words = "Pointman needs an update to talk to this server."
+        var opens = 0
+        let refused = model(connect: { throw StreamRefused(message: words) }) { r in
+            opens += 1
+            return PaneOpened(id: "pane_1", extension: r.ext, machine: "mac-m4", state: "open", format: .blocks,
+                              snapshot: .init(format: .blocks, title: "Claude accounts", blocks: Self.rota))
+        }
+        let shown = try await render(refused, "refused")
+        XCTAssertFalse(shown, "no pane: core's words")
+        XCTAssertEqual(try XCTUnwrap(refused.paneHub).refused, words)
+        XCTAssertFalse(try XCTUnwrap(refused.paneHub).isUnavailable("rota"), "not marked as no node running it")
+        XCTAssertEqual(opens, 1, "asked once")
     }
 }
