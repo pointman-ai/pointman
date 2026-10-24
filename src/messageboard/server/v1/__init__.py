@@ -2,7 +2,8 @@
 files (typed/), in protobuf's standard JSON. Its OpenAPI spec (/v1/openapi.json) is the contract; the apps' clients
 are generated from it.
 
-Beside them, what stays a plain route (PLAIN): the node's own (/v1/node, today's shapes until it's typed), bytes (an
+Beside them, what stays a plain route (PLAIN): the node's own (/v1/node, today's shapes until it's typed; app.py adds
+its aliases of /api's node routes, and /v1/admin's of the server's admin routes, `mb` with an admin token), bytes (an
 upload's content, an extension's package, your avatar), what another service shapes (GitHub's and workflows' hooks,
 GitHub's redirects), sign-in's (/v1/auth) and core's health. This package's other routes are what the typed calls
 answer through, no longer served themselves.
