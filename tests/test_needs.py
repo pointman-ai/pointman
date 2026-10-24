@@ -44,9 +44,10 @@ def dismiss(env, rid, version, who="james"):
 
 
 def mine(env, who="james") -> list[dict]:
-    r = env["client"].get(R, headers=env[who])
+    """ListNeedRecords: the records waiting on `who`, in standard JSON."""
+    r = env["client"].get("/v1/workspaces/ws_1/needRecords", headers=env[who])
     assert r.status_code == 200, r.text
-    return r.json()
+    return r.json().get("needRecords", [])
 
 
 def cursor(env) -> str:
