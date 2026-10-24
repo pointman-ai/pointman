@@ -478,8 +478,8 @@ enum CommandInput {
     }
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on
-    /// it), matched by the start of the whole value or of any part of it, the first five.
-    /// `within`: only these clients and their models (`claude`, `claude:opus`).
+    /// it), matched by the start of the whole value or of any part of it, the first five; a command's verbs all
+    /// (`verbArgs`). `within`: only these clients and their models (`claude`, `claude:opus`).
     static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:],
                         except: Set<String> = [], within: Set<String>? = nil) -> [String] {
         var all = arg.choices ?? []
@@ -494,8 +494,14 @@ enum CommandInput {
         }
         if let within { all = all.filter { within.contains(String($0.split(separator: ":").first ?? "")) } }
         var seen = Set<String>()
-        return Array(all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
+        let offered = all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }
+        return Array(offered.prefix(verbArgs.contains(arg.name) ? offered.count : shown))
     }
+
+    /// The argument holding a command's verbs, as core names it (an extension's `verb`, the admin menus' `action`) and
+    /// /secrets does: a handful of words, each a thing the command does, so every one is offered (five left /secrets'
+    /// sixth, list, out). Folders, machines, names and people stop at `shown`, the likeliest first.
+    static let verbArgs: Set<String> = ["verb", "action"]
 
     /// /spawn's type once `--profile` names a profile this app knows: only its clients (core refuses another), so its
     /// type chips are those and their models. Nil otherwise (an id it doesn't know, or no clients listed): all of them.
