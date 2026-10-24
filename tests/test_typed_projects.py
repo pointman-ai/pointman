@@ -311,6 +311,24 @@ def test_a_task_moves_to_another_project(env):  # noqa: F811
     assert moved["epic"] == epic["id"] and moved["project"] == ok(c.get(f"{NEXT}/projects/GTM", headers=james))[
         "project"]["id"]
     assert ok(c.get(f"{NEXT}/tasks/MB-1", headers=james))["task"]["id"] == task["id"]
+    # its move says where it came from and went (v1people, thread 20439 [20820])
+    mb, gtm = (ok(c.get(f"{NEXT}/projects/{k}", headers=james))["project"]["id"] for k in ("MB", "GTM"))
+    move = next(m for m in ok(c.get(f"{NEXT}/moves", headers=james, params={"task": moved["ref"]}))["moves"]
+                if m.get("oldRef"))
+    assert (move["oldRef"], move["fromProject"], move["toProject"]) == ("MB-1", mb, gtm)
+    # a move with the revision it was read at: a stale one is refused, and nothing moves
+    r = c.post(f"{NEXT}/tasks/{moved['ref']}:move", headers=scene,
+               json={"to": {"key": "MB"}, "revision": task["work"]["revision"]})
+    assert r.status_code == 409, r.text
+    assert ok(c.get(f"{NEXT}/tasks/{moved['ref']}", headers=james))["task"]["project"] == gtm
+    # an epic moves with every task under it (MoveEpic)
+    held = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"key": "MB"},
+                                                           "epic": {"work": {"title": "Held"}}}), 201)["epic"]
+    under = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "Under it"}, "epic": held["id"]}}), 201)["task"]
+    went = ok(c.post(f"{NEXT}/epics/{held['ref']}:move", headers=scene, json={"to": {"key": "GTM"}}))["epic"]
+    assert went["id"] == held["id"] and went["ref"].startswith("GTM-") and went["project"] == gtm
+    assert ok(c.get(f"{NEXT}/tasks/{under['id']['value']}", headers=james))["task"]["project"] == gtm
 
 
 def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
