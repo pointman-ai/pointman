@@ -214,7 +214,7 @@ extension BoardV1 {
         var all: [Item] = []
         if filter.level == "project" { all = try await projects(in: ws) }
         if filter.level == "initiative" {
-            all = try await paged { after in
+            all = try await every { (after: String?) -> ([Item], String?) in
                 switch try await client.listInitiatives(path: .init(workspace: ws), query: .init(
                     member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
@@ -226,7 +226,7 @@ extension BoardV1 {
             }
         }
         if filter.level == nil || filter.level == "epic" {
-            all += try await paged { after in
+            all += try await every { (after: String?) -> ([Item], String?) in
                 switch try await client.listEpics(path: .init(workspace: ws), query: .init(
                     project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
@@ -239,7 +239,7 @@ extension BoardV1 {
             }
         }
         if filter.level == nil || filter.level == "task" {
-            all += try await paged { after in
+            all += try await every { (after: String?) -> ([Item], String?) in
                 switch try await client.listTasks(path: .init(workspace: ws), query: .init(
                     project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
@@ -252,18 +252,6 @@ extension BoardV1 {
             }
         }
         return all.sorted { ($0.rank, Self.idNumber($0.id) ?? 0) < ($1.rank, Self.idNumber($1.id) ?? 0) }
-    }
-
-    /// Each page of a list, following its `next` until the last.
-    private func paged(_ page: (String?) async throws -> ([Item], String?)) async throws -> [Item] {
-        var all: [Item] = []
-        var after: String?
-        repeat {
-            let (items, next) = try await page(after)
-            all += items
-            after = next
-        } while after != nil
-        return all
     }
 
     /// The live projects (or the archived ones), in the manual order, with where each one's board comes from.
