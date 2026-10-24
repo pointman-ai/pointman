@@ -55,6 +55,14 @@ def send(o):
 def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
+def P(pid):
+    return {"value": pid}
+
+def flat(ev):
+    o = dict(ev.get("fields") or {})
+    o["kind"] = ev["kind"]
+    return o
+
 state_dir, targets, watched, started = ".", {}, {}, set()
 
 def log(line):
@@ -65,12 +73,12 @@ def speak(pid):
     k, t = 0, targets[pid]
     while pid in targets:
         if watched.get(pid, 0) > 0:
-            note("pane.audio", pane=pid, captured_ms=int(time.time() * 1000),
+            note("pane.audio", pane=P(pid), capturedMs=str(int(time.time() * 1000)),
                  opus=base64.b64encode(b"\xfc" + struct.pack(">I", k)).decode())
             k += 1
             if k == t.get("flush_at"):
-                note("pane.flush", pane=pid)
-                note("pane.event", pane=pid, event={"kind": "caption", "id": "c1", "handle": "cairn", "text": "cut",
+                note("pane.flush", pane=P(pid))
+                note("pane.event", pane=P(pid), event={"kind": "caption", "id": "c1", "handle": "cairn", "text": "cut",
                                                     "final": True})
                 log("flushed %s %d" % (pid, k))
         time.sleep(0.02)
@@ -80,32 +88,32 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     ok = lambda r: send({"jsonrpc": "2.0", "id": i, "result": r})
     if meth == "initialize":
-        state_dir = p["state_dir"]
-        ok({"protocol": 1})
+        state_dir = p["stateDir"]
+        ok({"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]
+        pid = p["pane"]["value"]
         log("open %s %s" % (pid, ",".join(sorted(p))))
         targets[pid] = p.get("target") or {}
         rate = targets[pid].get("rate", 48000)
-        ok({"format": "call", "title": "Call in #board-eng", "call": {
-            "down": {"codec": "opus", "rate": rate, "channels": 1, "extra": "dropped"},
-            "up": {"codec": "opus", "rate": 16000, "channels": 1}}})
-        note("pane.event", pane=pid, event={"kind": "joined", "handle": "cairn", "role": "agent"})
+        ok({"format": "PANE_FORMAT_CALL", "title": "Call in #board-eng", "call": {
+            "down": {"codec": "CODEC_OPUS", "rate": rate, "channels": 1, "extra": "dropped"},
+            "up": {"codec": "CODEC_OPUS", "rate": 16000, "channels": 1}}})
+        note("pane.event", pane=P(pid), event={"kind": "joined", "handle": "cairn", "role": "agent"})
     elif meth == "pane.viewers":
-        pid = p["pane"]
-        watched[pid] = p["attached"]
-        log("viewers %s %d" % (pid, p["attached"]))
-        if p["attached"] > 0 and pid not in started and not targets[pid].get("quiet"):
+        pid = p["pane"]["value"]
+        watched[pid] = p.get("attached", 0)
+        log("viewers %s %d" % (pid, p.get("attached", 0)))
+        if p.get("attached", 0) > 0 and pid not in started and not targets[pid].get("quiet"):
             started.add(pid)
             threading.Thread(target=speak, args=(pid,), daemon=True).start()
     elif meth == "pane.mic":
-        log("mic %s %d %d %s" % (p["pane"], p["seq"], p["captured_ms"], base64.b64decode(p["opus"]).hex()))
+        log("mic %s %d %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), int(p.get("capturedMs", 0)), base64.b64decode(p["opus"]).hex()))
     elif meth == "pane.input":
-        log("input %s %d %s" % (p["pane"], p["seq"], json.dumps(p["event"], sort_keys=True)))
+        log("input %s %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), json.dumps(flat(p["event"]), sort_keys=True)))
         ok({})
     elif meth == "pane.close":
-        targets.pop(p["pane"], None)
-        log("close %s %s" % (p["pane"], p["reason"]))
+        targets.pop(p["pane"]["value"], None)
+        log("close %s %s" % (p["pane"]["value"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break

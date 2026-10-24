@@ -34,7 +34,7 @@ for line in sys.stdin:
     m = json.loads(line)
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     if meth == "initialize":
-        send({"jsonrpc": "2.0", "id": i, "result": {"protocol": 1, "version": "0.1.0"}})
+        send({"jsonrpc": "2.0", "id": i, "result": {"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"}})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         cid, params = p["id"], p["params"]

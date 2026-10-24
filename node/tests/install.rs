@@ -26,7 +26,7 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     say = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
     if meth == "initialize":
-        say({"protocol": 1})
+        say({"protocol": "PROTOCOL_TYPED"})
     elif meth == "command.start":
         say({})
         sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "done",

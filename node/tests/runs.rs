@@ -856,7 +856,7 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     out = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
     if meth == "initialize":
-        out({"protocol": 1, "version": "0.1.0"})
+        out({"protocol": "PROTOCOL_TYPED", "id": "rota", "version": "0.1.0"})
     elif meth == "session.prepare":
         # its picks kept in a file: a rota the next node starts goes on from there
         made = os.path.join(here, "prepared")
@@ -865,7 +865,7 @@ for line in sys.stdin:
         open(made, "a").write(acct + "\n")
         out({"env": {"FAKE_ACCOUNT": acct}, "account": acct})
     elif meth == "session.ended":
-        open(os.path.join(here, "ended"), "a").write(json.dumps({"status": p.get("status"), "account": p.get("account")}) + "\n")
+        open(os.path.join(here, "ended"), "a").write(json.dumps({"status": (p.get("status") or "").replace("STATUS_", "").lower() or None, "account": p.get("account")}) + "\n")
         if i is not None:
             out({})
     elif meth == "shutdown":
@@ -1541,7 +1541,7 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     out = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
     if meth == "initialize":
-        out({"protocol": 1, "version": "0.1.0"})
+        out({"protocol": "PROTOCOL_TYPED", "id": "rota", "version": "0.1.0"})
     elif meth == "session.prepare":
         started = time.time()
         time.sleep(1.5)

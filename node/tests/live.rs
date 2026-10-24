@@ -85,15 +85,45 @@ def heard(prefix, secs=10):
         time.sleep(0.05)
     return False
 
+def to_wire(params):
+    o = dict(params)
+    if "live" in o: o["live"] = {"value": "run_%d" % o["live"]}
+    if "agent" in o: o["agent"] = {"handle": o["agent"]}
+    if "pane" in o: o["pane"] = {"value": o["pane"]}
+    if "effort" in o: o["effort"] = "EFFORT_" + o["effort"].upper()
+    return o
+
+def old(meth, p):
+    o = {"live": int(p["live"]["value"][4:]), "seq": int(p.get("seq", 0))}
+    if meth == "agents.text": o["text"] = p.get("text", "")
+    if meth == "agents.tool":
+        o["name"] = p.get("name", "")
+        o["state"] = p.get("state", "").replace("STATE_", "").lower()
+    if meth == "agents.turn":
+        o["text"] = p.get("text", "")
+        o["interrupted"] = bool(p.get("interrupted"))
+    if meth == "agents.left":
+        o["reason"] = p.get("reason", "").replace("REASON_", "").lower()
+        if p.get("error"): o["error"] = p["error"]
+    return o
+
+def from_wire(r):
+    o = dict(r)
+    if "live" in o and isinstance(o["live"], dict): o["live"] = int(o["live"]["value"][4:])
+    if "voiceSpeed" in o: o["voice_speed"] = o.pop("voiceSpeed")
+    return o
+
 def ask(method, **params):
+    params = to_wire(params)
     n[0] += 1
     i = 700 + n[0]
     waiting[i] = threading.Event()
     send({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
     waiting[i].wait(30)
     a = answers.pop(i, {"error": {"message": "no answer"}})
-    log("%s %s" % (method, json.dumps(a.get("result", a.get("error")), sort_keys=True)))
-    return a.get("result") or {}
+    res = from_wire(a["result"]) if "result" in a else a.get("error")
+    log("%s %s" % (method, json.dumps(res, sort_keys=True)))
+    return (res if "result" in a else {})
 
 def call(pid, t):
     j = ask("agents.join", agent=t["agent"], pane=pid, instructions="Speak in short sentences.", effort="low")
@@ -145,20 +175,21 @@ for line in sys.stdin:
         answers[i] = m
         waiting.pop(i).set()
     elif meth == "initialize":
-        state_dir = p["state_dir"]
-        ok({"protocol": 1})
+        state_dir = p["stateDir"]
+        ok({"protocol": "PROTOCOL_TYPED", "id": "voice", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]
+        pid = p["pane"]["value"]
         log("open %s" % pid)
-        ok({"format": "call", "title": "Call in #board-eng", "call": {
-            "down": {"codec": "opus", "rate": 48000, "channels": 1}, "up": {"codec": "opus", "rate": 16000, "channels": 1}}})
+        ok({"format": "PANE_FORMAT_CALL", "title": "Call in #board-eng", "call": {
+            "down": {"codec": "CODEC_OPUS", "rate": 48000, "channels": 1}, "up": {"codec": "CODEC_OPUS", "rate": 16000, "channels": 1}}})
         t = p.get("target") or {}
         threading.Thread(target=real if t.get("real") else call, args=(pid, t), daemon=True).start()
     elif meth and meth.startswith("agents."):
-        log("%s %s" % (meth, json.dumps(p, sort_keys=True)))
-        got(meth, p)
+        q = old(meth, p)
+        log("%s %s" % (meth, json.dumps(q, sort_keys=True)))
+        got(meth, q)
     elif meth == "pane.close":
-        log("close %s %s" % (p["pane"], p["reason"]))
+        log("close %s %s" % (p["pane"]["value"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break

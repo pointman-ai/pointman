@@ -1897,12 +1897,12 @@ impl Extensions {
         let answers = futures_util::future::join_all(asks).await;
         for (host, (got, took)) in hosts.iter().zip(answers) {
             if took >= SLOW_PREPARE {
-                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.value);
+                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.value.trim_start_matches("run_"));
             }
             let got = match got {
                 Ok(v) => v,
                 Err(e) => {
-                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.value);
+                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.value.trim_start_matches("run_"));
                     continue;
                 }
             };
@@ -1925,7 +1925,7 @@ impl Extensions {
             let info = info.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.call(&info, Duration::from_secs(30), Duration::from_secs(1)).await {
-                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.value);
+                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.value.trim_start_matches("run_"));
                 }
             });
         }
