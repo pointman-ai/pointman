@@ -29,7 +29,7 @@ from ..server.v1 import items as v1_items, project_files as v1_files
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.models import (ConnectProject, ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone,
                                 NewMove, NewSprint, ProjectFileIn, RankChange, SprintOut)
-from .convert import linked as summaries
+from .convert import labelled, linked as summaries
 from .routes import Call
 
 LEVELS = ("task", "epic", "project", "initiative")
@@ -240,6 +240,8 @@ class Typed:
             obj = ids_pb2.ObjectId(url=f.ref.url)
         if obj is not None and f.ref.state != "no_access":
             out.object.CopyFrom(obj)
+        if f.ref.state != "no_access":
+            labelled(out, f.ref.label)
         return out
 
     def work(self, i: ItemOut) -> pr.Work:

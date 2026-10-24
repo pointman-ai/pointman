@@ -68,8 +68,11 @@ def test_channels_and_dms(env):  # noqa: F811
     # only whoever made it (or an owner or admin) renames it; a name is checked on the way in
     r = c.patch(f"{NEXT}/channels/{ch['id']['value']}", headers=scene, json={"name": "mine"})
     assert r.status_code == 403, r.text
-    r = c.post(f"{NEXT}/channels", headers=james, json={"name": "Not A Name"})
-    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "name"
+    # a name as people type it is made a channel's (Look Dev is look-dev: v1people, thread 20439 [20898]); one that's
+    # no name even then is refused
+    made = ok(c.post(f"{NEXT}/channels", headers=james, json={"name": "Look Dev"}), 201)
+    assert made["channel"]["name"] == "look-dev"
+    assert c.post(f"{NEXT}/channels", headers=james, json={"name": "!!"}).status_code == 400
     r = c.post(f"{NEXT}/channels", headers=james, json={"name": "x", "colour": "red"})
     assert r.status_code == 400   # unknown fields are refused
     # a node reads channels, as on /v1, and makes none

@@ -1652,7 +1652,8 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     c, james, scene = env["client"], env["james"], env["scene"]
     # an OAuth MCP server on studio (the packaged Spacesheep is a behaviour now, with no sign-in of its own)
     ok(c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "sheep", "mcpServer": {
-        "transport": "TRANSPORT_HTTP", "url": "https://sheep.dev/mcp", "oauth": True, "nodes": [{"value": "studio"}]}},
+        "transport": "TRANSPORT_HTTP", "url": "https://sheep.dev/mcp", "oauth": True,
+        "scope": {"machines": [{"value": "studio"}]}}},
         headers=james), 201)
     start = {"extension": {"value": "sheep"}, "nodes": [{"value": "studio"}]}
     got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]

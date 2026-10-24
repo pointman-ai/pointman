@@ -22,6 +22,9 @@ message TextRef {
   ObjectId object = 5;
   // Whether what it names is still there for you.
   State state = 6;
+  // What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a
+  // kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
+  optional string label = 7;
 
   enum State {
     STATE_UNSPECIFIED = 0;
