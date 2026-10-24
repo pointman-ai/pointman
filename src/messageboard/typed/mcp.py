@@ -5,8 +5,10 @@ id or the name people use (MB-12, @scene), a kind as the word people type (in_re
 blocks as words (each a text block) or blocks in protobuf's JSON, and any other message as its JSON. The request is
 checked as the route checks it (protovalidate, the method's callers), and the implementation is the route's.
 
-Tools see the caller's own workspace; the request's `workspace` is filled from it. They're a server of their own,
-served at /next/mcp until the switch (TYPES-12), so /mcp keeps today's hand-written tools (shipwright, 5918 [19885])."""
+Tools see the caller's own workspace; the request's `workspace` is filled from it. They're /mcp's tools from the
+switch (TYPES-12), beside the few written by hand in server/mcp_tools.py: those that run on the agent's own machine or
+act on its person's panes. A method marked `always_load` comes with an agent's session, not behind its client's tool
+search (the Anthropic `alwaysLoad` meta)."""
 
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from typing import Annotated, Any, Callable, Literal
 
 import protovalidate
 from google.protobuf import json_format
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, ValidationError
 from starlette.exceptions import HTTPException
@@ -32,27 +34,18 @@ from . import text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
 
-INSTRUCTIONS = """\
-Pointman's calls from its .proto files, one tool each (TYPES-7): served here beside /mcp's tools until the switch.
-Ids are their text (post_19443) or number; a task is its id or ref (MB-12); a member their id or handle."""
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
 WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z"}
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
-def server(ctx, session, impls: dict[str, Callable] | None = None) -> MCPServer:
-    """The typed tools' own server: a tool for each call in `impls` (every implemented one, by default) that agents may
-    make. `session(context)` gives (conn, principal, url) as the board's own tools have it (mcp_tools.session)."""
-    from .routes import all_impls
-
-    s = MCPServer(name="pointman-next", title="Pointman (from the .proto files)", instructions=INSTRUCTIONS)
-    register(s, ctx, all_impls() if impls is None else impls, session)
-    return s
+ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
 
 
 def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
-    """Add a tool for each call in `impls` that agents may make; `ctx` is core's. Returns the tools' names."""
+    """Add a tool for each call in `impls` that agents may make to `server`; `session(context)` gives (conn, principal,
+    url) as the board's own tools have it (mcp_tools.session), `ctx` is core's. Returns the tools' names."""
     services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
     names = []
     for s in doors(descriptors())["services"]:
@@ -62,9 +55,16 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
                 continue
             desc = next(x for x in services[s["service"]].method if x.name == door["method"])
             server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx), name=door["mcp"],
-                            description=door["doc"])
+                            description=door["doc"],
+                            meta=ALWAYS_LOAD if desc.options.Extensions[options_pb2.always_load] else None)
             names.append(door["mcp"])
     return names
+
+
+def reading() -> set[str]:
+    """The tools that only read (their route is a GET): they speak for no one, so a session on a shared token needn't
+    wait to be named before them (mcp_tools.identify)."""
+    return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"] if m["mcp"] and m["http"] == "GET"}
 
 
 def leaf(req_cls, at: list[str]):

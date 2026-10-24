@@ -1,28 +1,19 @@
-"""Every typed call agents may make, as an MCP tool at /next/mcp (TYPES-7, docs/dev/types.md): the tools served and each
-one's inputs come from the .proto (its doors, over descriptors.pb), calls only people may make are left out, and /mcp
-keeps today's hand-written tools until the switch. A tool's answer is its response as text (typed/text.py)."""
+"""Every typed call agents may make, as an MCP tool at /mcp (TYPES-7, TYPES-12; docs/dev/types.md): the tools served and
+each one's inputs come from the .proto (its doors, over descriptors.pb), calls only people may make are left out, and
+beside them are only the 13 written by hand (mcp_tools.HAND_WRITTEN: what runs on the agent's machine or acts on its
+person's panes). A tool's answer is its response as text (typed/text.py)."""
 
 import re
 
+from pointman.v1 import options_pb2
+
+from messageboard.server.mcp_tools import HAND_WRITTEN
 from messageboard.typed.doors import descriptors, doors, snake
 from messageboard.typed.routes import all_impls, message
-from tests.test_board import env, mcp  # noqa: F401  (a fixture)
+from tests.test_board import call, env, mcp  # noqa: F401  (a fixture)
 from tests.test_terminals import core  # noqa: F401  (a fixture: a node and James's device, for a read card)
 
 TIMES = ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date")
-
-
-def next_mcp(client, headers, method, params=None):
-    r = client.post("/next/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
-                    headers={**headers, "Accept": "application/json, text/event-stream",
-                             "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"})
-    assert r.status_code == 200, r.text
-    return r.json()
-
-
-def call(client, headers, tool, **args) -> tuple[str, bool]:
-    result = next_mcp(client, headers, "tools/call", {"name": tool, "arguments": args})["result"]
-    return "\n".join(c.get("text", "") for c in result["content"]), result.get("isError", False)
 
 
 def calls() -> dict[str, tuple[dict, dict]]:
@@ -78,23 +69,46 @@ def plain(schema: dict) -> dict:
 
 def test_the_tools_are_the_calls_agents_may_make(env):  # noqa: F811
     c, scene = env["client"], env["scene"]
-    listed = {t["name"]: t for t in next_mcp(c, scene, "tools/list")["result"]["tools"]}
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     every = calls()
     agents = {name for name, (_, m) in every.items() if "agents" in m["callers"]}
-    assert set(listed) == agents and len(agents) > 150
+    assert set(listed) == agents | set(HAND_WRITTEN) and len(agents) > 150
     # calls only people (or nodes) make aren't tools: deleting a post, approving, your devices
     assert not {name for name, (_, m) in every.items() if "agents" not in m["callers"]} & set(listed)
     assert {"delete_post", "approve_approval", "list_devices"} & set(listed) == set()
-    for name, t in listed.items():   # each described by its call's comment
-        assert t["description"] == every[name][1]["doc"] and t["description"], name
-    # /mcp keeps today's tools, and none of these, until the switch (TYPES-12)
-    today = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
-    assert "post_message" in today and not {"create_post", "list_posts", "get_post", "create_block"} & today
+    for name in agents:   # each described by its call's comment (create_job's then lists the extensions' commands)
+        assert listed[name]["description"].startswith(every[name][1]["doc"]) and listed[name]["description"], name
+    assert "Commands an extension's job may be" in listed["create_job"]["description"]
+
+
+def test_only_the_13_are_written_by_hand(env):  # noqa: F811
+    """What runs on the agent's own machine or acts on its person's panes stays hand-written (TYPES-14), and nothing
+    else: no typed call has one's name, and today's tools with a typed twin are gone (no aliases: James, 19837
+    [19891])."""
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    assert len(HAND_WRITTEN) == 13 and set(HAND_WRITTEN) <= listed and not set(HAND_WRITTEN) & set(calls())
+    assert listed - set(calls()) == set(HAND_WRITTEN)
+    assert not {"post_message", "read_thread", "check_inbox", "who_is_available", "run_on_machine"} & listed
+    r = c.post("/next/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+               headers={**scene, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
+    assert r.status_code == 404   # one server, at /mcp
+
+
+def test_what_a_woken_run_answers_with_comes_with_the_session(env):  # noqa: F811
+    """The methods marked always_load (options.proto) are loaded with an agent's session, not behind its client's tool
+    search (MB-203): today's six were check_inbox, wait_for_inbox, read_thread, get_message, post_message and react."""
+    c, scene = env["client"], env["scene"]
+    loaded = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]
+              if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
+    marked = {snake(m.name) for f in descriptors().file for svc in f.service for m in svc.method
+              if m.options.Extensions[options_pb2.always_load]}
+    assert loaded == marked == {"take_inbox", "get_thread", "get_post", "create_post", "create_reaction"}
 
 
 def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
     c, scene = env["client"], env["scene"]
-    listed = {t["name"]: t for t in next_mcp(c, scene, "tools/list")["result"]["tools"]}
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     for name, (_, m) in calls().items():
         if name not in listed:
             continue

@@ -55,6 +55,7 @@ service ThreadService {
   // One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked,
   // so a thread's screen is one request.
   rpc GetThread(GetThreadRequest) returns (GetThreadResponse) {
+    option (pointman.v1.always_load) = true;
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
