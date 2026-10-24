@@ -8,7 +8,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class TextRef(_message.Message):
-    __slots__ = ("block", "start", "end", "written", "object", "state")
+    __slots__ = ("block", "start", "end", "written", "object", "state", "label")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[TextRef.State]
@@ -27,10 +27,12 @@ class TextRef(_message.Message):
     WRITTEN_FIELD_NUMBER: _ClassVar[int]
     OBJECT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
     block: _ids_pb2.BlockId
     start: int
     end: int
     written: str
     object: _ids_pb2.ObjectId
     state: TextRef.State
-    def __init__(self, block: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., start: _Optional[int] = ..., end: _Optional[int] = ..., written: _Optional[str] = ..., object: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., state: _Optional[_Union[TextRef.State, str]] = ...) -> None: ...
+    label: str
+    def __init__(self, block: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., start: _Optional[int] = ..., end: _Optional[int] = ..., written: _Optional[str] = ..., object: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., state: _Optional[_Union[TextRef.State, str]] = ..., label: _Optional[str] = ...) -> None: ...

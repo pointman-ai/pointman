@@ -17,6 +17,7 @@ from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
 from tests.fake_waker import FakeNode
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_extension_releases import catalogue
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
@@ -30,15 +31,20 @@ def stream_on(monkeypatch):
 
 
 def entry(c, h, ext: str) -> dict:
-    return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=h).json() if i["id"] == ext)
+    """One of the workspace's extensions (ListExtensions)."""
+    r = c.get("/v1/workspaces/ws_1/extensions", headers=h)
+    assert r.status_code == 200, r.text
+    return next(i for i in r.json()["extensions"] if i["id"]["value"] == ext)
 
 
 def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
     """A plain string, never an enum (loupe, thread 10873 [11045]): an app's generated client then reads a kind added
     after it was built, and shows it as a plain row rather than failing the whole list."""
-    kind = env["client"].get("/v1/openapi.json").json()["components"]["schemas"]["WorkspaceExtensionOut"]["properties"]["kind"]
-    assert kind["type"] == "string" and "enum" not in kind, kind
-    for known in ("extension", "behaviour", "mcp", "client"):
+    schemas = env["client"].get("/v1/openapi.json").json()["components"]["schemas"]
+    kind = schemas["Extension"]["properties"]["kind"]
+    kind = schemas[kind["$ref"].rsplit("/", 1)[-1]] if "$ref" in kind else kind
+    assert kind["type"] == "string" and "enum" not in kind, kind          # its known values in its description
+    for known in ("KIND_EXTENSION", "KIND_BEHAVIOUR", "KIND_MCP", "KIND_CLIENT"):
         assert known in kind["description"], known
 
 
@@ -261,7 +267,7 @@ def test_a_client_without_npm_has_no_npm_in_its_detail(env):  # noqa: F811
     """npm is optional in v2 (AGC-17): the detail says it only when there is one."""
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": MINIMAL})
     aider = entry(env["client"], app_token(env["data"], "james", "iPhone"), "aider")
-    assert (aider["kind"], aider["detail"]) == ("client", {})
+    assert aider["kind"] == "KIND_CLIENT" and "npm" not in aider, aider
 
 
 def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # noqa: F811
@@ -269,42 +275,44 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
-    assert {"claude", "codex", "gemini"} <= {e["id"] for e in c.get("/v1/extensions", headers=mac).json()}
+    assert {"claude", "codex", "gemini"} <= set(catalogue(c, mac))
     codex = entry(c, james, "codex")
-    assert (codex["kind"], codex["name"], codex["runs_in"], codex["state"], codex["version"], codex["nodes"],
-            codex["detail"]) == ("client", "Codex CLI", "node", "available", "", [], {"npm": "@openai/codex"})
+    assert (codex["kind"], codex["name"], codex["runsIn"], codex["state"], codex.get("version"), codex.get("nodes"),
+            codex["npm"]) == ("KIND_CLIENT", "Codex CLI", "RUNS_IN_NODE", "STATE_AVAILABLE", None, None,
+                              "@openai/codex")
     # nothing to download: each node installs it from npm
     r = c.get("/v1/extensions/codex/package", headers=mac)
     assert r.status_code == 400 and "pm add codex" in r.text
     # nor is one agent given it: it's for whole nodes
-    r = c.put("/v1/workspaces/ws_1/extensions/codex/agents/scene", headers=james)
+    r = c.post("/v1/workspaces/ws_1/agents/scene/extensions:grant", json={"name": "codex"}, headers=james)
     assert r.status_code == 400 and "`pm add codex`" in r.text
 
     have = [{"id": "claude", "version": "", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have) as n:
         claude, codex = entry(c, james, "claude"), entry(c, james, "codex")
-        assert claude["state"] == "ready"
-        assert [(x["machine"], x["state"], x["version"], x["status"]) for x in claude["nodes"]] == \
-            [("studio", "installed", None, {"how": "cask"})]
+        assert claude["state"] == "STATE_READY"
+        assert [(x["machine"]["value"], x["state"], x.get("version"), x["status"], x["how"])
+                for x in claude["nodes"]] == [("studio", "installed", None, {"how": "cask"}, "cask")]
         assert (codex["nodes"][0]["version"], codex["nodes"][0]["status"]) == ("0.154.0", {"how": "pointman"})
-        assert codex["scope"] == ["studio"], "where it is, before anyone adds it"
-        assert entry(c, james, "gemini")["state"] == "available"
+        assert codex["scope"] == {"machines": [{"value": "studio"}]}, "where it is, before anyone adds it"
+        assert entry(c, james, "gemini")["state"] == "STATE_AVAILABLE"
         # `pm add gemini --nodes studio`: a job with only its name (npm's newest, no version, no package)
-        r = c.post("/v1/workspaces/ws_1/extensions/gemini/install", json={"nodes": ["studio"]}, headers=james)
-        assert r.status_code == 202
+        r = c.post("/v1/workspaces/ws_1/extensions/gemini:install", json={"nodes": [{"value": "studio"}]},
+                   headers=james)
+        assert r.status_code == 200, r.text
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]) == ("extension.install", {"id": "gemini"})
         n.report(cmd["id"], "done", "Gemini CLI 0.62.0 installed on studio, in ~/.local/share/message-board/clients/gemini")
         # `pm remove codex`: a job for each node that has it
-        r = c.post("/v1/workspaces/ws_1/extensions/codex/uninstall", json={}, headers=james)
-        assert r.status_code == 202 and [j["machine"] for j in r.json()["jobs"]] == ["studio"]
+        r = c.post("/v1/workspaces/ws_1/extensions/codex:uninstall", json={}, headers=james)
+        assert r.status_code == 200 and [j["machine"]["value"] for j in r.json()["jobs"]] == ["studio"], r.text
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]["id"]) == ("extension.remove", "codex")
         n.report(cmd["id"], "done", "Codex CLI is gone from studio")
 
     # `pm add codex`: every node, so one that connects without it is sent the install, and one that has it isn't
-    r = c.post("/v1/workspaces/ws_1/extensions/codex/install", json={}, headers=james)
-    assert r.status_code == 202 and r.json()["scope"] == "all"
+    r = c.post("/v1/workspaces/ws_1/extensions/codex:install", json={}, headers=james)
+    assert r.status_code == 200 and r.json()["scope"] == {"all": True}, r.text
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
         f"SELECT machine FROM requests WHERE kind = 'extension.install' AND {db.json_text('params', 'id')} = 'codex'")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have):

@@ -62,8 +62,8 @@ def test_an_extension_puts_lists_and_gets_its_own_files_with_their_versions(env)
     project = conn.execute("SELECT name, workspace_id FROM projects WHERE slug = 'ext-cve'").fetchone()
     assert (project["name"], project["workspace_id"]) == ("CVE tracker files", 1)
     james = app_token(env["data"], "james", "iPhone")
-    files = c.get("/v1/workspaces/ws_1/files", params={"project": "ext-cve"}, headers=james).json()["items"]
-    assert sorted((f["path"], f["version_count"]) for f in files) == [("impacts/mb-607.json", 2), ("recent.md", 1)]
+    files = c.get("/v1/workspaces/ws_1/files", params={"project": "ext-cve"}, headers=james).json()["files"]
+    assert sorted((f["path"], f["versionCount"]) for f in files) == [("impacts/mb-607.json", 2), ("recent.md", 1)]
     # each put audited, by the machine, the same text's too
     audited = [(r["target"], json.loads(r["detail"])) for r in conn.execute(
         "SELECT target, detail FROM audit WHERE action = 'extfile.put' ORDER BY id")]
@@ -155,9 +155,9 @@ def test_a_version_someone_adds_in_the_apps_too_big_for_text_is_refused(env):  #
     installed(c, mac, "cve")
     assert c.put("/v1/node/extfiles/cve/notes.md", params=ASK, json={"text": "# Notes"}, headers=mac).status_code == 200
     james = app_token(env["data"], "james", "iPhone")
-    file = c.get("/v1/workspaces/ws_1/files", params={"project": "ext-cve"}, headers=james).json()["items"][0]
+    file = c.get("/v1/workspaces/ws_1/files", params={"project": "ext-cve"}, headers=james).json()["files"][0]
     big = upload(c, james, b"x" * ((256 << 10) + 1), mime="text/markdown")
-    added = c.post(f"/v1/workspaces/ws_1/files/{file['id']}/versions", headers=james, json={
+    added = c.post(f"/v1/workspaces/ws_1/files/{file['id']['value']}/versions", headers=james, json={
         "renditions": [{"sha256": big["sha256"], "name": "notes.md", "role": "document"}]})
     assert added.status_code == 201, added.text
     r = c.get("/v1/node/extfiles/cve/notes.md", params=ASK, headers=mac)
