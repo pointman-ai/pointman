@@ -12,7 +12,7 @@
   are made), carrying `upgrade: {profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}` and
   its plan, both in its hash. The plan adds each new required dependency the catalogue hasn't got, installs each on
   the machines that have the profile (their health), then approves the version
-  (POST …/extensions/{id}/versions/{version}/approve), last, so a version whose dependencies couldn't be put in place
+  (ApproveExtension: POST …/extensions/{id}:approve), last, so a version whose dependencies couldn't be put in place
   isn't served. Allowed, core runs it as the person (v1/approvals.run_setup); the first decision closes the other
   owners' cards.
 - **Denied,** the version is `refused`, never asked about again (a version is kept once). **Expired** (a day, as setup
@@ -140,9 +140,10 @@ def having(conn, workspace_id: int, ext: str) -> list[str]:
 
 def plan(conn, workspace_id: int, ext: str, version: str, new, deps: list[str], machines: list[str],
          listed: dict[str, dict | None]) -> list[dict]:
-    """The calls Allow runs, each {method, path, body}: each new required dependency the catalogue hasn't got added
-    (`listed`, the index's card for it: its repo, and `allow_unverified` for a community publisher's), each one
-    installed where the profile is and it isn't, then the version approved."""
+    """The calls Allow runs, each {method, path, body}, typed (TYPES-12): each new required dependency the catalogue
+    hasn't got added (CreateExtension; `listed`, the index's card for it: its repo, and `allowUnverified` for a
+    community publisher's), each one installed where the profile is and it isn't (InstallExtension), then the version
+    approved (ApproveExtension)."""
     base = f"/v1/workspaces/ws_{workspace_id}/extensions"
     checker = dependencies.Checker(conn, workspace_id, index=False)     # inside a transaction: the index was asked
     adds, installs = [], []
@@ -151,15 +152,16 @@ def plan(conn, workspace_id: int, ext: str, version: str, new, deps: list[str], 
         needs = {m: checker.need(dep, new.dependencies[dep], m, None) for m in machines}
         if checker.need(dep, new.dependencies[dep], None, None)["state"] == "not_in_catalogue":
             adds.append({"method": "POST", "path": base, "body": {
-                "repo": card.get("repo") or dep, **({"allow_unverified": True} if card.get("tier") == "community"
+                "repo": card.get("repo") or dep, **({"allowUnverified": True} if card.get("tier") == "community"
                                                     else {})}})
             on = machines if dependencies.INDEX_KINDS.get(card.get("kind"), "node") in dependencies.HOLDS else []
         else:
             on = [m for m, n in needs.items() if n["kind"] in dependencies.HOLDS and n["action"] in ("install",
                                                                                                     "upgrade")]
         if on:
-            installs.append({"method": "POST", "path": f"{base}/{dep}/install", "body": {"nodes": on}})
-    return [*adds, *installs, {"method": "POST", "path": f"{base}/{ext}/versions/{version}/approve", "body": None}]
+            installs.append({"method": "POST", "path": f"{base}/{dep}:install",
+                             "body": {"nodes": [{"value": m} for m in on]}})
+    return [*adds, *installs, {"method": "POST", "path": f"{base}/{ext}:approve", "body": {"version": version}}]
 
 
 def _what(added: dict, persona: str | None) -> str:
