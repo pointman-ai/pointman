@@ -16,6 +16,7 @@ from tests.test_linear_mirror import again, item, spark  # noqa: F401  (spark is
 from tests.test_project_files import FILE, put
 from tests.test_server import publish
 from tests.test_server import upload as upload_api
+from tests.test_typed_projects import ok
 from tests.test_v1 import png, upload
 
 BASE = "/v1/workspaces/ws_1"
@@ -24,6 +25,11 @@ JUNK = (math.nan, math.inf, -math.inf, True, "5")
 
 def message(r) -> str:
     return r.json()["error"]["message"]
+
+
+def violation(r) -> dict:
+    """The first field a typed call's check refused: {field, message}."""
+    return r.json()["error"]["violations"][0]
 
 
 @contextmanager
@@ -55,27 +61,29 @@ def test_an_estimate_is_a_number_from_0_to_1000():
 
 def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"},
-                  headers=james).status_code == 201
-    # POST and PATCH …/items: a 400 that says the bounds (past ±2^53, /v1's own check refuses first)
-    made = c.post(f"{BASE}/items", json={"level": "task", "title": "Big", "parent": "MB", "estimate": 1000},
-                  headers=james)
-    assert made.status_code == 201 and made.json()["estimate"] == 1000
+    ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james),
+       201)
+    # CreateTask and UpdateTask: a 422 that names the field and says the bounds
+    new = lambda estimate: c.post(f"{BASE}/tasks", headers=james, json={  # noqa: E731
+        "project": {"key": "MB"}, "task": {"work": {"title": "Huge"}, "estimate": estimate}})
+    made = new(1000)
+    assert made.status_code == 201 and made.json()["task"]["estimate"] == 1000
+    ref = made.json()["task"]["ref"]
     for bad in (1001, -1, 1000.01):
-        r = c.post(f"{BASE}/items", json={"level": "task", "title": "Huge", "parent": "MB", "estimate": bad},
-                   headers=james)
-        assert r.status_code == 400 and message(r) == "estimate: a number from 0 to 1000", (bad, r.text)
-        r = c.patch(f"{BASE}/items/{made.json()['ref']}", json={"estimate": bad}, headers=james)
-        assert r.status_code == 400 and "0 to 1000" in message(r), (bad, r.text)
+        r = new(bad)
+        assert r.status_code == 422 and violation(r)["field"] == "task.estimate" and \
+            "less than or equal to 1000" in violation(r)["message"], (bad, r.text)
+        r = c.patch(f"{BASE}/tasks/{ref}", json={"changes": {"estimate": bad}}, headers=james)
+        assert r.status_code == 422 and violation(r)["field"] == "changes.estimate", (bad, r.text)
     # JSON's 1e400 is infinity once parsed (and NaN parses too): refused, never stored
     for raw in ("1e400", "NaN"):
-        r = c.patch(f"{BASE}/items/{made.json()['ref']}", content=f'{{"estimate": {raw}}}',
+        r = c.patch(f"{BASE}/tasks/{ref}", content=f'{{"changes": {{"estimate": {raw}}}}}',
                     headers={**james, "Content-Type": "application/json"})
-        assert r.status_code == 400, r.text
-    assert c.get(f"{BASE}/items/{made.json()['ref']}", headers=james).json()["estimate"] == 1000
+        assert r.status_code in (400, 422), r.text
+    assert ok(c.get(f"{BASE}/tasks/{ref}", headers=james))["task"]["estimate"] == 1000
     # the MCP tools go the same way
     for bad in (1e19, -1):
-        text, err = call(c, scene, "update_item", ref=made.json()["ref"], changes={"estimate": bad})
+        text, err = call(c, scene, "update_item", ref=ref, changes={"estimate": bad})
         assert err and "0 to 1000" in text, (bad, text)
     # a project file (TOML has inf and nan too): refused whole
     for bad in ("1e19", "inf", "nan", "-3"):
@@ -105,13 +113,13 @@ def test_a_files_width_height_and_duration(env):  # noqa: F811
         assert board.media_problem(field, bad), (field, bad)
     # an app's rendition: refused, naming the field and its bounds
     up = upload(c, james, png())
-    good = {"sha256": up["sha256"], "name": "shot.png", "width": 16384, "height": 1, "duration": 604800}
+    good = {"sha256": up["sha256"], "name": "shot.png", "width": 16384, "height": 1, "duration": "604800s"}
     assert c.post(f"{BASE}/files", json={"name": "shot.png", "renditions": [good]}, headers=james).status_code == 201
     for field, bad, bound in (("width", 16385, "16384"), ("height", 16385, "16384"), ("width", 0, "1"),
-                              ("duration", 604801, "604800"), ("duration", -1, "0")):
+                              ("duration", "604801s", "604800s"), ("duration", "-1s", "0s")):
         r = c.post(f"{BASE}/files", json={"name": "shot.png", "renditions": [{**good, field: bad}]}, headers=james)
-        assert r.status_code == 422 and message(r).startswith(f"renditions.0.{field}: "), (field, r.text)
-        assert message(r).endswith(f" {bound}"), r.text
+        assert r.status_code == 422 and violation(r)["field"] == f"renditions.{field}", (field, r.text)
+        assert f" {bound}" in violation(r)["message"], r.text
 
 
 def test_a_nodes_publish_leaves_out_a_size_it_couldnt_measure(env):  # noqa: F811
@@ -134,24 +142,25 @@ def test_a_nodes_publish_leaves_out_a_size_it_couldnt_measure(env):  # noqa: F81
 def test_a_notes_moment_and_spot(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     up = upload(c, james, png())
-    f = c.post(f"{BASE}/files", json={"name": "cut.png", "renditions": [{"sha256": up["sha256"], "name": "cut.png"}]},
-               headers=james).json()
-    ok = c.post(f"{BASE}/files/{f['id']}/notes", json={"text": "end", "timecode": 604800, "x": 1, "y": 0},
-                headers=james)
-    assert ok.status_code == 201, ok.text
-    for body in ({"timecode": 604801}, {"timecode": -1}, {"x": 1.5}):
-        r = c.post(f"{BASE}/files/{f['id']}/notes", json={"text": "x", **body}, headers=james)
+    f = ok(c.post(f"{BASE}/files", json={"name": "cut.png", "renditions": [{"sha256": up["sha256"], "name": "cut.png"}]},
+                  headers=james), 201)["file"]
+    fid = f["id"]["value"]
+    note = lambda **body: c.post(f"{BASE}/notes", json={"file": {"value": fid}, **body}, headers=james)  # noqa: E731
+    made = note(text="end", timecode="604800s", x=1, y=0)
+    assert made.status_code == 201, made.text
+    for body in ({"timecode": "604801s"}, {"timecode": "-1s"}, {"x": 1.5}):
+        r = note(text="x", **body)
         assert r.status_code == 422 and message(r).startswith(next(iter(body))), (body, r.text)
     # every way in goes through board.add_note, which says why: the MCP tool, the old /api, and core itself
-    text, err = call(c, scene, "add_asset_note", asset_id=int(f["id"][5:]), text="x", timecode_seconds=1e19)
+    text, err = call(c, scene, "add_asset_note", asset_id=int(fid[5:]), text="x", timecode_seconds=1e19)
     assert err and "timecode: seconds from 0 to 604800" in text, text
-    r = c.post(f"/api/assets/{int(f['id'][5:])}/notes", json={"body": "x", "x": 2, "y": 0.5}, headers=james)
+    r = c.post(f"/api/assets/{int(fid[5:])}/notes", json={"body": "x", "x": 2, "y": 0.5}, headers=james)
     assert r.status_code == 400 and "x: a fraction" in r.text, r.text
     conn = db.connect(env["data"] / "board.db")
     try:
         for kw in ({"timecode": math.nan}, {"timecode": math.inf}, {"y": math.nan}, {"x": -0.1}):
             with pytest.raises(board.BoardError):
-                board.add_note(conn, int(f["id"][5:]), 1, "james", "x", **kw)
+                board.add_note(conn, int(fid[5:]), 1, "james", "x", **kw)
     finally:
         conn.close()
 
@@ -159,12 +168,14 @@ def test_a_notes_moment_and_spot(env):  # noqa: F811
 def test_an_agents_limits_have_tops(env):  # noqa: F811
     c, james = env["client"], env["james"]
     on_node(env["data"], "scene", "studio", "/Users/j/scene")
-    top = {"max_minutes": 10080, "max_budget_usd": 10000, "max_runs_per_hour": 3600}
-    r = c.patch(f"{BASE}/agents/scene", json={"limits": top}, headers=james)
-    assert r.status_code == 200 and r.json()["limits"] == top, r.text
+    top = {"maxDuration": "604800s", "maxBudgetUsd": 10000, "maxRunsPerHour": 3600}   # (a week: 10080 minutes)
+    over = {"maxDuration": "604860s", "maxBudgetUsd": 10001, "maxRunsPerHour": 3601}
+    field = {"maxDuration": "max_duration", "maxBudgetUsd": "max_budget_usd", "maxRunsPerHour": "max_runs_per_hour"}
+    r = c.patch(f"{BASE}/agents/scene", json={"changes": {"limits": top}}, headers=james)
+    assert r.status_code == 200 and r.json()["agent"]["limits"] == top, r.text
     for k in top:
-        r = c.patch(f"{BASE}/agents/scene", json={"limits": {k: top[k] + 1}}, headers=james)
-        assert r.status_code == 422 and message(r).startswith(f"limits.{k}: "), r.text
+        r = c.patch(f"{BASE}/agents/scene", json={"changes": {"limits": {k: over[k]}}}, headers=james)
+        assert r.status_code == 422 and violation(r)["field"] == f"changes.limits.{field[k]}", r.text
     # core's own check, for any way in: finite, from 0 to the top
     for bad in (math.inf, math.nan, -1, 10 ** 9, True):
         with pytest.raises(agent_registry.Invalid, match="max_minutes: a number from 0 to 10080"):
@@ -177,16 +188,16 @@ def test_an_agents_limits_have_tops(env):  # noqa: F811
                          "WHERE handle = 'scene')", (db.dumps({"max_minutes": 1e300, "max_runs_per_hour": 6}),))
     finally:
         conn.close()
-    limits = c.get(f"{BASE}/agents/scene", headers=james).json()["limits"]
-    assert limits.get("max_minutes") is None and limits["max_runs_per_hour"] == 6, limits
+    limits = ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["limits"]
+    assert limits.get("maxDuration") is None and limits["maxRunsPerHour"] == 6, limits
     assert c.get(f"{BASE}/agents", headers=james).status_code == 200
 
 
 def test_a_secrets_expiry(env):  # noqa: F811
     c, james = env["client"], env["james"]
     for hours in (8761, 0, -1):
-        r = c.post(f"{BASE}/secrets", json={"name": "SHORT_LIVED", "expires_hours": hours}, headers=james)
-        assert r.status_code == 422 and message(r).startswith("expires_hours: "), (hours, r.text)
+        r = c.post(f"{BASE}/secrets/SHORT_LIVED/versions", json={"expiresIn": f"{hours * 3600}s"}, headers=james)
+        assert r.status_code == 422 and message(r).startswith("expires_in: "), (hours, r.text)
     # the MCP tools (share_secret, store_secret) and the app all make it in vault.create
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -200,6 +211,6 @@ def test_a_secrets_expiry(env):  # noqa: F811
 
 def test_a_decisions_choice(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    for path in ("answer", "settle"):
-        r = c.post(f"{BASE}/posts/post_1/{path}", json={"choice": 5}, headers=james)
-        assert r.status_code == 422 and message(r).startswith("choice: "), (path, r.text)
+    for verb in ("answer", "settle"):
+        r = c.post(f"{BASE}/decisions/post_1:{verb}", json={"choice": 5}, headers=james)
+        assert r.status_code == 422 and message(r).startswith("choice: "), (verb, r.text)
