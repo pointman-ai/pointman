@@ -924,7 +924,8 @@ message FileOfferResult {
 // file.fetch: the receiving machine fetches it, from the sender's node or through core.
 message FileFetchParams {
   string sha256 = 1 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
-  uint64 size = 2;
+  // Required: a fetch without one fails (0 is an empty file).
+  optional uint64 size = 2;
   string name = 3 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
   optional string into = 4;
   // Direct: the sending machine and its offer.

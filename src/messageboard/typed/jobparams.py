@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
-import os
+import sys
 
 import protovalidate
 from google.protobuf import descriptor, duration_pb2, json_format, timestamp_pb2
@@ -311,7 +311,7 @@ def params(kind: str, d: dict) -> dict:
         except (json_format.ParseError, protovalidate.ValidationError, ValueError, TypeError) as e:
             back, fits = repr(e), False
     if not fits:
-        if os.environ.get("PYTEST_CURRENT_TEST"):
+        if "pytest" in sys.modules:                     # under test
             raise Unfit(f"{kind}'s params don't fit {member(kind)}: {bare(d)!r} came back as {back!r}")
         log.error("%s's params don't fit %s: %r came back as %r", kind, member(kind), bare(d), back)
     return d
