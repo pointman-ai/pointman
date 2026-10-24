@@ -41,6 +41,7 @@
 		2626F806E2039364629B1108 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712EEBDF6BE95AA5FF427530 /* MainWindow.swift */; };
 		266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */; };
 		2828D26F4092F7DBE2E6580C /* PanePatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF9C76FC3BA7DBB7ED2BCEB9 /* PanePatchTests.swift */; };
+		19A4A3AC6B54789C8F70BCA4 /* PaneEditsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94B3D99FF89625890A686715 /* PaneEditsTests.swift */; };
 		2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86CE799A50496E206C1F0039 /* TelemetryView.swift */; };
 		28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBEEB3605ED55C528DB78097 /* LivePosts.swift */; };
 		2ACD41F7AC476A6C840ABFC5 /* CodeBoxesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1070F60DFD749377B6A67A0C /* CodeBoxesTests.swift */; };
@@ -230,6 +231,7 @@
 		C56246056A728FF7C9C8B97C /* DebugSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */; };
 		C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248A8DA965F97E0214073054 /* LoadStates.swift */; };
 		C67090102C050F285D2B0E2B /* PanePatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */; };
+		A26373121A8DD49FC156B749 /* PaneEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F499D0ABB95CFE6B1DE537 /* PaneEdits.swift */; };
 		C6744119DD77C234FB5FB4C8 /* PaneBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B16D8C7B2C780675A0D70A /* PaneBackdrop.swift */; };
 		C69DFEE8999F64AC3E072498 /* settings in Resources */ = {isa = PBXBuildFile; fileRef = FD40973993A5DC44796093C4 /* settings */; };
 		C7541EE9B9924794161ABA9B /* CoreWLAN.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BA6471E2B437C84D109C0614 /* CoreWLAN.framework */; };
@@ -505,6 +507,7 @@
 		94ED6845131D585A28350F59 /* PaneVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneVideo.swift; sourceTree = "<group>"; };
 		950C67D30C266F76AA1D626D /* MediaZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaZoom.swift; sourceTree = "<group>"; };
 		9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatch.swift; sourceTree = "<group>"; };
+		E4F499D0ABB95CFE6B1DE537 /* PaneEdits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneEdits.swift; sourceTree = "<group>"; };
 		96718522F4205E7428AC51E7 /* TerminalGhostty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalGhostty.swift; path = ../ios/MessageBoard/Support/TerminalGhostty.swift; sourceTree = "<group>"; };
 		96C4C12F9620AD648D5DB9C5 /* PostBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostBody.swift; path = ../ios/MessageBoard/Support/PostBody.swift; sourceTree = "<group>"; };
 		97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadStatus.swift; path = ../ios/MessageBoard/Support/ThreadStatus.swift; sourceTree = "<group>"; };
@@ -570,6 +573,7 @@
 		CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerRenderTests.swift; sourceTree = "<group>"; };
 		CED9DA99BFA98966D4471C13 /* TodayOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayOrder.swift; sourceTree = "<group>"; };
 		CF9C76FC3BA7DBB7ED2BCEB9 /* PanePatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatchTests.swift; sourceTree = "<group>"; };
+		94B3D99FF89625890A686715 /* PaneEditsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneEditsTests.swift; sourceTree = "<group>"; };
 		CFB84C68601C5846A2D4D22B /* Backdrops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Backdrops.swift; path = ../ios/MessageBoard/Support/Backdrops.swift; sourceTree = "<group>"; };
 		D006AD0F239A67F0300AC18B /* Types+Components+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Responses.swift"; sourceTree = "<group>"; };
 		D0621CF9DBE7A8E230D2E758 /* Estimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Estimate.swift; path = ../ios/MessageBoard/Support/Estimate.swift; sourceTree = "<group>"; };
@@ -909,6 +913,7 @@
 				0A020626E1B13D856D58DFCC /* PaneMemory.swift */,
 				8176AD5C843D86B00AD2D766 /* PanePage.swift */,
 				9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */,
+				E4F499D0ABB95CFE6B1DE537 /* PaneEdits.swift */,
 				B59B16931E4A3A7EC920BFAA /* PaneSession.swift */,
 				D34FD2D3D54997B0F327F8F1 /* PaneSettings.swift */,
 				90FAB3D20ED08F60F7E37403 /* PaneSound.swift */,
@@ -986,6 +991,7 @@
 				E1F99995F233A6696D74FA0A /* PaneMemoryTests.swift */,
 				B01C1E6759E15E1C737D6297 /* PanePageTests.swift */,
 				CF9C76FC3BA7DBB7ED2BCEB9 /* PanePatchTests.swift */,
+				94B3D99FF89625890A686715 /* PaneEditsTests.swift */,
 				9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */,
 				E262BEAAF9E807FE5C4B27A9 /* PaneFrames.swift */,
 				EBC6EB6507D2B49A4E66023D /* PaneTraceTests.swift */,
@@ -1303,6 +1309,7 @@
 				E6D55485FFB3A115375212CE /* PaneMemoryTests.swift in Sources */,
 				1F1790A4B06DB5C36B702F24 /* PanePageTests.swift in Sources */,
 				2828D26F4092F7DBE2E6580C /* PanePatchTests.swift in Sources */,
+				19A4A3AC6B54789C8F70BCA4 /* PaneEditsTests.swift in Sources */,
 				F435C78F0C800894D89E1FCB /* PaneSessionTests.swift in Sources */,
 				DA7070CD186876A3B3221917 /* PaneFrames.swift in Sources */,
 				BF4127A3416868A82238CEE7 /* PaneSpeedTests.swift in Sources */,
@@ -1455,6 +1462,7 @@
 				6C637543DB333E3956A8BF7C /* PanePage.swift in Sources */,
 				F2C24B495F4A7A0E91C3200B /* PanePanel.swift in Sources */,
 				C67090102C050F285D2B0E2B /* PanePatch.swift in Sources */,
+				A26373121A8DD49FC156B749 /* PaneEdits.swift in Sources */,
 				9E0C87DE3F04AD1641FB8535 /* PaneSession.swift in Sources */,
 				A57B70396697EEE618E3B885 /* PaneSettings.swift in Sources */,
 				C49FF5EF030C66183322A39F /* PaneSound.swift in Sources */,
