@@ -237,7 +237,7 @@ def test_a_later_post_about_something_else_leaves_an_ask_in_needs_you(env):
     """MB-225 (James, thread 1018 [3160]): in 2318 shipwright asked him for the Grafana OTLP token
     ([3075]), then about MB-219 ([3077]); his reply about MB-219 hours later ([3138]) and his posts
     after it ([3151], [3152]) took the token's ask out of Needs you. It stays until he answers it."""
-    c, conn = env["c"], env["conn"]
+    conn = env["conn"]
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     post = lambda who, text: say(env, who, text)[0]  # noqa: E731
     token = post("scene", "@james one thing for you: make the OTLP token, then `/secrets add GRAFANA_OTLP`. Could you?")

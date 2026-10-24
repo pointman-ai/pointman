@@ -6,7 +6,7 @@ change or delete one (shipwright, 5918 [19928])."""
 
 from google.protobuf import json_format
 
-from messageboard.server import db, spawning
+from messageboard.server import board, db, decisions, spawning
 from messageboard.typed import blockrows
 from messageboard.typed.blocks import block_dict
 from pointman.v1 import blocks_pb2
@@ -110,7 +110,7 @@ def a_file(c, who, color) -> dict:
 
 
 def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: F811
-    c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
+    c, james, data = env["client"], env["james"], env["data"]
     general = channel_id(c, james, "general")
     thr = ok(c.post(f"{V1}/channels/ch_{general}/threads", headers=james, json={"title": "Moving in", "text": "Hi"}),
              201)["id"]
@@ -127,8 +127,11 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
     conn.close()
     alone = post({"files": [f["id"]]})
     blocks = post({"text": "Release 52 is live.", "blocks": display("asset_" + f["id"].split("_")[1])})
-    text, err = call(c, scene, "post_chart", spec=loss_spec(), thread_id=int(thr.split("_")[1]), text="Loss so far")
-    assert not err, text
+    conn = connect(data)   # a chart post as core made one before the switch: kind chart, its spec in meta
+    with db.transaction(conn):
+        board.post_chart(conn, general, _member(data, "scene"), loss_spec(), text="Loss so far",
+                         thread_id=int(thr.split("_")[1]))
+    conn.close()
     chart = ok(c.get(f"{V1}/threads/{thr}/posts", headers=james))["items"][-1]["id"]
     posts = [words, both, alone, blocks, chart]
     before = {p: v1(c, james, p) for p in posts}
@@ -175,10 +178,13 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Which way", "body": "@scene pick a way"}, headers=james).json()["id"]
-    text, err = call(c, scene, "post_message", thread_id=root, text="@james which way?", options=["Left", "Right"],
-                     pick=1)
-    assert not err, text
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to read the dashboards", thread_id=root)
+    # a decision as core kept one before the switch: the post's words, its record in meta (no rows)
+    asked = ok(c.post(f"{V1}/threads/thr_{root}/posts", headers=scene, json={"text": "@james which way?"}), 201)["id"]
+    conn = connect(data)
+    with db.transaction(conn):
+        decisions.attach(conn, int(asked.split("_")[1]), ["Left", "Right"], 1)
+    conn.close()
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="to read the dashboards", thread=root)
     assert not err, text
     decision, secret = (p["id"] for p in ok(c.get(f"{V1}/threads/thr_{root}/posts", headers=james))["items"][-2:])
     before = {p: v1(c, james, p) for p in (decision, secret)}
