@@ -4,19 +4,19 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Moving a task to another project (MB-627; James, thread 5918 [19407]; core's MB-625): the MoveTask each pick sends;
-/// core's refusals in its words; the card's new ref at once, both boards following `item.moved`; the old ref still
+/// Moving a task to another project (MB-627; James, thread 5918 [19407]; core's MB-625): the MoveTask each pick sends,
+/// with its revision; a stale one's 409 and core's refusals in its words; the card's new ref at once, both boards following `item.moved`; the old ref still
 /// opening it; its own thread kept; and the picker's rows and words.
 @MainActor
 final class MoveTaskTests: XCTestCase {
     // MARK: the move
 
-    /// Under an epic: MoveTask with `to` and `epic`. The card has its ref there at once, MB's board drops it and what's
-    /// under it, VOICE's gains it, and the old refs still find each one.
-    func testMoveSendsTheProjectAndEpic() async throws {
+    /// Under an epic: MoveTask with `to`, `epic` and its revision. The card has its ref there at once, MB's board drops it
+    /// and what's under it, VOICE's gains it, and the old refs still find each one.
+    func testMoveSendsTheProjectAndEpicWithItsRevision() async throws {
         let (model, core) = try await board("epic")
         await model.moveTask("item_1", to: "VOICE", under: "VOICE-3")
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
         let projects = model.projects
         let it = try XCTUnwrap(projects.items["item_1"])
         XCTAssertEqual(it.ref, "VOICE-7")
@@ -39,9 +39,26 @@ final class MoveTaskTests: XCTestCase {
     func testNoneSendsOnlyTheProject() async throws {
         let (model, core) = try await board("none")
         await model.moveTask("item_2", to: "VOICE", under: nil)
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"task":{"id":{"value":"task_2"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":{"value":"task_2"}},"to":{"key":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_2"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-2 is now VOICE-7")
+    }
+
+    /// Someone changed it since (core's 409, `conflict`, its words naming revisions): it says so, not in revisions, nothing
+    /// moves, and its fresh copy is read, so trying again sends the new revision and works.
+    func testAStaleRevisionSaysSoAndTryingAgainWorks() async throws {
+        let (model, core) = try await board("stale")
+        core.bump("item_1")                                       // changed elsewhere: revision 4 in core, 3 here
+        await model.moveTask("item_1", to: "VOICE", under: nil)
+        XCTAssertEqual(model.notice, "Couldn't move MB-1: someone changed it just now. Try again.")
+        XCTAssertEqual(model.projects.items["item_1"]?.ref, "MB-1")
+        XCTAssertEqual(model.projects.items["item_1"]?.revision, 4)
+        XCTAssertTrue(model.projects.boards["MB"]?.contains("item_1") ?? false)
+        await model.moveTask("item_1", to: "VOICE", under: nil)
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#,
+                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(model.projects.items["item_1"]?.ref, "VOICE-7")
+        XCTAssertEqual(model.notice, "MB-1 is now VOICE-7")
     }
 
     /// Core's refusals show as they come (an archived project, a guest), the card left where it was.
@@ -302,6 +319,9 @@ final class MoveCore: @unchecked Sendable {
     /// the MoveTasks sent: "POST …/tasks/task_1:move {body, its keys sorted}"
     func moves() -> [String] { state.withLock { $0.moves } }
 
+    /// changed elsewhere: its revision goes up
+    func bump(_ id: String) { state.withLock { s in if let i = s.items.firstIndex(where: { "item_\($0.n)" == id }) { s.items[i].revision += 1 } } }
+
     /// core's transfer: it and everything under it get the next refs there, sprint and milestone cleared
     func move(_ id: String, to key: String, parent: String?) {
         state.withLock { s in
@@ -383,6 +403,10 @@ final class MoveCore: @unchecked Sendable {
                 return (400, ["error": ["code": "invalid_request", "message": "to: a project"]])
             }
             if key == "GTM" { return (400, ["error": ["code": "invalid_request", "message": "GTM is archived: restore it first"]]) }
+            if let sent = o["revision"] as? Int, sent != found.revision {     // as core words it (a local core's, 24 Oct)
+                return (409, ["error": ["code": "conflict",
+                                        "message": "changed since revision \(sent): it's at \(found.revision) (revision \(found.revision))"]])
+            }
             move(id, to: key, parent: (o["epic"] as? [String: Any])?["ref"] as? String)
             return (200, ["task": find(name, level: "task").map(json) ?? [:], "linked": linked])
         default:

@@ -454,12 +454,13 @@ extension BoardV1 {
     }
 
     /// Moves a task to another project (MB-625, MoveTask), with everything under it: under `epic` there (its ref or
-    /// id), else straight under the project. It keeps its id and gets a ref there; core answers with it as it is now.
-    /// An archived project, an epic elsewhere or a guest are refused in a sentence.
-    func transfer(_ item: String, to project: String, under epic: String? = nil, in ws: String) async throws -> Item {
+    /// id), else straight under the project, only if it's still at `revision`. It keeps its id and gets a ref there;
+    /// core answers with it as it is now. A stale revision is a 409; an archived project, an epic elsewhere or a guest
+    /// are refused in a sentence.
+    func transfer(_ item: String, to project: String, under epic: String? = nil, revision: Int, in ws: String) async throws -> Item {
         let name = Self.named(item, "task")
         switch try await client.moveTask(path: .init(workspace: ws, task: name), body: .json(.init(
-            epic: epic.map(Self.epicRef), task: Self.taskRef(name), to: Self.projectRef(project)))) {
+            epic: epic.map(Self.epicRef), revision: Int32(revision), task: Self.taskRef(name), to: Self.projectRef(project)))) {
         case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
