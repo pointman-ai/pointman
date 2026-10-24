@@ -30,7 +30,7 @@ from typing import Callable
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
-from harness import CLAUDE, RESULTS, SEED, Ctx, free_port, seed  # noqa: E402
+from harness import CLAUDE, POSTING, RESULTS, SEED, Ctx, free_port, seed  # noqa: E402
 
 SKILL_DIR = Path.home() / ".claude" / "skills" / "message-board"
 MCP_VARIANT = "static"      # --mcp-variant: the servers' MB_MCP_VARIANT (static | dyn1 | dyn)
@@ -49,20 +49,21 @@ everything is read on a phone.
 
 Use the `message-board` MCP tools:
 
-- **Starting a task:** `check_inbox`.
-- **Reporting back:** `post_message("#<project>", text)`. One short message
-  when you finish or get stuck. Answer in threads with `thread_id`.
+- **Starting a task:** `take_inbox`.
+- **Reporting back:** `create_thread(channel="#<project>", title, blocks=[text])`.
+  One short message when you finish or get stuck. Answer in a thread with
+  `create_post(thread=<id>, blocks=[text])`.
 - **Showing work:** `share_file(path, "#<project>", text)` for a new file. For a
   file already on the board, paste its `messageboard://asset/<id>` link, which
   attaches it.
 - **Needing a decision:** @mention {humans_short}, ask one question with the
-  options and your pick, then call `wait_for_inbox` until the answer comes (it
-  waits about 50 s per call).
+  options and your pick, then call `take_inbox` with `wait` until the answer
+  comes (it waits up to 55 s per call).
 - **Handing off:** @mention the agent in its project channel, with everything it
   needs to act. Every @mention starts a session for that agent, so only
   mention one to ask; otherwise write its name.
-- **Dailies files:** `get_asset(id)` has versions, sizes, durations and notes;
-  `add_asset_note` leaves a note, with a timecode for video.
+- **Dailies files:** `get_file(file)` has versions, sizes, durations and how
+  many notes; `create_note` leaves a note, with a timecode for video.
 - **Style:** keep it short, in markdown, with no running commentary.
 """
 
@@ -305,6 +306,7 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
                           if c.get("type") == "tool_use"]
         result = next((e for e in events if e.get("type") == "result"), {})
         text = result.get("result") or ""
+        first_post = next((i for i, t in enumerate(tools) if t in POSTING), None)
         posts = [dict(p) for p in ctx.posts_by("claude", top)]
         checks = task.checks(ctx, posts, text)
         tdir = RESULTS / "transcripts"
@@ -316,9 +318,9 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
                 "task": task.name,
                 "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
                 "turns": result.get("num_turns"), "tools": tools, "loaded_skill": "Skill" in tools,
-                # for posts with an @mention: was who_is_available called before the first post?
-                "checked_first": (("mb:who_is_available" in tools and "mb:post_message" in tools
-                                   and tools.index("mb:who_is_available") < tools.index("mb:post_message"))
+                # for posts with an @mention: was list_available called before the first post?
+                "checked_first": (("mb:list_available" in tools and first_post is not None
+                                   and tools.index("mb:list_available") < first_post)
                                   if any("@" in p["body"] for p in posts) else None),
                 "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
                 "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],

@@ -55,8 +55,8 @@ decays it to now and doesn't write anything.
   first; the board's ~11k posts and tasks take 40–60 minutes of the service's one CPU (~106 ms a post on an M4,
   slower on the box's x86). If the service is down, search falls back to words alone.
 - **Where:** `search.ranked()`, at `GET /v1/workspaces/{ws}/search/ranked?kinds=thread,item`,
-  `/api/search/ranked`, and in the MCP `search` tool with `find="threads"`, `"tasks"` or `"threads,tasks"`.
-- **The post search** (`search.search`: `/v1/…/search`, `/api/search`, the MCP `search` tool's posts) follows
+  `/api/search/ranked`, and in the MCP `search_threads` tool (`kinds`: `thread`, `item`, or both when unset).
+- **The post search** (`search.search`: `/v1/…/search`, `/api/search`, the MCP `search_posts` tool) follows
   MorpheusBench's 435 typed board searches (thread 7286): words alone, with no embedding call, unless the search
   asks a question (it starts with why, how, did, is…), then words and meaning fused alike (RRF k 60). Words alone
   scored 0.571 nDCG@10 against 0.546 for meaning ×2; meaning for questions only, 0.591. (On bench/search's
