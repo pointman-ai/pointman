@@ -25,6 +25,7 @@ import base64
 import binascii
 import math
 import pathlib
+from datetime import datetime, timedelta, timezone
 
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
@@ -138,6 +139,22 @@ def _time(v, what: str) -> timestamp_pb2.Timestamp:
     if nanos == 1_000_000_000:
         whole, nanos = whole + 1, 0
     return timestamp_pb2.Timestamp(seconds=whole, nanos=nanos)
+
+
+def _iso(v, what: str) -> timestamp_pb2.Timestamp:
+    """A time as /v1 writes them (2026-10-24T05:02:00.123Z) as a Timestamp."""
+    out = timestamp_pb2.Timestamp()
+    try:
+        out.FromJsonString(_str(v, what))
+    except ValueError as e:
+        raise Bad(f"{what}: a time") from e
+    return out
+
+
+def _iso_out(t: timestamp_pb2.Timestamp) -> str:
+    """As /v1 writes a time (panes.iso): to the millisecond, in UTC."""
+    at = datetime.fromtimestamp(t.seconds, timezone.utc) + timedelta(microseconds=t.nanos // 1000)
+    return at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _bytes(v, what: str) -> bytes:
@@ -319,8 +336,12 @@ def _term_ctl(d: dict) -> Frame | None:
     elif op == "resume":
         out.resume.SetInParent()
         for c in _list(d.get("terminals"), "terminals"):
-            out.resume.terminals.add(id=ids_pb2.TerminalId(value=_str(c["id"], "terminals.id")),
-                                     epoch=_int(c["epoch"], "terminals.epoch"))
+            try:                          # one that isn't a claim is passed over, as core passes it over
+                claim = TermCtl.Resume.Claim(id=ids_pb2.TerminalId(value=_str(c["id"], "terminals.id")),
+                                             epoch=_int(c["epoch"], "terminals.epoch"))
+            except (Bad, KeyError, TypeError, ValueError, AttributeError):
+                continue
+            out.resume.terminals.append(claim)
     elif op == "away":
         out.away.SetInParent()
     else:
@@ -421,6 +442,8 @@ def _pane_ctl(d: dict) -> Frame | None:
         for k in ("bytes_down", "bytes_up"):
             if d.get(k) is not None:
                 setattr(out.closed, k, _int(d[k], k))
+        if d.get("as_of") is not None:
+            out.closed.as_of.CopyFrom(_iso(d["as_of"], "as_of"))
     elif op == "direct":
         out.direct.SetInParent()
         if d.get("on") is not None:
@@ -446,13 +469,17 @@ def _pane_ctl(d: dict) -> Frame | None:
     elif op == "resume":
         out.resume.SetInParent()
         for c in _list(d.get("panes"), "panes"):
-            claim = out.resume.panes.add(id=ids_pb2.PaneId(value=_str(c["id"], "panes.id")),
-                                         extension=ids_pb2.ExtensionId(value=_str(c["extension"], "panes.extension")),
-                                         open=_str(c["open"], "panes.open"),
-                                         target=_struct(c.get("target") or {}, "panes.target"),
-                                         person=_handle(c["person"], "panes.person"))
-            if c.get("up") is not None:
-                claim.up = _int(c["up"], "panes.up")
+            try:                          # one that isn't a claim is passed over, as core passes it over
+                claim = PaneCtl.Resume.Claim(id=ids_pb2.PaneId(value=_str(c["id"], "panes.id")),
+                                             extension=ids_pb2.ExtensionId(value=_str(c["extension"], "panes.extension")),
+                                             open=_str(c["open"], "panes.open"),
+                                             target=_struct(c.get("target") or {}, "panes.target"),
+                                             person=_handle(c["person"], "panes.person"))
+                if c.get("up") is not None:
+                    claim.up = _int(c["up"], "panes.up")
+            except (Bad, KeyError, TypeError, ValueError, AttributeError):
+                continue
+            out.resume.panes.append(claim)
     else:
         return None
     return Frame(pane_ctl=out)
@@ -667,6 +694,8 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
         for k in ("bytes_down", "bytes_up"):
             if x.HasField(k):
                 out[k] = getattr(x, k)
+        if x.HasField("as_of"):
+            out["as_of"] = _iso_out(x.as_of)
     elif op == "direct":
         if x.HasField("on"):
             out["on"] = x.on

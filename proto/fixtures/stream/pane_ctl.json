@@ -301,6 +301,28 @@
    }
   },
   {
+   "name": "closed from core, as of",
+   "from": "core",
+   "today": {
+    "t": "pane_ctl",
+    "id": "pane_12",
+    "op": "closed",
+    "reason": "node_gone",
+    "as_of": "2026-10-24T00:37:46.042Z"
+   },
+   "typed": {
+    "paneCtl": {
+     "id": {
+      "value": "pane_12"
+     },
+     "closed": {
+      "reason": "node_gone",
+      "asOf": "2026-10-24T00:37:46.042Z"
+     }
+    }
+   }
+  },
+  {
    "name": "direct",
    "from": "node",
    "today": {

@@ -522,14 +522,16 @@ class PaneCtlFrame(_message.Message):
         reason: str
         def __init__(self, reason: _Optional[str] = ...) -> None: ...
     class Closed(_message.Message):
-        __slots__ = ("reason", "bytes_down", "bytes_up")
+        __slots__ = ("reason", "bytes_down", "bytes_up", "as_of")
         REASON_FIELD_NUMBER: _ClassVar[int]
         BYTES_DOWN_FIELD_NUMBER: _ClassVar[int]
         BYTES_UP_FIELD_NUMBER: _ClassVar[int]
+        AS_OF_FIELD_NUMBER: _ClassVar[int]
         reason: str
         bytes_down: int
         bytes_up: int
-        def __init__(self, reason: _Optional[str] = ..., bytes_down: _Optional[int] = ..., bytes_up: _Optional[int] = ...) -> None: ...
+        as_of: _timestamp_pb2.Timestamp
+        def __init__(self, reason: _Optional[str] = ..., bytes_down: _Optional[int] = ..., bytes_up: _Optional[int] = ..., as_of: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
     class Direct(_message.Message):
         __slots__ = ("on", "direct")
         ON_FIELD_NUMBER: _ClassVar[int]
