@@ -2,7 +2,7 @@
  "kind": "pane",
  "frames": [
   {
-   "name": "set blocks",
+   "name": "set blocks, from a node before the typed protocol",
    "from": "node",
    "today": {
     "t": "pane",
@@ -49,6 +49,261 @@
       ]
      }
     }
+   },
+   "one_way": true
+  },
+  {
+   "name": "set typed blocks",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 10,
+    "op": "set",
+    "blocks": [
+     {
+      "name": "h",
+      "text": {
+       "markdown": "PR 42",
+       "heading": {
+        "level": 2
+       }
+      }
+     },
+     {
+      "name": "s",
+      "layout": {
+       "stack": {
+        "children": [
+         {
+          "name": "why",
+          "text": {
+           "markdown": "Fixes the **keeper**."
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "10",
+     "set": {
+      "blocks": [
+       {
+        "name": "h",
+        "text": {
+         "markdown": "PR 42",
+         "heading": {
+          "level": 2
+         }
+        }
+       },
+       {
+        "name": "s",
+        "layout": {
+         "stack": {
+          "children": [
+           {
+            "name": "why",
+            "text": {
+             "markdown": "Fixes the **keeper**."
+            }
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "edit blocks",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 11,
+    "op": "edit",
+    "edits": [
+     {
+      "replace": {
+       "block": {
+        "name": "h",
+        "text": {
+         "markdown": "PR 42 · merged"
+        }
+       }
+      }
+     },
+     {
+      "insert": {
+       "block": {
+        "name": "note",
+        "text": {
+         "markdown": "Shipped."
+        }
+       },
+       "after": "h"
+      }
+     },
+     {
+      "move": {
+       "block": "why",
+       "after": "note"
+      }
+     },
+     {
+      "remove": "s"
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "11",
+     "edit": {
+      "edits": [
+       {
+        "replace": {
+         "block": {
+          "name": "h",
+          "text": {
+           "markdown": "PR 42 · merged"
+          }
+         }
+        }
+       },
+       {
+        "insert": {
+         "block": {
+          "name": "note",
+          "text": {
+           "markdown": "Shipped."
+          }
+         },
+         "after": "h"
+        }
+       },
+       {
+        "move": {
+         "block": "why",
+         "after": "note"
+        }
+       },
+       {
+        "remove": "s"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "edit items",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 12,
+    "op": "edit",
+    "edits": [
+     {
+      "putItems": {
+       "block": "t",
+       "items": [
+        {
+         "row": {
+          "id": "r2",
+          "cells": [
+           "Y",
+           2
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "removeItems": {
+       "block": "t",
+       "ids": [
+        "r1"
+       ]
+      }
+     },
+     {
+      "putItems": {
+       "items": [
+        {
+         "board": {
+          "id": "MB-1",
+          "title": "One",
+          "state": "Done"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "12",
+     "edit": {
+      "edits": [
+       {
+        "putItems": {
+         "block": "t",
+         "items": [
+          {
+           "row": {
+            "id": "r2",
+            "cells": [
+             "Y",
+             2.0
+            ]
+           }
+          }
+         ]
+        }
+       },
+       {
+        "removeItems": {
+         "block": "t",
+         "ids": [
+          "r1"
+         ]
+        }
+       },
+       {
+        "putItems": {
+         "items": [
+          {
+           "board": {
+            "title": "One",
+            "state": "Done",
+            "id": "MB-1"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
    }
   },
   {
@@ -84,9 +339,9 @@
       "board": {
        "items": [
         {
-         "id": "ENG-1",
          "title": "Keeper",
-         "state": "Todo"
+         "state": "Todo",
+         "id": "ENG-1"
         }
        ],
        "states": [
@@ -145,9 +400,9 @@
         "op": "add",
         "path": "/b/list/items/-",
         "value": {
+         "title": "Third",
          "count": 3.0,
-         "id": "r3",
-         "title": "Third"
+         "id": "r3"
         }
        },
        {
@@ -182,8 +437,8 @@
      "input": {
       "kind": "tap",
       "fields": {
-       "value": null,
-       "block": "approve"
+       "block": "approve",
+       "value": null
       }
      }
     }
@@ -212,8 +467,8 @@
      "input": {
       "kind": "move",
       "fields": {
-       "to": "Done",
-       "item": "ENG-1"
+       "item": "ENG-1",
+       "to": "Done"
       }
      }
     }

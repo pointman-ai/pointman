@@ -17,7 +17,9 @@ here being what its readers take alike: a field left out, null or empty, and a n
   back as ints where they're whole.
 - **An event frame** is made from its EventOut (`event_frame`, through typed/events.py), one way: an Event holds ids
   where EventOut holds whole objects.
-- **Blocks** in a pane's `set` go through typed/blocks.py, so they come back as blocks.same() takes them."""
+- **A pane's content** is panes.proto's PaneContent, its changes PaneEdits (`edit`, TYPES-9). A `set` from a node on
+  the typed protocol has blocks.proto's blocks in their JSON, and is written back so; one from a node before it has
+  today's block dicts, read through typed/blocks.py (one way), as is its JSON Patch (`patch`, both ways)."""
 
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import ids_pb2, panes_pb2, people_pb2, signed_pb2, stream_pb2 as S, terminals_pb2
+from pointman.v1 import blocks_pb2, ids_pb2, panes_pb2, people_pb2, signed_pb2, stream_pb2 as S, terminals_pb2
 
 from . import blocks
 
@@ -179,6 +181,11 @@ def _number_of(m, prefix: str) -> int:
 
 def _handle(v, what: str) -> people_pb2.MemberRef:
     return people_pb2.MemberRef(handle=_str(v, what))
+
+
+def _typed(blocks_: list) -> bool:
+    """A set's blocks as blocks.proto's JSON, not today's block dicts: none says its `type` (server/panes.typed)."""
+    return bool(blocks_) and all(isinstance(b, dict) and "type" not in b for b in blocks_)
 
 
 def _direct(v) -> S.DirectPath:
@@ -359,7 +366,14 @@ def _pane(d: dict) -> Frame | None:
         else:
             if not isinstance(d.get("blocks"), list):
                 raise Bad("blocks: a list")
-            out.set.blocks.extend(blocks.block_pb(b) for b in d["blocks"])
+            if _typed(d["blocks"]):            # a node on the typed protocol sends blocks.proto's (TYPES-9)
+                out.set.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block(), ignore_unknown_fields=True)
+                                      for b in d["blocks"])
+            else:                              # one before it, today's block dicts
+                out.set.blocks.extend(blocks.block_pb(b) for b in d["blocks"])
+    elif op == "edit":
+        out.edit.edits.extend(json_format.ParseDict(e, panes_pb2.PaneEdit(), ignore_unknown_fields=True)
+                              for e in _list(d.get("edits"), "edits"))
     elif op == "patch":
         out.patch.SetInParent()
         for o in _list(d["patch"], "patch"):
@@ -633,8 +647,10 @@ def _pane_out(f: S.PaneFrame) -> dict | None:
     if op == "set":
         if x.HasField("board"):
             out["board"] = _plain(x.board)
-        else:
-            out["blocks"] = [blocks.block_dict(b) for b in x.blocks]
+        else:                                  # as the node sends them now: blocks.proto's, in their JSON
+            out["blocks"] = [_plain(b) for b in x.blocks]
+    elif op == "edit":
+        out["edits"] = [_plain(e) for e in x.edits]
     elif op == "patch":
         out["patch"] = [{"op": o.op, "path": o.path, **({"value": _plain(o.value)} if o.HasField("value") else {})}
                         for o in x.ops]
@@ -793,6 +809,9 @@ def note(path: str, msg, way: str) -> None:
     try:
         f = frame_pb(msg)
         back = frame_dict(f) if f is not None else None
+        if back is not None and t == "pane" and msg.get("op") == "set" and isinstance(msg.get("blocks"), list) \
+                and not _typed(msg["blocks"]):        # a node's before TYPES-9: its blocks come back as blocks.py has them
+            back["blocks"] = [blocks.block_dict(b) for b in f.pane.set.blocks]
         line.update(kind=f.WhichOneof("kind") if f else None, exact=back == msg,
                     alike=back is not None and blocks.same(back, msg), rules=check(f) if f is not None else [])
         if not line["exact"]:

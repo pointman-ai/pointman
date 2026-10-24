@@ -10,7 +10,6 @@ import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/ids.proto";
@@ -336,27 +335,25 @@ message TermCtlFrame {
   message Away {}
 }
 
-// A pane's content and inputs (docs/dev/panes.md, Frames). set, patch, refused and file are the node's; input the
+// A pane's content and inputs (docs/dev/panes.md, Frames). set, edit, patch, refused and file are the node's; input the
 // app's. A receiver drops a frame whose seq isn't above the last it took.
 message PaneFrame {
   PaneId id = 1;
   // Each side counts its own from 0; core renumbers an app's inputs per pane.
   uint64 seq = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
   oneof op {
-    Set set = 3;
+    // The whole content: a blocks pane's blocks, or a board pane's board.
+    PaneContent set = 3;
+    // Today's JSON Patch, from a node before TYPES-9's protocol; reserved at the switch, when edit is the only way.
     Patch patch = 4;
-    Input input = 5;
+    // Something done in the pane's content, for its extension.
+    PaneInput input = 5;
     Refused refused = 6;
     File file = 7;
+    // Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
+    Edit edit = 8;
   }
 
-  // The whole content: a blocks pane's blocks, or a board pane's board.
-  message Set {
-    repeated Block blocks = 1;
-    // A board's project, states and items as the extension's tracker gives them. Free-form on purpose until boards
-    // are typed (as Pane.Snapshot's).
-    optional google.protobuf.Struct board = 2;
-  }
   // RFC 6902 add, replace and remove on today's content, by block id (/b/<id>/…) or a board's item (/i/<id>/…).
   message Patch {
     repeated Op ops = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
@@ -368,13 +365,8 @@ message PaneFrame {
       google.protobuf.Value value = 3;
     }
   }
-  // Something done in the pane's content, for its extension.
-  message Input {
-    // tap, submit, select, scroll_end, resize; a board's move, rank, open, edit, create, comment; a remote control's
-    // pointer, scroll, key, text: an open list.
-    string kind = 1;
-    // The rest of the event, as the extension reads it (panes.md lists each kind's): its own fields, free-form.
-    google.protobuf.Struct fields = 2;
+  message Edit {
+    repeated PaneEdit edits = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
   }
   // The input with that seq didn't apply, and why: the app undoes what it showed early.
   message Refused {

@@ -44,7 +44,7 @@ def test_every_kind_and_op_has_its_fixture():
     seen = {kind: {c["today"].get("op") for c in got[kind]} for kind in ("term_ctl", "pane_ctl", "pane")}
     assert seen["term_ctl"] == ops(S.TermCtlFrame) and len(seen["term_ctl"]) == 11
     assert seen["pane_ctl"] == ops(S.PaneCtlFrame) and len(seen["pane_ctl"]) == 11
-    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 5
+    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 6      # edit beside patch until the switch
 
 
 @pytest.mark.parametrize(("kind", "case"), CASES, ids=[f"{k}: {c['name']}" for k, c in CASES])
@@ -57,7 +57,9 @@ def test_a_frame_reads_and_writes_back_the_same(kind, case):
         return
     f = T.frame_pb(case["today"])
     assert f == typed                                               # today's frame, read
-    assert T.frame_dict(f) == case["today"]                         # and written back exactly
+    if case.get("one_way"):
+        return                                                      # a node's before TYPES-9: written back typed
+    assert json.dumps(T.frame_dict(f)) == json.dumps(case["today"])  # and written back exactly, 2 as 2
 
 
 @pytest.mark.parametrize(("kind", "case"), [(k, c) for k, c in CASES if k in ("term", "term_ctl", "pane", "pane_ctl")],
@@ -188,4 +190,6 @@ def test_blocks_in_a_panes_set_come_back_as_the_apps_read_them():
         {"type": "someday", "id": "x", "wide": 2}]}                 # a kind with no family: kept whole (Custom)
     f = T.frame_pb(d)
     assert [b.WhichOneof("family") for b in f.pane.set.blocks] == ["chart", "layout", "custom"]
-    assert blocks.same(T.frame_dict(f), d)
+    assert blocks.same([blocks.block_dict(b) for b in f.pane.set.blocks], d["blocks"])
+    assert T.frame_dict(f)["blocks"][1] == {"name": "row", "layout": {"stack": {"children": [
+        {"name": "t", "text": {"markdown": "hi"}}], "horizontal": True}}}     # written back as the node sends them now
