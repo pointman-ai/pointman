@@ -11,6 +11,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from ...typed import jobparams
 from .. import db as core_db
 from . import extensions
 from .common import ApiError, Workspace, caller, conn, encode, person, workspace
@@ -52,7 +53,8 @@ async def sign_in(extension: str, body: SignIn, request: Request, w: Workspace =
                 return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                           created_at, updated_at)
                                     VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                                 (core_db.dumps({"extension": extension, "person": p.handle, "started_by": p.handle}),
+                                 (core_db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
+                                                                                "started_by": p.handle})),
                                   p.handle, p.member_id, body.machine, w.id, t, t)).fetchone()[0]
         finally:
             c.close()

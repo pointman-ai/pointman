@@ -33,16 +33,17 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases, github_watch
+from . import board, charts, db, extension_releases
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
 MAX_BUTTONS = 6
 MAX_TEXT = 8000                  # characters of an answer's text, and of a text block
 COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
-# commands core has under an extension's name, beside the extension's own verbs: GitHub's App is core's
-# (/github watch), its machine half the github extension's (/github add) (extension_releases.NODE_HALVES)
-CORE_VERBS = {"github": github_watch.ACTIONS}
+# commands core has under an extension's name, beside the extension's own verbs: GitHub's App is core's (the
+# API's `/github get`, run: commands.TYPED), its machine half the github extension's (/github add)
+# (extension_releases.NODE_HALVES)
+CORE_VERBS = {"github": ("get",)}
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
@@ -61,6 +62,19 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
                         (workspace_id,)).fetchall()
     return [r["machine"] for r in rows
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
+
+
+def machines_running(conn, ext_id: str) -> list[str]:
+    """Machines whose node reported this extension running in the last two minutes (its heartbeat): where
+    run_on_machine and a split render send it."""
+    out = []
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
+                      for e in info.get("extensions") or [])
+        if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
+            out.append(info.get("hostname") or "?")
+    return out
 
 
 def first_online(conn, machines: list[str]) -> str:
@@ -114,7 +128,7 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
 
 def merged(core: list[dict], theirs: list[dict]) -> list[dict]:
     """Core's "/" entries with the extensions': one with a core command's name (`/github`) is folded into
-    core's as more verbs, so the menu has one `/github` (watch, unwatch, watching, add)."""
+    core's as more verbs, so the menu has one `/github` (get, add)."""
     out = list(core)
     for e in theirs:
         i = next((n for n, c in enumerate(out) if c["name"] == e["name"] and e["name"] in CORE_VERBS), None)
@@ -208,7 +222,7 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     ext_id, words = parsed
     m = manifests(registry, conn, workspace_id).get(ext_id)
     verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
-    core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github watch beside the extension's add
+    core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github get beside the extension's add
     if not verbs:
         if core:
             raise board.BoardError(f"/{ext_id} takes one of: {', '.join(core)}")

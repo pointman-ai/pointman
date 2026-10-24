@@ -1,4 +1,4 @@
-"""Task search (James, thread 2141 [4470]): GET /v1/workspaces/{ws}/items?q= serves `pointman tasks search`
+"""Task search (James, thread 2141 [4470]): GET /v1/workspaces/{ws}/items?q= serves find_items
 and the apps' inline task menu. A number or a ref matches refs as typed; words match titles, refs, labels
 and bodies; open tasks first."""
 

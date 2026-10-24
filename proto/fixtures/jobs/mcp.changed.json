@@ -1,0 +1,21 @@
+{
+  "kind": "mcp.changed",
+  "params": {
+    "agents": [
+      "loupe",
+      "scene"
+    ]
+  },
+  "typed": {
+    "mcpChanged": {
+      "agents": [
+        "loupe",
+        "scene"
+      ]
+    }
+  },
+  "result": {},
+  "typedResult": {
+    "mcpChanged": {}
+  }
+}

@@ -18,11 +18,13 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
 
 service PostService {
@@ -118,7 +120,9 @@ message CreatePostRequest {
   WorkspaceId workspace = 1;
   // The thread.
   ThreadId thread = 2 [(buf.validate.field).required = true];
-  // What it says, in order, at least one block: its words are a text block, then tables, charts, a decision…
+  // What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a
+  // person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the
+  // words saying why. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
   optional PostId reply_to = 4;
@@ -132,6 +136,17 @@ message CreatePostRequest {
   bool also_in_thread = 8;
   // The same id on a retry answers with the post it made the first time, never a second one.
   optional string request_id = 9 [(buf.validate.field).string.max_len = 200];
+  // People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you
+  // until they reply in the thread. Ways forward to pick from are a decision instead.
+  repeated MemberRef needs = 10;
+  // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
+  // @mentions you once to ask where it stands.
+  optional google.protobuf.Duration expect = 11 [(buf.validate.field).duration = {
+    gte: {seconds: 60}
+    lte: {seconds: 86400}
+  }];
+  // Whom you're waiting on, by handle or id: the thread's status shows it.
+  repeated MemberRef waiting_on = 12;
 }
 
 message ListPostsRequest {

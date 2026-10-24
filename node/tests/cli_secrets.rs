@@ -1,8 +1,7 @@
-//! P4 (MB-333): `pointman secrets add | list | remove | allow | disallow`, the real binary against a
-//! stand-in core, as tests/cli.rs does for the other board commands. The lines it prints are the Python
-//! `cmd_secrets`'s (tests/test_secrets_cli.py pins those); `add` seals on this machine, so what core gets
-//! opens with the machine's key and never holds the value. node/scripts/e2e_secrets_cli.py does the
-//! same against a real local core, beside the Python command.
+//! P4 (MB-333): `pointman secrets add`, the real binary against a stand-in core, as tests/cli.rs does for the other
+//! board commands. The lines it prints are the Python `cmd_secrets`'s (tests/test_secrets_cli.py pins those); `add`
+//! seals on this machine, so what core gets opens with the machine's key and never holds the value.
+//! node/scripts/e2e_secrets_cli.py does the same against a real local core, beside the Python command.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -294,35 +293,6 @@ fn add_says_it_in_a_thread_by_its_pointer() {
     std::fs::remove_dir_all(keys_dir).unwrap();
 }
 
-#[test]
-fn list_as_the_python_command_printed_it() {
-    let core = Core::start(vec![
-        me(),
-        (
-            200,
-            json!([
-                {"name": "GRAFANA_API_KEY", "version": 1, "access": ["james", "scene"], "machines": ["studio"]},
-                {"name": "NEW", "version": 2, "access": [], "machines": []}
-            ]),
-        ),
-        me(),
-        (200, json!([])),
-    ]);
-    let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "list"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "GRAFANA_API_KEY              v1  for @james, @scene  on studio\n\
-         NEW                          v2  for nobody  (not sealed yet)\n"
-    );
-    let out = pointman(&dir, &["secrets", "list"], "");
-    assert_eq!(text(&out.stdout), "no secrets yet\n", "{}", text(&out.stderr));
-    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/secrets"].repeat(2));
-    let card = &node.cards()[0];
-    assert_eq!((card["command"].as_str(), card["limit"].as_u64()), (Some("pointman secrets list"), Some(1)));
-}
-
 /// Nothing acts as you that your device didn't approve: denied there, it says so, and core is asked nothing as you.
 #[test]
 fn denied_on_your_device_nothing_is_done() {
@@ -334,7 +304,7 @@ fn denied_on_your_device_nothing_is_done() {
     )
     .unwrap();
     let _node = Approver::denying(&dir);
-    let out = pointman(&dir, &["secrets", "list"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("this acts as you, and it was denied on your device"), "{}", text(&out.stderr));
     assert_eq!(core.calls(), ["GET /v1/me"]);
@@ -351,80 +321,12 @@ fn no_node_running_nothing_acts_as_you() {
         format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nname = \"studio\"\n", core.url),
     )
     .unwrap();
-    let out = pointman(&dir, &["secrets", "list"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE], "");
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     assert!(
         err.contains("this acts as you: this machine's node asks your device first, and it isn't running"),
         "{err}"
-    );
-}
-
-#[test]
-fn remove_says_where_copies_were_saved() {
-    let core = Core::start(vec![me(), (200, json!([])), me(), (200, json!(["studio:~/b/.env", "laptop:~/b/.env"]))]);
-    let (dir, _node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "remove", "OLD_KEY"], "");
-    assert_eq!(text(&out.stdout), "Removed OLD_KEY: nothing can use it any more.\n", "{}", text(&out.stderr));
-    let out = pointman(&dir, &["secrets", "remove", "OLD KEY"], "");
-    assert_eq!(
-        text(&out.stdout),
-        "Removed OLD KEY: nothing can use it any more. Copies were saved as files at: studio:~/b/.env, laptop:~/b/.env\n"
-    );
-    let got = core.got();
-    assert_eq!(got[1].path, "/v1/workspaces/ws_1/secrets/OLD_KEY/revoke");
-    assert_eq!(got[3].path, "/v1/workspaces/ws_1/secrets/OLD%20KEY/revoke");
-    assert_eq!((got[1].method.as_str(), got[1].raw.as_str()), ("POST", ""), "no body, as Python sent none");
-}
-
-#[test]
-fn allow_and_disallow_each_handle() {
-    let core = Core::start(vec![
-        me(),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene"]})),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene", "editor"]})),
-        me(),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene"]})),
-        me(),
-        (404, json!({"error": {"code": "not_found", "message": "there's no member"}})),
-    ]);
-    let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY", "@scene", "editor"], "");
-    assert_eq!(
-        text(&out.stdout),
-        "@scene, @editor may use DEER_API_KEY. It's for @james, @scene, @editor now. Tell an agent in its thread \
-         (or post `/secrets allow` there, which @mentions it) so it knows.\n",
-        "{}",
-        text(&out.stderr)
-    );
-    let out = pointman(&dir, &["secrets", "disallow", "DEER_API_KEY", "@editor"], "");
-    assert_eq!(text(&out.stdout), "@editor can no longer use DEER_API_KEY. It's for @james, @scene now.\n");
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY", "@nobody-here"], "");
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("there's no member"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY"], "");
-    assert_eq!(out.status.code(), Some(2), "who is needed");
-    assert_eq!(
-        core.calls(),
-        [
-            "GET /v1/me",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/scene",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/editor",
-            "GET /v1/me",
-            "DELETE /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/editor",
-            "GET /v1/me",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/nobody-here",
-        ]
-    );
-    let cards = node.cards();
-    assert_eq!(
-        (cards[0]["summary"].as_str(), cards[0]["limit"].as_u64()),
-        (Some("Let @scene, @editor use the secret DEER_API_KEY"), Some(2))
-    );
-    assert_eq!(cards[1]["summary"], "Stop @editor using the secret DEER_API_KEY");
-    assert_eq!(
-        cards[1]["routes"],
-        json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/secrets/{name}/access/{handle}"}])
     );
 }
 
@@ -441,7 +343,7 @@ fn nothing_passes_through_to_python_any_more() {
     assert!(text(&out.stderr).contains("unrecognized subcommand"), "{}", text(&out.stderr));
     let help = Command::new(env!("CARGO_BIN_EXE_pointman")).args(["secrets", "--help"]).output().unwrap();
     let help = text(&help.stdout);
-    for verb in ["add", "list", "remove", "allow", "disallow", "run"] {
+    for verb in ["add", "share", "run"] {
         assert!(help.lines().any(|l| l.trim_start().starts_with(verb)), "{verb} in:\n{help}");
     }
 }

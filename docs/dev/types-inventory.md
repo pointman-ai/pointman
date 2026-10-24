@@ -119,7 +119,7 @@ As of TYPES-6 (step 3, `typesstream/step3`): what's fixed, and what's left, with
 | `settings.changed` | SDK handles it; host.rs documents it | node never sends it | TYPES-9 drops it (patchbay) |
 | `hello`, `welcome` | one `t` each | two shapes each (node and app) | **Fixed in the types:** NodeHelloFrame and AppHelloFrame, NodeWelcomeFrame and AppWelcomeFrame. Today's wire tells them apart by an app's `kind: "app"` (hello) and `app` (welcome) |
 | stream.md's frame table | 12 `t`s | 17 on the wire | **Fixed:** stream.md lists all 17 and points at stream.proto |
-| Opening a terminal | core takes 1–1,000 rows (`POST …/terminals`, CreateTerminal) | node takes 1–500 | Left: an open with 501–1,000 rows fails on its node. TerminalService's to fix |
+| Opening a terminal | core took 1–1,000 rows (`POST …/terminals`, CreateTerminal) | node takes 1–500 | **Fixed:** both take the node's 1–1,000 columns and 1–500 rows (v1's NewTerminal, terminals_service.proto) |
 | `update` | stream.md: any field may be left out | the node always sends all three | The typed UpdateFrame is the whole offer, as the node sends it |
 | An app's `call` | the node always sends `query`, `headers` and `body` (null) | the apps leave them out | Alike to core, which reads a missing one as empty; a typed CallFrame has them empty |
 | Swift client | committed spec | live core: +21 ops, +27 schemas, +10 fields | TYPES-11 (loupe) |

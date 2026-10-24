@@ -2649,7 +2649,7 @@ class NewTerminal(BaseModel):
                                             "of a prompt (EXT-16). At most 1024 characters, no control "
                                             "characters; only in a signed open, and signed")
     cols: int = Field(ge=1, le=1000)
-    rows: int = Field(ge=1, le=1000)
+    rows: int = Field(ge=1, le=500)       # as the node opens it (terminals.rs) and takes a resize
     sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
                                                         "(docs/dev/terminals.md)")
     open_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{16,64}$",

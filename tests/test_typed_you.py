@@ -1,11 +1,15 @@
 """Your own calls from you_service.proto (TYPES-5): outside any workspace (`me/…`), through /next in protobuf's standard
-JSON, each answering what today's /v1 route does and refusing what it refuses: they're a person's (an agent changes
-its own through its tools), and devices and machines are a device's app's."""
+JSON, each answering what today's /v1 route does and refusing what it refuses: they're a person's, and devices and
+machines are a device's app's. An agent changes its own name and description and has its picture drawn as its tools
+do (set_name, set_profile, generate_avatar: TYPES-7)."""
 
 import base64
 import io
 
+from messageboard.server import avatars
+from tests.test_avatars import openai  # noqa: F401  (a fixture: OpenAI's image API, a stand-in)
 from tests.test_device_network import pin
+from tests.test_permissions import sql
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, pair_from, sign  # noqa: F401  (core: a fixture)
 
@@ -40,7 +44,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     assert c.get("/v1/me", headers=james).json()["name"] == "James B"
     r = c.patch(ME, headers=james, json={"changes": {"description": ""}, "updateMask": "description"})
     assert r.status_code == 200 and not r.json()["me"].get("description")
-    # what isn't yours to change here, a handle that can't be one, and an agent (it has set_name and set_profile)
+    # what isn't yours to change here, and a handle that can't be one
     r = c.patch(ME, headers=james, json={"changes": {"kind": "KIND_AGENT"}})
     assert r.status_code == 422 and "kind" in r.text
     r = c.patch(ME, headers=james, json={"changes": {"handle": "Not A Handle"}})
@@ -49,8 +53,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     assert r.status_code == 422 and "changes.name" in r.text
     r = c.patch(ME, headers=james, json={"changes": {"description": "x" * 601}})
     assert r.status_code == 422 and "changes.description" in r.text
-    r = c.patch(ME, headers=scene, json={"changes": {"name": "Scene 2"}})
-    assert r.status_code == 403 and "people" in r.text
+    assert c.patch(ME, headers=mac, json={"changes": {"name": "Mac"}}).status_code == 403     # people and agents
     assert c.patch(ME, headers=james, json={"name": "the old field"}).status_code == 400
 
     # your picture, as bytes: kept as /v1 keeps it, and taken away
@@ -64,6 +67,53 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     assert c.delete(f"{ME}/avatar", headers=james).status_code == 200
     assert "avatarUrl" not in c.get(ME, headers=james).json()["me"]
     assert c.delete(f"{ME}/avatar", headers=scene).status_code == 403
+
+
+def test_an_agent_names_and_describes_itself(core):  # noqa: F811
+    # set_name's and set_profile's: board.rename (unique, once a day) and board.set_description
+    c, scene, james = core["c"], core["scene"], core["james"]
+    sql(core, "UPDATE members SET wake_machine = 'studio', name = 'scene' WHERE handle = 'scene'")   # an automatic name
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "loft-lighting",
+                                                     "description": "Lights the loft in Blender, on studio's GPU"}})
+    assert r.status_code == 200, r.text
+    me = r.json()["me"]
+    assert (me["handle"], me["name"], me["description"]) == ("loft-lighting", "loft-lighting",   # its name followed
+                                                             "Lights the loft in Blender, on studio's GPU")
+    assert "loft-lighting" in [m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()]
+    # its display name and description change any time; its handle once a day, and never to one that's taken
+    r = c.patch(ME, headers=scene, json={"changes": {"name": "Loft lighting", "description": ""},
+                                         "updateMask": "name,description"})
+    assert r.status_code == 200 and r.json()["me"]["name"] == "Loft lighting", r.text
+    assert not r.json()["me"].get("description")
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "lights"}})
+    assert r.status_code == 400 and "once a day" in r.json()["error"]["message"]
+    sql(core, "UPDATE members SET renamed_at = NULL WHERE handle = 'loft-lighting'")
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "editor"}})
+    assert r.status_code == 400 and "@editor is taken" in r.json()["error"]["message"]
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "Not A Handle"}})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
+
+
+def test_an_agent_has_its_picture_drawn(core, openai, monkeypatch):  # noqa: F811
+    c, scene = core["c"], core["scene"]
+    url = f"{ME}/avatar:generate"
+    r = c.post(url, headers=scene, json={"description": "a cheerful robot set designer, teal and orange"})
+    assert r.status_code == 200, r.text
+    assert r.json()["avatar"]["url"].startswith("/media/")
+    assert c.get(ME, headers=scene).json()["me"]["avatarUrl"] == r.json()["avatar"]["url"]
+    (asked, kw), = openai
+    assert kw["json"]["prompt"] == avatars.STYLE + "a cheerful robot set designer, teal and orange"
+    # people too; not a node; and what it's to draw is needed
+    assert c.post(url, headers=core["james"], json={"description": "a calm fox producer"}).status_code == 200
+    assert c.post(url, headers=core["mac"], json={"description": "a fox"}).status_code == 403
+    r = c.post(url, headers=scene, json={})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "description"
+    r = c.post(url, headers=scene, json={"description": "   "})
+    assert r.status_code == 400 and "describe what to draw" in r.json()["error"]["message"]
+    assert len(openai) == 2
+    monkeypatch.delenv("OPENAI_API_KEY")
+    r = c.post(url, headers=scene, json={"description": "a fox"})
+    assert r.status_code == 400 and "OPENAI_API_KEY" in r.json()["error"]["message"]
 
 
 def test_progress_push_and_pairing(core):  # noqa: F811

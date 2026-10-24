@@ -32,6 +32,7 @@ use tracing::{debug, info, warn};
 
 use crate::direct::Conn;
 use crate::irohpaths;
+use crate::types::pointman::v1::{agents_move_result, Conversation};
 
 pub const ALPN: &[u8] = b"pointman/move/1";
 /// Connections served at once.
@@ -155,23 +156,37 @@ impl Offers {
 }
 
 /// Where this node offers what it offers: `{iroh, relay, addrs}`, as job 1's result says it.
-pub fn offer_of(endpoint: &Endpoint) -> Value {
+pub fn offer(endpoint: &Endpoint) -> agents_move_result::Offer {
     let addr = endpoint.addr();
-    json!({"iroh": endpoint.id().to_string(), "relay": addr.relay_urls().next().map(|u| u.to_string()),
-           "addrs": addr.ip_addrs().map(|a| a.to_string()).collect::<Vec<_>>()})
+    let relay = addr.relay_urls().next().map(|u| u.to_string());
+    let addrs = addr.ip_addrs().map(|a| a.to_string()).collect();
+    agents_move_result::Offer { iroh: endpoint.id().to_string(), relay, addrs, ..Default::default() }
+}
+
+/// [`offer`] as today's JSON.
+#[cfg(test)]
+pub fn offer_of(endpoint: &Endpoint) -> Value {
+    crate::jobparams::value(&offer(endpoint))
+}
+
+/// [`fetch_offered`] for a conversation in today's JSON, read through its message.
+#[cfg(test)]
+pub async fn fetch(endpoint: &Endpoint, conversation: &Value) -> Result<Vec<u8>, String> {
+    fetch_offered(endpoint, &crate::jobparams::params(conversation).map_err(|e| format!("conversation: {e}"))?).await
 }
 
 /// The conversation core said is on offer (`{sha256, size, iroh, relay, addrs}`), fetched from that node
 /// over `endpoint`: its sealed bytes, their size and sha256 checked.
-pub async fn fetch(endpoint: &Endpoint, conversation: &Value) -> Result<Vec<u8>, String> {
-    let sha = conversation["sha256"].as_str().filter(|s| s.len() == 64).ok_or("conversation: no sha256")?;
-    let size = conversation["size"].as_u64().ok_or("conversation: no size")?;
-    let id = conversation["iroh"].as_str().and_then(|s| s.parse().ok()).ok_or("conversation: no iroh ID")?;
+pub async fn fetch_offered(endpoint: &Endpoint, conversation: &Conversation) -> Result<Vec<u8>, String> {
+    let sha = Some(conversation.sha256.as_str()).filter(|s| s.len() == 64).ok_or("conversation: no sha256")?;
+    // none: a conversation is never empty, sealed
+    let size = Some(conversation.size).filter(|n| *n > 0).ok_or("conversation: no size")?;
+    let id = conversation.iroh.parse().ok().ok_or("conversation: no iroh ID")?;
     let mut addr = EndpointAddr::new(id);
-    if let Some(relay) = conversation["relay"].as_str() {
+    if let Some(relay) = conversation.relay.as_deref() {
         addr = addr.with_relay_url(relay.parse::<RelayUrl>().map_err(|e| format!("conversation: relay {relay}: {e}"))?);
     }
-    for a in conversation["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for a in &conversation.addrs {
         match a.parse::<SocketAddr>() {
             Ok(a) => addr = addr.with_ip_addr(a),
             Err(_) => warn!("move: {a} isn't an address; left out"),

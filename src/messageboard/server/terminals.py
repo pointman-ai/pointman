@@ -30,6 +30,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from ..typed import jobparams
 from . import audit, board, db
 
 log = logging.getLogger("messageboard.terminals")
@@ -247,7 +248,7 @@ def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> 
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -352,8 +353,8 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     with db.transaction(conn):
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (DRIVE_KIND, json.dumps({"terminal": f"term_{term['id']}", "handle": agent.handle, "op": op,
-                                                    **params}),
+                           (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
+                                                                             "handle": agent.handle, "op": op, **params})),
                             agent.handle, agent.member_id, term["machine"], term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",

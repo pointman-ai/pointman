@@ -10,10 +10,12 @@ use std::sync::Arc;
 use serde_json::{json, Map, Value};
 use tracing::info;
 
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{AgentsRegisterParams, AgentsRegisterResult};
 
 /// The job kind.
 pub const KIND: &str = "agents.register";
@@ -45,26 +47,29 @@ impl Register {
 
     /// `{handles: [...], folders: {handle: folder}}`: each registered, or why not.
     pub async fn perform(&self, cmd: &Command) -> Outcome {
-        let p = &cmd.params;
-        let handles: Vec<String> = p
-            .get("handles")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-            .unwrap_or_default();
+        let p: AgentsRegisterParams = match jobparams::params(&cmd.params) {
+            Ok(p) => p,
+            Err(e) => return failed(format!("{KIND}'s params: {e}")),
+        };
+        let handles = &p.handles;
         if handles.is_empty() || handles.len() > MOST {
             return failed(format!("handles: 1 to {MOST} agents to register"));
         }
-        let folders = p.get("folders").and_then(Value::as_object).cloned().unwrap_or_default();
         let (mut registered, mut refused) = (vec![], BTreeMap::<String, String>::new());
-        for h in &handles {
-            match self.one(cmd.id, h, folders.get(h).and_then(Value::as_str)).await {
+        for h in handles {
+            match self.one(cmd.id, h, p.folders.get(h).map(String::as_str)).await {
                 Ok(()) => registered.push(h.clone()),
                 Err(why) => {
                     refused.insert(h.clone(), why);
                 }
             }
         }
-        let result = Some(json!({"registered": registered, "refused": refused}));
+        let typed = AgentsRegisterResult {
+            registered: registered.clone(),
+            refused: refused.clone().into_iter().collect(),
+            ..Default::default()
+        };
+        let result = Some(jobparams::value(&typed));
         let named = |hs: &[String]| hs.iter().map(|h| format!("@{h}")).collect::<Vec<_>>().join(", ");
         let why = refused.iter().map(|(h, w)| format!("@{h}: {w}")).collect::<Vec<_>>().join("; ");
         if registered.is_empty() {
@@ -157,6 +162,24 @@ mod tests {
         assert!(new.is_dir());
         assert_eq!(refused["../x"], "not a handle");
         assert!(got.message.contains("@shipwright: the folder"), "{}", got.message);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// The fixture's job, through its message, with its folders here: each one made, then core asked for each.
+    #[tokio::test]
+    async fn the_fixtures_job() {
+        let (r, d) = register("fixture");
+        let mut params = crate::jobs::fixture(KIND)["params"].clone();
+        for h in ["scene", "loupe"] {
+            params["folders"][h] = json!(d.join("agents").join(h));
+        }
+        let got = r.perform(&cmd(params)).await;
+        assert_eq!(got.status, "failed");
+        let result = got.result.unwrap();
+        for h in ["scene", "loupe"] {
+            assert!(d.join("agents").join(h).is_dir());
+            assert!(result["refused"][h].as_str().unwrap().starts_with("the board didn't answer"), "{result}");
+        }
         std::fs::remove_dir_all(&d).ok();
     }
 

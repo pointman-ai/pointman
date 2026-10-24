@@ -54,6 +54,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from ..typed import jobparams
 from . import audit, db, numbers, otel, terminals
 
 log = logging.getLogger("messageboard.panes")
@@ -235,7 +236,7 @@ def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (OPEN_KIND, json.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,

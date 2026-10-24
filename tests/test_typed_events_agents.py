@@ -84,12 +84,13 @@ def test_a_jobs_queue_progress_and_cancel(env):  # noqa: F811
         assert "channel" not in e
         return e["jobUpdated"]["job"], page
 
-    r = c.post(f"{V1}/jobs", json={"kind": "node_ping", "params": {"n": 1}, "machine": "studio"}, headers=scene)
+    r = c.post(f"{V1}/jobs", json={"kind": "node_ping", "params": {"delay_ms": 1500}, "machine": "studio"},
+               headers=scene)
     assert r.status_code == 201, r.text
     jid = r.json()["id"]
     asked, page = job(start)
     assert asked["id"] == {"value": jid} and (asked["kind"], asked["state"]) == ("node_ping", "STATE_QUEUED")
-    assert asked["params"] == {"n": 1} and asked["machine"] == {"value": "studio"}
+    assert asked["params"] == {"nodePing": {"delayMs": "1.500s"}} and asked["machine"] == {"value": "studio"}
     assert asked["requestedBy"] == {"value": members(page)["scene"]} and "takenBy" not in asked
     assert asked["createdAt"].endswith("Z") and asked["updatedAt"].endswith("Z")
     # its node takes it, and says how far it's got

@@ -81,7 +81,7 @@ def test_a_board_is_archived_restored_and_archived_again(env):  # noqa: F811
     assert not err and "PFE-1" in text and "MB-1" not in text
     text, err = call(c, env["scene"], "search", query="archive", find="tasks")
     assert not err and "PFE-1" in text and "MB-1" not in text
-    reply = c.post(f"{BASE}/commands/run", headers=james, json={"text": "/tasks search archive"}).json()["reply"]
+    reply = c.post(f"{BASE}/commands/run", headers=james, json={"text": "/tasks list --query archive"}).json()["reply"]
     assert "PFE-1" in reply and "MB-1" not in reply
     # read by its key, as it was
     assert keys(c, james, project="MB") == ["MB", a, b] and keys(c, james, project="MB", q="restore") == [b]
@@ -150,14 +150,13 @@ def test_the_slash_command_and_the_tool_archive_and_restore(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     board(c, james, owner="scene")
     run = lambda who, text: c.post(f"{BASE}/commands/run", headers=who, json={"text": text})  # noqa: E731
-    r = run(james, "/projects archive mb")
-    assert r.status_code == 200 and r.json()["reply"].startswith("Archived **MB**: it's out of the project lists")
-    assert run(james, "/projects list").json()["reply"] == "No projects yet."
-    menu = next(m for m in c.get(f"{BASE}/commands", headers=james).json() if m["name"] == "projects")
-    key = next(a for a in menu["args"] if a["name"] == "key")
-    assert key["choices_by"] == {"arg": "verb", "values": {"archive": [], "restore": ["MB"]}}
+    r = run(james, "/projects archive MB")                 # the .proto's ArchiveProject (TYPES-8)
+    assert r.status_code == 200 and '"archivedAt"' in r.json()["reply"], r.text
+    assert '"key": "MB"' not in run(james, "/projects list").json()["reply"]
+    assert '"key": "MB"' in run(james, "/projects list --archived").json()["reply"]
     assert run(james, "/projects archive MB").json()["error"]["message"] == "MB is archived already"
-    assert run(james, "/projects restore MB").json()["reply"].startswith("Restored **MB**")
+    r = run(james, "/projects restore MB")
+    assert r.status_code == 200 and '"archivedAt"' not in r.json()["reply"], r.text
     assert run(james, "/projects archive").status_code == 400
     assert run(env["editor"], "/projects archive MB").status_code == 403
 

@@ -4,8 +4,8 @@
 //! its `local` list of what only a machine does for itself, and every one in the table is in clap's tree with the
 //! same verbs; one the table says runs in a thread takes `--thread`. What the table marks `app` (/token, /member,
 //! /pair: they make a token or a pairing) runs only in the apps, so it has no `pointman` form (James, thread 7431
-//! [13870]), but for what the machine reads with its own token. An extension's own commands are in neither: the CLI
-//! reads them from core at run time (src/cli/slash.rs).
+//! [13870]), but for what the machine reads with its own token and what's local (`devices add`). An extension's own
+//! commands are in neither: the CLI reads them from core at run time (src/cli/slash.rs).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -23,11 +23,12 @@ fn table() -> Value {
 }
 
 /// Each command in clap's tree, as `pointman cli-tree` says it: its path, its verbs, whether it takes `--thread`,
-/// whether it's hidden.
+/// whether it's hidden, whether it's a method's (from the .proto files: cli/typed.rs).
 struct Clap {
     verbs: Vec<String>,
     thread: bool,
     hidden: bool,
+    typed: bool,
 }
 
 fn tree() -> BTreeMap<String, Clap> {
@@ -39,7 +40,7 @@ fn tree() -> BTreeMap<String, Clap> {
         .iter()
         .map(|e| {
             let verbs = e["verbs"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
-            let c = Clap { verbs, thread: e["thread"] == true, hidden: e["hidden"] == true };
+            let c = Clap { verbs, thread: e["thread"] == true, hidden: e["hidden"] == true, typed: e["typed"] == true };
             (e["path"].as_str().unwrap().to_string(), c)
         })
         .collect()
@@ -53,8 +54,25 @@ struct Slash {
     app: bool,
 }
 
-/// What an `app` command's `pointman` form may be: what the machine reads with its own token, making nothing.
-const MACHINE_READS: [&str; 1] = ["member list"];
+/// What an `app` command's `pointman` form may be: what the machine reads with its own token, making nothing (`devices
+/// list`: /v1/node/devices, and whether this machine trusts each; the API's `/devices list` is an app's alone).
+const MACHINE_READS: [&str; 2] = ["member list", "devices list"];
+
+/// Whether `pointman <path>` runs in a thread: it takes `--thread`, or each of its own verbs does, a method's (`github
+/// get`) and a machine's (`permissions add`) aside, as neither is its slash command's.
+fn runs_in_a_thread(clap: &BTreeMap<String, Clap>, local: &BTreeSet<String>, path: &str, c: &Clap) -> bool {
+    let own: Vec<String> = c
+        .verbs
+        .iter()
+        .map(|v| format!("{path} {v}"))
+        .filter(|p| !local.contains(p) && !clap.get(p).is_some_and(|x| x.typed))
+        .collect();
+    let subs: Vec<&Clap> = own.iter().filter_map(|p| clap.get(p)).collect();
+    if c.verbs.is_empty() || (subs.is_empty() && own.len() == c.verbs.len()) {
+        return c.thread; // no verbs, or a positional's choices (`agent <name> add|…`)
+    }
+    !subs.is_empty() && subs.iter().all(|s| s.thread)
+}
 
 /// Each way the two differ, a line each.
 fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
@@ -83,7 +101,7 @@ fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
             Some(c) if c.verbs.is_empty() => vec![path.clone()],
             Some(c) => c.verbs.iter().map(|v| format!("{path} {v}")).collect(),
         };
-        for p in forms.iter().filter(|p| !MACHINE_READS.contains(&p.as_str())) {
+        for p in forms.iter().filter(|p| !MACHINE_READS.contains(&p.as_str()) && !local.contains(*p)) {
             out.push(format!("`pointman {p}` is there, but /{} runs only in the apps", s.name));
         }
     }
@@ -101,7 +119,7 @@ fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
                 out.push(format!("`pointman {p}` has no /{} {v}, and isn't local", s.name));
             }
         }
-        if s.thread != c.thread {
+        if s.thread != runs_in_a_thread(clap, &local, path, c) {
             out.push(if s.thread {
                 format!("/{} runs in a thread, but `pointman {path}` takes no --thread", s.name)
             } else {
@@ -154,7 +172,7 @@ fn a_command_or_verb_on_one_side_only_is_found() {
         match c["name"].as_str().unwrap() {
             "agent" => c["verbs"].as_array_mut().unwrap().push("frobnicate".into()),
             "machine" => c["verbs"].as_array_mut().unwrap().retain(|v| v != "rename"),
-            "github" => c["thread"] = false.into(),
+            "unpin" => c["thread"] = false.into(),
             "spawn" => c["app"] = true.into(),
             _ => {}
         }
@@ -170,11 +188,11 @@ fn a_command_or_verb_on_one_side_only_is_found() {
         [
             "/agent frobnicate has no `pointman agent frobnicate`",
             "/dance has no `pointman dance`",
-            "`pointman github` takes --thread, but /github doesn't run in one",
             "`pointman machine rename` has no /machine rename, and isn't local",
             "`pointman pin` has no slash command, and isn't local",
             "`pointman secrets run` has no /secrets run, and isn't local",
             "`pointman spawn` is there, but /spawn runs only in the apps",
+            "`pointman unpin` takes --thread, but /unpin doesn't run in one",
             "`teleport` is local, but pointman has no such command",
         ]
     );

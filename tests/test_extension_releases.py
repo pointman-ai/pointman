@@ -519,12 +519,11 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert r.status_code < 300, r.text
     menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json() if x["name"] == "github"]
     assert len(menu) == 1 and menu[0]["extension"] == "github"
-    assert [v["name"] for v in menu[0]["verbs"]] == ["watch", "unwatch", "watching", "add"]
+    assert [v["name"] for v in menu[0]["verbs"]] == ["get", "add"]       # the API's get (run), the extension's add
     assert menu[0]["verbs"][-1]["form"] == "account"
-    assert menu[0]["args"][0]["choices"] == ["watch", "unwatch", "watching", "add"]
-    assert [(a["name"], a.get("verbs")) for a in menu[0]["args"][1:]] == \
-        [("pr", ["watch", "unwatch", "watching"]), ("name", ["add"])]
-    # posted, core's verbs are core's and the extension's go to its machine
+    assert menu[0]["args"][0]["choices"] == ["get", "add"]
+    assert [(a["name"], a.get("verbs")) for a in menu[0]["args"][1:]] == [("words", ["get"]), ("name", ["add"])]
+    # posted, the extension's go to its machine, and core's get is run, not posted
     from tests.test_board import channel_id
     general = channel_id(c, gh["env"]["james"], "general")
     thr = c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", headers=james,
@@ -534,8 +533,9 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
         return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
     r = post("/github add work")
     assert r.status_code == 201 and r.json()["extension"]["command"] == "github.add", r.text
-    assert "watch, unwatch, watching, add" in post("/github frob").json()["error"]["message"]
-    assert "usage: /github watch" in post("/github").json()["error"]["message"]
+    assert "/github takes one of: get, add" in post("/github frob").json()["error"]["message"]
+    assert "/github takes one of: get, add" in post("/github").json()["error"]["message"]
+    assert "run, not posted" in post("/github get").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
 
 

@@ -139,6 +139,7 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
             "19443",
             "--task",
             "TYPES-4",
+            "--json",
         ],
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -162,12 +163,14 @@ fn reads_go_in_the_query_and_the_path() {
     later["posts"][0]["pinnedBy"] = json!("a field from a later core"); // skipped, as rule 4 says
     let core = Core::start(vec![me(), (200, later), me(), (200, json!({"post": post("post_2", "two"), "linked": {}}))]);
     let dir = scratch("reads", &core, Some(AGENT));
-    let out = pointman(&dir, None, &["posts", "list", "--thread", "thr_5918", "--limit", "2", "--after", "c1"]);
+    let out =
+        pointman(&dir, None, &["posts", "list", "--thread", "thr_5918", "--limit", "2", "--after", "c1", "--json"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), page);
+    // without --json, as core's MCP tools say it (printer.rs): its own id first
     let out = pointman(&dir, None, &["posts", "get", "post_2"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["post"]["id"], json!({"value": "post_2"}));
+    assert!(text(&out.stdout).starts_with("id: post_2\n"), "{}", text(&out.stdout));
     let got = core.got();
     let calls: Vec<String> = got.iter().map(|g| format!("{} {}", g.method, g.path)).collect();
     assert_eq!(

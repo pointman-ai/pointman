@@ -323,7 +323,7 @@ fn letting_in_from_a_machine_needs_sudo() {
     assert!(core.got().is_empty(), "core was never asked");
 }
 
-/// James, thread 4551 [5364]: `pointman devices` shows core's devices, each in or waiting (thread 8284 [8585]),
+/// James, thread 4551 [5364]: `pointman devices list` shows core's devices, each in or waiting (thread 8284 [8585]),
 /// and `remove` unpins one pinned here.
 #[test]
 fn devices_list_and_remove() {
@@ -354,7 +354,7 @@ fn devices_list_and_remove() {
         ),
     )
     .unwrap();
-    let out = pointman(&dir, &["devices", "--allow-file", a]);
+    let out = pointman(&dir, &["devices", "list", "--allow-file", a]);
     let said = text(&out.stdout);
     assert!(said.contains(&format!("{}  Mac (@james)  In, your network's first device", fp_of(&mac))), "{said}");
     assert!(said.contains(&format!("{}  iPhone (@james)  In, let in by Mac", fp_of(&phone))), "{said}");
@@ -438,54 +438,6 @@ fn old_names_and_cores_commands_never_reach_python() {
         assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
     }
     std::fs::remove_dir_all(&dir).ok();
-}
-
-/// `pointman projects archive|restore KEY` (MB-537), the twins of `/projects archive|restore`: a POST as you, and
-/// core's refusal in its own words.
-#[test]
-fn projects_archive_and_restore_post_as_you() {
-    let me = json!({"workspaces": [{"id": "ws_1"}]});
-    let mb = |at: Value| json!({"key": "MB", "name": "Message Board", "source": "native", "archived_at": at});
-    let refused = "an agent can restore only a project it owns: MB's owner is @scene";
-    let core = Core::start(vec![
-        (200, me.clone()),
-        (200, mb(json!("2026-10-21T02:30:00.000Z"))),
-        (200, me.clone()),
-        (403, json!({"error": {"code": "forbidden", "message": refused}})),
-        (200, me),
-        (200, mb(Value::Null)),
-    ]);
-    let dir = scratch("projects-archive", &core);
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pointman"))
-            .current_dir(&dir)
-            .args(args)
-            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
-            .env("POINTMAN_TOKEN", "person")
-            .env_remove("MB_AGENT_CONFIG")
-            .env_remove("MB_TOKEN")
-            .output()
-            .unwrap()
-    };
-    let out = run(&["projects", "archive", "mb"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "Archived MB: it's out of the project lists, task search and auto mode, and still opens by its key. \
-         `pointman projects restore MB` brings it back.\n"
-    );
-    let out = run(&["projects", "restore", "MB"]);
-    assert!(!out.status.success() && text(&out.stderr).contains(refused), "{}", text(&out.stderr));
-    let out = run(&["projects", "restore", "MB"]);
-    assert_eq!(text(&out.stdout), "Restored MB: it's back in the project lists, task search and auto mode.\n");
-    let posts: Vec<(String, String)> =
-        core.got().into_iter().filter(|g| g.method == "POST").map(|g| (g.path, g.auth)).collect();
-    let want = |verb: &str| (format!("/v1/workspaces/ws_1/projects/MB/{verb}"), "Bearer person".to_string());
-    assert_eq!(posts, [want("archive"), want("restore"), want("restore")]);
-    // one key, no more and no less
-    let out = run(&["projects", "archive"]);
-    assert!(!out.status.success() && text(&out.stderr).contains("pointman projects archive KEY"));
-    std::fs::remove_dir_all(dir).ok();
 }
 
 /// `pointman projects check` (MB-379): each file through core's own parser with nothing saved

@@ -22,7 +22,9 @@
      },
      "kind": "node_ping",
      "params": {
-      "delay_ms": 250.0
+      "nodePing": {
+       "delayMs": "0.250s"
+      }
      },
      "machine": {
       "value": "studio"
@@ -52,7 +54,9 @@
       "value": "job_413"
      },
      "kind": "rota.status",
-     "params": {},
+     "params": {
+      "extension": {}
+     },
      "createdAt": "2026-10-03T15:06:41.500Z"
     }
    }

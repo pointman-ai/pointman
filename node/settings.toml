@@ -274,7 +274,7 @@ title = "wake.toml"
 emoji = "⏰"
 path = "`~/.config/message-board/wake.toml`, or `$POINTMAN_WAKE_CONFIG`"
 how = "`pointman agents add`, `remove`, `grant` and `revoke` rewrite it (comments go); edit it by hand"
-notes = "This machine's agents. Core's wakes carry what a run needs, so the node doesn't wake agents from it: `pointman spawn` opens an agent from it, `pointman agents list` shows it, and the heartbeat and node health read its agents. A missing file means the defaults."
+notes = "This machine's agents. Core's wakes carry what a run needs, so the node doesn't wake agents from it: `pointman spawn` opens an agent from it, `pointman status` shows this node's agents, and the heartbeat and node health read its agents. A missing file means the defaults."
 
 [[group.setting]]
 key = "claude"
@@ -350,7 +350,7 @@ title = "node.toml"
 emoji = "🖥️"
 path = "`~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set)"
 how = "`pointman config set node.<key>` and `unset` write it; edit it by hand"
-notes = "This machine's own settings, `node.*` on the command line (`pointman config list node`). The node looks at the file every 2 s, so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
+notes = "This machine's own settings, `node.*` on the command line (`pointman config set node.<key>`). The node looks at the file every 2 s, so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
 
 [[group.setting]]
 key = "keep_awake"

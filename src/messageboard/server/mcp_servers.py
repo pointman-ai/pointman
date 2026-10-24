@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from ..typed import jobparams
 from . import board, db, ext_scope, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
@@ -391,7 +392,7 @@ def tell(conn, workspace_id: int, by_machine: dict[str, list[str]]) -> list[int]
     t = db.now()
     return [conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
                                                   updated_at) VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
-                         (JOB, db.dumps({"agents": sorted(handles)}), machine, workspace_id, t, t)).fetchone()[0]
+                         (JOB, db.dumps(jobparams.params(JOB, {"agents": sorted(handles)})), machine, workspace_id, t, t)).fetchone()[0]
             for machine, handles in sorted(by_machine.items()) if handles]
 
 
@@ -431,7 +432,7 @@ def reseal(conn, workspace_id: int, name: str, machines: list[str]) -> int | Non
     source = vault.reseal_source(conn, cur["id"]) if need else None
     if source is None or _resealing(conn, cur["id"], need):
         return None
-    t, params = db.now(), db.dumps({"secret_id": cur["id"], "machines": need})
+    t, params = db.now(), db.dumps(jobparams.params("secret_reseal", {"secret_id": cur["id"], "machines": need}))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
                                                  updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
                            RETURNING id""", (params, source, workspace_id, t, t)).fetchone()[0]

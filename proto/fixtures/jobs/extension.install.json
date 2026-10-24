@@ -1,0 +1,15 @@
+{
+  "kind": "extension.install",
+  "params": {
+    "id": "elevenlabs",
+    "version": "0.3.0",
+    "want": ""
+  },
+  "typed": {
+    "extensionInstall": {
+      "id": "elevenlabs",
+      "version": "0.3.0",
+      "want": ""
+    }
+  }
+}

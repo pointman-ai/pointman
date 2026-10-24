@@ -1,0 +1,79 @@
+{
+  "kind": "file.offer",
+  "params": {
+    "path": "~/Documents/youtube/cut-v2.mp4",
+    "delivery": {
+      "to": "@scene",
+      "to_machine": "studio",
+      "into": "renders",
+      "post": {
+        "thread_id": 5918
+      },
+      "caption": "The second cut",
+      "by": "james",
+      "path": "~/Documents/youtube/cut-v2.mp4"
+    },
+    "followed_until": 1792750560.25
+  },
+  "typed": {
+    "fileOffer": {
+      "path": "~/Documents/youtube/cut-v2.mp4",
+      "delivery": {
+        "to": "@scene",
+        "toMachine": {
+          "value": "studio"
+        },
+        "into": "renders",
+        "post": {
+          "threadId": {
+            "value": "thr_5918"
+          }
+        },
+        "caption": "The second cut",
+        "by": "james",
+        "path": "~/Documents/youtube/cut-v2.mp4"
+      },
+      "followedUntil": "2026-10-23T10:16:00.250Z"
+    }
+  },
+  "result": {
+    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "size": 73400320,
+    "name": "cut-v2.mp4",
+    "mime": "video/mp4",
+    "mtime": 1792749000.5,
+    "rel": "youtube/cut-v2.mp4",
+    "path": "/Users/james/Documents/youtube/cut-v2.mp4",
+    "offer": {
+      "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+      "relay": "https://relay.example.com",
+      "addrs": [
+        "192.168.1.20:4433"
+      ],
+      "key": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+    },
+    "next": "job_9002"
+  },
+  "typedResult": {
+    "fileOffer": {
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "size": "73400320",
+      "name": "cut-v2.mp4",
+      "mime": "video/mp4",
+      "rel": "youtube/cut-v2.mp4",
+      "path": "/Users/james/Documents/youtube/cut-v2.mp4",
+      "mtime": "2026-10-23T09:50:00.500Z",
+      "offer": {
+        "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+        "relay": "https://relay.example.com",
+        "addrs": [
+          "192.168.1.20:4433"
+        ],
+        "key": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+      },
+      "next": {
+        "value": "job_9002"
+      }
+    }
+  }
+}

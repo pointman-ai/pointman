@@ -290,7 +290,7 @@ pub fn export(name: &str, dir: Option<&Path>, publisher: Option<&str>, id: Optio
     let member = members.as_array().into_iter().flatten().find(|m| m["handle"] == handle.as_str()).cloned();
     let catalogue = super::mcp_servers::catalogue(&node, &ws)?;
     let core = board.as_person(card(&handle))?;
-    let path = format!("/v1/workspaces/{ws}/agents/{}", super::health::encode(&handle));
+    let path = format!("/v1/workspaces/{ws}/agents/{}", super::api::part(&handle));
     let (status, got) = core.request("GET", &path, None, &[])?;
     match status {
         404 => bail!("there's no agent called @{handle} in this workspace"),

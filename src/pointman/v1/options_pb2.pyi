@@ -23,6 +23,13 @@ class Caller(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     CALLER_AGENT: _ClassVar[Caller]
     CALLER_NODE: _ClassVar[Caller]
     CALLER_ANYONE: _ClassVar[Caller]
+
+class V1Form(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    V1_FORM_UNSPECIFIED: _ClassVar[V1Form]
+    V1_FORM_NUMBER: _ClassVar[V1Form]
+    V1_FORM_UNIX_SECONDS: _ClassVar[V1Form]
+    V1_FORM_MILLISECONDS: _ClassVar[V1Form]
 TEXT_KIND_UNSPECIFIED: TextKind
 TEXT_KIND_MARKDOWN: TextKind
 TEXT_KIND_TITLE: TextKind
@@ -33,8 +40,14 @@ CALLER_PERSON: Caller
 CALLER_AGENT: Caller
 CALLER_NODE: Caller
 CALLER_ANYONE: Caller
+V1_FORM_UNSPECIFIED: V1Form
+V1_FORM_NUMBER: V1Form
+V1_FORM_UNIX_SECONDS: V1Form
+V1_FORM_MILLISECONDS: V1Form
 TEXT_FIELD_NUMBER: _ClassVar[int]
 text: _descriptor.FieldDescriptor
+V1_FORM_FIELD_NUMBER: _ClassVar[int]
+v1_form: _descriptor.FieldDescriptor
 PLACE_FIELD_NUMBER: _ClassVar[int]
 place: _descriptor.FieldDescriptor
 STRICT_FIELD_NUMBER: _ClassVar[int]

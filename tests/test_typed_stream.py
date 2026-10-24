@@ -145,7 +145,7 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/nodes", "query": {}, "headers": {},
                       "body": None})
         assert replies(ws, 1)[1]["status"] == 200
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"n": 1}}).json()["id"]
+        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"delay_ms": 1}}).json()["id"]
         cmd = ws.receive_json()
         assert cmd["t"] == "command" and cmd["id"] == rid and isinstance(cmd["created_at"], float)
         ws.send_json({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})
@@ -172,6 +172,21 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
     # what core sends comes back exactly; what it takes, as core reads it (an app's call leaves out query and headers)
     bad = [n for n in lines if not n["exact" if n["way"] == "sent" else "alike"] or n["rules"] or n.get("error")]
     assert bad == [], json.dumps(bad)
+
+
+def test_a_terminal_opens_at_most_as_big_as_its_node_takes():
+    """types-inventory.md's drift: core opened a terminal of up to 1,000 rows, which its node refused past 500
+    (terminals.rs). /v1 and CreateTerminal both stop at 500 rows now, as a resize does."""
+    from messageboard.server.v1.models import NewTerminal
+    from pointman.v1 import terminals_service_pb2
+
+    base = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": "k"}
+    assert NewTerminal(**{**base, "cols": 1000, "rows": 500}).rows == 500
+    for over in ({"rows": 501}, {"cols": 1001}):
+        with pytest.raises(ValueError):
+            NewTerminal(**{**base, **over})
+    req = terminals_service_pb2.CreateTerminalRequest(cols=80, rows=501)
+    assert any(v.startswith("rows:") for v in T.check(req))       # any message, not only a Frame
 
 
 def test_a_resize_past_the_nodes_size_stops_at_core():

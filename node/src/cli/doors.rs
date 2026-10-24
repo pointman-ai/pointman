@@ -279,6 +279,33 @@ impl<'a> Schema<'a> {
         self.messages.get(full).map(|m| m.0)
     }
 
+    /// A map field: a list of its entry messages.
+    fn map_entry(&self, f: &FieldDescriptorProto) -> bool {
+        message_typed(f)
+            && self.message(type_name(f)).and_then(|m| m.options.as_option()).and_then(|o| o.map_entry) == Some(true)
+    }
+
+    /// An update's way to take keys off a map of Values (a config's values): `<map>_remove`, each key sent as null,
+    /// which removes it (pm-cli, 5918 [19978]).
+    fn removal(&self, f: &FieldDescriptorProto, at: &[String]) -> Vec<Field> {
+        let values = self.message(type_name(f)).is_some_and(|m| {
+            m.field.iter().any(|v| name(v) == "value" && type_name(v) == ".google.protobuf.Value")
+        });
+        if !self.map_entry(f) || !values {
+            return vec![];
+        }
+        vec![Field {
+            name: format!("{}_remove", name(f)),
+            typ: "list of text".into(),
+            required: false,
+            optional: false,
+            doc: "Take these keys off.".into(),
+            limits: vec![],
+            words: Some(false),
+            at: at.to_vec(),
+        }]
+    }
+
     fn behaviors(&self, f: &FieldDescriptorProto) -> Vec<i32> {
         enum_numbers(f.options.as_option().and_then(|o| option(self.pool, o, "google.api.field_behavior")))
     }
@@ -319,6 +346,9 @@ impl<'a> Schema<'a> {
                     _ => "ref",
                 };
                 format!("{base} id or {name}")
+            } else if self.map_entry(field) {
+                // a map: its entries as people type them
+                "key=value".to_string()
             } else if let Some(base) = short.strip_suffix("Id") {
                 format!("{} id", base.to_lowercase())
             } else {
@@ -392,7 +422,8 @@ impl<'a> Schema<'a> {
     }
 
     /// A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its id),
-    /// and one level into a message it holds (Task's Work), so `--title`, not `--work`.
+    /// and one level into a message it holds (Task's Work), so `--title`, not `--work`; an optional one (a project's
+    /// `source`) stays one input, so its fields can't take its holder's names (typesmcp, 5918 [19925]).
     fn settable(&self, msg_full: &str, update: bool, depth: usize, at: &[String]) -> Vec<Field> {
         let msg = self.messages[msg_full].0;
         let mut out = vec![];
@@ -405,6 +436,7 @@ impl<'a> Schema<'a> {
             let inner = type_name(g);
             if message_typed(g)
                 && !repeated(g)
+                && !g.proto3_optional.unwrap_or(false)
                 && depth == 0
                 && !inner.starts_with(".google.") // (a Struct is one value)
                 && !inner.ends_with("Id")
@@ -414,11 +446,14 @@ impl<'a> Schema<'a> {
                 out.extend(self.settable(inner, update, depth + 1, &here));
                 continue;
             }
-            let mut d = self.field_doc(msg_full, g, here);
+            let mut d = self.field_doc(msg_full, g, here.clone());
             if update {
                 d.required = false;
             }
             out.push(d);
+            if update {
+                out.extend(self.removal(g, &here));
+            }
         }
         out
     }
@@ -474,8 +509,14 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                 // ArchiveProject's `project`), else on the whole collection (RecallMemories, OpenDm: POST
                 // …/dms:open, AIP-136; typesconv [19716], typesfiles [19703])
                 let own = snake(&noun);
-                let on_collection =
-                    custom && !fields.contains_key(own.as_str()) && !fields.contains_key(format!("{own}_id").as_str());
+                // (a singleton, its pattern ending in a word of its own, has no collection: me/avatar:generate;
+                // typesasks, 5918 [19929])
+                let singleton =
+                    s.resources.get(&noun).is_some_and(|p| !p.rsplit('/').next().unwrap_or("").starts_with('{'));
+                let on_collection = custom
+                    && !singleton
+                    && !fields.contains_key(own.as_str())
+                    && !fields.contains_key(format!("{own}_id").as_str());
                 let path = s.resources.get(&noun).map(|pattern| {
                     let item = format!("/v1/{pattern}");
                     let collection = item.rsplit_once('/').map_or(item.as_str(), |(c, _)| c).to_string();
@@ -562,6 +603,9 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         continue;
                     }
                     docs.push(s.field_doc(&req_full, fl, vec![fname.into()]));
+                    if verb == "Update" {
+                        docs.extend(s.removal(fl, &[fname.into()]));
+                    }
                 }
                 for d in docs.iter_mut().filter(|d| in_path.contains(d.name.as_str())) {
                     d.required = true;
@@ -577,7 +621,8 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                     callers = vec![1, 2];
                 }
                 let own = noun.to_lowercase();
-                let mut positional: Vec<String> = if fields.contains_key(own.as_str())
+                // (an input: a workspace is the caller's own, so `workspaces get` takes none; typesmcp, 5918)
+                let mut positional: Vec<String> = if docs.iter().any(|d| d.name == own)
                     && verb != "Create"
                     && verb != "List"
                     && whole.as_deref() != Some(own.as_str())

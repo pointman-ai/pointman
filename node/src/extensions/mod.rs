@@ -62,10 +62,16 @@ use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::docs_publish;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::{Command, Extension, Offer, OfferChange};
 use crate::secrets::Vault;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{
+    CredentialCodeParams, CredentialCodeResult, CredentialSignInParams, CredentialSignInResult, CredentialWaitParams,
+    CredentialWaitResult, DocsPublishParams, PublishParams, PublishResult, RenderJoinParams, RescanParams,
+    RescanResult,
+};
 use host::{Host, Launch, NodeMethods};
 use manifest::Manifest;
 use wire::{
@@ -100,6 +106,31 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(14 * 60);
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
+
+/// One of [`BARE_KINDS`]' params checked against its message (PublishParams, RescanParams): they're handed on whole,
+/// since the apps send fields of their own.
+fn check_bare(kind: &str, params: &Value) -> Result<(), String> {
+    match kind {
+        "publish" => jobparams::params::<PublishParams>(params).map(drop),
+        "rescan" => jobparams::params::<RescanParams>(params).map(drop),
+        _ => Ok(()),
+    }
+}
+
+/// What one of [`BARE_KINDS`] gave back: the extension's answer, checked against its message (PublishResult,
+/// RescanResult) and forwarded whole, as its params are, since an extension may say more than core's fields. One that
+/// isn't its message goes on as it is, said in the log; an extension's own kind's goes as it is.
+fn bare_result(kind: &str, result: Value) -> Value {
+    let checked = match kind {
+        "publish" => jobparams::params::<PublishResult>(&result).map(drop),
+        "rescan" => jobparams::params::<RescanResult>(&result).map(drop),
+        _ => Ok(()),
+    };
+    if let Err(e) = checked {
+        warn!("{kind}'s result isn't its message ({e}): sent as it is");
+    }
+    result
+}
 
 /// The apps' kinds from the Python node's Resolve thread (it took both spellings), each taken by the
 /// command it names.
@@ -1519,6 +1550,10 @@ impl Extensions {
 
     /// Core's `docs.publish`.
     async fn publish_docs(&self, cmd: &Command) -> Outcome {
+        let p = match jobparams::params::<DocsPublishParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(e) => return Outcome { status: "failed", message: format!("publishing the docs: {e}"), result: None },
+        };
         let Some(publisher) = self.docs() else {
             let why = "docs_repo in agent.toml, uv, and spacesheep or npx";
             return Outcome {
@@ -1527,8 +1562,8 @@ impl Extensions {
                 result: None,
             };
         };
-        match publisher.publish(&cmd.params).await {
-            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+        match publisher.publish(&p).await {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(jobparams::value(&result)) },
             Err(e) => Outcome { status: "failed", message: format!("publishing the docs: {e}"), result: None },
         }
     }
@@ -1546,9 +1581,7 @@ impl Extensions {
             return self.publish_docs(cmd).await;
         }
         if cmd.kind == panes::OPEN_KIND {
-            let ext = cmd.params["extension"].as_str().unwrap_or_default();
-            let host = self.hosts.lock().unwrap().get(ext).cloned();
-            return self.panes.perform(host, cmd).await;
+            return self.panes.perform(|ext| self.hosts.lock().unwrap().get(ext).cloned(), cmd).await;
         }
         if SIGN_IN_KINDS.contains(&cmd.kind.as_str()) {
             let out = match cmd.kind.as_str() {
@@ -1563,6 +1596,9 @@ impl Extensions {
         }
         if cmd.kind == splits::JOIN {
             return self.join(cmd).await;
+        }
+        if let Err(message) = check_bare(&cmd.kind, &cmd.params) {
+            return Outcome { status: "failed", message, result: None };
         }
         let Some((host, kind)) = self.host_for(&cmd.kind) else {
             return Outcome {
@@ -1690,7 +1726,7 @@ impl Extensions {
                 Outcome {
                     status: "done",
                     message: summary(&kind, &done.result),
-                    result: (!result.is_null()).then_some(result),
+                    result: (!result.is_null()).then(|| bare_result(&cmd.kind, result)),
                 }
             }
             Err(e) if e.cancelled => Outcome { status: "cancelled", message: "cancelled".into(), result: None },
@@ -1718,13 +1754,17 @@ impl Extensions {
 
     /// `render.join`: a split render's parts as one video, published as the render's file.
     async fn join(&self, cmd: &Command) -> Outcome {
+        let p = match jobparams::params::<RenderJoinParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(message) => return Outcome { status: "failed", message, result: None },
+        };
         let files = self.files.lock().unwrap().clone();
         let Some(files) = files else {
             return Outcome { status: "failed", message: "this node can't publish files yet".into(), result: None };
         };
         let path = format!("/v1/node/requests/{}", cmd.id);
         let say = |message: String| self.patch(&path, json!({"message": message}));
-        match splits::join(files.as_ref(), cmd, &self.opts.node, say).await {
+        match splits::join(files.as_ref(), cmd, &p, &self.opts.node, say).await {
             Ok((caption, published)) => Outcome { status: "done", message: caption, result: Some(published) },
             Err(e) => Outcome { status: "failed", message: format!("{e:#}"), result: None },
         }
@@ -1990,9 +2030,12 @@ impl Extensions {
     }
 
     /// The running extension, its form (one that signs in), and the vault item for the label.
-    fn sign_in_form(&self, p: &Value) -> Result<(Arc<Host>, manifest::Credential, String), String> {
-        let ext = p.get("ext").and_then(Value::as_str).unwrap_or("");
-        let form_id = p.get("form").and_then(Value::as_str).unwrap_or("");
+    fn sign_in_form(
+        &self,
+        ext: &str,
+        form_id: &str,
+        label: Option<&str>,
+    ) -> Result<(Arc<Host>, manifest::Credential, String), String> {
         let host = self.hosts.lock().unwrap().get(ext).cloned().filter(|h| h.state() == "running");
         let host = host.ok_or_else(|| {
             format!("{} isn't running on {}", if ext.is_empty() { "that extension" } else { ext }, self.opts.machine)
@@ -2005,7 +2048,7 @@ impl Extensions {
                     if form_id.is_empty() { "that" } else { form_id }
                 )
             })?;
-        let label = p.get("label").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+        let label = label.unwrap_or("").trim().to_lowercase();
         let labelled = form.item.contains("{label}");
         let label_ok = |l: &str| {
             (1..=32).contains(&l.len())
@@ -2020,15 +2063,15 @@ impl Extensions {
     }
 
     /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
-    async fn sign_in(&self, p: &Value) -> Result<(String, Value), String> {
-        let (host, form, item) = self.sign_in_form(p)?;
-        let person = p.get("person").and_then(Value::as_str).filter(|h| !h.is_empty()).map(wire::member);
+    async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
+        let p: CredentialSignInParams = jobparams::params(params)?;
+        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
+        let person = Some(p.person.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
-            label: p.get("label").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+            label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
-            session: wire::SignInId { value: p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string(), ..Default::default() }
-                .into(),
+            session: wire::SignInId { value: p.sign_in.value.clone(), ..Default::default() }.into(),
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -2041,24 +2084,24 @@ impl Extensions {
             .chars()
             .take(200)
             .collect();
-        let mut out = json!({"url": url, "prompt": prompt, "item": item});
+        let mut out = CredentialSignInResult { url: url.into(), prompt, item: item.clone(), ..Default::default() };
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
             if code.is_empty() {
                 return Err(format!("{} said its sign-in waits but gave no code", host.manifest.extension.name));
             }
-            out["code"] = json!(code);
-            out["waits"] = json!(true);
+            (out.code, out.waits) = (Some(code), Some(true));
         }
-        Ok((format!("Open the link and sign in for {item}"), out))
+        Ok((format!("Open the link and sign in for {item}"), jobparams::value(&out)))
     }
 
     /// `credential.wait` (EXT-69): a sign-in that finishes by itself. The extension answers once its page has said
     /// yes (GitHub's device flow), and the value is stored as `credential.code` stores it.
-    async fn sign_in_wait(&self, p: &Value) -> Result<(String, Value), String> {
-        let (host, form, item) = self.sign_in_form(p)?;
-        let sign_in = p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string();
+    async fn sign_in_wait(&self, params: &Value) -> Result<(String, Value), String> {
+        let p: CredentialWaitParams = jobparams::params(params)?;
+        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.value.clone();
         let ask = CredentialsWaitRequest {
             form: form.id.clone(),
             session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
@@ -2067,14 +2110,16 @@ impl Extensions {
         let got = host.call(&ask, SIGN_IN_WAIT, Duration::from_secs(30)).await.map_err(|e| e.message)?;
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
-        self.store_signed_in(&sign_in, &item, value).await
+        let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
+        Ok((message, jobparams::value(&CredentialWaitResult { item, version, ..Default::default() })))
     }
 
     /// `credential.code`: core gives the pasted code once, the extension turns it into the value, and
     /// the node seals that to every machine core names. No message, result or log line has the value.
-    async fn sign_in_code(&self, p: &Value) -> Result<(String, Value), String> {
-        let (host, form, item) = self.sign_in_form(p)?;
-        let sign_in = p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string();
+    async fn sign_in_code(&self, params: &Value) -> Result<(String, Value), String> {
+        let p: CredentialCodeParams = jobparams::params(params)?;
+        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.value.clone();
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
         let (status, got) = self.core("GET", &format!("/v1/node/sign-ins/{sign_in}/code"), q, None).await?;
@@ -2091,12 +2136,13 @@ impl Extensions {
         let got = host.call(&ask, Duration::from_secs(180), Duration::from_secs(30)).await.map_err(|e| e.message)?;
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
-        self.store_signed_in(&sign_in, &item, value).await
+        let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
+        Ok((message, jobparams::value(&CredentialCodeResult { item, version, ..Default::default() })))
     }
 
     /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine
-    /// core names. No message, result or log line has the value.
-    async fn store_signed_in(&self, sign_in: &str, item: &str, value: &str) -> Result<(String, Value), String> {
+    /// core names. No message, result or log line has the value. What to say, and the version core made.
+    async fn store_signed_in(&self, sign_in: &str, item: &str, value: &str) -> Result<(String, Option<i64>), String> {
         let (status, made) =
             self.core("POST", "/v1/node/secrets", Map::new(), Some(json!({"sign_in": sign_in, "name": item}))).await?;
         if status >= 300 {
@@ -2126,7 +2172,7 @@ impl Extensions {
         // health stops asking for it at once (James, thread 2921 [3894])
         self.refresh_credentials().await;
         let version = made.get("version").cloned().unwrap_or(Value::Null);
-        Ok((format!("{item} is in the vault, version {version}"), json!({"item": item, "version": version})))
+        Ok((format!("{item} is in the vault, version {version}"), version.as_i64()))
     }
 
     async fn open_secret(&self, name: &str) -> Result<String, String> {
@@ -2250,7 +2296,7 @@ impl NodeMethods for Extensions {
                     let text = Some(r.text.as_str()).filter(|t| !t.trim().is_empty());
                     let text = text.ok_or("board.post needs the text to post")?;
                     if text.trim_start().starts_with('/') {
-                        // core would run one (`/pin`, `/github watch`) as the machine
+                        // core would run one (`/pin`, `/agent`) as the machine
                         return Err("board.post posts text, never a slash command".into());
                     }
                     // stats, tables, charts… under the text, as agents' posts have (James, thread 649 [16650])
@@ -2835,6 +2881,59 @@ for line in sys.stdin:
         std::fs::write(&agent, "x = 1\n[extension_settings.demo]\ncount = 3\n").unwrap();
         let (again, _, fresh) = look_at_settings(&root, &agent, Some(cache), vec![("demo".into(), was)]);
         assert_eq!((again, fresh.1), (vec!["demo".to_string()], BTreeSet::from(["demo".to_string()])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn job_fixture(kind: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Core's jobs as the fixtures have them, through their messages: a sign-in reaches the extension it names (not
+    /// running here); share_file's kinds are checked, then go on whole; what they give back is their message.
+    #[tokio::test]
+    async fn the_fixtures_jobs() {
+        let dir = std::env::temp_dir().join(format!("mbn-fixtures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let x = demo_node(&dir, "/no/python");
+        let job =
+            |kind: &str, params: Value| Command { id: 1, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
+        for kind in SIGN_IN_KINDS {
+            let out = x.perform(&job(kind, job_fixture(kind)["params"].clone())).await;
+            assert_eq!((out.status, out.message.as_str()), ("failed", "elevenlabs isn't running on studio"), "{kind}");
+            let out = x.perform(&job(kind, json!({"ext": "elevenlabs", "form": 7}))).await;
+            assert_eq!((out.status, out.message.as_str()), ("failed", "form: 7 isn't text"), "{kind}");
+        }
+        let started = CredentialSignInResult {
+            url: "https://elevenlabs.io/app/settings/api-keys".into(),
+            prompt: "Sign in, then paste the code the page shows.".into(),
+            item: "elevenlabs_key".into(),
+            code: Some("WXYZ-1234".into()),
+            waits: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(jobparams::value(&started), job_fixture("credential.sign_in")["result"]);
+        let stored = CredentialCodeResult { item: "elevenlabs_key".into(), version: Some(4), ..Default::default() };
+        assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
+        let waited = CredentialWaitResult { item: "elevenlabs_key".into(), version: None, ..Default::default() };
+        assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
+
+        for kind in BARE_KINDS {
+            let fixture = job_fixture(kind);
+            let out = x.perform(&job(kind, fixture["params"].clone())).await;
+            assert_eq!(out.message, format!("no extension here takes {kind} jobs"));
+            assert_eq!(bare_result(kind, fixture["result"].clone()), fixture["result"], "{kind}");
+        }
+        let out = x.perform(&job("publish", json!({"path": ["a.png"]}))).await;
+        assert_eq!((out.status, out.message.as_str()), ("failed", r#"path: ["a.png"] isn't text"#));
+        // the apps' own fields go on: checking reads, it doesn't trim
+        assert!(check_bare("publish", &json!({"path": "a.png", "post_as": "scene"})).is_ok());
+        // the extension's answer goes on whole: what it says beyond core's fields, and one that isn't its message
+        let echo = json!({"text": "echo", "kind": "demo.publish", "asset_id": 5120});
+        assert_eq!(bare_result("publish", echo.clone()), echo);
+        assert_eq!(bare_result("publish", json!({"number": "two"})), json!({"number": "two"}));
+        assert_eq!(bare_result("rota.status", json!({"week": 43})), json!({"week": 43}));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

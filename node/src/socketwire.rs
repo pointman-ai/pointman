@@ -15,6 +15,7 @@ use buffa_descriptor::{FieldKind, MessageDescriptor, ScalarType, SingularKind};
 use buffa_types::google::protobuf::{ListValue, Struct, Value as PbValue};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use crate::types::pointman::node::v1::{SocketExtensionList, SocketKindList, SocketOfferChange, SocketUpdateBody};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{Map, Value};
 
@@ -274,6 +275,43 @@ pub fn request_keeping<M: Wired>(op: Option<&str>, id: Option<&Value>, msg: &M, 
         head.insert("op".into(), Value::from(op));
     }
     written(msg, &[], keep, head, false)
+}
+
+/// An update line: `{id, update: {kinds?, extensions?}}`, a part left out when the change leaves it.
+pub fn update_request(id: &Value, change: &SocketOfferChange) -> Line {
+    let mut update = Map::new();
+    if let Some(k) = change.kinds.as_option() {
+        update.insert("kinds".into(), k.kinds.clone().into());
+    }
+    if let Some(e) = change.extensions.as_option() {
+        update.insert("extensions".into(), crate::frames::extensions_out(&e.extensions).into());
+    }
+    let mut line = Map::new();
+    line.insert("id".into(), id.clone());
+    line.insert("update".into(), Value::Object(update));
+    Line(line.into_iter().map(|(k, v)| (k, to_raw_value(&v).expect("a value encodes"))).collect())
+}
+
+/// An update line read: its id and the change. None when it isn't one.
+pub fn read_update(line: &str) -> Result<(Value, SocketOfferChange), String> {
+    let v: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let id = v.get("id").cloned().unwrap_or_default();
+    let u = v.get("update").and_then(Value::as_object).ok_or("no update")?;
+    let offer = crate::frames::offer_of(&Value::Object(u.clone())).ok_or("an update that isn't an offer")?;
+    let mut change = SocketOfferChange::default();
+    if u.get("kinds").is_some_and(|k| !k.is_null()) {
+        change.kinds = Some(SocketKindList { kinds: offer.kinds, ..Default::default() }).into();
+    }
+    if u.get("extensions").is_some_and(|k| !k.is_null()) {
+        change.extensions = Some(SocketExtensionList { extensions: offer.extensions, ..Default::default() }).into();
+    }
+    Ok((id, change))
+}
+
+/// What an update answers with, as the JSON text of the call line's `body`.
+pub fn update_body(b: &SocketUpdateBody) -> String {
+    serde_json::json!({"kinds": b.kinds, "extensions": crate::frames::extensions_out(&b.extensions), "sent": b.sent})
+        .to_string()
 }
 
 /// A line read. A key it doesn't know is left out; a name may be the .proto's or protobuf JSON's.
@@ -854,18 +892,19 @@ mod tests {
             text(request(None, None, &line)),
             r#"{"id":3,"headers":{"authorization":"Bearer s"},"body":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#
         );
-        let up = SocketUpdateRequest {
-            id: Some(pb_value(&json!(1))).into(),
-            update: Some(pb_struct(&json!({"kinds": ["node_ping"]}))).into(),
+        let kinds = |k: &[&str]| SocketOfferChange {
+            kinds: Some(SocketKindList { kinds: k.iter().map(|k| k.to_string()).collect(), ..Default::default() }).into(),
             ..Default::default()
         };
-        assert_eq!(text(request(None, None, &up)), r#"{"id":1,"update":{"kinds":["node_ping"]}}"#);
-        let up = SocketUpdateRequest {
-            id: Some(pb_value(&json!(1))).into(),
-            update: Some(pb_struct(&json!({"kinds": []}))).into(),
-            ..Default::default()
-        };
-        assert_eq!(text(request(None, None, &up)), r#"{"id":1,"update":{"kinds":[]}}"#);
+        assert_eq!(text(update_request(&json!(1), &kinds(&["node_ping"]))), r#"{"id":1,"update":{"kinds":["node_ping"]}}"#);
+        assert_eq!(text(update_request(&json!(1), &kinds(&[]))), r#"{"id":1,"update":{"kinds":[]}}"#);
+        // extensions as the offer has them, and read back; a part left out stays left out
+        let line = r#"{"id":2,"update":{"extensions":[{"id":"rota","version":"0.5.1","state":"running"}]}}"#;
+        let (id, change) = read_update(line).unwrap();
+        assert_eq!((id, change.kinds.as_option().is_some(), change.extensions.as_option().map(|e| e.extensions.len())), (json!(2), false, Some(1)));
+        assert_eq!(text(update_request(&json!(2), &change)), line);
+        let body = SocketUpdateBody { kinds: vec![s("node_ping")], sent: false, ..Default::default() };
+        assert_eq!(update_body(&body), r#"{"kinds":["node_ping"],"extensions":[],"sent":false}"#);
     }
 
     #[test]

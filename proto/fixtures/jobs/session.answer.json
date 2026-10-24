@@ -1,0 +1,41 @@
+{
+  "kind": "session.answer",
+  "params": {
+    "question": "q_301",
+    "handle": "scene",
+    "key": "2",
+    "signed": {
+      "device": "1A2B-3C4D-5E6F-7A8B",
+      "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"session.answer\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
+      "signature": "MEUCIQDx0w2c7n5yq3Jb0d7s0h0d5w9w6y2X1n0vY5c2m7Hk1wIgB9e3"
+    }
+  },
+  "typed": {
+    "sessionAnswer": {
+      "question": {
+        "value": "q_301"
+      },
+      "handle": "scene",
+      "key": "2",
+      "signed": {
+        "device": "1A2B-3C4D-5E6F-7A8B",
+        "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"session.answer\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
+        "signature": "MEUCIQDx0w2c7n5yq3Jb0d7s0h0d5w9w6y2X1n0vY5c2m7Hk1wIgB9e3"
+      }
+    }
+  },
+  "result": {
+    "question": "q_301",
+    "key": "2",
+    "label": "Yes, ship it"
+  },
+  "typedResult": {
+    "sessionAnswer": {
+      "question": {
+        "value": "q_301"
+      },
+      "key": "2",
+      "label": "Yes, ship it"
+    }
+  }
+}

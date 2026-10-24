@@ -23,6 +23,7 @@ import re
 import threading
 import time
 
+from ..typed import jobparams
 from . import audit, board, db, vault
 
 CODE_SECONDS = 300
@@ -49,7 +50,7 @@ def _queue(conn, kind: str, params: dict, machine: str, member_id: int, handle: 
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), handle, member_id, machine, ws, t, t)).fetchone()[0]
+                        (kind, db.dumps(jobparams.params(kind, params)), handle, member_id, machine, ws, t, t)).fetchone()[0]
 
 
 def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str) -> int:

@@ -31,6 +31,7 @@ import logging
 import re
 from pathlib import PurePosixPath
 
+from ..typed import jobparams
 from . import board, db, sessions
 
 log = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (OFFER, db.dumps({"path": path, "delivery": delivery}), handle, member_id, machine,
+                       (OFFER, db.dumps(jobparams.params(OFFER, {"path": path, "delivery": delivery})), handle, member_id, machine,
                         workspace_id, t, t)).fetchone()[0]
     return {"id": rid, "from": machine, "to_machine": dest, "to_agent": agent}
 
@@ -201,7 +202,7 @@ def _queue(conn, job, kind: str, machine: str | None, params: dict, result: dict
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), job["created_by"], job["member_id"], machine, job["workspace_id"],
+                       (kind, db.dumps(jobparams.params(kind, params)), job["created_by"], job["member_id"], machine, job["workspace_id"],
                         t, t)).fetchone()[0]
     conn.execute("UPDATE requests SET result = ? WHERE id = ?", (db.dumps({**result, "next": encode("job", rid)}),
                                                                 job["id"]))
@@ -262,7 +263,7 @@ def follow(conn, delivery_id: int, waiting: bool) -> None:
     if row is None or not isinstance(params, dict):
         return
     params["followed_until"] = db.now() + FOLLOW_LEASE if waiting else 0
-    conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(params), delivery_id))
+    conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(jobparams.params(OFFER, params)), delivery_id))
 
 
 def _followed(conn, delivery_id: int | None) -> bool:

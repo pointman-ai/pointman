@@ -23,6 +23,7 @@ import time
 import uuid
 from collections.abc import Callable
 
+from ..typed import jobparams
 from . import agent_moves, audit, board, db, dependencies, mcp_servers, otel, replies, settings, spawning
 from .sessions import end_leases
 
@@ -231,7 +232,7 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, post_id, created_at,
                                                  updated_at)
                            VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(params), member_id, machine, first, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), member_id, machine, first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read

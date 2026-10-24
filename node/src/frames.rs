@@ -13,8 +13,10 @@
 //! - **Ids** are their messages (`term_7` a TerminalId, a command's 412 the JobId `job_412`), times Timestamps (a
 //!   command's `created_at` in unix seconds, a driver's `until`) and Durations (welcome's `ping`, `pane_resume`,
 //!   `term_resume`, in seconds today), a terminal's and a page's bytes base64 both ways, a file's `last` is `!more`.
-//! - **What stays free-form** (a call's query and body, a reply's body, a job's params, a board, a patch's values, a
-//!   pane input's fields, a target) comes back with its whole numbers as integers: a Struct keeps each as a double.
+//! - **A command's params** are its kind's message (jobs.proto's JobParams, through jobparams.rs), an extension's
+//!   command's whole: they come back as that message carries them, a null or empty field left out.
+//! - **What stays free-form** (a call's query and body, a reply's body, a board, a patch's values, a pane input's
+//!   fields, a target) comes back with its whole numbers as integers: a Struct keeps each as a double.
 //! - **A pane's content** is panes.proto's PaneContent and its changes PaneEdits (`edit`, TYPES-9). A `set` from a node
 //!   on the typed protocol has blocks.proto's blocks and is written back so; one from before it has today's block
 //!   dicts, read one way: text and heading typed, every other kind kept whole as a Custom block (its type, and its
@@ -122,6 +124,15 @@ fn pb_struct(o: &Obj) -> Struct {
 /// An object as a Struct; anything else isn't one.
 fn object(v: &Value) -> Option<Struct> {
     v.as_object().map(pb_struct)
+}
+
+/// A command's params as its kind's message (jobs.proto's JobParams, through jobparams.rs): none is `{}`, and what
+/// isn't an object isn't a command's.
+fn job_params(kind: &str, v: Option<&Value>) -> Option<pb::JobParams> {
+    match v {
+        Some(v) if !falsy(v) => crate::jobparams::params_pb(kind, v.as_object().map(|_| v)?).ok(),
+        _ => crate::jobparams::params_pb(kind, &json!({})).ok(),
+    }
 }
 
 /// A number as JSON: an integer when it's whole (a Struct keeps every number as a double).
@@ -450,7 +461,7 @@ fn call(d: &Obj) -> Option<pb::CallFrame> {
         c.query = object(v)?.into();
     }
     if let Some(v) = given(d, "body") {
-        c.body = pb_value(v).into();
+        c.body = Some(v.to_string()); // JSON text, as the node's serde_json writes it (core's json.dumps alike)
     }
     Some(c)
 }
@@ -458,22 +469,15 @@ fn call(d: &Obj) -> Option<pb::CallFrame> {
 fn reply(d: &Obj) -> Option<pb::ReplyFrame> {
     let mut r = pb::ReplyFrame { id: int(d.get("id")?)?, status: int(d.get("status")?)?, ..Default::default() };
     if let Some(v) = given(d, "body") {
-        r.body = pb_value(v).into();
+        r.body = Some(v.to_string());
     }
     Some(r)
 }
 
 fn command(d: &Obj) -> Option<pb::CommandFrame> {
-    let params = match d.get("params") {
-        Some(v) if !falsy(v) => object(v)?,
-        _ => Struct::default(),
-    };
-    let mut c = pb::CommandFrame {
-        id: job(d.get("id")?)?.into(),
-        kind: text(d.get("kind")?)?,
-        params: params.into(),
-        ..Default::default()
-    };
+    let kind = text(d.get("kind")?)?;
+    let params = job_params(&kind, d.get("params"))?;
+    let mut c = pb::CommandFrame { id: job(d.get("id")?)?.into(), kind, params: params.into(), ..Default::default() };
     if let Some(v) = given(d, "machine") {
         c.machine = id!(MachineId, text(v)?).into();
     }
@@ -1006,12 +1010,11 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Call(c) => json!({"t": "call", "id": c.id, "method": c.method, "path": c.path,
                              "query": c.query.as_option().map_or_else(|| json!({}), plain_struct),
                              "headers": c.headers.iter().collect::<std::collections::BTreeMap<_, _>>(),
-                             "body": c.body.as_option().map_or(Value::Null, plain)}),
-        K::Reply(r) => json!({"t": "reply", "id": r.id, "status": r.status,
-                              "body": r.body.as_option().map_or(Value::Null, plain)}),
+                             "body": body_out(&c.body)?}),
+        K::Reply(r) => json!({"t": "reply", "id": r.id, "status": r.status, "body": body_out(&r.body)?}),
         // as core's stream._command writes it: machine and created_by null when there's none
         K::Command(c) => json!({"t": "command", "id": job_number(&c.id)?, "kind": c.kind,
-                                "params": plain_struct(&c.params),
+                                "params": crate::jobparams::params_value(&c.params),
                                 "machine": c.machine.as_option().map(|m| m.value.as_str()),
                                 "created_at": c.created_at.as_option().map(time_out),
                                 "created_by": c.created_by.as_option().map(handle_out)}),
@@ -1036,9 +1039,14 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
     })
 }
 
-fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
-    let extensions: Vec<Value> = o
-        .extensions
+/// `{kinds?, extensions?}` as an offer (the socket's update line): what it holds, None when it isn't one.
+pub(crate) fn offer_of(v: &Value) -> Option<pb::NodeOffer> {
+    offer(v.as_object()?)
+}
+
+/// An offer's extensions as the stream and the socket write them.
+pub(crate) fn extensions_out(extensions: &[node_offer::Extension]) -> Vec<Value> {
+    extensions
         .iter()
         .map(|e| {
             let mut x = json!({"id": e.id.value, "version": e.version, "state": e.state});
@@ -1052,7 +1060,11 @@ fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
             }
             x
         })
-        .collect();
+        .collect()
+}
+
+fn offer_out(o: &pb::NodeOffer, out: &mut Obj) {
+    let extensions = extensions_out(&o.extensions);
     let clients: Vec<Value> =
         o.clients.iter().map(|c| json!({"id": c.id, "version": c.version, "how": c.how})).collect();
     out.insert("kinds".into(), o.kinds.clone().into());
@@ -1354,10 +1366,15 @@ impl From<&Update<'_>> for pb::UpdateFrame {
     }
 }
 
-/// A raw body as a Value: none when it's null.
-fn raw_body(raw: Option<&serde_json::value::RawValue>) -> Option<PbValue> {
-    let v: Value = serde_json::from_str(raw?.get()).ok()?;
-    (!v.is_null()).then(|| pb_value(&v))
+/// A raw body as the frame's JSON text, byte for byte as it came: none when it's null.
+fn raw_body(raw: Option<&serde_json::value::RawValue>) -> Option<String> {
+    let text = raw?.get();
+    (text.trim() != "null").then(|| text.to_string())
+}
+
+/// A frame's body (JSON text) as today's frame has it: null when there's none; None when it isn't JSON.
+fn body_out(body: &Option<String>) -> Option<Value> {
+    body.as_deref().map_or(Some(Value::Null), |t| serde_json::from_str(t).ok())
 }
 
 impl From<&Call<'_>> for pb::CallFrame {
@@ -1368,7 +1385,7 @@ impl From<&Call<'_>> for pb::CallFrame {
             path: c.path.into(),
             query: pb_struct(c.query).into(),
             headers: c.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            body: raw_body(c.body).into(),
+            body: raw_body(c.body),
             ..Default::default()
         }
     }
@@ -1380,7 +1397,7 @@ impl From<&Command> for pb::CommandFrame {
         pb::CommandFrame {
             id: id!(JobId, format!("job_{}", c.id)).into(),
             kind: c.kind.clone(),
-            params: c.params.as_object().map(pb_struct).unwrap_or_default().into(),
+            params: crate::jobparams::params_pb(&c.kind, &c.params).unwrap_or_default().into(),
             machine: c.machine.clone().map(|m| id!(MachineId, m)).into(),
             created_at: c.created_at.and_then(stamp).into(),
             created_by: c.created_by.as_deref().map(handle_of).into(),
@@ -1397,15 +1414,12 @@ impl Incoming {
             "reply" => pb::ReplyFrame {
                 id: u64::try_from(self.id?).ok()?,
                 status: self.status?.into(),
-                body: raw_body(self.body.as_deref()).into(),
+                body: raw_body(self.body.as_deref()),
                 ..Default::default()
             }
             .into(),
             "command" => {
-                let params = match &self.params {
-                    Some(v) if !falsy(v) => object(v)?,
-                    _ => Struct::default(),
-                };
+                let params = job_params(self.kind.as_deref()?, self.params.as_ref())?;
                 pb::CommandFrame {
                     id: id!(JobId, format!("job_{}", self.id?)).into(),
                     kind: self.kind.clone()?,
@@ -1657,6 +1671,23 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_blocks_value_reads_once_the_registry_is_in() {
+        crate::types::install_registry(); // as main does first
+        let v = json!({"t": "pane", "id": "pane_1", "seq": 1, "op": "set", "blocks": [
+            {"name": "h", "text": {"markdown": "Cut 3"}},
+            {"name": "x", "custom": {"type": "resolve.timeline",
+                                     "value": {"@type": "type.googleapis.com/google.protobuf.Struct",
+                                               "value": {"clips": 3, "name": "Cut 3"}}}}]});
+        let f = typed(&v).expect("a typed set with a Custom block");
+        let Some(frame::Kind::Pane(p)) = &f.kind else { panic!("a pane frame") };
+        let Some(pane_frame::Op::Set(s)) = &p.op else { panic!("a set") };
+        let Some(block::Family::Custom(c)) = &s.blocks[1].family else { panic!("a Custom block") };
+        assert!(!c.value.value.is_empty(), "its Struct, packed");
+        let back = today(&f).unwrap();
+        assert!(alike(&back, &v), "written back as it came: {back}");
+    }
+
+    #[test]
     fn whole_numbers_and_times_come_back_as_they_went() {
         let v = json!({"t": "call", "id": 1, "method": "GET", "path": "/v1/x", "query": {"n": 2, "f": 2.5},
                        "headers": {}, "body": [1, 1.5, {"deep": 3}, null, true, "s"]});
@@ -1664,6 +1695,14 @@ mod tests {
         assert_eq!(back["query"]["n"], json!(2));
         assert_eq!(back["query"]["f"], json!(2.5));
         assert_eq!(back["body"], json!([1, 1.5, {"deep": 3}, null, true, "s"]));
+        // a body is JSON text: a JSON-RPC id of 3 stays 3, never 3.0 as a Value's writer would make it
+        let Some(frame::Kind::Call(c)) = typed(&v).unwrap().kind else { panic!("a call") };
+        assert_eq!(c.body.as_deref(), Some(r#"[1,1.5,{"deep":3},null,true,"s"]"#));
+        // and the node's own call's body goes byte for byte, spaces and all
+        let raw = RawValue::from_string(r#"{"jsonrpc": "2.0", "id": 3}"#.into()).unwrap();
+        let (query, headers) = (Obj::new(), std::collections::BTreeMap::new());
+        let call = Call { t: "call", id: 1, method: "POST", path: "/mcp", query: &query, headers: &headers, body: Some(&raw) };
+        assert_eq!(pb::CallFrame::from(&call).body.as_deref(), Some(r#"{"jsonrpc": "2.0", "id": 3}"#));
         // a command's created_at, to the nanosecond and back to the same double
         for at in [1791040000.25, 1791040001.5, 1_791_040_000.123_456_7, 1791040000.0] {
             let v = json!({"t": "command", "id": 1, "kind": "k", "params": {}, "created_at": at});

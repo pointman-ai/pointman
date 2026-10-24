@@ -16,11 +16,23 @@ use tracing::{info, warn};
 use super::host::Host;
 use super::{Extensions, START_WAIT};
 use crate::cli::extensions::{install_for_node, turn_off, when_it_runs};
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
+use crate::types::pointman::v1::{ExtensionInstallParams, ExtensionRemoveParams};
 
 /// The apps' kinds for adding an extension to this machine and taking it off.
 pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
+
+/// What one of [`KINDS`] is given, read through its message: the extension (or client), and for an install the
+/// range to keep it to.
+fn manage_params(kind: &str, params: &Value) -> Result<(String, Option<String>), String> {
+    if kind == "extension.remove" {
+        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.id, None))
+    } else {
+        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.id, p.want))
+    }
+}
 
 impl Extensions {
     /// Core's URL and the node's token, for core's packages: their bytes come over HTTPS, never the stream.
@@ -71,8 +83,14 @@ impl Extensions {
 
     /// One of [`KINDS`], reported as the Python node's are.
     pub(super) async fn manage(self: &Arc<Self>, cmd: &Command) -> Outcome {
-        let id = cmd.params.get("id").and_then(Value::as_str).unwrap_or("");
-        let want = cmd.params.get("want").and_then(Value::as_str);
+        let (id, want) = match manage_params(&cmd.kind, &cmd.params) {
+            Ok(p) => p,
+            Err(message) => {
+                warn!("{} failed: {message}", cmd.kind);
+                return Outcome { status: "failed", message, result: None };
+            }
+        };
+        let (id, want) = (id.as_str(), want.as_deref());
         let out = if crate::clients::named(id).is_some() {
             self.client_job(id, cmd.kind == "extension.remove", want).await
         } else if cmd.kind == "extension.remove" {
@@ -189,5 +207,29 @@ impl Drop for StopUnlessKept {
         if let Some(host) = self.0.take() {
             host.stop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn job_fixture(kind: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_fixtures_jobs() {
+        let install = manage_params("extension.install", &job_fixture("extension.install")["params"]).unwrap();
+        assert_eq!(install, ("elevenlabs".to_string(), Some(String::new())), "\"\": the newest");
+        let remove = manage_params("extension.remove", &job_fixture("extension.remove")["params"]).unwrap();
+        assert_eq!(remove, ("elevenlabs".to_string(), None));
+        // no want: the range it kept to before
+        assert_eq!(manage_params("extension.install", &json!({"id": "rota", "want": null})).unwrap().1, None);
+        let e = manage_params("extension.install", &json!({"id": ["rota"]})).unwrap_err();
+        assert_eq!(e, r#"id: ["rota"] isn't text"#);
     }
 }

@@ -1,6 +1,6 @@
 //! The slash commands from the command line, in the same words (James, thread 7431 [13755]: "CLI and slash
-//! commands must always mirror each other"): `pointman pin|unpin|github|agent|machine rename` and an extension's
-//! verbs (`pointman rota usage`), the real binary against a stand-in core, as tests/cli_secrets.rs does. Each sends
+//! commands must always mirror each other"): `pointman pin|unpin|agent|machine rename` and an extension's verbs
+//! (`pointman rota usage`, `pointman github add`), the real binary against a stand-in core, as tests/cli_secrets.rs does. Each sends
 //! the slash command's text to `POST …/commands/run` as you, once the card your device is shown (tests/approver) is
 //! approved; an extension's verbs come from core's table at run time. /token, /member add|remove and /pair make a
 //! token or a pairing, which only the apps do, so they have no `pointman` form (James, thread 7431 [13870]).
@@ -131,14 +131,11 @@ fn each_slash_command_as_you_in_the_same_words() {
             Some("thr_812"),
         ),
         (vec!["unpin", "Dev", "docs", "--thread", "812"], "/unpin Dev docs", Some("thr_812")),
-        (vec!["github", "watch", "#12", "--thread", "812"], "/github watch #12", Some("thr_812")),
-        (vec!["github", "unwatch", "--thread", "812"], "/github unwatch", Some("thr_812")),
-        (vec!["github", "watching", "--thread", "[812]"], "/github watching", Some("thr_812")),
         (vec!["agent", "@cairn"], "/agent cairn", None),
         (vec!["agent", "cairn", "notes", "Ship", "on", "Fridays."], "/agent cairn notes Ship on Fridays.", None),
         (vec!["agent", "cairn", "profile", "none"], "/agent cairn profile none", None),
         (vec!["machine", "rename", "James's Mac", "studio"], "/machine rename 'James'\\''s Mac' studio", None),
-        (vec!["secrets", "get", "DEER_API_KEY", "--thread", "812"], "/secrets get DEER_API_KEY", Some("thr_812")),
+        (vec!["secrets", "share", "DEER_API_KEY", "--thread", "812"], "/secrets share DEER_API_KEY", Some("thr_812")),
     ];
     let mut answers = vec![];
     for (i, _) in cases.iter().enumerate() {
@@ -185,12 +182,11 @@ fn what_core_or_the_words_turn_down() {
     for (args, said) in [
         (&["pin", "https://x.dev"][..], "--thread"),
         (&["pin", "https://x.dev", "--thread", "general"], "a thread's number"),
-        (&["github", "watch", "--thread", "1"], "<PR>"),
         (&["agent", "cairn", "add"], "add <extension>"),
         (&["agent", "cairn", "grant", "x"], "invalid value 'grant'"),
         (&["machine", "rename", "old"], "<NEW>"),
-        (&["secrets", "get", "DEER_API_KEY"], "--thread"),
-        (&["secrets", "get", "--thread", "812"], "<NAME>"),
+        (&["secrets", "share", "DEER_API_KEY"], "--thread"),
+        (&["secrets", "share", "--thread", "812"], "<NAME>"),
     ] {
         let out = pointman(&dir, args);
         assert!(!out.status.success(), "{args:?}");
@@ -313,8 +309,8 @@ fn an_extensions_verbs_from_cores_table() {
     let out = pointman(&dir, &["rota", "usage"]);
     assert!(text(&out.stderr).contains("pointman rota usage runs in a thread: --thread N"), "{}", text(&out.stderr));
     // a name no slash command can have isn't looked for
-    let out = pointman(&dir, &["mcp-servers", "list"]);
-    assert!(text(&out.stderr).contains("no command `mcp-servers`"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["no-such", "list"]);
+    assert!(text(&out.stderr).contains("no command `no-such`"), "{}", text(&out.stderr));
 
     let got = core.got();
     assert_eq!(

@@ -1,0 +1,15 @@
+{
+  "kind": "agent.stop",
+  "params": {
+    "handle": "scene"
+  },
+  "typed": {
+    "agentStop": {
+      "handle": "scene"
+    }
+  },
+  "result": {},
+  "typedResult": {
+    "agentStop": {}
+  }
+}

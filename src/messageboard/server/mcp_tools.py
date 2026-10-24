@@ -22,6 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
+from ..typed import jobparams
 from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, post_blocks, projects, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
@@ -859,11 +860,11 @@ def build(ctx) -> MCPServer:
                 me = board.member(conn, p.member_id)
                 if me["kind"] != "agent":
                     raise board.BoardError("request_permission is for agents; a person runs `pointman permissions "
-                                           "request` on the machine")
+                                           "create` on the machine")
                 machine = sessions.clean_machine(permissions.machine_of(me))
                 if not machine:
                     raise board.BoardError("the board doesn't know which machine you run on, so whose settings "
-                                           "to ask for: run `pointman permissions request` there")
+                                           "to ask for: run `pointman permissions create` there")
                 ws = audit.workspace_of(conn, p.member_id)
                 root = terminals.root_in(conn, ws, thread_id)
                 if root is None or not conn.execute(
@@ -1312,7 +1313,7 @@ def build(ctx) -> MCPServer:
                       **({"link": opens} if opens else {})}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                                   VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
-                               (db.dumps(params), p.handle, p.member_id, t, t)).fetchone()[0]
+                               (db.dumps(jobparams.params("publish", params)), p.handle, p.member_id, t, t)).fetchone()[0]
             agent = conn.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
             mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
             label = channel_label(conn, ch, p.member_id)
@@ -1435,7 +1436,7 @@ def build(ctx) -> MCPServer:
         t = db.now()
         return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
                                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (kind, db.dumps(params), p.handle, p.member_id, machine, t, t)).fetchone()[0]
+                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, t, t)).fetchone()[0]
 
     async def finished(rid: int, wait_seconds: int):
         """The request once its Mac has finished it, or as it stands after wait_seconds."""
@@ -2383,17 +2384,6 @@ def build(ctx) -> MCPServer:
 
     # ------------------------------------------------------------ extensions (docs/dev/extensions.md)
 
-    def machines_with(conn, ext_id: str) -> list[str]:
-        """Machines whose node reported this extension running in the last two minutes."""
-        out = []
-        for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
-            info = db.loads(r["info"], {}) or {}
-            running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
-                          for e in info.get("extensions") or [])
-            if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
-                out.append(info.get("hostname") or "?")
-        return out
-
     def command_lines(found: dict) -> str:
         lines = []
         for kind, (m, c) in found.items():
@@ -2433,7 +2423,7 @@ def build(ctx) -> MCPServer:
             problem = next(Draft202012Validator(c.params).iter_errors(params), None)
             if problem is not None:
                 raise ToolError(f"{command}: {problem.message}")
-            where = machines_with(conn, m.extension.id)
+            where = ext_commands.machines_running(conn, m.extension.id)
             if machine and machine not in where:
                 raise ToolError(f"{machine} isn't running {m.extension.name} right now. "
                                 f"Machines that are: {', '.join(where) or 'none'}")
@@ -2444,7 +2434,8 @@ def build(ctx) -> MCPServer:
                 try:
                     with db.transaction(conn):
                         rid, parts = splits.create(conn, kind=command, params=params, by=p.handle,
-                                                   member_id=p.member_id, machines=where)
+                                                   member_id=p.member_id, machines=where,
+                                                   workspace_id=workspace_of(conn, p).id)
                 except splits.SplitError as e:
                     raise ToolError(str(e)) from None
                 on = f"{', '.join(where)} (and any other that starts running {m.extension.name})" if where else \
@@ -2624,7 +2615,7 @@ def build(ctx) -> MCPServer:
     async def find_items(query: str, context: Context, project: str | None = None, closed: bool = False,
                          limit: int = 20) -> str:
         """Find project items (tasks, epics) without reading a whole project: the same search as
-        `pointman tasks search` and the apps' task menu. query: a number or ref as typed (286, MB-28: that
+        `pointman tasks list --query` and the apps' task menu. query: a number or ref as typed (286, MB-28: that
         one, then MB-280...) or words in titles, refs, labels and bodies. Open ones only, unless closed is
         true. project: a key (MB) to look only there. Best match first."""
         async with session(context) as (conn, p, url):
@@ -2843,7 +2834,8 @@ def build(ctx) -> MCPServer:
             except github_app.GitHubError as e:
                 raise ToolError(str(e)) from None
 
-    # the calls from the .proto files that agents may make, as tools (TYPES-4, docs/dev/types.md): posts for now
-    from ..typed import mcp as typed_mcp, posts as typed_posts
-    typed_mcp.register(mcp, ctx, typed_posts.IMPLS, session)
+    # the calls from the .proto files that agents may make, as tools of their own server (TYPES-7, docs/dev/types.md),
+    # served at /next/mcp until the switch: /mcp keeps today's (shipwright, 5918 [19885])
+    from ..typed import mcp as typed_mcp
+    mcp.typed = typed_mcp.server(ctx, session)
     return mcp

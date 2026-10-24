@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
+from ..typed import jobparams
 from . import board, db
 
 JOIN = "render.join"
@@ -212,8 +213,8 @@ def _queue_join(conn, parent, parts, sign) -> None:
     t = db.now()
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, parent_id, created_at,
                                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (JOIN, db.dumps({"render": parent["id"], "kind": parent["kind"], "file": pp.get("file"),
-                                  "name": name, "thread_id": pp.get("thread_id"), "parts": pieces}),
+                 (JOIN, db.dumps(jobparams.params(JOIN, {"render": parent["id"], "kind": parent["kind"], "file": pp.get("file"),
+                                                         "name": name, "thread_id": pp.get("thread_id"), "parts": pieces})),
                   parent["created_by"], parent["member_id"], parent["workspace_id"], parent["id"], t, t))
 
 

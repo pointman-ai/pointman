@@ -1,4 +1,4 @@
-//! `pointman workflows` (FLOW-5; docs/dev/workflows.md), the real binary against a stand-in core, as
+//! `pointman workflows edit` (FLOW-5; docs/dev/workflows.md), the real binary against a stand-in core, as
 //! tests/cli_mcp_servers.rs does. What matters most (patchbay, #security 18010 [18640]): a person's save switches a
 //! workflow on and runs it as them, so a save never goes out on agent.toml's `projects_token` (a person's), only on
 //! a token given to it; an agent's comes back a draft, and says so.
@@ -130,45 +130,6 @@ fn canary_file() -> Value {
 }
 
 #[test]
-fn reads_go_as_this_machine_and_say_what_runs() {
-    let core = Core::start(vec![
-        me("studio"),
-        (
-            200,
-            json!([{"name": "canary", "title": "Canary fired", "on": true, "trigger": "canary", "revision": 5,
-                      "live_revision": 4, "updated_at": "2026-10-22T09:00:00.000Z", "last_run": "done",
-                      "last_run_at": "2026-10-22T13:05:00.000Z"},
-                     {"name": "ci-failed", "title": "CI", "on": false, "trigger": "webhook", "revision": 1,
-                      "live_revision": null, "updated_at": "2026-10-22T09:00:00.000Z", "last_run": null,
-                      "last_run_at": null}]),
-        ),
-        me("studio"),
-        (200, canary_file()),
-    ]);
-    let home = home(&core);
-    let out = pointman(&home, &["workflows", "list"], &[]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "canary               canary    on, running revision 4; revision 5 is a draft  last run done 22 Oct 13:05 UTC\n\
-         ci-failed            webhook   off, revision 1  no runs yet\n"
-    );
-    let out = pointman(&home, &["workflows", "show", "canary"], &[]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "# pointman: workflow canary revision 5 · saved by @pm-cli · on, running revision 4; revision 5 is a \
-             draft (pointman workflows edit sends this line back; keep it)\n{CANARY}"
-        )
-    );
-    let got = core.got();
-    assert_eq!(got[1].path, "/v1/workspaces/ws_1/workflows");
-    assert_eq!(got[3].path, "/v1/workspaces/ws_1/workflows/canary/toml");
-    assert!(got.iter().all(|g| g.auth == MACHINE), "reads go as this machine: {got:?}");
-}
-
-#[test]
 fn a_save_never_goes_out_on_agent_tomls_persons_token() {
     let core = Core::start(vec![]);
     let home = home(&core);
@@ -183,9 +144,6 @@ fn a_save_never_goes_out_on_agent_tomls_persons_token() {
         ),
         "{err}"
     );
-    let out = pointman(&home, &["workflows", "test", "canary"], &[]);
-    assert!(!out.status.success());
-    assert!(text(&out.stderr).contains("pointman workflows test needs --token or $POINTMAN_TOKEN"));
     assert!(core.got().is_empty(), "nothing reached core: {:?}", core.got());
 }
 
@@ -293,83 +251,4 @@ fn edit_in_your_editor_and_a_new_one_from_a_starter() {
         .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
         .collect();
     assert!(left.is_empty(), "the editor's files are gone: {left:?}");
-}
-
-#[test]
-fn a_dry_run_and_runs_step_by_step() {
-    let core = Core::start(vec![
-        me("pm-cli"),
-        (
-            200,
-            json!({"event": {"memo": "aws", "src_ip": "203.0.113.9"}, "steps": [
-            {"id": "say", "kind": "post", "would": "post in #security: Decoy aws"},
-            {"id": "check", "kind": "wake", "would": "wake @shipwright: A decoy fired."}]}),
-        ),
-        me("studio"),
-        (
-            200,
-            json!([
-            {"id": 12, "state": "waiting", "step": 2, "revision": 4, "started_at": "2026-10-22T13:05:00.000Z",
-             "updated_at": "2026-10-22T13:05:02.000Z", "error": null, "skipped": 0,
-             "waiting": {"ask": 99, "step": "ask"}, "event": {"memo": "aws"},
-             "log": [{"id": "say", "kind": "post", "at": 1_792_674_300.0, "did": "posted post 98"},
-                     {"id": "ask", "kind": "ask", "at": 1_792_674_302.0, "did": "asked @james in post 99"}]},
-            {"id": 11, "state": "failed", "step": 0, "revision": 3, "started_at": "2026-10-21T08:00:00.000Z",
-             "updated_at": "2026-10-21T08:03:00.000Z", "error": "no channel #securty", "skipped": 2,
-             "waiting": null, "event": {}, "log": [{"id": "say", "kind": "post", "at": 1_792_574_400.0,
-                                                    "error": "no channel #securty"}]}]),
-        ),
-        me("studio"),
-        (
-            200,
-            json!([{"id": 12, "state": "waiting", "step": 2, "revision": 4,
-                      "started_at": "2026-10-22T13:05:00.000Z", "updated_at": "2026-10-22T13:05:02.000Z",
-                      "error": null, "skipped": 0, "waiting": {"ask": 99, "step": "ask"}, "event": {"memo": "aws"},
-                      "log": [{"id": "say", "kind": "post", "at": 1_792_674_300.0, "did": "posted post 98"}]}]),
-        ),
-    ]);
-    let home = home(&core);
-    std::fs::write(home.join("e.json"), r#"{"memo": "aws", "src_ip": "203.0.113.9"}"#).unwrap();
-    std::fs::write(home.join("draft.toml"), format!("# pointman: workflow canary revision 5 · x\n{CANARY}")).unwrap();
-    let out = pointman(
-        &home,
-        &[
-            "workflows",
-            "test",
-            "canary",
-            "--event",
-            home.join("e.json").to_str().unwrap(),
-            "--file",
-            home.join("draft.toml").to_str().unwrap(),
-            "--token",
-            AGENT,
-        ],
-        &[],
-    );
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "Dry run of canary, doing none of it, with the event {\"memo\":\"aws\",\"src_ip\":\"203.0.113.9\"}\n\
-         1. say (post): post in #security: Decoy aws\n\
-         2. check (wake): wake @shipwright: A decoy fired.\n"
-    );
-    let post = &core.got()[1];
-    assert_eq!((post.method.as_str(), post.path.as_str()), ("POST", "/v1/workspaces/ws_1/workflows/canary/test"));
-    assert_eq!(post.body, json!({"event": {"memo": "aws", "src_ip": "203.0.113.9"}, "text": CANARY}));
-    let out = pointman(&home, &["workflows", "runs", "canary"], &[]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "#12     waiting  22 Oct 13:05 UTC  revision 4 on ask\n\
-         #11     failed   21 Oct 08:00 UTC  revision 3: no channel #securty (2 firings skipped)\n"
-    );
-    assert_eq!(core.got()[3].path, "/v1/workspaces/ws_1/workflows/canary/runs?limit=20");
-    let out = pointman(&home, &["workflows", "runs", "canary", "12"], &[]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "Run 12 of canary: waiting on ask, revision 4, from 22 Oct 13:05 UTC\n\
-         Its event: {\"memo\":\"aws\"}\n\
-         1. say (post) 13:05:00 UTC: posted post 98\n"
-    );
 }

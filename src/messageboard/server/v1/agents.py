@@ -16,6 +16,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from ...typed import jobparams
 from .. import (agent_moves, agent_registry, audit, board, extension_releases, mcp_servers, node_binding, sessions,
                spawning, vault, waking)
 from .. import db as core_db
@@ -605,7 +606,7 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (MOVE_KIND, core_db.dumps(params), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
                  {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
                   "dry_run": body.dry_run}, w.id)

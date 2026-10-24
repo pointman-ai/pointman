@@ -1,11 +1,9 @@
-//! `pointman themes list | new | check` (MB-382, docs/dev/themes.md): the real binary, with HOME and
+//! `pointman themes new | check` (MB-382, docs/dev/themes.md): the real binary, with HOME and
 //! XDG_CONFIG_HOME in a scratch folder, so nobody's real themes are read or written. No core: the node
 //! sends the folder's files (tests/themes.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-use serde_json::Value;
 
 const MINE: &str = include_str!("../../tests/fixtures/themes/mine.toml");
 
@@ -43,33 +41,18 @@ fn builtins() -> Vec<String> {
     ids
 }
 
+/// The built-in ones are named where a theme to copy is asked for: `new --from`'s help, and its error.
 #[test]
-fn list_shows_the_built_in_ones_and_yours_with_what_is_wrong() {
-    let d = scratch("list");
-    let folder = d.join("home/.config/pointman/themes");
-    std::fs::write(folder.join("mine.toml"), MINE).unwrap();
-    std::fs::write(folder.join("broken.toml"), MINE.replace("id = \"mine\"", "id = \"broken\"").replace("dark", "dim"))
-        .unwrap();
-    std::fs::write(folder.join("Odd Name.toml"), MINE).unwrap();
-    let out = pointman(&d, &["themes", "list"]);
-    let said = text(&out.stdout);
-    assert!(out.status.success(), "{said}{}", text(&out.stderr));
-    assert!(said.contains(&format!("Built in ({})", builtins().len())), "{said}");
-    assert!(said.contains(&format!("Yours, in {} (2)", folder.display())), "{said}");
-    assert!(said.lines().any(|l| l.split_whitespace().collect::<Vec<_>>() == ["mine", "Mine", "dark"]), "{said}");
-    assert!(said.contains("broken                 not a theme: line 8: theme.scheme: is one of light, dark"), "{said}");
-    assert!(said.contains("Odd Name.toml          not a theme's name"), "{said}");
-
-    let out = pointman(&d, &["themes", "list", "--json"]);
-    let all: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
-    let ids: Vec<(String, bool)> =
-        all.iter().map(|t| (t["id"].as_str().unwrap().to_string(), t["builtin"].as_bool().unwrap())).collect();
-    let mut want: Vec<(String, bool)> = builtins().into_iter().map(|i| (i, true)).collect();
-    want.extend([("broken".to_string(), false), ("mine".to_string(), false)]);
-    assert_eq!(ids, want);
-    let broken = all.iter().find(|t| t["id"] == "broken").unwrap();
-    assert_eq!(broken["problems"][0]["path"], "theme.scheme");
-    assert_eq!(broken["problems"][0]["line"], 8);
+fn new_names_the_built_in_themes() {
+    let d = scratch("builtins");
+    let help = text(&pointman(&d, &["themes", "new", "--help"]).stdout);
+    let none = pointman(&d, &["themes", "new", "other", "--from", "nope"]);
+    let said = text(&none.stderr);
+    assert!(!none.status.success(), "{said}");
+    for id in builtins() {
+        assert!(help.contains(&id), "{id} in:\n{help}");
+        assert!(said.contains(&id), "{id} in: {said}");
+    }
 }
 
 #[test]

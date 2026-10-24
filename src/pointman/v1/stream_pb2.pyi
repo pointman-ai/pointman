@@ -6,6 +6,7 @@ from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import events_pb2 as _events_pb2
+from pointman.v1 import jobs_pb2 as _jobs_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import panes_pb2 as _panes_pb2
 from pointman.v1 import people_pb2 as _people_pb2
@@ -180,8 +181,8 @@ class CallFrame(_message.Message):
     path: str
     query: _struct_pb2.Struct
     headers: _containers.ScalarMap[str, str]
-    body: _struct_pb2.Value
-    def __init__(self, id: _Optional[int] = ..., method: _Optional[str] = ..., path: _Optional[str] = ..., query: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, id: _Optional[int] = ..., method: _Optional[str] = ..., path: _Optional[str] = ..., query: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[str] = ...) -> None: ...
 
 class ReplyFrame(_message.Message):
     __slots__ = ("id", "status", "body")
@@ -190,8 +191,8 @@ class ReplyFrame(_message.Message):
     BODY_FIELD_NUMBER: _ClassVar[int]
     id: int
     status: int
-    body: _struct_pb2.Value
-    def __init__(self, id: _Optional[int] = ..., status: _Optional[int] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, id: _Optional[int] = ..., status: _Optional[int] = ..., body: _Optional[str] = ...) -> None: ...
 
 class CommandFrame(_message.Message):
     __slots__ = ("id", "kind", "params", "machine", "created_at", "created_by")
@@ -203,11 +204,11 @@ class CommandFrame(_message.Message):
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.JobId
     kind: str
-    params: _struct_pb2.Struct
+    params: _jobs_pb2.JobParams
     machine: _ids_pb2.MachineId
     created_at: _timestamp_pb2.Timestamp
     created_by: _people_pb2.MemberRef
-    def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_jobs_pb2.JobParams, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class CancelFrame(_message.Message):
     __slots__ = ("id",)

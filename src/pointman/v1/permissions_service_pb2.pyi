@@ -29,12 +29,14 @@ class CreatePermissionRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[_permissions_pb2.PermissionList, str]] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class CreatePermissionResponse(_message.Message):
-    __slots__ = ("permission", "linked")
+    __slots__ = ("permission", "linked", "post")
     PERMISSION_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
     permission: _permissions_pb2.Permission
     linked: _common_pb2.Linked
-    def __init__(self, permission: _Optional[_Union[_permissions_pb2.Permission, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    post: _ids_pb2.PostId
+    def __init__(self, permission: _Optional[_Union[_permissions_pb2.Permission, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
 
 class GetPermissionRequest(_message.Message):
     __slots__ = ("workspace", "permission")

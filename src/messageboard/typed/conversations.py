@@ -7,7 +7,7 @@ from __future__ import annotations
 from pointman.v1 import blocks_pb2, conversations_pb2, conversations_service_pb2 as cs, ids_pb2
 from pointman.v1 import posts_service_pb2 as ps
 
-from ..server import db as core_db
+from ..server import board, db as core_db, github_watch
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
@@ -16,7 +16,7 @@ from . import blockrows, convert
 from .agents import available_pb, run_pb
 from .v1bits import checked
 from .convert import number, stamp
-from .posts import item_key, posts_pb
+from .posts import extras, item_key, posts_pb
 from .routes import Call
 
 
@@ -153,13 +153,14 @@ def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
 
 
 def CreateThread(req: cs.CreateThreadRequest, x: Call) -> cs.CreateThreadResponse:
-    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), as CreatePost's."""
+    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), and its decision, needs
+    and promise, as CreatePost's (posts.extras)."""
     text, attachments = blockrows.check(x, req.blocks) if req.blocks else ("", [])
     body = checked(NewThread, title=req.title, text=text, files=[f"file_{a}" for a, _ in attachments],
                    item=item_key(req.task) if req.HasField("task") else None)
     thread, linked = thread_out(x, v1_conv.post_thread(
         req.channel.value, body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p, x.c,
-        x.ctx, attachments=attachments, then=(lambda mid: blockrows.write(x.c, mid, req.blocks)) if req.blocks else None))
+        x.ctx, attachments=attachments, then=extras(x, req)))
     return cs.CreateThreadResponse(thread=thread, linked=linked)
 
 
@@ -286,13 +287,24 @@ def watching(x: Call, thread: str, *also: str, args=()) -> list:
                        (root["id"], *args)).fetchall()
 
 
+def noted(x: Call, thread: str, text: str) -> int:
+    """A watch's change in the thread, as github_watch.py makes it: GitHub asked first, before the transaction (a
+    slow GitHub mustn't hold the writer lock), then the change and its note. Returns the note's id."""
+    root = v1_conv.thread_row(x.c, x.w, x.p, thread)
+    try:
+        asked = github_watch.ask(x.c, text, thread_id=root["id"])
+        with core_db.transaction(x.c):
+            return github_watch.run(x.c, x.p.member_id, text, thread_id=root["id"], asked=asked)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+
+
 def CreateGithubWatch(req: cs.CreateGithubWatchRequest, x: Call) -> cs.CreateGithubWatchResponse:
-    """`/github watch <pr>` in the thread, as /v1 runs it (commands.run_command: GitHub asked first, then the note)."""
-    r = v1_commands.run_command(CommandRun(text=f"/github watch {req.pr}", thread=req.thread.value), x.request,
-                                w=x.w, p=x.p, c=x.c)
-    out = cs.CreateGithubWatchResponse(post=ids_pb2.PostId(value=r.post))
-    asked = (core_db.loads(x.c.execute("SELECT meta FROM messages WHERE id = ?", (decode("post", r.post),))
-                           .fetchone()["meta"], {}) or {}).get("github_watch") or {}
+    """The thread watches the PR's CI (github_watch.py), and its note says so."""
+    post = noted(x, req.thread.value, f"/github watch {req.pr}")
+    out = cs.CreateGithubWatchResponse(post=ids_pb2.PostId(value=f"post_{post}"))
+    asked = (core_db.loads(x.c.execute("SELECT meta FROM messages WHERE id = ?", (post,)).fetchone()["meta"], {})
+             or {}).get("github_watch") or {}
     made = watching(x, req.thread.value, "AND member_id = ? AND LOWER(repo) = LOWER(?) AND number = ?",
                     args=(x.p.member_id, asked.get("repo") or "", asked.get("number") or 0))
     if made:            # (none when its CI had already finished: the note says how)
@@ -308,14 +320,13 @@ def ListGithubWatches(req: cs.ListGithubWatchesRequest, x: Call) -> cs.ListGithu
 
 
 def DeleteGithubWatch(req: cs.DeleteGithubWatchRequest, x: Call) -> cs.DeleteGithubWatchResponse:
-    """`/github unwatch <its PR>` in the thread, as /v1 runs it: the thread stops watching that PR, for everyone."""
+    """The thread stops watching that PR, for everyone, and its note says so."""
     found = watching(x, req.thread.value, "AND id = ?", args=(number(req.github_watch.value),))
     if not found:
         raise not_found("github watch")
     w = found[0]
-    r = v1_commands.run_command(CommandRun(text=f"/github unwatch {w['repo']}#{w['number']}", thread=req.thread.value),
-                                x.request, w=x.w, p=x.p, c=x.c)
-    return cs.DeleteGithubWatchResponse(post=ids_pb2.PostId(value=r.post))
+    post = noted(x, req.thread.value, f"/github unwatch {w['repo']}#{w['number']}")
+    return cs.DeleteGithubWatchResponse(post=ids_pb2.PostId(value=f"post_{post}"))
 
 
 # ---------------------------------------------------------------- a post's edits, reactions, decisions, buttons

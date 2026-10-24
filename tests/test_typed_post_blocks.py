@@ -89,7 +89,7 @@ def test_what_a_post_holds_is_what_v1_takes(env):  # noqa: F811
     for block, why in [
         ({"input": {"actions": {"buttons": [{"id": "go", "title": "Go"}]}}}, "can't have buttons"),
         ({"layout": {"tabs": {"tabs": [{"id": "a", "title": "A", "children": [say]}]}}}, "can't have tabs"),
-        ({"ask": {"state": "STATE_OPEN"}}, "a question is a decision"),
+        ({"ask": {"state": "STATE_OPEN"}}, "a decision is an Ask with a choice"),
         ({"spawn": {"agent": {"value": "mem_2"}}}, "core's"),
         ({}, "one of its families"),
     ]:

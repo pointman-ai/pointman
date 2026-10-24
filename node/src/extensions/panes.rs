@@ -71,9 +71,11 @@ use super::host::{Host, PaneNote};
 use super::wire::{self, PaneContent, PaneInput};
 use buffa_types::google::protobuf::Timestamp;
 use crate::call::Call;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::{Stream, MAX_FRAME};
+use crate::types::pointman::v1::{PaneOpenParams, PaneOpenResult};
 use crate::video::{self, Video};
 
 /// The command kind this module answers.
@@ -263,6 +265,11 @@ pub struct Panes {
 
 /// What's told a call pane's id as it closes.
 pub type CallClosed = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// A thread's id as a pane's context names it: `thr_<id>`, or the number.
+fn thread_id(v: Option<&str>) -> Option<u64> {
+    v?.strip_prefix("thr_")?.parse().ok().filter(|t| *t > 0)
+}
 
 /// A pane's context as core and the apps write it (`{thread: "thr_4159", item: "MB-3"}`), as the message the
 /// extension reads: ids are text there, a number or `thr_<id>`.
@@ -1089,9 +1096,17 @@ impl Panes {
 
     /// One `pane.open`. Its job lasts as long as the pane: done once it's closed, or failed with why
     /// it couldn't open. Cancelling the job closes the pane.
-    pub async fn perform(self: &Arc<Self>, host: Option<Arc<Host>>, cmd: &Command) -> Outcome {
-        let id = cmd.params["pane"].as_str().unwrap_or_default().to_string();
-        let (live, mut notes) = match self.register(host, cmd) {
+    pub async fn perform(self: &Arc<Self>, host_of: impl FnOnce(&str) -> Option<Arc<Host>>, cmd: &Command) -> Outcome {
+        let p = match jobparams::params::<PaneOpenParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(why) => {
+                warn!("pane.open refused: {why}");
+                return Outcome { status: "failed", message: why, result: None };
+            }
+        };
+        let id = p.pane.value.clone();
+        let host = host_of(&p.extension.value);
+        let (live, mut notes) = match self.register(host, cmd, &p) {
             Ok(r) => r,
             Err(why) => {
                 warn!("pane.open refused: {why}");
@@ -1119,11 +1134,11 @@ impl Panes {
             r = async {
                 // a video or call pane's key, checked before its extension hears of it
                 match live.format {
-                    Format::Video => watching = Some(self.video_key(&live, cmd).await?),
-                    Format::Call => watching = Some(self.call_key(&live, cmd).await?),
+                    Format::Video => watching = Some(self.video_key(&live, &p).await?),
+                    Format::Call => watching = Some(self.call_key(&live, &p).await?),
                     _ => {}
                 }
-                self.open_one(&live, cmd, &mut notes, &mut view).await
+                self.open_one(&live, &p, &mut notes, &mut view).await
             } => r,
         };
         if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
@@ -1179,26 +1194,27 @@ impl Panes {
         }
         let reason = live.reason.lock().unwrap().clone().unwrap_or_else(|| "closed".into());
         let seconds = live.opened.elapsed().as_secs();
-        let mut result = json!({
-            "seconds": seconds,
-            "inputs": live.inputs.load(Ordering::Relaxed),
-            "sent": live.sent.load(Ordering::Relaxed),
-            "dropped": live.dropped.load(Ordering::Relaxed),
-        });
+        let mut result = PaneOpenResult {
+            seconds: Some(buffa_types::google::protobuf::Duration { seconds: seconds as i64, ..Default::default() })
+                .into(),
+            inputs: Some(live.inputs.load(Ordering::Relaxed)),
+            sent: Some(live.sent.load(Ordering::Relaxed)),
+            dropped: Some(live.dropped.load(Ordering::Relaxed)),
+            ..Default::default()
+        };
         if let Some(v) = live.video.get() {
-            result["bytes_down"] = json!(v.bytes_down());
+            result.bytes_down = Some(v.bytes_down());
             // sound that went before a slow path could write it
-            result["sound_dropped"] = json!(v.sound_dropped());
+            result.sound_dropped = Some(v.sound_dropped());
         }
         if let Some(c) = live.call.get() {
-            result["bytes_down"] = json!(c.bytes_down());
-            result["bytes_up"] = json!(c.bytes_up());
-            result["sound_dropped"] = json!(c.sound_dropped());
+            (result.bytes_down, result.bytes_up) = (Some(c.bytes_down()), Some(c.bytes_up()));
+            result.sound_dropped = Some(c.sound_dropped());
         }
         Outcome {
             status: "done",
             message: format!("{} {} closed after {seconds} s: {reason}", live.ext, live.open),
-            result: Some(result),
+            result: Some(jobparams::value(&result)),
         }
     }
 
@@ -1206,9 +1222,9 @@ impl Panes {
 
     /// A video pane's key from its signed open (terminals.rs checks both), and its frames and paths from now
     /// on: findable by an app attaching, and fed by the extension's `pane.frame`s.
-    async fn video_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+    async fn video_key(&self, live: &Live, p: &PaneOpenParams) -> Result<Watching, String> {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
-        let key = terminals.pane_key(&cmd.params, "video").await?;
+        let key = terminals.pane_key(p, "video").await?;
         let (video, events) = Video::new(&live.id, &key);
         live.host.watch_video(&live.id, video.clone());
         terminals.videos().add(video.clone());
@@ -1219,9 +1235,9 @@ impl Panes {
 
     /// A call pane's key from its signed open, as a video pane's, and its sound and paths from now on: findable
     /// by an app attaching, and fed by the extension's `pane.audio`, `pane.flush` and `pane.event`.
-    async fn call_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+    async fn call_key(&self, live: &Live, p: &PaneOpenParams) -> Result<Watching, String> {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
-        let key = terminals.pane_key(&cmd.params, "call").await?;
+        let key = terminals.pane_key(p, "call").await?;
         let (call, events) = Call::new(&live.id, &key);
         live.host.watch_call(&live.id, call.clone());
         terminals.calls().add(call.clone());
@@ -1348,17 +1364,16 @@ impl Panes {
         &self,
         host: Option<Arc<Host>>,
         cmd: &Command,
+        p: &PaneOpenParams,
     ) -> Result<(Arc<Live>, mpsc::Receiver<PaneNote>), String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.machine) {
             return Err(format!("this pane is for machine {m}; this node is on {}", self.machine));
         }
-        let p = &cmd.params;
-        let id = p["pane"].as_str().unwrap_or_default();
+        let id = p.pane.value.as_str();
         if !valid_pane_id(id) {
             return Err("pane: an id like pane_12".into());
         }
-        let ext = p["extension"].as_str().unwrap_or_default();
-        let open = p["open"].as_str().unwrap_or_default();
+        let (ext, open) = (p.extension.value.as_str(), p.open.as_str());
         let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
         let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
         let format = Format::parse(&decl.format).ok_or_else(|| {
@@ -1376,9 +1391,10 @@ impl Panes {
             id: id.to_string(),
             ext: ext.to_string(),
             open: open.to_string(),
-            target: p["target"].clone(),
-            person: p["viewer"]["person"].clone(),
-            thread: wire::thread_number(&pane_context(&p["context"]).thread).map(|n| n as u64),
+            // the target as the app sent it
+            target: jobparams::value(p)["target"].take(),
+            person: Some(&p.viewer.person).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
+            thread: thread_id(p.context.thread.as_deref()),
             held: AtomicBool::new(false),
             format,
             host,
@@ -1411,7 +1427,7 @@ impl Panes {
     async fn open_one(
         &self,
         live: &Live,
-        cmd: &Command,
+        p: &PaneOpenParams,
         notes: &mut mpsc::Receiver<PaneNote>,
         view: &mut View,
     ) -> Result<(), String> {
@@ -1419,7 +1435,8 @@ impl Panes {
         if !host.wait_ready(START_WAIT).await {
             return Err(format!("{} isn't running: {}", live.ext, host.error().unwrap_or_else(|| "starting".into())));
         }
-        let p = &cmd.params;
+        // the open as the app sent it, typed and written as today's JSON
+        let p = jobparams::value(p);
         let person = p["viewer"]["person"].as_str().filter(|h| !h.is_empty()).map(wire::member);
         let ask = wire::PaneOpenRequest {
             pane: wire::pane_id(&live.id).into(),
@@ -1632,6 +1649,11 @@ mod tests {
 
     /// A blocks pane on an extension that isn't running, its frames on a test stream.
     fn test_pane(name: &str) -> (Arc<Panes>, Arc<Live>, Arc<Stream>, PathBuf) {
+        test_pane_for(name, json!({"pane": "pane_1", "extension": "demo", "open": "counter"}))
+    }
+
+    /// [`test_pane`], opened with `params`.
+    fn test_pane_for(name: &str, params: Value) -> (Arc<Panes>, Arc<Live>, Arc<Stream>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("mbn-{name}-{}", std::process::id()));
         let root = dir.join("package");
         std::fs::create_dir_all(&root).unwrap();
@@ -1656,16 +1678,44 @@ mod tests {
         let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         let stream = Stream::new(crate::proto::Offer::default());
         let panes = Panes::new(stream.clone(), "m".into());
-        let cmd = Command {
-            id: 1,
+        let cmd = Command { id: 1, kind: OPEN_KIND.into(), params, machine: None, created_at: None, created_by: None };
+        let (live, _notes) = panes.register(Some(host), &cmd, &jobparams::params(&cmd.params).unwrap()).unwrap();
+        (panes, live, stream, dir)
+    }
+
+    /// core's open as the fixture has it, read through PaneOpenParams: what the pane keeps of it; and what it gives
+    /// back once it's closed, as PaneOpenResult.
+    #[tokio::test]
+    async fn the_fixtures_open() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/pane.open.json");
+        let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut params = job["params"].clone();
+        params["open"] = json!("counter"); // the stand-in's pane
+        let (panes, live, _stream, dir) = test_pane_for("fixture-open", params);
+        assert_eq!((live.id.as_str(), live.ext.as_str(), live.open.as_str()), ("pane_42", "resolve", "counter"));
+        assert_eq!(live.target, json!({"project": "Episode 12", "timeline": 2}));
+        assert_eq!((&live.person, live.thread), (&json!("james"), Some(5918)));
+        let closed = PaneOpenResult {
+            seconds: Some(buffa_types::google::protobuf::Duration { seconds: 900, ..Default::default() }).into(),
+            inputs: Some(12),
+            sent: Some(840),
+            dropped: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(jobparams::value(&closed), job["result"]);
+        // an open of the wrong shape fails, naming the field
+        let bad = Command {
+            id: 2,
             kind: OPEN_KIND.into(),
-            params: json!({"pane": "pane_1", "extension": "demo", "open": "counter"}),
+            params: json!({"pane": "pane_43", "open": ["counter"]}),
             machine: None,
             created_at: None,
             created_by: None,
         };
-        let (live, _notes) = panes.register(Some(host), &cmd).unwrap();
-        (panes, live, stream, dir)
+        let out = panes.perform(|_| None, &bad).await;
+        assert_eq!((out.status, out.message.as_str()), ("failed", r#"open: ["counter"] isn't text"#));
+        assert_eq!((thread_id(Some("thr_0")), thread_id(Some("5918")), thread_id(None)), (None, None, None));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn content_of(v: Value) -> PaneContent {

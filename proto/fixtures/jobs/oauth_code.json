@@ -1,0 +1,25 @@
+{
+  "kind": "oauth_code",
+  "params": {
+    "extension": "linear",
+    "state": "s7Hq2LmN9pRt4VwX",
+    "person": "james"
+  },
+  "typed": {
+    "oauthCode": {
+      "extension": "linear",
+      "state": "s7Hq2LmN9pRt4VwX",
+      "person": "james"
+    }
+  },
+  "result": {
+    "person": "james",
+    "tools": 2
+  },
+  "typedResult": {
+    "oauthCode": {
+      "person": "james",
+      "tools": 2.0
+    }
+  }
+}
