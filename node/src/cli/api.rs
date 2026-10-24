@@ -352,10 +352,6 @@ impl std::fmt::Display for CardOver {
 
 impl std::error::Error for CardOver {}
 
-pub fn card_over(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.is::<CardOver>())
-}
-
 /// One connection to this machine's node, the one whose card the person approved.
 struct Person {
     conn: BufReader<UnixStream>,

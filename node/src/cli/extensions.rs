@@ -238,8 +238,7 @@ impl<'a> Node<'a> {
         let asked = json!({"machine": machine});
         let jobs = self.call("POST", "/v1/workspaces/{ws}/health/check", Some(&asked)).map_err(|e| format!("{e:#}"))?;
         let job = items(&jobs).iter().find(|j| j["machine"] == machine).map(|j| py(&j["job"]));
-        let path =
-            format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(&job.ok_or("core sent it no check")?));
+        let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(&job.ok_or("core sent it no check")?));
         let until = Instant::now() + CHECK_WAIT;
         loop {
             let j = self.call("GET", &path, None).map_err(|e| format!("{e:#}"))?;
@@ -1226,16 +1225,6 @@ pub(crate) fn installed_manifest(id: &str) -> Result<Manifest> {
         bail!("{id:?} isn't an extension's id");
     }
     Manifest::load(&find(&dir, id, &outside(&dir, &state, id))?)
-}
-
-/// The extensions installed on this machine that run here, by id.
-pub(crate) fn installed_ids() -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(config::extensions_dir(None))
-        .map(|d| d.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
-        .unwrap_or_default();
-    ids.retain(|id| installed_manifest(id).is_ok_and(|m| m.runs_here()));
-    ids.sort();
-    ids
 }
 
 /// When what was just installed takes effect, by its kind (as the apps' install says it). The node starts

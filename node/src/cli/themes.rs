@@ -111,10 +111,13 @@ fn new(dir: &Path, id: &str, from: Option<&str>, force: bool) -> Result<()> {
     };
     let source = match themes::builtin(&from) {
         Some(t) => t.to_string(),
-        None => std::fs::read_to_string(dir.join(format!("{from}.toml")))
-            .map_err(|_| {
-                anyhow!("no theme called {from}: the built-in ones are {}, and yours are in {}", builtin_ids(), dir.display())
-            })?,
+        None => std::fs::read_to_string(dir.join(format!("{from}.toml"))).map_err(|_| {
+            anyhow!(
+                "no theme called {from}: the built-in ones are {}, and yours are in {}",
+                builtin_ids(),
+                dir.display()
+            )
+        })?,
     };
     let text = renamed(&source, id).map_err(|e| anyhow!("{from} can't be copied: {e}"))?;
     let problems = themes::check_theme(id, &text, Schema::builtin());

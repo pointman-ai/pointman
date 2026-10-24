@@ -138,7 +138,7 @@ enum Cmd {
     Config(cli::settings::ConfigArgs),
     /// Themes: make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
-    /// Your devices and machines: let one in from here (sudo), unpin one
+    /// Your devices and machines, in or waiting: list them, let one in from here (sudo), unpin one
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
     #[command(hide = true)]
@@ -852,7 +852,7 @@ fn main() -> Result<()> {
                 no_service: a.no_service,
                 trust_device: &a.trust_device,
             };
-            // each device trusted is pinned here, as `pointman devices remove` unpins one
+            // each device trusted is pinned as `pointman devices list` lists them
             cli::setup::init_here(&init, &mut |fp| {
                 cli::devices::pin(&wakes::default_allow_file(), fp)
                     .map(|said| println!("{said}"))
