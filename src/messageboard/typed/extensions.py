@@ -2,7 +2,7 @@
 servers, sign-ins and agents' grants, each over today's /v1 route functions (server/v1/extensions.py). /v1 keeps an
 MCP server at …/extensions/{name}, beside the extensions; here it's its own resource, so a call for one refuses the
 other. An extension's settings and its nodes' events stay free-form: they're the extension's own. An agent asks for
-an MCP server (AskMcpServer: TYPES-7) as request_access does, through mcp_access.request."""
+an MCP server (AskMcpServer: TYPES-7) through mcp_access.request."""
 
 from __future__ import annotations
 
@@ -323,7 +323,7 @@ def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpSe
 
 
 def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerResponse:
-    """request_access's: mcp_access.request posts the decision in the thread, the server by its full name."""
+    """mcp_access.request posts the decision in the thread, the server by its full name."""
     try:
         with db.transaction(x.c):
             mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.value))

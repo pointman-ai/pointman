@@ -76,7 +76,7 @@ def test_a_process_may_carry_a_behaviour_and_stays_a_process():
 
 def test_a_behaviours_rules_reach_every_run_and_are_checked_as_a_grant_is():
     """`[permissions] rules` beside `[behavior]` (a CLI's commands, which its guidance says to use): the node adds
-    them to every run's --allowedTools, so each is checked as request_permission checks one."""
+    them to every run's --allowedTools, so each is checked as create_permission checks one."""
     m = parse(MANIFEST.format(clients="") + '\n[permissions]\nrules = ["Bash(spacesheep:*)", " mcp__linear__get_issue"]\n')
     assert m.permissions.rules == ["Bash(spacesheep:*)", "mcp__linear__get_issue"]
     assert parse(MANIFEST.format(clients="")).permissions.rules == []
@@ -100,7 +100,7 @@ def test_spacesheep_is_a_behaviour_with_its_cli():
     assert m.links[0].match == "https://spacesheep.dev/@{owner}/{space}"
     skill = (folder / "SKILL.md").read_text()
     assert skill.startswith("---\nname: spacesheep\n") and "open_pane(page=" in skill
-    assert "npx -y spacesheep@latest" in skill and "request_access" not in skill
+    assert "npx -y spacesheep@latest" in skill and "ask_mcp_server" not in skill
     assert sorted(p.name for p in folder.iterdir()) == ["SKILL.md", "extension.toml"]     # no Python left
 
 

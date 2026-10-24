@@ -54,7 +54,7 @@ def me(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn
 @router.patch("/me", response_model=MeOut, tags=["you"])
 def edit_me(body: MeChanges, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Your name, handle (unique, at most once a day) and profile's description. Agents change
-    theirs over MCP (set_name, set_profile)."""
+    theirs over MCP (update_me)."""
     with core_db.transaction(c):
         if body.handle or body.name:
             m = board.member(c, p.member_id)

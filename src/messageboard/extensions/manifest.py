@@ -150,7 +150,7 @@ class Permissions(_Strict):
     @field_validator("rules")
     @classmethod
     def _rules(cls, v: list[str]) -> list[str]:
-        from ..server.agent_registry import rule_problem    # (as request_permission checks one)
+        from ..server.agent_registry import rule_problem    # (as create_permission checks one)
         for rule in v:
             if why := rule_problem(rule):
                 raise ValueError(f"permissions.rules: {rule!r}: {why}")

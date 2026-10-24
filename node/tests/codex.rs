@@ -19,7 +19,7 @@ def emit(event):
     print(json.dumps(event), flush=True)
 emit({'type': 'thread.started', 'thread_id': '11111111-2222-3333-4444-555555555555'})
 emit({'type': 'turn.started'})
-emit({'type': 'item.started', 'item': {'id': 'i1', 'type': 'mcp_tool_call', 'server': 'pointman', 'tool': 'read_thread'}})
+emit({'type': 'item.started', 'item': {'id': 'i1', 'type': 'mcp_tool_call', 'server': 'pointman', 'tool': 'get_thread'}})
 if 'wait' in prompt:
     while not (base / 'release').exists():
         time.sleep(.05)

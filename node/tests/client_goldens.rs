@@ -579,7 +579,7 @@ sha256 = { darwin-arm64 = "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa
 
 [client.sign_in]
 how = "toy login"
-check = ["whoami"]
+check = ["auth", "status"]
 
 [client.run]
 args = ["run", "{permissions}", "{model}", "{add_dirs}", "{session}", "{instructions}", "--home={home}", "{prompt}"]

@@ -13,7 +13,7 @@ pages.py, sequences.py, state.py), as an extension. Publishing goes on once that
 - **Settles:** a file is published once its size and modified time have held still for
   `stable_seconds`. Numbered frames (8 or more) wait for the render to pause and publish as one
   video (`seq/shot-####.png`). Files an HTML page loads are published with the page.
-- **Publishes only what a sync covers** (start_sync on the board), posted in the sync's thread, as
+- **Publishes only what a sync covers** (create_sync on the board), posted in the sync's thread, as
   the Python node did. Nothing else publishes by itself.
 - **dailies.publish** (core's `publish` job: share_file, `pointman push`): one file now, or a
   folder's files through settling. Params as the job has them: `path` (relative to `root`, or
