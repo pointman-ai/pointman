@@ -765,7 +765,7 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 ### The client is generated from core's spec
 
 Since TYPES-11 the client is generated from the .proto files (docs/dev/types.md): core's typed spec, the OpenAPI that
-`/next/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls())`). The wire is
+`/v1/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls(), API_VERSION)`). The wire is
 protobuf's standard JSON: camelCase keys, each id its own message (`{"value": "post_1803"}`), kinds as prefixed enums
 (`CATEGORY_REVIEW`), times as RFC 3339, empty fields left out, and every answer its resource with `linked`, the summaries
 of what it names. The calls live at `BoardV1.typed` under the board's address: `""` since the switch (TYPES-12), when
