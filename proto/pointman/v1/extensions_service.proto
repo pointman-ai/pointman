@@ -187,8 +187,9 @@ message InstallExtensionRequest {
   ExtensionId extension = 2 [(buf.validate.field).required = true];
   // The machines whose nodes get it; unset: every node, ones that join later too.
   repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
-  // The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
-  optional string want = 4 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+  // The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to
+  // before.
+  optional string want = 4 [(buf.validate.field).string.max_len = 100];
   // An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
   bool allow_unverified = 5;
 }

@@ -13,7 +13,7 @@ from tests.test_permissions import sql
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, pair_from, sign  # noqa: F401  (core: a fixture)
 
-ME = "/next/v1/me"
+ME = "/v1/me"
 
 
 def png() -> str:
@@ -28,11 +28,14 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
     r = c.get(ME, headers=james)
     assert r.status_code == 200, r.text
-    me, v1 = r.json()["me"], c.get("/v1/me", headers=james).json()
-    assert me["id"] == {"value": v1["id"]} and me["handle"] == "james" and me["kind"] == "KIND_PERSON"
-    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": v1["workspaces"][0]["slug"],
-                                 "name": v1["workspaces"][0]["name"], "role": "ROLE_OWNER"}]
-    assert me["app"]["current"] is True and me["app"]["id"] == {"value": v1["app"]["id"]}
+    me = r.json()["me"]
+    members = c.get("/v1/workspaces/ws_1/members", headers=james).json()["members"]
+    [ws] = c.get("/v1/workspaces", headers=james).json()["workspaces"]
+    [app] = c.get(f"{ME}/apps", headers=james).json()["apps"]
+    assert me["id"] == next(m["id"] for m in members if m["handle"] == "james")
+    assert me["handle"] == "james" and me["kind"] == "KIND_PERSON"
+    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": ws["slug"], "name": ws["name"], "role": "ROLE_OWNER"}]
+    assert me["app"]["current"] is True and me["app"]["id"] == app["id"]
     # an agent and a node are who they are too, with no app
     assert c.get(ME, headers=scene).json()["me"]["kind"] == "KIND_AGENT"
     assert "app" not in c.get(ME, headers=mac).json()["me"]
@@ -41,7 +44,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     r = c.patch(ME, headers=james, json={"changes": {"name": "James B", "description": "Runs the board"}})
     assert r.status_code == 200, r.text
     assert (r.json()["me"]["name"], r.json()["me"]["description"]) == ("James B", "Runs the board")
-    assert c.get("/v1/me", headers=james).json()["name"] == "James B"
+    assert c.get(ME, headers=james).json()["me"]["name"] == "James B"
     r = c.patch(ME, headers=james, json={"changes": {"description": ""}, "updateMask": "description"})
     assert r.status_code == 200 and not r.json()["me"].get("description")
     # what isn't yours to change here, and a handle that can't be one
@@ -79,7 +82,7 @@ def test_an_agent_names_and_describes_itself(core):  # noqa: F811
     me = r.json()["me"]
     assert (me["handle"], me["name"], me["description"]) == ("loft-lighting", "loft-lighting",   # its name followed
                                                              "Lights the loft in Blender, on studio's GPU")
-    assert "loft-lighting" in [m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()]
+    assert "loft-lighting" in [m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()["members"]]
     # its display name and description change any time; its handle once a day, and never to one that's taken
     r = c.patch(ME, headers=scene, json={"changes": {"name": "Loft lighting", "description": ""},
                                          "updateMask": "name,description"})
@@ -120,9 +123,8 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     c, james, scene = core["c"], core["james"], core["scene"]
     r = c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 60})
     assert r.status_code == 200, r.text
-    v1 = c.get("/v1/me/progress", headers=james, params={"tz": 60}).json()
     got = r.json()["myProgress"]
-    assert got.get("posts", 0) == v1["posts"] and got.get("daysOnBoard", 0) == v1["days_on_board"]
+    assert got.get("posts", 0) == 1 and got.get("daysOnBoard", 0) == 1             # the Loft thread, today
     assert c.get(f"{ME}/progress", headers=scene).status_code == 200
     assert c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 900}).status_code == 422
 
@@ -145,7 +147,7 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     assert r.status_code == 201, r.text
     p = r.json()["pairing"]
     assert p["link"].startswith("pointman://pair?") and p["code"] in p["link"] and p["expiresAt"].endswith("Z")
-    assert c.post("/v1/pair", json={"code": p["code"], "name": "Spare iPad"}).status_code == 200
+    assert c.post(f"{ME}/apps", json={"pairingCode": p["code"], "app": {"name": "Spare iPad"}}).status_code == 201
     assert c.post(f"{ME}/pairings", headers=james, json={"pairing": {"name": "x" * 65}}).status_code == 422
     assert c.post(f"{ME}/pairings", headers=scene, json={}).status_code == 403
 
@@ -156,7 +158,7 @@ def test_apps_and_a_new_devices_sign_in(core):  # noqa: F811
     r = c.get(f"{ME}/apps", headers=james)
     assert r.status_code == 200, r.text
     apps = r.json()["apps"]
-    assert [a["id"]["value"] for a in apps] == [a["id"] for a in c.get("/v1/apps", headers=james).json()]
+    assert sorted(a["name"] for a in apps) == ["Spare iPad", "james"]                   # his app and the new one
     mine = next(a for a in apps if a.get("current"))
     other = next(a for a in apps if a["name"] == "Spare iPad")
     assert mine["device"] is True and other["createdAt"].endswith("Z")
@@ -179,7 +181,7 @@ def test_apps_and_a_new_devices_sign_in(core):  # noqa: F811
     assert r.status_code == 201, r.text
     made = r.json()
     assert made["member"]["handle"] == "james" and made["app"]["name"] == "Spare Mac" and made["app"]["current"]
-    assert c.get("/v1/me", headers={"Authorization": f"Bearer {made['token']}"}).json()["handle"] == "james"
+    assert c.get(ME, headers={"Authorization": f"Bearer {made['token']}"}).json()["me"]["handle"] == "james"
     # a code works once, and a wrong one is refused as /v1 refuses it
     again = c.post(f"{ME}/apps", json={"pairingCode": code})
     assert again.status_code == 400 and again.json()["error"]["code"] == "invalid_request"
@@ -259,7 +261,7 @@ def test_machines_you_add(core):  # noqa: F811
     assert got["myMachine"]["machine"] == {"value": "Studio_2"} and got["token"]
     assert c.get("/v1/me", headers={"Authorization": f"Bearer {got['token']}"}).status_code == 200   # the node's own
     listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]
-    assert [m["machine"]["value"] for m in listed] == [m["machine"] for m in c.get("/v1/me/nodes", headers=james).json()]
+    assert [m["machine"]["value"] for m in listed] == ["Studio_2"]
     assert listed[0]["app"]["value"].startswith("app_")
     # a name core takes, and never one it doesn't
     for name in ("all", "ALL", "has space", "x" * 33):

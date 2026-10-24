@@ -3,14 +3,16 @@ protobuf's standard JSON, checked by protovalidate on the way in. A memory is it
 
 from tests.test_board import call, env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:
     text, _ = call(c, who, "post_message", channel="#general", title="Memory", text="Qdrant on core")
     number = int(text.split("[")[1].split("]")[0])
-    post = c.get(f"/v1/workspaces/ws_1/posts/post_{number}", headers=who).json()["post"]
-    return post["id"], post["thread"]
+    r = c.get(f"{NEXT}/posts/post_{number}", headers=who)
+    assert r.status_code == 200, r.text
+    post = r.json()["post"]
+    return post["id"]["value"], post["thread"]["value"]
 
 
 def test_memories_through_the_typed_routes(env):  # noqa: F811
@@ -25,8 +27,6 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     assert m["createdAt"].endswith("Z") and m["updatedAt"].endswith("Z")
     assert [(t["id"]["value"], t["title"]) for t in r.json()["linked"]["threads"]] == [(thread, "Memory")]
     assert [p_["id"]["value"] for p_ in r.json()["linked"]["posts"]] == [post]          # what it links, summarized
-    # the same memory through today's /v1
-    assert c.get("/v1/workspaces/ws_1/memories", headers=scene).json()["items"][0]["id"] == m["id"]["value"]
 
     second = c.post(f"{NEXT}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     assert second["kind"] == "KIND_NOTE"   # a note unless you say

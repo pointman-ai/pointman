@@ -10,6 +10,7 @@ what the reader may see."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from dataclasses import dataclass
 from typing import Callable
@@ -23,12 +24,12 @@ from pointman.v1 import common_pb2, ids_pb2, projects_pb2 as pr
 from pointman.v1 import projects_service_pb2 as ps
 from pointman.v1 import text_pb2
 
-from ..server import db as core_db
+from ..server import db as core_db, projects as pj
 from ..server.v1 import items as v1_items, project_files as v1_files
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.models import (ConnectProject, ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone,
                                 NewMove, NewSprint, ProjectFileIn, RankChange, SprintOut)
-from .convert import linked as summaries
+from .convert import labelled, linked as summaries
 from .routes import Call
 
 LEVELS = ("task", "epic", "project", "initiative")
@@ -62,8 +63,14 @@ def day(text: str | None) -> date_pb2.Date | None:
     return date_pb2.Date(year=y, month=m, day=d)
 
 
-def ymd(d: date_pb2.Date) -> str:
-    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}"
+def ymd(d: date_pb2.Date, where: str = "date") -> str:
+    """A Date as YYYY-MM-DD: one that's no day on the calendar (month 13, 30 February) is a 422, not a file that
+    can't be written (v1tests-c, thread 20439 [20807])."""
+    try:
+        return dt.date(d.year, d.month, d.day).isoformat()
+    except ValueError as e:
+        raise ApiError(422, "invalid_request", f"{where}: {d.year:04d}-{d.month:02d}-{d.day:02d} is no day ({e})") \
+            from None
 
 
 def word(enum_value: int, enum) -> str:
@@ -92,6 +99,10 @@ def as_item(out) -> ItemOut:
 # ---------------------------------------------------------------- names in, as /v1 takes them
 
 
+# the level an id or ref of each type names (ids.proto); an ItemRef names any
+LEVEL_OF = {f"{name}{kind}": name.lower() for name in ("Task", "Epic", "Project", "Initiative") for kind in ("Id", "Ref")}
+
+
 @dataclass
 class Names:
     """What a request names, as /v1 names it: an item by `item_<n>` or its ref, a member by handle, a sprint by name,
@@ -100,12 +111,24 @@ class Names:
     workspace_id: int
 
     def item(self, ref) -> str:
-        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key."""
+        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key. One a level's type
+        names is that level's: a task's needs naming an epic, or a project's own item as an epic, isn't there (404),
+        as a level's call on another level's item isn't (found). An item that isn't there at all is /v1's to say."""
         if ref.DESCRIPTOR.name.endswith("Id"):
-            return f"item_{number(ref.value)}"
-        which = ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name)
-        got = getattr(ref, which)
-        return got if isinstance(got, str) else f"item_{number(got.value)}"
+            key = f"item_{number(ref.value)}"
+        else:
+            got = getattr(ref, ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name))
+            if not isinstance(got, str):
+                return self.item(got)               # an id: its own type names its level (an ItemRef's task, epic…)
+            key = got
+        level = LEVEL_OF.get(ref.DESCRIPTOR.name)
+        if level is not None:
+            try:
+                if pj.item(self.c, self.workspace_id, key)["level"] != level:
+                    raise not_found(level)
+            except LookupError:
+                pass
+        return key
 
     def handle(self, ref) -> str:
         """A MemberRef or MemberId as a handle."""
@@ -217,6 +240,8 @@ class Typed:
             obj = ids_pb2.ObjectId(url=f.ref.url)
         if obj is not None and f.ref.state != "no_access":
             out.object.CopyFrom(obj)
+        if f.ref.state != "no_access":
+            labelled(out, f.ref.label)
         return out
 
     def work(self, i: ItemOut) -> pr.Work:
@@ -409,7 +434,7 @@ def v1_fields(names: Names, level: str, msg, paths: list[str], creating: bool) -
         elif name in ("needs", "relates"):
             out[name] = [names.item(r) for r in value]
         elif name in ("start", "target", "deadline"):
-            out[name] = ymd(value) if here else None
+            out[name] = ymd(value, name) if here else None
         elif name == "hill":
             out[name] = word(value, pr.Hill) or None
         elif name == "priority":
@@ -665,9 +690,24 @@ def MoveTask(req: ps.MoveTaskRequest, x: Call) -> ps.MoveTaskResponse:
     names = Names(x.c, x.w.id)
     it = found(x, "task", names.item(req.task))
     fields = {"project": names.item(req.to), **({"parent": names.item(req.epic)} if req.HasField("epic") else {})}
-    out = v1_items.edit_item(it.id, body(ItemChanges, **fields), if_match=None, w=x.w, p=x.p, c=x.c)
+    out = v1_items.edit_item(it.id, body(ItemChanges, **fields), if_match=revision(req), w=x.w, p=x.p, c=x.c)
     res, linked = one(x, "task", as_item(out))
     return ps.MoveTaskResponse(task=res, linked=linked)
+
+
+def MoveEpic(req: ps.MoveEpicRequest, x: Call) -> ps.MoveEpicResponse:
+    """MoveTask's, for an epic: every task under it goes with it (MB-625)."""
+    names = Names(x.c, x.w.id)
+    it = found(x, "epic", names.item(req.epic))
+    out = v1_items.edit_item(it.id, body(ItemChanges, project=names.item(req.to)), if_match=revision(req),
+                             w=x.w, p=x.p, c=x.c)
+    res, linked = one(x, "epic", as_item(out))
+    return ps.MoveEpicResponse(epic=res, linked=linked)
+
+
+def revision(req) -> str | None:
+    """A move's `revision`, as /v1's If-Match: a stale one is refused (409)."""
+    return str(req.revision) if req.HasField("revision") else None
 
 
 # ---------------------------------------------------------------- projects' own
@@ -705,8 +745,15 @@ class Moves:
     def __init__(self, c, moves: list[MoveOut]):
         self.c = c
         items = sorted({number(m.item) for m in moves})
-        self.items = {r[0]: (r[1], r[2]) for r in c.execute(
-            f"SELECT id, level, kind FROM items WHERE id IN ({marks(items)})", items)} if items else {}
+        rows = c.execute(f"SELECT id, level, kind, workspace_id FROM items WHERE id IN ({marks(items)})",
+                         items).fetchall() if items else []
+        self.items = {r[0]: (r[1], r[2]) for r in rows}
+        self.ws = {r[0]: r[3] for r in rows}
+        # a move to another project (MB-625): the projects its refs before and after are under, by their keys
+        keys = sorted({ref_key(ref) for m in moves for ref in (m.from_ref, m.to_ref) if ref})
+        self.projects = {(r[1], r[2]): r[0] for r in c.execute(
+            f"SELECT id, workspace_id, ref FROM items WHERE level = 'project' AND ref IN ({marks(keys)})",
+            keys)} if keys else {}
         handles = sorted({m.by for m in moves if m.by})
         self.by = {r[1]: r[0] for r in c.execute(
             f"SELECT id, handle FROM members WHERE handle IN ({marks(handles)})", handles)} if handles else {}
@@ -738,7 +785,17 @@ class Moves:
             out.undone_at.CopyFrom(stamp(m.undone_at))
         if m.undo_of:
             out.undo_of.value = m.undo_of
+        if m.from_ref:
+            out.old_ref = m.from_ref
+        for ref, field in ((m.from_ref, "from_project"), (m.to_ref, "to_project")):
+            if ref and (pid := self.projects.get((self.ws.get(n), ref_key(ref)))) is not None:
+                getattr(out, field).value = f"project_{pid}"
         return out
+
+
+def ref_key(ref: str) -> str:
+    """A ref's project key: MB-12's MB."""
+    return ref.rpartition("-")[0] or ref
 
 
 def ListMoves(req: ps.ListMovesRequest, x: Call) -> ps.ListMovesResponse:
@@ -775,7 +832,8 @@ def CreateSprint(req: ps.CreateSprintRequest, x: Call) -> ps.CreateSprintRespons
     for name in ("start", "finish"):
         if not s.HasField(name):
             raise ApiError(422, "invalid_request", f"sprint.{name}: its {'first' if name == 'start' else 'last'} day")
-    out = v1_items.new_sprint(body(NewSprint, team=s.team, name=s.name, start=ymd(s.start), finish=ymd(s.finish)),
+    out = v1_items.new_sprint(body(NewSprint, team=s.team, name=s.name, start=ymd(s.start, "sprint.start"),
+                                        finish=ymd(s.finish, "sprint.finish")),
                               w=x.w, p=x.p, c=x.c)
     return ps.CreateSprintResponse(sprint=sprint_pb(out), linked=common_pb2.Linked())
 
@@ -811,8 +869,8 @@ def CreateMilestone(req: ps.CreateMilestoneRequest, x: Call) -> ps.CreateMilesto
     m = req.milestone
     made = v1_items.new_milestone(body(
         NewMilestone, project=Names(x.c, x.w.id).item(req.project), slug=m.slug, title=m.title,
-        target=ymd(m.target) if m.HasField("target") else None,
-        deadline=ymd(m.deadline) if m.HasField("deadline") else None,
+        target=ymd(m.target, "milestone.target") if m.HasField("target") else None,
+        deadline=ymd(m.deadline, "milestone.deadline") if m.HasField("deadline") else None,
         why=m.why if m.HasField("why") else None, body=m.body if m.HasField("body") else None), w=x.w, p=x.p, c=x.c)
     out, linked = milestones(x, [made])
     return ps.CreateMilestoneResponse(milestone=out[0], linked=linked)
@@ -888,7 +946,7 @@ for _level in LEVELS:
                   f"{_svc}.Rank{_n}": ranked(_level), f"{_svc}.Discuss{_n}": discussed(_level)})
 IMPLS["ProjectService.ListProjects"] = ListProjects
 IMPLS.update({f"{svc}.{fn.__name__}": fn for svc, fns in (
-    ("TaskService", (MoveTask,)), ("ProjectService", (ArchiveProject, RestoreProject)),
+    ("TaskService", (MoveTask,)), ("EpicService", (MoveEpic,)), ("ProjectService", (ArchiveProject, RestoreProject)),
     ("MoveService", (ListMoves, UndoMove)),
     ("SprintService", (ListSprints, CreateSprint)), ("MilestoneService", (ListMilestones, CreateMilestone)),
     ("ProjectFileService", (GetProjectFile, UpdateProjectFile)),

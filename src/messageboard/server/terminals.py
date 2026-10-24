@@ -204,6 +204,8 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (workspace_id, root["channel_id"], mid, machine, agent["handle"], root["id"], pane, kind, text,
                             json.dumps(options), t, t)).fetchone()[0]
+        from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
+        blockrows.carded(conn, mid, "question")
     return qid, True
 
 

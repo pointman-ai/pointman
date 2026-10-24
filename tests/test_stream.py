@@ -1,5 +1,6 @@
 """The stream (docs/dev/stream.md): one WebSocket per node; calls are core's own API carried over it,
-and jobs from the request log come down it as commands."""
+and jobs from the request log come down it as commands. Protocol 2 (TYPES-12): every frame is stream.proto's, in the
+standard JSON; the tests give and read them as the relays' dicts (tests/stream_wire.py)."""
 
 import time
 from contextlib import contextmanager
@@ -8,10 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from messageboard.server import stream
 from messageboard.server.app import create_app
+from tests.stream_wire import Typed
 from tests.test_server import make_token
+from tests.test_terminals import new_thread
 
-HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["node_ping"]}
 
 
@@ -26,7 +30,8 @@ def core(tmp_path, monkeypatch):
 
 @contextmanager
 def connect(c, headers, hello=HELLO):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with c.websocket_connect("/v1/stream", headers=headers) as raw:
+        ws = Typed(raw)
         ws.send_json(hello)
         yield ws, ws.receive_json()
 
@@ -57,12 +62,44 @@ def test_only_a_node_or_an_app_opens_it_and_hello_comes_first(core):
             with c.websocket_connect("/v1/stream", headers=headers):
                 pass
     with connect(c, core["mac"]) as (ws, welcome):
-        assert welcome == {"t": "welcome", "protocol": 1, "core": welcome["core"], "node": "studio-rs", "ping": 20,
+        assert welcome == {"t": "welcome", "protocol": 2, "core": welcome["core"], "node": "studio-rs", "ping": 20,
                            "pane_resume": 60, "term_resume": 60}
     with connect(c, core["mac"], {**HELLO, "protocol": 99}) as (ws, err):
         assert err["t"] == "error" and "protocol" in err["error"]
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
+
+
+def test_a_hello_from_before_the_switch_is_told_why_in_the_shape_it_reads(core):
+    """TYPES-12: a node or app on protocol 1 sends `{"t": "hello", …}`. It gets one frame it can read, in that shape,
+    saying to update, and the stream closes; nothing else of today's JSON goes out."""
+    c = core["c"]
+    for headers, hello, said in (
+            (core["mac"], {**HELLO, "protocol": 1}, stream.OUTDATED_NODE),
+            (core["james"], {**APP, "protocol": 1}, stream.OUTDATED_APP)):
+        with c.websocket_connect("/v1/stream", headers=headers) as ws:
+            ws.send_json(hello)                            # raw: today's JSON, as a build before the switch sends it
+            assert ws.receive_json() == {"t": "error", "error": said}
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+    assert "pointman upgrade" in stream.OUTDATED_NODE and "update" in stream.OUTDATED_APP
+
+
+def test_what_goes_on_the_wire_is_stream_protos_frames(core):
+    """The raw wire, both ways, is a Frame in protobuf's standard JSON: the welcome's kind is its key, ids are
+    messages, durations are text, a call's body and a reply's are JSON text kept as they were sent."""
+    import json
+
+    c = core["c"]
+    with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
+        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"value": "studio"},
+                                               "version": "0.1.0", "offer": {"kinds": ["node_ping"]}}}))
+        welcome = json.loads(ws.receive_text())
+        assert welcome["nodeWelcome"]["protocol"] == 2 and welcome["nodeWelcome"]["ping"] == "20s"
+        body = '{"info": {"hostname": "studio",   "version": "0.1.0"}}'       # spaces kept: it isn't read on the way
+        ws.send_text(json.dumps({"call": {"id": "7", "method": "POST", "path": "/api/agent/heartbeat", "body": body}}))
+        reply = json.loads(ws.receive_text())["reply"]
+        assert reply["id"] == "7" and reply["status"] == 200 and json.loads(reply["body"])["ok"] is True
 
 
 def test_calls_are_core_api_with_the_streams_token(core):
@@ -88,17 +125,17 @@ def test_calls_are_core_api_with_the_streams_token(core):
 def test_a_slow_call_holds_up_nothing(core):
     c = core["c"]
     with connect(c, core["mac"]) as (ws, _):
-        ws.send_json({"t": "call", "id": "now", "method": "GET", "path": "/api/agent/next", "query": {"wait": 0}})
-        etag = replies(ws, 1)["now"]["body"]["etag"]
+        ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/agent/next", "query": {"wait": 0}})
+        etag = replies(ws, 1)[1]["body"]["etag"]
         t0 = time.monotonic()
         # a long poll that really waits (nothing will change), then a quick call behind it
-        ws.send_json({"t": "call", "id": "slow", "method": "GET", "path": "/api/agent/next",
+        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/agent/next",      # 2: the slow one
                       "query": {"after": etag, "wait": 2}})
-        ws.send_json({"t": "call", "id": "quick", "method": "GET", "path": "/api/status"})
+        ws.send_json({"t": "call", "id": 3, "method": "GET", "path": "/api/status"})          # 3: the quick one
         first = ws.receive_json()
-        assert first["id"] == "quick" and time.monotonic() - t0 < 1.5
+        assert first["id"] == 3 and time.monotonic() - t0 < 1.5
         slow = ws.receive_json()                  # and the long poll answers in its own time
-        assert slow["id"] == "slow" and slow["status"] == 200 and time.monotonic() - t0 >= 1.5
+        assert slow["id"] == 2 and slow["status"] == 200 and time.monotonic() - t0 >= 1.5
 
 def test_tool_calls_reach_mcp_as_the_sessions_own(core):
     c = core["c"]
@@ -124,9 +161,9 @@ def test_tool_calls_reach_mcp_as_the_sessions_own(core):
 def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):
     c, james = core["c"], core["james"]
     with connect(c, core["mac"]) as (ws, _):
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"n": 1}}).json()["id"]
+        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"delay_ms": 250}}).json()["id"]
         cmd = ws.receive_json()
-        assert cmd == {"t": "command", "id": rid, "kind": "node_ping", "params": {"n": 1}, "machine": None,
+        assert cmd == {"t": "command", "id": rid, "kind": "node_ping", "params": {"delay_ms": 250}, "machine": None,
                        "created_at": cmd["created_at"], "created_by": cmd["created_by"]}
         assert cmd["created_by"] == "james"               # who asked: a share_file posts as them
         assert c.get("/api/requests", headers=james, params={"status": "running"}).json()[0]["id"] == rid
@@ -223,7 +260,7 @@ def test_a_machine_whose_node_is_on_the_stream_is_there_to_reseal(core):
     assert not vault.online(conn, "studio")
 
 
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 
 
 def events(ws, n):
@@ -234,6 +271,12 @@ def events(ws, n):
         if m["t"] != "reply":
             out.append(m)
     return out
+
+
+def said(e) -> str:
+    """A post event's words: its post's first text block, in the typed payload (thread_created, post_created)."""
+    payload = next(v for k, v in e["event"].items() if k in ("threadCreated", "postCreated"))
+    return payload["post"]["blocks"][0]["text"]["markdown"]
 
 
 def first(ws, kind, limit=20):
@@ -247,34 +290,33 @@ def first(ws, kind, limit=20):
 
 def test_an_app_gets_events_live_and_makes_calls(core):
     c, james, scene = core["c"], core["james"], core["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
     with connect(c, james, {**APP, "kinds": ["node_ping"]}) as (ws, welcome):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
-        t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-                   headers=scene).json()
+        t = new_thread(c, scene, "Loft", "Too blue?")
         e = events(ws, 1)[0]
-        assert e["t"] == "event" and e["type"] == "thread.created" and e["data"]["post"]["text"] == "Too blue?"
-        assert e["data"]["thread"] == t["id"] and e["cursor"].startswith("evt_")
+        assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
+        assert e["event"]["thread"] == {"value": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[1]["body"]["handle"] == "james"
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
         # an app takes no jobs, whatever it says it takes
         c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         r = ws.receive_json()
         while r["t"] == "event":
             r = ws.receive_json()
-        assert r["t"] == "reply" and r["id"] == 2 and r["body"]
-        assert all(n["via"] == "http" for n in r["body"])                    # and it isn't a node
+        assert r["t"] == "reply" and r["id"] == 2 and r["body"]["nodes"]
+        assert all(n["via"] == "VIA_HTTP" for n in r["body"]["nodes"])     # and it isn't a node
         assert c.get("/api/requests", headers=james, params={"status": "queued"}).json()[0]["kind"] == "node_ping"
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
-    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer"}, headers=scene)
+    r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
+               json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+    assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")
-        assert missed["data"]["post"]["text"] == "warmer"
+        assert said(missed) == "warmer"
     # too far back (the log was pruned): a gap, then live from there
     from messageboard.server import db
 
@@ -288,16 +330,15 @@ def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+              if ch["kind"] == "KIND_DM")
     with connect(c, editor, APP) as (ws, _):
-        c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "just us"},
-               headers=james)
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "all", "text": "everyone"},
-               headers=james)
+        r = c.post("/v1/workspaces/ws_1/threads", headers=james,
+                   json={"channel": dm["id"], "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
+        assert r.status_code == 201, r.text
+        new_thread(c, james, "all", "everyone")
         e = events(ws, 1)[0]
-        assert e["data"]["post"]["text"] == "everyone"        # the DM's never came
+        assert said(e) == "everyone"                          # the DM's never came
 
 
 def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
@@ -328,8 +369,6 @@ def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
     read = v1_events.read
     monkeypatch.setattr(v1_events, "read", lambda *a, **kw: looked.append(a[3]) or read(*a, **kw))
     c, james, scene = core["c"], core["james"], core["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
     conn = db.connect(core["data"] / "board.db")
     try:
         conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
@@ -352,10 +391,9 @@ def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
         time.sleep(1.0)
         assert len(looked) == before
         # in his own workspace: it hears it at once
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-               headers=scene)
+        new_thread(c, scene, "Loft", "Too blue?")
         e = first(ws, "thread.created")
-        assert e["data"]["post"]["text"] == "Too blue?" and len(looked) > before
+        assert said(e) == "Too blue?" and len(looked) > before
 
 
 def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
@@ -410,24 +448,25 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
     c = core["c"]
     with pytest.raises(WebSocketDisconnect):                     # a hello with one is no hello
         with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
-            ws.send_text('{"t": "hello", "protocol": 1, "node": "studio-rs", "load": NaN}')
+            ws.send_text('{"nodeHello": {"protocol": 2, "node": "studio-rs", "load": NaN}}')
             ws.receive_json()
     with connect(c, core["mac"]) as (ws, _):
-        ws.send_text('{"t": "call", "id": 1, "method": "POST", "path": "/api/agent/heartbeat", '
-                     '"body": {"info": {"hostname": "studio", "load": NaN}}}')
+        # a call's body is JSON text inside the frame: its numbers are checked as the frame's are
+        ws.send_text('{"call": {"id": "1", "method": "POST", "path": "/api/agent/heartbeat", '
+                     '"body": "{\\"info\\": {\\"hostname\\": \\"studio\\", \\"load\\": NaN}}"}}')
         assert replies(ws, 1)[1] == {"t": "reply", "id": 1, "status": 400,
                                      "body": {"detail": "body.info.load: NaN isn't a finite number"}}
-        ws.send_text('{"t": "update", "kinds": ["node_ping"], "extensions": [{"id": "x", "n": 1e20}]}')
-        assert ws.receive_json() == {"t": "error", "error": "update frame dropped: extensions[0].n: 1e+20 is past "
-                                                            "±2^53, the most a number may be"}
-        ws.send_text('{"t": "term", "id": "term_1", "seq": 100000000000000000000, "data": ""}')
-        assert ws.receive_json()["error"].startswith("term frame dropped: seq: 100000000000000000000 is past ±2^53")
+        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "x"}, "n": 1e20}]}}}')
+        assert ws.receive_json() == {"t": "error", "error": "update frame dropped: update.offer.extensions[0].n: 1e+20 is "
+                                                            "past ±2^53, the most a number may be"}
+        ws.send_text('{"term": {"id": {"value": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
+        assert ws.receive_json()["error"].startswith("term frame dropped: term.seq: 100000000000000000000 is past ±2^53")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
         assert replies(ws, 1)[2]["status"] == 200
     with connect(c, core["james"], APP) as (ws, _):
-        ws.send_text('{"t": "pane", "id": "pane_1", "seq": 0, "op": "input", "event": {"kind": "resize", "width": Infinity}}')
-        ws.send_text('{"t": "call", "id": 1, "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}')
+        ws.send_text('{"pane": {"id": {"value": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
+        ws.send_text('{"call": {"id": "1", "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}}')
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         got = replies(ws, 2)
-        assert got[1]["status"] == 400 and got[1]["body"] == {"detail": "query.n: Infinity isn't a finite number"}
-        assert got[2]["status"] == 200 and got[2]["body"]["handle"] == "james"
+        assert got[1]["status"] == 400 and got[1]["body"] == {"detail": "call.query.n: Infinity isn't a finite number"}
+        assert got[2]["status"] == 200 and got[2]["body"]["me"]["handle"] == "james"

@@ -1,71 +1,109 @@
-"""Renaming, deleting and restoring channels (James's sidebar, thread 649 [11146]): PATCH, DELETE and
-POST …/restore on /v1/workspaces/{ws}/channels/{ch}, and what each changes for the apps and for agents."""
+"""Renaming, deleting and restoring channels (James's sidebar, thread 649 [11146]): UpdateChannel, DeleteChannel
+and RestoreChannel (PATCH, DELETE and POST …:restore on /v1/workspaces/{ws}/channels/{ch}), and what each changes for
+the apps and for agents."""
 
 import json
 
 from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_events import cursor, since
 
 BASE = "/v1/workspaces/ws_1"
 
 
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
 def channels(c, who) -> dict[str, dict]:
-    return {ch["name"]: ch for ch in c.get(f"{BASE}/channels", headers=who).json() if ch["kind"] == "channel"}
+    return {ch["name"]: ch for ch in ok(c.get(f"{BASE}/channels", headers=who))["channels"]
+            if ch["kind"] == "KIND_CHANNEL"}
 
 
 def events(c, who, after) -> list[dict]:
-    return c.get(f"{BASE}/events", params={"after": after, "limit": 500}, headers=who).json()["items"]
+    return since(c, who, after, limit=500).get("events", [])
+
+
+def kind(event) -> str:
+    """An event's kind: its payload's JSON name (channelUpdated)."""
+    return next(k for k in event if k not in ("id", "time", "workspace", "channel", "thread"))
+
+
+def new_channel(c, who, name) -> str:
+    return ok(c.post(f"{BASE}/channels", json={"name": name}, headers=who), 201)["channel"]["id"]["value"]
+
+
+def thread_json(ch, title, text) -> dict:
+    return {"channel": {"value": ch}, "title": title, "blocks": [{"text": {"markdown": text}}]}
+
+
+def new_thread(c, who, ch, title, text) -> str:
+    return ok(c.post(f"{BASE}/threads", json=thread_json(ch, title, text), headers=who), 201)["thread"]["id"]["value"]
+
+
+def dm_with(c, who, handle) -> str:
+    return ok(c.post(f"{BASE}/dms:open", json={"members": [{"handle": handle}]}, headers=who))["channel"]["id"]["value"]
+
+
+def search(c, who, query) -> dict:
+    return ok(c.post(f"{BASE}/posts:search", json={"query": query}, headers=who))
+
+
+def words(post) -> str:
+    return post["blocks"][0]["text"]["markdown"]
 
 
 def test_renaming_a_channel(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     mira = make_token(env["data"], "mira", "member", "human")          # a member, not an owner or admin
-    look = c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james).json()
-    hers = c.post(f"{BASE}/channels", json={"name": "mira-notes"}, headers=mira).json()
-    c.post(f"{BASE}/channels/{look['id']}/threads", json={"title": "Grade", "text": "warmer LUT"}, headers=james)
-    start = c.get(f"{BASE}/events", headers=james).json()["next"]
+    look = new_channel(c, james, "lookdev")
+    hers = new_channel(c, mira, "mira-notes")
+    new_thread(c, james, look, "Grade", "warmer LUT")
+    start = cursor(c, james)
+
+    def rename(ch, name, who=james):
+        return c.patch(f"{BASE}/channels/{ch}", json={"name": name}, headers=who)
 
     # owners and admins, or whoever made it
-    r = c.patch(f"{BASE}/channels/{look['id']}", json={"name": "look"}, headers=mira)
+    r = rename(look, "look", mira)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
-    assert c.patch(f"{BASE}/channels/{look['id']}", json={"name": "look"}, headers=scene).status_code == 403
-    assert c.patch(f"{BASE}/channels/{hers['id']}", json={"name": "mira"}, headers=mira).json()["name"] == "mira"
-    # the rules a new channel's name has
-    r = c.patch(f"{BASE}/channels/{look['id']}", json={"name": "Look Dev"}, headers=james)
-    assert r.status_code == 200 and r.json()["name"] == "look-dev" and r.json()["id"] == look["id"]
-    assert r.json()["thread_count"] == 1
-    r = c.patch(f"{BASE}/channels/{look['id']}", json={"name": "general"}, headers=james)
+    assert rename(look, "look", scene).status_code == 403
+    assert ok(rename(hers, "mira", mira))["channel"]["name"] == "mira"
+    # the rules a new channel's name has: taken as people type it ("Look Dev" is look-dev)
+    got = ok(rename(look, "Look Dev"))["channel"]
+    assert got["name"] == "look-dev" and got["id"]["value"] == look and got["threadCount"] == 1
+    r = rename(look, "!!")                                          # no name even then
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", r.text
+    assert rename(look, "").status_code == 422
+    r = rename(look, "general")
     assert r.status_code == 409 and r.json()["error"]["code"] == "conflict"
-    r = c.patch(f"{BASE}/channels/{look['id']}", json={"name": "!!"}, headers=james)
-    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request"
-    assert c.patch(f"{BASE}/channels/{look['id']}", json={"name": ""}, headers=james).status_code == 422
-    assert c.patch(f"{BASE}/channels/ch_999", json={"name": "x"}, headers=james).status_code == 404
+    assert rename("ch_999", "x").status_code == 404
     # the same name again changes nothing
-    assert c.patch(f"{BASE}/channels/{look['id']}", json={"name": "look-dev"}, headers=james).status_code == 200
+    assert ok(rename(look, "look-dev"))["channel"]["name"] == "look-dev"
     # a DM has no name to change
-    dm = c.post(f"{BASE}/dms", json={"with": ["scene"]}, headers=james).json()
-    r = c.patch(f"{BASE}/channels/{dm['id']}", json={"name": "us"}, headers=james)
+    r = rename(dm_with(c, james, "@scene"), "us")
     assert r.status_code == 400 and "DM" in r.json()["error"]["message"]
     assert set(channels(c, james)) >= {"look-dev", "mira"} and "lookdev" not in channels(c, james)
 
-    # everyone hears it: channel.updated with the channel as their list has it
-    renamed = [e for e in events(c, scene, start) if e["type"] == "channel.updated" and e["channel"] == look["id"]]
-    assert [e["channel_info"]["name"] for e in renamed] == ["look-dev"]
+    # everyone hears it: channelUpdated with the channel as their list has it
+    renamed = [e for e in events(c, scene, start) if "channelUpdated" in e and e["channel"]["value"] == look]
+    assert [e["channelUpdated"]["channel"]["name"] for e in renamed] == ["look-dev"]
 
     # the old name still finds it: agents posting to '#lookdev', and search's in:
     text, err = call(c, scene, "post_message", channel="#lookdev", title="Shots", text="shot 12 is too blue")
     assert not err and "#look-dev" in text, text
     text, err = call(c, scene, "read_channel", channel="#lookdev")
     assert not err and "“Shots”" in text and "“Grade”" in text
-    found = c.get(f"{BASE}/search", params={"q": "blue in:#lookdev"}, headers=james).json()
-    assert [p["text"] for p in found["posts"]] == ["shot 12 is too blue"]
+    found = search(c, james, "blue in:#lookdev")
+    assert [words(p) for p in found["posts"]] == ["shot 12 is too blue"]
     # until another channel takes it: then it's that one's
-    new = c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james).json()
+    new = new_channel(c, james, "lookdev")
     text, err = call(c, scene, "post_message", channel="#lookdev", title="Fresh", text="new channel")
     assert not err and "#lookdev" in text
-    assert [t["title"] for t in c.get(f"{BASE}/channels/{new['id']}/threads", headers=james).json()["items"]] == [
-        "Fresh"]
+    listed = ok(c.get(f"{BASE}/threads", params={"channel": new}, headers=james))["threads"]
+    assert [t["title"] for t in listed] == ["Fresh"]
 
     conn = db.connect(env["data"] / "board.db")
     assert [json.loads(r[0]) for r in conn.execute("SELECT detail FROM audit WHERE action = 'channel.rename' "
@@ -76,36 +114,35 @@ def test_renaming_a_channel(env):
 def test_deleting_and_restoring_a_channel(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     mira = make_token(env["data"], "mira", "member", "human")
-    ch = c.post(f"{BASE}/channels", json={"name": "scratch"}, headers=scene).json()       # scene made it
-    t = c.post(f"{BASE}/channels/{ch['id']}/threads", json={"title": "Wobble", "text": "@james the rig wobbles"},
-               headers=scene).json()
-    tid = int(t["id"][4:])
-    assert c.get(f"{BASE}/inbox", headers=james).json()["unread"] == 1
-    assert "wobbles" in c.get(f"{BASE}/search", params={"q": "wobbles"}, headers=james).text
-    start = c.get(f"{BASE}/events", headers=james).json()["next"]
+    ch = new_channel(c, scene, "scratch")                                                 # scene made it
+    t = new_thread(c, scene, ch, "Wobble", "@james the rig wobbles")
+    tid = int(t[4:])
+    assert ok(c.get(f"{BASE}/inbox", headers=james))["unread"] == 1
+    assert [words(p) for p in search(c, james, "wobbles")["posts"]] == ["@james the rig wobbles"]
+    start = cursor(c, james)
 
     # owners and admins, or whoever made it
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=mira).status_code == 403
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=env["editor"]).status_code == 403
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=scene).status_code == 204
+    assert c.delete(f"{BASE}/channels/{ch}", headers=mira).status_code == 403
+    assert c.delete(f"{BASE}/channels/{ch}", headers=env["editor"]).status_code == 403
+    assert ok(c.delete(f"{BASE}/channels/{ch}", headers=scene)) == {}
 
     # gone from every list, the inbox, search and the counts
     assert "scratch" not in channels(c, james)
-    assert c.get(f"{BASE}/channels/{ch['id']}/threads", headers=james).status_code == 404
-    assert c.get(f"{BASE}/threads/{t['id']}", headers=james).status_code == 404
-    assert c.get(f"{BASE}/posts/{t['id'].replace('thr', 'post')}", headers=james).status_code == 404
-    inbox = c.get(f"{BASE}/inbox", headers=james).json()
-    assert inbox["items"] == [] and inbox["unread"] == 0
-    found = c.get(f"{BASE}/search", params={"q": "wobbles"}, headers=james).json()
-    assert found["posts"] == [] and found["threads"] == []
+    assert c.get(f"{BASE}/threads", params={"channel": ch}, headers=james).status_code == 404
+    assert c.get(f"{BASE}/threads/{t}", headers=james).status_code == 404
+    assert c.get(f"{BASE}/posts/{t.replace('thr', 'post')}", headers=james).status_code == 404
+    inbox = ok(c.get(f"{BASE}/inbox", headers=james))
+    assert inbox.get("items", []) == [] and inbox.get("unread", 0) == 0
+    found = search(c, james, "wobbles")
+    assert found.get("posts", []) == [] and found.get("threads", []) == []
     # posting in it is a 404, through /v1 and /api
-    r = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "still there?"}, headers=james)
+    r = c.post(f"{BASE}/posts", json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "still there?"}}]},
+               headers=james)
     assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
-    assert c.post(f"{BASE}/channels/{ch['id']}/threads", json={"title": "x", "text": "y"},
-                  headers=james).status_code == 404
-    assert c.post(f"/api/channels/{int(ch['id'][3:])}/messages", json={"body": "hi"}, headers=james).status_code == 404
+    assert c.post(f"{BASE}/threads", json=thread_json(ch, "x", "y"), headers=james).status_code == 404
+    assert c.post(f"/api/channels/{int(ch[3:])}/messages", json={"body": "hi"}, headers=james).status_code == 404
     # deleting it again: it's gone already
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=scene).status_code == 404
+    assert c.delete(f"{BASE}/channels/{ch}", headers=scene).status_code == 404
 
     # agents: not listed, and neither read_channel, read_thread nor post_message reach it
     text, _ = call(c, scene, "list_channels")
@@ -121,30 +158,34 @@ def test_deleting_and_restoring_a_channel(env):
     text, _ = call(c, james, "check_inbox")
     assert "wobbles" not in text
 
-    # everyone hears it: channel.deleted, naming the channel
-    gone = [e for e in events(c, mira, start) if e["channel"] == ch["id"]]
-    assert [(e["type"], e["channel_info"], e["post_id"]) for e in gone] == [("channel.deleted", None, None)]
+    # everyone hears it: channelDeleted, naming the channel
+    gone = [e for e in events(c, mira, start) if e.get("channel", {}).get("value") == ch]
+    assert [(kind(e), e[kind(e)], e.get("thread")) for e in gone] == [("channelDeleted", {}, None)]
 
     # its name is free meanwhile, so restoring waits until the new one's renamed
-    again = c.post(f"{BASE}/channels", json={"name": "scratch"}, headers=james)
-    assert again.status_code == 201
-    assert c.post(f"{BASE}/channels/{ch['id']}/restore", headers=mira).status_code == 403   # owners and admins
-    assert c.post(f"{BASE}/channels/{ch['id']}/restore", headers=scene).status_code == 403
-    r = c.post(f"{BASE}/channels/{ch['id']}/restore", headers=james)
+    again = new_channel(c, james, "scratch")
+
+    def restore(who):
+        return c.post(f"{BASE}/channels/{ch}:restore", json={}, headers=who)
+
+    assert restore(mira).status_code == 403                                   # owners and admins
+    assert restore(scene).status_code == 403
+    r = restore(james)
     assert r.status_code == 409 and "#scratch" in r.json()["error"]["message"]
-    c.patch(f"{BASE}/channels/{again.json()['id']}", json={"name": "scratch-2"}, headers=james)
-    back = c.post(f"{BASE}/channels/{ch['id']}/restore", headers=james)
-    assert back.status_code == 200 and back.json()["name"] == "scratch" and back.json()["thread_count"] == 1
+    ok(c.patch(f"{BASE}/channels/{again}", json={"name": "scratch-2"}, headers=james))
+    back = ok(restore(james))["channel"]
+    assert back["name"] == "scratch" and back["threadCount"] == 1
     # as it was: its threads, the inbox and search again
-    assert c.get(f"{BASE}/threads/{t['id']}", headers=james).status_code == 200
-    assert c.get(f"{BASE}/inbox", headers=james).json()["unread"] == 1
-    assert "wobbles" in c.get(f"{BASE}/search", params={"q": "wobbles"}, headers=james).text
+    assert c.get(f"{BASE}/threads/{t}", headers=james).status_code == 200
+    assert ok(c.get(f"{BASE}/inbox", headers=james))["unread"] == 1
+    assert [words(p) for p in search(c, james, "wobbles")["posts"]] == ["@james the rig wobbles"]
     text, err = call(c, scene, "post_message", thread_id=tid, text="fixed the rig")
     assert not err
-    restored = [e for e in events(c, mira, start) if e["type"] == "channel.restored"]
-    assert [e["channel_info"]["name"] for e in restored] == ["scratch"] and restored[0]["channel"] == ch["id"]
+    restored = [e for e in events(c, mira, start) if "channelRestored" in e]
+    assert [e["channelRestored"]["channel"]["name"] for e in restored] == ["scratch"]
+    assert restored[0]["channel"]["value"] == ch
     # restoring one that isn't deleted is no change
-    assert c.post(f"{BASE}/channels/{ch['id']}/restore", headers=james).json()["name"] == "scratch"
+    assert ok(restore(james))["channel"]["name"] == "scratch"
 
     conn = db.connect(env["data"] / "board.db")
     assert [r[0] for r in conn.execute("SELECT action FROM audit WHERE action LIKE 'channel.%' AND action <> "
@@ -160,53 +201,61 @@ def test_cores_own_posts_in_a_deleted_channel_reach_no_one(env):
 
     c, james = env["client"], env["james"]
     on_node(env["data"], "scene", "mac")                # on the wake list
-    ch = c.post(f"{BASE}/channels", json={"name": "ci"}, headers=james).json()
-    t = c.post(f"{BASE}/channels/{ch['id']}/threads", json={"title": "Builds", "text": "nightly"}, headers=james).json()
+    ch = new_channel(c, james, "ci")
+    t = new_thread(c, james, ch, "Builds", "nightly")
     conn = db.connect(env["data"] / "board.db")
     assert board.pending_wakes(conn, only={"scene"}) == {"scene": []}
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=james).status_code == 204
-    start = c.get(f"{BASE}/events", headers=james).json()["next"]
+    assert ok(c.delete(f"{BASE}/channels/{ch}", headers=james)) == {}
+    start = cursor(c, james)
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     with db.transaction(conn):
-        mid = board.post(conn, int(ch["id"][3:]), me, "@scene the nightly failed", thread_id=int(t["id"][4:]))
-        board.post(conn, int(ch["id"][3:]), me, "a new thread, by core", title="Core's own")
+        mid = board.post(conn, int(ch[3:]), me, "@scene the nightly failed", thread_id=int(t[4:]))
+        board.post(conn, int(ch[3:]), me, "a new thread, by core", title="Core's own")
     assert conn.execute("SELECT COUNT(*) FROM events WHERE id > ? AND kind IN ('post.created', 'thread.created')",
-                        (int(start[4:]),)).fetchone()[0] == 2       # written to the log, as ever
+                        (int(start["value"][4:]),)).fetchone()[0] == 2       # written to the log, as ever
     for who in (james, env["scene"]):
         assert events(c, who, start) == []
     assert board.pending_wakes(conn, only={"scene"}) == {"scene": []}
-    assert c.get(f"{BASE}/inbox", headers=env["scene"]).json()["items"] == []
+    assert ok(c.get(f"{BASE}/inbox", headers=env["scene"])).get("items", []) == []
     # still, the channel's going and coming back reach everyone; once it's back, so do its posts
-    old = c.get(f"{BASE}/events", headers=james).json()["next"]
-    c.post(f"{BASE}/channels/{ch['id']}/restore", headers=james)
-    assert [e["type"] for e in events(c, env["scene"], old)] == ["channel.restored"]
-    assert [e["post_id"] for e in events(c, james, start) if e["type"] == "post.created"] == [f"post_{mid}"]
+    old = cursor(c, james)
+    ok(c.post(f"{BASE}/channels/{ch}:restore", json={}, headers=james))
+    assert [kind(e) for e in events(c, env["scene"], old)] == ["channelRestored"]
+    assert [e["postCreated"]["post"]["id"]["value"] for e in events(c, james, start) if "postCreated" in e] == [
+        f"post_{mid}"]
     assert [i["id"] for i in board.pending_wakes(conn, only={"scene"})["scene"]] == [mid]
 
 
 def test_what_cant_be_deleted(env):
     c, james = env["client"], env["james"]
     # a DM
-    dm = c.post(f"{BASE}/dms", json={"with": ["scene"]}, headers=james).json()
-    r = c.delete(f"{BASE}/channels/{dm['id']}", headers=james)
+    r = c.delete(f"{BASE}/channels/{dm_with(c, james, '@scene')}", headers=james)
     assert r.status_code == 400 and "DM" in r.json()["error"]["message"]
     # a project's channel, while the project names it: it can be renamed (the project names it by id)
-    ch = c.post(f"{BASE}/channels", json={"name": "board-eng"}, headers=james).json()
-    c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    assert c.patch(f"{BASE}/items/MB", json={"channel": ch["id"]}, headers=james).json()["channel"] == ch["id"]
-    r = c.delete(f"{BASE}/channels/{ch['id']}", headers=james)
+    ch = new_channel(c, james, "board-eng")
+    ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james),
+       201)
+
+    def channel_of(changes) -> dict:
+        return ok(c.patch(f"{BASE}/projects/MB", json=changes, headers=james))["project"].get("channel")
+
+    assert channel_of({"changes": {"channel": {"value": ch}}}) == {"value": ch}
+    r = c.delete(f"{BASE}/channels/{ch}", headers=james)
     assert r.status_code == 409 and "MB" in r.json()["error"]["message"]
-    assert c.patch(f"{BASE}/channels/{ch['id']}", json={"name": "mb-eng"}, headers=james).status_code == 200
-    assert c.get(f"{BASE}/items/MB", headers=james).json()["channel"] == ch["id"]
+    assert ok(c.patch(f"{BASE}/channels/{ch}", json={"name": "mb-eng"}, headers=james))["channel"]["name"] == "mb-eng"
+    assert ok(c.get(f"{BASE}/projects/MB", headers=james))["project"]["channel"] == {"value": ch}
     # once it names another, it can go; and a deleted channel can't be a project's
-    c.patch(f"{BASE}/items/MB", json={"channel": None}, headers=james)
-    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=james).status_code == 204
-    assert c.patch(f"{BASE}/items/MB", json={"channel": ch["id"]}, headers=james).status_code == 400
+    assert channel_of({"updateMask": "channel"}) is None
+    assert ok(c.delete(f"{BASE}/channels/{ch}", headers=james)) == {}
+    r = c.patch(f"{BASE}/projects/MB", json={"changes": {"channel": {"value": ch}}}, headers=james)
+    assert r.status_code == 400, r.text
 
 
 def test_the_spec_has_the_routes(env):
     spec = env["client"].get("/v1/openapi.json").json()
-    one = spec["paths"]["/workspaces/{ws}/channels/{ch}"]
-    assert one["patch"]["operationId"] == "editChannel" and one["delete"]["operationId"] == "deleteChannel"
-    assert one["patch"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/ChannelChanges")
-    assert spec["paths"]["/workspaces/{ws}/channels/{ch}/restore"]["post"]["operationId"] == "restoreChannel"
+    one = spec["paths"]["/v1/workspaces/{workspace}/channels/{channel}"]
+    assert one["patch"]["operationId"] == "updateChannel" and one["delete"]["operationId"] == "deleteChannel"
+    assert one["patch"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/UpdateChannelRequest")
+    assert spec["paths"]["/v1/workspaces/{workspace}/channels/{channel}:restore"]["post"]["operationId"] == \
+        "restoreChannel"

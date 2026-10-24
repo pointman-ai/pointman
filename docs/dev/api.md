@@ -182,7 +182,6 @@ POST /api/channels/2/threads
 | PATCH | `/api/threads/{tid}` | member | `{title}`. Only whoever started it, or an admin. | Thread |
 | GET | `/api/messages/{mid}` | member | | Message, with every attachment |
 | GET | `/api/messages/{mid}/thread` | member | | `{root: Message, replies: [Message]}`, deleted replies included |
-| PATCH | `/api/messages/{mid}` | member | `{body}`. Author or admin. Mentions are re-derived. | Message |
 | DELETE | `/api/messages/{mid}` | member | Author or admin. A soft delete. | `{deleted: mid}` |
 | POST | `/api/messages/{mid}/reactions` | member | `{emoji}` (toggles it) | `{on: bool, message: Message}` |
 

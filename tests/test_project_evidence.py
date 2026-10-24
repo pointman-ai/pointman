@@ -5,27 +5,38 @@ from messageboard.projects import Ref
 from messageboard.server import db
 from messageboard.server.project_evidence import after_move, apply
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_typed_projects import ok
 
 BASE = "/v1/workspaces/ws_1"
+PLURAL = {"project": "projects", "epic": "epics", "task": "tasks"}
 
 
-def make(c, james, **body):
-    r = c.post(f"{BASE}/items", json=body, headers=james)
-    assert r.status_code == 201, r.text
-    return r.json()
+def make(c, james, level, key="MB", epic=None, **work):
+    """A project, an epic in MB, or a task in MB under `epic` (its ref), through their typed Create calls."""
+    if level == "project":
+        body = {"project": {"key": key, "work": work}}
+    else:
+        under = {"epic": ok(c.get(f"{BASE}/epics/{epic}", headers=james))["epic"]["id"]} if epic else {}
+        body = {"project": {"key": key}, level: {"work": work, **under}}
+    return ok(c.post(f"{BASE}/{PLURAL[level]}", json=body, headers=james), 201)[level]
 
 
-def state(c, james, ref):
-    return c.get(f"{BASE}/items/{ref}", headers=james).json()["state"]
+def state(c, james, ref, level="task"):
+    return ok(c.get(f"{BASE}/{PLURAL[level]}/{ref}", headers=james))[level]["work"]["state"]["name"]
+
+
+def close(c, james, ref, to, level="task"):
+    """Transition{Task,Epic}: the item to state `to`."""
+    return ok(c.post(f"{BASE}/{PLURAL[level]}/{ref}:transition", json={"to": to}, headers=james))
 
 
 def test_evidence_moves_items_once_and_closes_the_epic(env):
     c, james = env["client"], env["james"]
-    make(c, james, level="project", title="Message Board", key="MB")
-    make(c, james, level="epic", title="Projects", parent="MB")                     # MB-1
-    make(c, james, level="task", kind="bug", title="Label sync", parent="MB-1")     # MB-2
-    make(c, james, level="task", kind="feature", title="Projects page", parent="MB-1")  # MB-3
-    make(c, james, level="task", kind="bug", title="Docs typo", parent="MB-1")      # MB-4
+    make(c, james, "project", title="Message Board")
+    make(c, james, "epic", title="Projects")                                        # MB-1
+    make(c, james, "task", epic="MB-1", kind="bug", title="Label sync")             # MB-2
+    make(c, james, "task", epic="MB-1", kind="feature", title="Projects page")      # MB-3
+    make(c, james, "task", epic="MB-1", kind="bug", title="Docs typo")              # MB-4
     conn = db.connect(env["data"] / "board.db")
 
     def run(event, detail, *refs):
@@ -42,8 +53,8 @@ def test_evidence_moves_items_once_and_closes_the_epic(env):
     # a bug closes on its merged PR
     moved = run("pr.merged", {"url": "https://github.com/x/y/pull/1"}, Ref("MB-2", True))
     assert [(m["ref"], m["to"]) for m in moved] == [("MB-2", "Done")]
-    ev = c.get(f"{BASE}/items/MB-2/evidence", headers=james).json()
-    assert any(m["to_state"] == "Done" and "pull/1" in (m.get("reason") or "") for m in ev)
+    ev = ok(c.get(f"{BASE}/moves", params={"task": "MB-2"}, headers=james))["moves"]
+    assert any(m["toState"]["name"] == "Done" and "pull/1" in (m.get("reason") or "") for m in ev)
 
     # "Part of MB-4": a merged PR that only names it doesn't finish it
     run("pr.opened", {"url": "https://github.com/x/y/pull/2"}, Ref("MB-4", False))
@@ -55,48 +66,48 @@ def test_evidence_moves_items_once_and_closes_the_epic(env):
     # a feature needs its deploy too; when it lands, the epic's last task is done and the epic with it
     run("pr.opened", {"url": "https://github.com/x/y/pull/4"}, Ref("MB-3", True))
     assert run("pr.merged", {"url": "https://github.com/x/y/pull/4"}, Ref("MB-3", True)) == []
-    assert state(c, james, "MB-1") == "Shaping"
+    assert state(c, james, "MB-1", "epic") == "Shaping"
     moved = run("deploy.succeeded", {"sha": "abc123"}, Ref("MB-3", True))
     assert [(m["ref"], m["to"]) for m in moved] == [("MB-3", "Done"), ("MB-1", "Done")]
 
 
 def test_a_move_by_hand_closes_the_epic_too(env):
     c, james = env["client"], env["james"]
-    make(c, james, level="project", title="Message Board", key="MB")
-    make(c, james, level="epic", title="Projects", parent="MB")
-    make(c, james, level="task", title="Only task", parent="MB-1")
-    assert c.post(f"{BASE}/items/MB-2/moves", json={"to": "done"}, headers=james).status_code == 201
+    make(c, james, "project", title="Message Board")
+    make(c, james, "epic", title="Projects")
+    make(c, james, "task", epic="MB-1", title="Only task")
+    close(c, james, "MB-2", "done")
     # the moves route calls after_move: the epic closed with its only task, once
-    assert c.get(f"{BASE}/items/MB-1", headers=james).json()["state"] == "Done"
+    assert state(c, james, "MB-1", "epic") == "Done"
     conn = db.connect(env["data"] / "board.db")
     with db.transaction(conn):
         from messageboard.server import projects as pj
         assert after_move(conn, pj.item(conn, 1, "MB-2")) == []
     # held items stay put
-    make(c, james, level="task", title="Held one", parent="MB", held="waiting on James")
+    make(c, james, "task", title="Held one", held="waiting on James")
     with db.transaction(conn):
         assert apply(conn, 1, "branch.created", {"branch": "x"}, [Ref("MB-3", False)]) == []
 
 
 def test_a_task_closed_again_closes_its_reopened_epic_again(env):
     c, james = env["client"], env["james"]
-    make(c, james, level="project", title="Message Board", key="MB")
-    make(c, james, level="epic", title="Projects", parent="MB")
-    make(c, james, level="task", title="Only task", parent="MB-1")
+    make(c, james, "project", title="Message Board")
+    make(c, james, "epic", title="Projects")
+    make(c, james, "task", epic="MB-1", title="Only task")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import projects as pj
 
     def close_task_and_tell_the_epic():
-        assert c.post(f"{BASE}/items/MB-2/moves", json={"to": "done"}, headers=james).status_code == 201
+        close(c, james, "MB-2", "done")
         with db.transaction(conn):
             return [(m["ref"], m["to"]) for m in after_move(conn, pj.item(conn, 1, "MB-2"))]
 
     assert close_task_and_tell_the_epic() in ([("MB-1", "Done")], [])   # [] once the route calls after_move itself
-    assert state(c, james, "MB-1") == "Done"
-    for ref, to in (("MB-1", "Building"), ("MB-2", "In progress")):
-        assert c.post(f"{BASE}/items/{ref}/moves", json={"to": to}, headers=james).status_code == 201
+    assert state(c, james, "MB-1", "epic") == "Done"
+    close(c, james, "MB-1", "Building", "epic")
+    close(c, james, "MB-2", "In progress")
     close_task_and_tell_the_epic()
-    assert state(c, james, "MB-1") == "Done"
+    assert state(c, james, "MB-1", "epic") == "Done"
 
 
 def test_linear_led_projects_keep_their_epics_open(env):
@@ -104,15 +115,15 @@ def test_linear_led_projects_keep_their_epics_open(env):
     from messageboard.server.project_evidence import leading_tool
 
     c, james = env["client"], env["james"]
-    r = c.put(f"{BASE}/projects/ALA/toml", headers=james, json={
+    r = c.patch(f"{BASE}/projects/ALA/file", headers=james, json={
         "text": '[project]\nkey = "ALA"\ntitle = "Spark"\n[project.linear]\nmode = "lead"\nproject = "Spark"\n'
                 '[epic.rinse]\ntitle = "[EPIC] Settings Page Cleanup"\n'
                 '[task.filter]\ntitle = "Content filter"\nparent = "rinse"\n'})
     assert r.status_code in (200, 201), r.text
-    assert c.post(f"{BASE}/items/ALA-2/moves", json={"to": "done"}, headers=james).status_code == 201
-    assert state(c, james, "ALA-1") != "Done"                              # left to Linear
+    close(c, james, "ALA-2", "done")
+    assert state(c, james, "ALA-1", "epic") != "Done"                      # left to Linear
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import projects as pj
     assert leading_tool(conn, pj.item(conn, 1, "ALA-1")) == "linear"
-    make(c, james, level="project", title="Message Board", key="MB")
+    make(c, james, "project", title="Message Board")
     assert leading_tool(conn, pj.item(conn, 1, "MB")) is None

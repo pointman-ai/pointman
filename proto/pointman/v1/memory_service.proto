@@ -14,10 +14,16 @@ import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/memory.proto";
+import "pointman/v1/options.proto";
 
 service MemoryService {
   // Your memories here, the newest first.
-  rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse);
+  rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Keep something in your memory: one statement, with the posts it comes from.
   rpc CreateMemory(CreateMemoryRequest) returns (CreateMemoryResponse);
   // Change a memory's words, kind or posts.

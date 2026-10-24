@@ -71,9 +71,8 @@ class Node:
     kinds: list[str]
     token_name: str
     extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
-    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): None from a node from before it
-    # said, whose spawns and wakes then go to it to decide
-    clients: list[dict] | None = None
+    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): a protocol-2 node always says
+    clients: list[dict] = field(default_factory=list)
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
@@ -137,13 +136,13 @@ class Streams:
 
     def clients_on(self, machine: str | None) -> set[str] | None:
         """The coding clients the stream nodes on this machine have installed (node/src/clients.rs), or None when
-        none of them says (a node from before it did, or none on the stream): its node decides then."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        none is on the stream."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
         return {c["id"] for cs in said for c in cs} if said else None
 
     def clients_of(self, machine: str | None) -> list[dict] | None:
-        """clients_on, each as its node says it ({id, version, how}): None when none of them says."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        """clients_on, each as its node says it ({id, version, how}): None when none is on the stream."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
         return [c for cs in said for c in cs] if said else None
 
     def kinds_on(self, machine: str | None) -> set[str]:
@@ -179,10 +178,10 @@ def _extensions(value) -> list[dict]:
             for e in (value or []) if isinstance(e, dict) and e.get("id")][:MAX_EXTENSIONS]
 
 
-def _clients(value) -> list[dict] | None:
-    """A node's clients as it said them, or None when it didn't (a node from before clients were extensions)."""
+def _clients(value) -> list[dict]:
+    """A node's clients as it said them: a protocol-2 hello and update always do, if only as none."""
     if not isinstance(value, list):
-        return None
+        return []
     return [{"id": str(c["id"])[:32], "version": str(c.get("version") or "")[:32], "how": str(c.get("how") or "")[:16]}
             for c in value if isinstance(c, dict) and c.get("id")][:16]
 
@@ -440,6 +439,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             headers.update(origin)
             content = None
             if call.HasField("body"):
+                try:                                   # the body is text inside the frame: its numbers checked too
+                    numbers.loads(call.body)
+                except numbers.Unbounded as e:
+                    where = f"body.{e.why}" if ": " in e.why and not e.why.startswith("[") else f"body{e.why}" \
+                        if e.why.startswith("[") else f"body: {e.why}"
+                    await send({"t": "reply", "id": cid, "status": 400, "body": {"detail": where}})
+                    return
+                except ValueError:
+                    pass                               # not JSON: the route says so, as over HTTPS
                 content = call.body.encode()           # its JSON text, byte for byte
                 headers.setdefault("content-type", "application/json")
             query = jsonout.as_json(call.query) if call.HasField("query") else None

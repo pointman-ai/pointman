@@ -69,12 +69,15 @@ def deciders(conn, message_id: int) -> list[int]:
 
 
 def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
-    """Make a post a decision (inside the caller's transaction)."""
+    """Make a post a decision (inside the caller's transaction): its record, and its Ask block's row."""
+    from ..typed import blockrows   # (it imports this module)
+
     m = board.message(conn, message_id)
     meta = db.loads(m["meta"], {}) or {}
     meta["decision"] = {"options": options, "pick": pick, "for": deciders(conn, message_id),
                         "asker": board.member(conn, m["author_id"])["handle"], "status": "open"}
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), message_id))
+    blockrows.carded(conn, message_id, "choice")
     if m["thread_id"]:   # asking again in the same thread replaces what it asked before,
         # but an ask for one thing (a secret, an MCP server, a permission rule) stands beside the agent's other
         # asks (2318 [3175], [3176]): a later plain decision marked an open server or rule ask "Asked again below"

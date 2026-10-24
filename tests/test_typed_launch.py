@@ -3,8 +3,10 @@ the call it replaces, for that call's callers only, the events cursor first, and
 costing the others."""
 
 from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; scene; mac, a node)
+from tests.test_v1 import ok
 
-LAUNCH = "/next/v1/workspaces/ws_1/launch"
+WS = "/v1/workspaces/ws_1"
+LAUNCH = f"{WS}/launch"
 
 
 def test_the_first_screen_in_one_answer(core):  # noqa: F811
@@ -12,16 +14,16 @@ def test_the_first_screen_in_one_answer(core):  # noqa: F811
     r = c.get(LAUNCH, headers=james)
     assert r.status_code == 200, r.text
     got = r.json()["launch"]
-    v1 = c.get("/v1/workspaces/ws_1/launch", headers=james).json()
-    assert got["cursor"]["value"].startswith("evt_") and int(got["cursor"]["value"][4:]) >= int(v1["cursor"][4:]) - 5
+    assert got["cursor"]["value"].startswith("evt_") and int(got["cursor"]["value"][4:]) > 0
     assert "errors" not in got, got.get("errors")
-    # each part is its own call's answer, as that call gives it through /next
-    assert got["me"] == c.get("/next/v1/me", headers=james).json()
-    assert got["status"]["workspaceStatus"]["version"] == v1["status"]["version"]
-    assert [m["id"]["value"] for m in got["members"]["members"]] == [m["id"] for m in v1["members"]]
-    assert [ch["id"]["value"] for ch in got["channels"]["channels"]] == [ch["id"] for ch in v1["channels"]]
-    assert len(got["inbox"].get("items", [])) == len(v1["inbox"]["items"])
-    assert got["themesVersion"] == v1["themes"]["version"]
+    # each part is its own call's answer, as that call gives it
+    assert got["me"] == ok(c.get("/v1/me", headers=james))
+    assert got["status"]["workspaceStatus"]["version"] == \
+        ok(c.get(f"{WS}/status", headers=james))["workspaceStatus"]["version"]
+    assert got["members"]["members"] == ok(c.get(f"{WS}/members", headers=james))["members"]
+    assert got["channels"]["channels"] == ok(c.get(f"{WS}/channels", headers=james))["channels"]
+    assert got["inbox"].get("items", []) == ok(c.get(f"{WS}/inbox", headers=james)).get("items", [])
+    assert got.get("themesVersion", 0) == ok(c.get("/v1/me/themes", headers=james)).get("version", 0)
     for part in ("agents", "needsYou", "runs", "nodes", "machines", "config", "layout", "docs", "extensions", "projects"):
         assert part in got, part
     # what needs `since` or `tz` isn't there without them
@@ -45,7 +47,8 @@ def test_since_tz_and_only(core):  # noqa: F811
 
 def test_each_part_is_for_its_own_callers(core):  # noqa: F811
     """An agent's token gets the parts an agent may read; the person's own (machines' keys, settings, themes, the
-    layout, Today) are named in `errors`, as each call refuses it. A node reads, but not tasks or projects."""
+    layout, Today) are named in `errors`, as each call refuses it. A node reads what an agent reads, tasks and projects
+    too (MB-549, as 294a09cb gave the typed reads)."""
     c, scene, mac = core["c"], core["scene"], core["mac"]
     r = c.get(LAUNCH, headers=scene, params={"since": "2026-10-23T00:00:00Z", "tz": "Europe/London"})
     assert r.status_code == 200, r.text
@@ -58,4 +61,5 @@ def test_each_part_is_for_its_own_callers(core):  # noqa: F811
                                            "since": "2026-10-23T00:00:00Z"})
     assert r.status_code == 200, r.text
     got = r.json()["launch"]
-    assert {e["part"] for e in got["errors"]} == {"PART_CLOSED", "PART_PROJECTS"} and "members" in got
+    assert "errors" not in got, got["errors"]
+    assert {"me", "members", "closed", "projects"} <= set(got)
