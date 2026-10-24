@@ -136,6 +136,7 @@ voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 | `kind` | Fields | The engine sends it | The app shows |
 |---|---|---|---|
 | `joined`, `left` | `handle`, `role`: `person` or `agent` | A pane opens or closes, an agent's session joins or leaves | Who's in the call |
+| `members` | `members`: `[{handle, role}]`, the whole list | First in each replay (below) | Exactly who's in: anyone not in it has left |
 | `speaking` | `handle`, `on` (bool) | People: the node's voice detector. Agents: as their sound goes down | Who's talking now |
 | `caption` | `id`, `handle`, `text`, `final` (bool) | People: a partial about every second, final when the turn ends. Agents: each sentence as its sound starts | A live caption, replaced until final |
 | `flush` | `through` (optional) | The node, at a barge-in | Nothing: it drops buffered sound |
@@ -151,7 +152,9 @@ voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 - **`ended`'s `reason`:** `ended` when someone ended it for everyone (`by` says who), `error`, or
   `shutdown` (the node or the extension stopping).
 - **`handle`** is the person's as core gives it in `pane.open`'s `viewer.person`, which the app matches to draw "you".
-- **A device that attaches late** hears a replay first: `joined` for everyone, the blocks showing, and `floor`.
+- **A replay** comes on every `pane.viewers` 0 → 1 (a device that attaches late, or one whose path dropped and came back),
+  in this order: `members`, a `block` for each showing, `floor`, then `speaking {on: true}` for anyone talking then.
+  `joined` and `left` go on as before between replays (voicelab, [20416]).
 
 ## Counts
 

@@ -210,6 +210,15 @@ struct CallRoom: Equatable {
         case "left":
             guard let handle else { return nil }
             members.removeAll { $0.handle == handle }
+        case "members":
+            // a replay's first (each path that attaches, voicelab [20416]): the whole list; anyone not in it has left. Who's
+            // talking and whose hand is up come after it, in `speaking` and `floor`
+            guard let list = event["members"] as? [Any] else { return nil }
+            var seen = Set<String>()
+            members = list.compactMap { m -> Member? in
+                guard let m = m as? [String: Any], let h = m["handle"] as? String, !h.isEmpty, seen.insert(h).inserted else { return nil }
+                return Member(handle: h, role: (m["role"] as? String).flatMap(Role.init) ?? .person)
+            }
         case "speaking":
             guard let handle, let on = event["on"] as? Bool else { return nil }
             if let i = members.firstIndex(where: { $0.handle == handle }) { members[i].speaking = on }

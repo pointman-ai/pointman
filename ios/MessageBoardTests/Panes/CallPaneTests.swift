@@ -144,6 +144,27 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(room, before, "a flush is the sound's")
     }
 
+    /// A replay (each path that attaches) starts with `members`: the whole list, so anyone who left in the gap goes; who's
+    /// talking and whose hands are up come after it (voicelab, 17032 [20416])
+    func testMembersIsTheWholeList() {
+        var room = CallRoom()
+        room.take(["kind": "joined", "handle": "james", "role": "person"])
+        room.take(["kind": "joined", "handle": "loupe", "role": "agent"])
+        room.take(["kind": "joined", "handle": "cairn", "role": "agent"])
+        room.take(["kind": "speaking", "handle": "loupe", "on": true])
+        room.take(["kind": "floor", "hands": ["cairn"]])
+        room.take(["kind": "members", "members": [["handle": "loupe", "role": "agent"], ["handle": "james", "role": "person"],
+                                                  ["handle": "loupe", "role": "agent"], ["role": "agent"], "scene"]])
+        XCTAssertEqual(room.members.map(\.handle), ["loupe", "james"], "cairn left in the gap; a copy or a broken one is passed over")
+        XCTAssertEqual(room.members.map(\.role), [.agent, .person])
+        XCTAssertEqual(room.speaking, [], "until the replay's `speaking` says")
+        room.take(["kind": "speaking", "handle": "loupe", "on": true])
+        XCTAssertEqual(room.speaking, ["loupe"])
+        let before = room
+        room.take(["kind": "members"])
+        XCTAssertEqual(room, before, "no list: nothing changes")
+    }
+
     /// A caption with the same id replaces the last until it's final; after that, nothing more. A final shorter than
     /// what was heard before it was cut there.
     func testCaptionsAreReplacedUntilFinalAndCutShortAtABargeIn() {
