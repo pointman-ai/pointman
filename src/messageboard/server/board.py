@@ -822,13 +822,15 @@ def message(conn, message_id: int) -> sqlite3.Row:
 
 
 def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = False, blocks: bool = False) -> None:
-    """A post's new words. One that keeps its blocks as rows (TYPES-13) changes only through them (`blocks`: the
-    caller is typed/blockrows.py, which rewrites them in the same transaction)."""
+    """A post's new words. Every post is its block rows (TYPES-12): `blocks`, the caller is typed/blockrows.py, which
+    rewrites them in the same transaction; else these words become its words block (blockrows.reworded), and a post
+    whose words are in several blocks changes through them."""
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")
-    if not blocks and conn.execute("SELECT 1 FROM post_blocks WHERE message_id = ? LIMIT 1", (message_id,)).fetchone():
-        raise BoardError("this post keeps its blocks: change it with UpdatePost or the Blocks calls under /next")
+    if not blocks:
+        from ..typed import blockrows   # (it imports this module)
+        blockrows.reworded(conn, message_id, body)
     if body.strip() != m["body"]:
         _audit(conn, member_id, "post.edit", m, {"was": m["body"]})
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))

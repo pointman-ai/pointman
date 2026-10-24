@@ -926,7 +926,9 @@ def test_what_the_apps_draw(env):
     scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
     board.post_chart(conn, int(general[3:]), scene_id, loss_spec(), thread_id=int(t["id"][4:]))
     last = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]
-    assert last["kind"] == "chart" and last["chart"]["title"] == "Loss by step"
+    assert last["kind"] == "chart"                                  # its chart is a block row (TYPES-12)
+    got = c.get(f"/next/v1/workspaces/ws_1/posts/{last['id']}", headers=james).json()["post"]
+    assert got["blocks"][1]["chart"]["title"] == "Loss by step"
 
 
 def test_the_agent_registry(env):

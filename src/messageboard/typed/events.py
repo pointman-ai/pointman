@@ -253,10 +253,12 @@ class Events:
 
     def needs_you_changed(self, o, body, subject):
         from .attention import enum, record_pb
-        from .posts import post_pb
+        from .posts import posts_pb
 
-        for i in o.needs_you or []:
-            body.items.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post_pb(i.post))
+        needs = o.needs_you or []
+        posts, _ = posts_pb(self.c, [i.post for i in needs]) if needs else ([], [])   # each its block rows
+        for i, post in zip(needs, posts):
+            body.items.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post)
         records = o.needs_records or []
         handles = sorted({r.agent for r in records if r.agent})
         agents = {h: encode("member", n) for h, n in convert.members_by_handle(self.c, handles).items()}
