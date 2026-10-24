@@ -778,6 +778,13 @@ they take /v1's place and it becomes `""`.
 - **Tests' stand-ins** answer the typed JSON: `Typed` in MessageBoardTests/TypedFixtures.swift (posts, threads, Linked,
   events), `TypedJSON` in keys-smoke.
 - **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
+- **Not through the client:** upload pieces (`PUT …/uploads/{id}?offset=`) and `/media` links are bytes, so they stay
+  plain requests at their own paths. `/v1/stream` keeps its path too; only its frames change.
+- **The stream's frames** (types.md, "The stream's frames"): each frame becomes one `Frame` of stream.proto, its kind the
+  one key that's set (`{"termCtl": {"resize": {…}}}`). They plug in at Terminals.swift (hello, welcome, error, `term` and
+  `term_ctl`), PaneSession.swift (`pane` and `pane_ctl`), PaneHub.swift (`panes_held`, routing by id) and the stream's
+  `event` and `gap` (read as `BoardEvent`). Their Codable types come from the same generator once core's spec carries
+  stream.proto's messages in `components`.
 
 ### BoardV1: the rules every call follows
 
