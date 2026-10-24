@@ -539,10 +539,12 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
   notes in that file whether it came back the same and what the rules found. Sent frames must come back exactly; taken
   ones as core reads them (an app's call leaves out `query` and `headers`, which core reads as empty). It never
   touches the wire.
-- **Free-form on purpose:** a call's and a reply's body and query (another API's own JSON), a board, a patch's values,
-  a pane input's fields and an extension's target. Their whole numbers come back as integers today; stock protobuf
-  writers make them doubles (an MCP request's `"id": 3` is written `3.0` by Python and by buffa), so the switch needs
-  a decision there.
+- **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
+  it's a `string` kept byte for byte, as node_socket.proto's are; a Value's stock writers would make an MCP request's
+  `"id": 3` into `3.0`. Free-form JSON core reads itself (a call's query, a board, a patch's values, a pane input's
+  fields, an extension's target) stays a Struct or Value, written with whole numbers as ints (typed/jsonout.py).
+- **The node's Any registry** holds the well-known types (types.rs's `install_registry`, first thing in `main`), so a
+  Custom block's value reads; an extension's own kinds join it with their .proto.
 - **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
   TYPES-9), beside today's JSON Patch (`patch`) until the switch. Core's relay takes a typed `set` and `edit` from a
   node on the typed protocol, checked as those messages, passes them on as they are, and keeps the snapshot with the
@@ -560,7 +562,8 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
    the app reads `event` and `gap`.
 3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under
    it (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); ids are `{"value": …}`; a `seq`, `req` or
-   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`.
+   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`; a call's
+   and a reply's `body` is JSON text in a string, decoded as the app decodes that call's answer today.
 4. **Open lists:** decode a frame whose kind or op it doesn't know to nothing, and skip it.
 5. **Tests:** proto/fixtures/stream/ both ways, as core and the node read them: `from: app` cases are what an app
    sends, the rest what it may get.

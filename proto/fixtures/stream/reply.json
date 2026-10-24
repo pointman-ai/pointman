@@ -25,18 +25,7 @@
     "reply": {
      "id": "7",
      "status": 200,
-     "body": {
-      "id": 3.0,
-      "result": {
-       "content": [
-        {
-         "text": "@studio",
-         "type": "text"
-        }
-       ]
-      },
-      "jsonrpc": "2.0"
-     }
+     "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"@studio\"}]}}"
     }
    }
   },
@@ -53,7 +42,7 @@
     "reply": {
      "id": "9",
      "status": 200,
-     "body": "plain words"
+     "body": "\"plain words\""
     }
    }
   },
@@ -88,9 +77,7 @@
     "reply": {
      "id": "11",
      "status": 413,
-     "body": {
-      "detail": "the answer is 9,000,000 bytes; fetch it over HTTPS"
-     }
+     "body": "{\"detail\":\"the answer is 9,000,000 bytes; fetch it over HTTPS\"}"
     }
    }
   }

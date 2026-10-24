@@ -450,7 +450,7 @@ fn call(d: &Obj) -> Option<pb::CallFrame> {
         c.query = object(v)?.into();
     }
     if let Some(v) = given(d, "body") {
-        c.body = pb_value(v).into();
+        c.body = Some(v.to_string()); // JSON text, as the node's serde_json writes it (core's json.dumps alike)
     }
     Some(c)
 }
@@ -458,7 +458,7 @@ fn call(d: &Obj) -> Option<pb::CallFrame> {
 fn reply(d: &Obj) -> Option<pb::ReplyFrame> {
     let mut r = pb::ReplyFrame { id: int(d.get("id")?)?, status: int(d.get("status")?)?, ..Default::default() };
     if let Some(v) = given(d, "body") {
-        r.body = pb_value(v).into();
+        r.body = Some(v.to_string());
     }
     Some(r)
 }
@@ -1006,9 +1006,8 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Call(c) => json!({"t": "call", "id": c.id, "method": c.method, "path": c.path,
                              "query": c.query.as_option().map_or_else(|| json!({}), plain_struct),
                              "headers": c.headers.iter().collect::<std::collections::BTreeMap<_, _>>(),
-                             "body": c.body.as_option().map_or(Value::Null, plain)}),
-        K::Reply(r) => json!({"t": "reply", "id": r.id, "status": r.status,
-                              "body": r.body.as_option().map_or(Value::Null, plain)}),
+                             "body": body_out(&c.body)?}),
+        K::Reply(r) => json!({"t": "reply", "id": r.id, "status": r.status, "body": body_out(&r.body)?}),
         // as core's stream._command writes it: machine and created_by null when there's none
         K::Command(c) => json!({"t": "command", "id": job_number(&c.id)?, "kind": c.kind,
                                 "params": plain_struct(&c.params),
@@ -1363,10 +1362,15 @@ impl From<&Update<'_>> for pb::UpdateFrame {
     }
 }
 
-/// A raw body as a Value: none when it's null.
-fn raw_body(raw: Option<&serde_json::value::RawValue>) -> Option<PbValue> {
-    let v: Value = serde_json::from_str(raw?.get()).ok()?;
-    (!v.is_null()).then(|| pb_value(&v))
+/// A raw body as the frame's JSON text, byte for byte as it came: none when it's null.
+fn raw_body(raw: Option<&serde_json::value::RawValue>) -> Option<String> {
+    let text = raw?.get();
+    (text.trim() != "null").then(|| text.to_string())
+}
+
+/// A frame's body (JSON text) as today's frame has it: null when there's none; None when it isn't JSON.
+fn body_out(body: &Option<String>) -> Option<Value> {
+    body.as_deref().map_or(Some(Value::Null), |t| serde_json::from_str(t).ok())
 }
 
 impl From<&Call<'_>> for pb::CallFrame {
@@ -1377,7 +1381,7 @@ impl From<&Call<'_>> for pb::CallFrame {
             path: c.path.into(),
             query: pb_struct(c.query).into(),
             headers: c.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            body: raw_body(c.body).into(),
+            body: raw_body(c.body),
             ..Default::default()
         }
     }
@@ -1406,7 +1410,7 @@ impl Incoming {
             "reply" => pb::ReplyFrame {
                 id: u64::try_from(self.id?).ok()?,
                 status: self.status?.into(),
-                body: raw_body(self.body.as_deref()).into(),
+                body: raw_body(self.body.as_deref()),
                 ..Default::default()
             }
             .into(),
@@ -1666,6 +1670,23 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_blocks_value_reads_once_the_registry_is_in() {
+        crate::types::install_registry(); // as main does first
+        let v = json!({"t": "pane", "id": "pane_1", "seq": 1, "op": "set", "blocks": [
+            {"name": "h", "text": {"markdown": "Cut 3"}},
+            {"name": "x", "custom": {"type": "resolve.timeline",
+                                     "value": {"@type": "type.googleapis.com/google.protobuf.Struct",
+                                               "value": {"clips": 3, "name": "Cut 3"}}}}]});
+        let f = typed(&v).expect("a typed set with a Custom block");
+        let Some(frame::Kind::Pane(p)) = &f.kind else { panic!("a pane frame") };
+        let Some(pane_frame::Op::Set(s)) = &p.op else { panic!("a set") };
+        let Some(block::Family::Custom(c)) = &s.blocks[1].family else { panic!("a Custom block") };
+        assert!(!c.value.value.is_empty(), "its Struct, packed");
+        let back = today(&f).unwrap();
+        assert!(alike(&back, &v), "written back as it came: {back}");
+    }
+
+    #[test]
     fn whole_numbers_and_times_come_back_as_they_went() {
         let v = json!({"t": "call", "id": 1, "method": "GET", "path": "/v1/x", "query": {"n": 2, "f": 2.5},
                        "headers": {}, "body": [1, 1.5, {"deep": 3}, null, true, "s"]});
@@ -1673,6 +1694,14 @@ mod tests {
         assert_eq!(back["query"]["n"], json!(2));
         assert_eq!(back["query"]["f"], json!(2.5));
         assert_eq!(back["body"], json!([1, 1.5, {"deep": 3}, null, true, "s"]));
+        // a body is JSON text: a JSON-RPC id of 3 stays 3, never 3.0 as a Value's writer would make it
+        let Some(frame::Kind::Call(c)) = typed(&v).unwrap().kind else { panic!("a call") };
+        assert_eq!(c.body.as_deref(), Some(r#"[1,1.5,{"deep":3},null,true,"s"]"#));
+        // and the node's own call's body goes byte for byte, spaces and all
+        let raw = RawValue::from_string(r#"{"jsonrpc": "2.0", "id": 3}"#.into()).unwrap();
+        let (query, headers) = (Obj::new(), std::collections::BTreeMap::new());
+        let call = Call { t: "call", id: 1, method: "POST", path: "/mcp", query: &query, headers: &headers, body: Some(&raw) };
+        assert_eq!(pb::CallFrame::from(&call).body.as_deref(), Some(r#"{"jsonrpc": "2.0", "id": 3}"#));
         // a command's created_at, to the nanosecond and back to the same double
         for at in [1791040000.25, 1791040001.5, 1_791_040_000.123_456_7, 1791040000.0] {
             let v = json!({"t": "command", "id": 1, "kind": "k", "params": {}, "created_at": at});

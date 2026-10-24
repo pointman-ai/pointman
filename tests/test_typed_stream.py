@@ -174,6 +174,21 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
     assert bad == [], json.dumps(bad)
 
 
+def test_a_terminal_opens_at_most_as_big_as_its_node_takes():
+    """types-inventory.md's drift: core opened a terminal of up to 1,000 rows, which its node refused past 500
+    (terminals.rs). /v1 and CreateTerminal both stop at 500 rows now, as a resize does."""
+    from messageboard.server.v1.models import NewTerminal
+    from pointman.v1 import terminals_service_pb2
+
+    base = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": "k"}
+    assert NewTerminal(**{**base, "cols": 1000, "rows": 500}).rows == 500
+    for over in ({"rows": 501}, {"cols": 1001}):
+        with pytest.raises(ValueError):
+            NewTerminal(**{**base, **over})
+    req = terminals_service_pb2.CreateTerminalRequest(cols=80, rows=501)
+    assert any(v.startswith("rows:") for v in T.check(req))       # any message, not only a Frame
+
+
 def test_a_resize_past_the_nodes_size_stops_at_core():
     """types-inventory.md's drift: core passed on 1–10,000 columns and rows; the node took 1,000 and 500, and
     dropped the rest (terminals.rs). Both sides, and the .proto, hold 1,000 by 500 now."""
