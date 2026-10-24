@@ -116,6 +116,6 @@ def test_a_failed_start_or_a_stranger_gets_nothing(env):  # noqa: F811
     conn.execute("UPDATE sign_ins SET created_at = created_at - 700 WHERE id = ?", (int(s2[4:]),))
     assert sign_in(c, app, s2)["state"] == "STATE_FAILED"
     for nodes, more in ((["studio"], {"form": "Claude!"}), (["studio"], {"form": "claude", "label": "a b"}),
-                        ((), {"form": "claude"}), (["studio", "laptop"], {"form": "claude"})):   # one machine, not "all"
+                        ((), {"form": "claude"}), (["studio", "laptop"], {"form": "claude"})):   # one machine
         r = start(c, app, "rota", nodes, **more)
         assert r.status_code == 400, (nodes, more, r.text)

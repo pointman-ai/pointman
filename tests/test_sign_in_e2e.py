@@ -89,7 +89,8 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
         "result": {"url": "https://github.com/login/device", "prompt": "Enter B6A7-33B7 at github.com/login/device",
                    "code": "B6A7-33B7", "waits": True, "item": "github.work"}})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["code"], got["waits"], got["secret"]) == ("STATE_WAITING", "B6A7-33B7", True, "github.work")
+    assert (got["state"], got["code"], got["waits"], got["secret"]) == ("STATE_WAITING", "B6A7-33B7", True,
+                                                                       "github.work")
 
     # nothing to paste: sending one is refused, and the node already has its wait job
     sent = answer(c, app, sid, "B6A7-33B7")

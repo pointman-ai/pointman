@@ -105,8 +105,7 @@ def test_owners_add_replace_grant_and_remove_a_server(world):
     r = add(c, james, "linear", **LINEAR)
     assert r.status_code == 201, r.text
     # on every node, for no agent, not OAuth, nobody signed in
-    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
-                                     "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_KEY"}}
+    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", **LINEAR}
     assert [x["name"]["value"] for x in servers(c, james)] == ["linear"]
     assert jobs(conn) == []                   # for no agent yet
     # granted: scene's node is told to write its config again and restart it when it's idle
@@ -285,7 +284,8 @@ def test_a_server_keeps_an_agent_taken_away_since(world):
     c, conn = world["client"], connect(world)
     james = app_token(world["data"], "james", "iPhone")
     store(conn, "LINEAR_KEY", {"studio": "s"})
-    assert add(c, james, "x", command="npx", args=["-y", "x-mcp"], env={"X_KEY": "secret:LINEAR_KEY"}).status_code == 201
+    r = add(c, james, "x", command="npx", args=["-y", "x-mcp"], env={"X_KEY": "secret:LINEAR_KEY"})
+    assert r.status_code == 201, r.text
     assert grant(c, james, "x", "scene").status_code == 200
     scene = agent(c, james, "scene")["id"]
     # scene is taken away: the server still lists it, and an update of the rest goes through
