@@ -28,6 +28,24 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
 use crate::stream::Stream;
+use crate::socketwire::{self, Line};
+use crate::types::pointman::node::v1::{SocketGcItem, SocketGcTotal, SocketNodeGcAnswer, SocketNodeGcPlanAnswer};
+
+/// What garbage collection did, or in a dry run would.
+pub enum Collected {
+    Plan(SocketNodeGcPlanAnswer),
+    Done(SocketNodeGcAnswer),
+}
+
+impl Collected {
+    /// As the socket says it.
+    pub fn line(&self) -> Line {
+        match self {
+            Collected::Plan(p) => socketwire::answer(p, &["uv"]),
+            Collected::Done(d) => socketwire::answer(d, &["uv"]),
+        }
+    }
+}
 
 /// The extensions' status for the heartbeat (the extension host's, when it's there).
 pub type Status = Arc<dyn Fn() -> Value + Send + Sync>;
@@ -553,7 +571,7 @@ impl Reports {
     /// One garbage collection now, as the 6-hourly one (`pointman gc`): what it stopped and removed, or with
     /// `dry_run` what it would, each with its kind, size and why, and the worktrees it keeps. `said` is core's
     /// word on who's despawned ([`Reports::roster`]). Blocks: it reads the disk and the processes.
-    pub fn gc(&self, dry_run: bool, said: Option<Value>) -> Value {
+    pub fn gc(&self, dry_run: bool, said: Option<Value>) -> Collected {
         use crate::gc::{Collect, Look};
         let by_session = self.agents.as_ref().map(|a| a()).unwrap_or_default();
         let mut keep: std::collections::HashSet<String> = by_session.keys().cloned().collect();
@@ -590,27 +608,52 @@ impl Reports {
         let plan = crate::gc::plan(&look, SystemTime::now());
         // sizes when they're only said (removing measures them)
         let mb = |p: &Path| if dry_run { crate::footprint::size_mb(p, crate::footprint::SIZE_CAP).0 } else { 0.0 };
-        let items: Vec<Value> = plan
+        let items: Vec<SocketGcItem> = plan
             .iter()
             .map(|c| {
-                let mut v = match c {
-                    Collect::Stop { pid, name, mb, why } => json!({"stop": name, "pid": pid, "mb": mb, "why": why}),
+                let mut item = match c {
+                    Collect::Stop { pid, name, mb, why } => SocketGcItem {
+                        stop: Some(name.clone()),
+                        pid: Some(*pid),
+                        mb: Some(*mb),
+                        why: why.clone(),
+                        ..Default::default()
+                    },
                     Collect::Scratch { path, why } | Collect::Build { path, why } | Collect::Worktree { path, why, .. } => {
-                        json!({"remove": path, "mb": mb(path), "why": why})
+                        SocketGcItem {
+                            remove: Some(path.to_string_lossy().into_owned()),
+                            mb: Some(mb(path)),
+                            why: why.clone(),
+                            ..Default::default()
+                        }
                     }
-                    Collect::Keep { path, why } => json!({"keep": path, "why": why}),
-                    Collect::Simulator { udid, name, mb, why } => {
-                        json!({"delete": name, "udid": udid, "mb": mb, "why": why})
-                    }
+                    Collect::Keep { path, why } => SocketGcItem {
+                        keep: Some(path.to_string_lossy().into_owned()),
+                        why: why.clone(),
+                        ..Default::default()
+                    },
+                    Collect::Simulator { udid, name, mb, why } => SocketGcItem {
+                        delete: Some(name.clone()),
+                        udid: Some(udid.clone()),
+                        mb: Some(*mb),
+                        why: why.clone(),
+                        ..Default::default()
+                    },
                 };
-                v["kind"] = json!(c.kind());
-                v
+                item.kind = c.kind().into();
+                item
             })
             .collect();
         let uv = crate::config::find_uv();
         if dry_run {
-            return json!({"ok": true, "dry_run": true, "plan": items, "despawned_known": told,
-                          "uv": uv.map(|_| "uv cache prune")});
+            return Collected::Plan(SocketNodeGcPlanAnswer {
+                ok: true,
+                dry_run: true,
+                plan: items,
+                despawned_known: Some(told),
+                uv: uv.map(|_| "uv cache prune".to_string()),
+                ..Default::default()
+            });
         }
         let done = crate::gc::act(&plan, &crate::footprint::processes(), &bounds, SystemTime::now());
         let pruned = uv.map(|uv| match crate::gc::prune_uv(&uv) {
@@ -628,11 +671,24 @@ impl Reports {
             done.removed_mb / 1024.0,
             pruned.as_deref().unwrap_or("there's no uv here")
         );
-        let kinds: Map<String, Value> =
-            done.kinds.iter().map(|(k, (n, mb))| (k.to_string(), json!({"n": n, "mb": mb}))).collect();
-        json!({"ok": true, "dry_run": false, "plan": items, "despawned_known": told, "stopped": done.stopped,
-               "stopped_mb": done.stopped_mb, "removed": done.removed, "removed_mb": done.removed_mb, "kinds": kinds,
-               "uv": pruned})
+        let kinds = done
+            .kinds
+            .iter()
+            .map(|(k, (n, mb))| (k.to_string(), SocketGcTotal { n: *n as u32, mb: *mb, ..Default::default() }))
+            .collect();
+        Collected::Done(SocketNodeGcAnswer {
+            ok: true,
+            dry_run: false,
+            plan: items,
+            despawned_known: Some(told),
+            stopped: done.stopped as u32,
+            stopped_mb: done.stopped_mb,
+            removed: done.removed as u32,
+            removed_mb: done.removed_mb,
+            kinds,
+            uv: pruned,
+            ..Default::default()
+        })
     }
 
     async fn metrics(self: Arc<Self>) {

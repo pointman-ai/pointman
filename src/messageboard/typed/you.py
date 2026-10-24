@@ -15,9 +15,11 @@ from ..server import avatars
 from ..server.v1 import people as v1_people
 from ..server.v1 import terminals as v1_terminals
 from ..server.v1.common import ApiError
-from ..server.v1.models import DeviceSettings, DeviceSigned, MeChanges, NewDevice, NewNode, NewPairing, PushDevice, Signed
+from ..server.v1.models import (DeviceSettings, DeviceSigned, Grant, GrantDevice, MeChanges, NewDevice, NewNode, NewPairing,
+                                Pair, PushDevice, Signed)
 from .convert import stamp
 from .routes import Call
+from .v1bits import members
 from .workspaces import KINDS, given, paged, workspace_pb
 
 
@@ -157,6 +159,31 @@ def CreatePairing(req: you_service_pb2.CreatePairingRequest, x: Call) -> you_ser
 # ---------------------------------------------------------------- apps
 
 
+def CreateApp(req: you_service_pb2.CreateAppRequest, x: Call) -> you_service_pb2.CreateAppResponse:
+    """A new device signs in with no token: a pairing code or a grant, traded through /v1's own calls, so a wrong one
+    counts against its address there."""
+    name = req.app.name or None
+    if req.WhichOneof("credential") == "pairing_code":
+        if req.HasField("device_kind"):
+            raise ApiError(422, "invalid_request", "device_kind: a grant's, not a pairing's")
+        made = v1_people.pair(v1(Pair, code=req.pairing_code, name=name), x.request, x.c)
+        token, handle, workspace = made.token, made.member, None
+    else:
+        kind = {people_pb2.Device.KIND_MOBILE: "mobile", people_pb2.Device.KIND_DESKTOP: "desktop"}.get(req.device_kind)
+        if kind is None or name is None:
+            raise ApiError(422, "invalid_request", "with a grant: device_kind (mobile or desktop) and app.name")
+        made = v1_people.redeem_grant(v1(Grant, grant=req.grant, device=v1(GrantDevice, name=name, kind=kind)),
+                                      x.request, x.c)
+        token, handle, workspace = made.token, made.member.handle, made.workspace
+    p = x.ctx.principal_for_token(x.c, token)
+    _, [member] = members(x.c, [handle])
+    out = you_service_pb2.CreateAppResponse(app=app_pb(next(a for a in v1_people.list_apps(p, x.c) if a.current)),
+                                            token=token, member=member)
+    if workspace:
+        out.workspace.value = workspace
+    return out
+
+
 def ListApps(req: you_service_pb2.ListAppsRequest, x: Call) -> you_service_pb2.ListAppsResponse:
     items, page = paged(v1_people.list_apps(x.p, x.c), req.page)
     return you_service_pb2.ListAppsResponse(apps=[app_pb(a) for a in items], page=page)
@@ -240,7 +267,7 @@ def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you
 IMPLS = {
     **{f"MeService.{fn.__name__}": fn for fn in (GetMe, UpdateMe, UpdateAvatar, DeleteAvatar, GetMyProgress,
                                                   CreatePushToken, CreatePairing)},
-    **{f"AppService.{fn.__name__}": fn for fn in (ListApps, DeleteApp)},   # CreateApp: no token, not served yet
+    **{f"AppService.{fn.__name__}": fn for fn in (CreateApp, ListApps, DeleteApp)},
     **{f"DeviceService.{fn.__name__}": fn for fn in (ListDevices, CreateDevice, UpdateDevice, DeleteDevice, JoinDevice,
                                                       LeaveDevice)},
     **{f"MyMachineService.{fn.__name__}": fn for fn in (ListMyMachines, CreateMyMachine, DeleteMyMachine)},

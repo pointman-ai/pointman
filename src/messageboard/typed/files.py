@@ -11,9 +11,10 @@ from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_
 
 from ..server.v1 import files as v1_files
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
+from . import convert
 from .posts import posts_pb
 from .routes import Call
-from .v1bits import link, checked, duration, json_value, members, page, paged, paged_in_order, seconds, stamp, word
+from .v1bits import checked, duration, json_value, link, members, page, paged, paged_in_order, seconds, stamp, word
 
 File, Kind = files_pb2.File, files_pb2.FileKind
 
@@ -185,6 +186,7 @@ def ListFilePosts(req: files_service_pb2.ListFilePostsRequest, x: Call) -> files
             channel=ids_pb2.ChannelId(value=o.thread.channel))) for o, post in zip(some, posts)])
     if more:
         out.page.next = more
+    out.linked.CopyFrom(convert.linked(x, out))
     return out
 
 

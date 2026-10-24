@@ -5,6 +5,7 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import attention_pb2 as _attention_pb2
 from pointman.v1 import common_pb2 as _common_pb2
+from pointman.v1 import conversations_pb2 as _conversations_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import projects_pb2 as _projects_pb2
@@ -28,16 +29,18 @@ class ListInboxRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListInboxResponse(_message.Message):
-    __slots__ = ("items", "unread", "linked", "page")
+    __slots__ = ("items", "unread", "linked", "page", "activity")
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     UNREAD_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     items: _containers.RepeatedCompositeFieldContainer[_attention_pb2.InboxItem]
     unread: int
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
-    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.InboxItem, _Mapping]]] = ..., unread: _Optional[int] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+    activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
+    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.InboxItem, _Mapping]]] = ..., unread: _Optional[int] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ...) -> None: ...
 
 class ListUnreadMentionsRequest(_message.Message):
     __slots__ = ("workspace", "channel", "thread", "page")
@@ -108,12 +111,14 @@ class ListNeedsYouRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
 
 class ListNeedsYouResponse(_message.Message):
-    __slots__ = ("items", "linked")
+    __slots__ = ("items", "linked", "activity")
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     items: _containers.RepeatedCompositeFieldContainer[_attention_pb2.NeedsYouItem]
     linked: _common_pb2.Linked
-    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.NeedsYouItem, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
+    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.NeedsYouItem, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ...) -> None: ...
 
 class ClearNeedsYouRequest(_message.Message):
     __slots__ = ("workspace", "post", "reason")
