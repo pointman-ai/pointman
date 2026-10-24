@@ -199,6 +199,53 @@ pub fn run(d: &Door, m: &ArgMatches) -> Result<()> {
     Ok(())
 }
 
+/// One method's call from the CLI's own commands (TYPES-12: every call core answers is a typed one), by its full name
+/// (`HealthService.CheckHealth`): `req` in protobuf's standard JSON, checked against its message; the workspace is
+/// the caller's when the request has one and doesn't say. The answer is read as the method's response message.
+pub fn call(core: &Core, method: &str, mut req: Value) -> Result<Value> {
+    let d = door_of(method)?;
+    let pool = types::pool();
+    if in_workspace(d)? && req.get("workspace").is_none() {
+        req["workspace"] = json!({"value": api::workspace(core)?});
+    }
+    let idx = pool.message_index(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
+    DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
+        .with_context(|| format!("{method}: not a {}: {req}", d.input))?;
+    // the fields the request has, as route() reads them from it (a page's, its query)
+    let given: Vec<(&Field, Vec<String>)> = d
+        .fields
+        .iter()
+        .map(|f| {
+            let has = leaf(pool, &d.input, &f.at).is_ok_and(|(names, _)| {
+                let mut v = &req;
+                names.iter().all(|n| {
+                    v = &v[n.as_str()];
+                    !v.is_null()
+                })
+            });
+            (f, if has { vec![String::new()] } else { vec![] })
+        })
+        .collect();
+    let (path, query) = route(d, &req, &given)?;
+    let body = (d.place == "body").then_some(&req);
+    let (status, out) = core.request(&d.http, &format!("{path}{query}"), body, &[])?;
+    if status >= 400 {
+        bail!("server: {}", out["message"].as_str().unwrap_or("no reason given"));
+    }
+    answer(d, &out)
+}
+
+/// A method's door by its full name (`PostService.CreatePost`).
+pub fn door_of(method: &str) -> Result<&'static Door> {
+    let (service, name) = method.split_once('.').with_context(|| format!("{method}: Service.Method"))?;
+    services()
+        .iter()
+        .filter(|s| s.service == service)
+        .flat_map(|s| &s.methods)
+        .find(|d| d.method == name)
+        .with_context(|| format!("no {method} in the API's descriptors"))
+}
+
 /// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
 pub fn routed(method: &str, path: &str) -> bool {
     services().iter().flat_map(|s| &s.methods).any(|d| {
