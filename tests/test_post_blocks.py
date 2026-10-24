@@ -89,7 +89,7 @@ def test_a_post_carries_every_display_block(env):
     assert [b["id"] for b in drawn] == [b["id"] for b in EVERY]
     assert drawn[1]["children"][0] == EVERY[1]["children"][0] and drawn[2] == EVERY[2]
     chart = drawn[3]["spec"]
-    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as post_chart's
+    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as board.post_chart's
     assert not set(meta_of(env, p["id"])) & {"blocks", "blocks_version", "chart"}   # none of it in meta
     # a thread can start with them too
     ch = channel_id(c, env["mac"], "general")
