@@ -20,7 +20,11 @@ use serde_json::{json, Map, Value};
 use tokio::sync::watch;
 
 use crate::asker::Asker;
+use crate::socketwire::{self, Line};
 use crate::stream::Stream;
+use crate::types::pointman::node::v1::{
+    SocketFailure, SocketPersonAskAnswer, SocketPersonAskRequest, SocketPersonCallAnswer, SocketPersonCallRequest,
+};
 
 pub const OPS: [&str; 2] = ["person.ask", "person.call"];
 
@@ -87,18 +91,23 @@ impl Conn {
         let v: Value = serde_json::from_str(line).ok()?;
         let op = v["op"].as_str().filter(|op| OPS.contains(op))?;
         let out = match op {
-            "person.ask" => self.ask(&v, stream, machine).await,
-            _ => self.call(&v, stream, machine).await,
+            "person.ask" => match socketwire::read::<SocketPersonAskRequest>(line) {
+                Ok(req) => self.ask(&req, stream, machine).await,
+                Err(e) => Err(format!("not a person.ask: {e}")),
+            },
+            _ => match socketwire::read::<SocketPersonCallRequest>(line) {
+                Ok(req) => self.call(&req, stream, machine).await,
+                Err(e) => Err(format!("not a person.call: {e}")),
+            },
         };
-        let mut out = out.unwrap_or_else(|error| json!({ "error": error }));
-        out["id"] = v["id"].clone();
-        Some(out.to_string())
+        let out = out.unwrap_or_else(|error| socketwire::answer(&SocketFailure { error, ..Default::default() }, &[]));
+        Some(out.with_id(v["id"].clone()).to_json())
     }
 
     /// `{op: "person.ask", command, summary, routes: [{method, path}], limit}`, or a read card's
     /// `{…, kind: "read", lasts?}` and no limit: waits for the person's device, then `{approval, state: "approved",
     /// ends_at}`; `denied` or `expired` as the error, or why it couldn't ask.
-    async fn ask(&self, v: &Value, stream: &Stream, machine: &str) -> Result<Value, String> {
+    async fn ask(&self, v: &SocketPersonAskRequest, stream: &Stream, machine: &str) -> Result<Line, String> {
         {
             let mut card = self.card.lock().unwrap();
             if card.asked {
@@ -106,12 +115,15 @@ impl Conn {
             }
             card.asked = true;
         }
-        let command = v["command"].as_str().map(str::trim).filter(|c| !c.is_empty()).ok_or("no command")?;
-        let routes = v["routes"].as_array().filter(|r| !r.is_empty()).ok_or("no routes")?;
-        let summary = v["summary"].as_str().unwrap_or("").trim();
+        let command = Some(v.command.trim()).filter(|c| !c.is_empty()).ok_or("no command")?;
+        let routes: Vec<Value> = v.routes.iter().map(|r| json!({"method": r.method, "path": r.path})).collect();
+        if routes.is_empty() {
+            return Err("no routes".into());
+        }
+        let summary = v.summary.trim();
         let mut body = json!({"machine": machine, "command": command, "summary": summary, "routes": routes});
-        match v["kind"].as_str().unwrap_or("command") {
-            "command" => body["limit"] = v["limit"].clone(),
+        match v.kind.as_deref().unwrap_or("command") {
+            "command" => body["limit"] = json!(v.limit),
             "read" => {
                 if routes.iter().any(|r| r["method"] != "GET") {
                     return Err("a read card only reads: every route on it is a GET".into());
@@ -126,8 +138,8 @@ impl Conn {
                 }
                 let at = utc_now();
                 body["kind"] = json!("read");
-                if !v["lasts"].is_null() {
-                    body["lasts"] = v["lasts"].clone();
+                if let Some(lasts) = v.lasts {
+                    body["lasts"] = json!(lasts);
                 }
                 body["asker"] = json!({"command": who.command, "tty": who.tty, "pid": who.pid, "at": at});
             }
@@ -141,7 +153,7 @@ impl Conn {
     }
 
     /// Core takes the card, and the person's device decides it.
-    async fn wait_for(&self, body: &Value, stream: &Stream, machine: &str) -> Result<Value, String> {
+    async fn wait_for(&self, body: &Value, stream: &Stream, machine: &str) -> Result<Line, String> {
         let made = core(stream, "POST", "/v1/node/approvals", None, Some(body)).await?;
         let id = made["id"].as_str().filter(|i| !i.is_empty()).ok_or("core gave the card no id")?.to_string();
         self.card.lock().unwrap().id = Some(id.clone());
@@ -155,7 +167,13 @@ impl Conn {
                 "pending" => {}
                 "approved" => {
                     self.card.lock().unwrap().approved = true;
-                    return Ok(json!({"approval": id, "state": "approved", "ends_at": state["ends_at"]}));
+                    let done = SocketPersonAskAnswer {
+                        approval: id,
+                        state: "approved".into(),
+                        ends_at: state["ends_at"].as_str().map(str::to_string),
+                        ..Default::default()
+                    };
+                    return Ok(socketwire::answer(&done, &["ends_at"]));
                 }
                 s @ ("denied" | "expired") => {
                     self.card.lock().unwrap().over = true;
@@ -190,7 +208,7 @@ impl Conn {
 
     /// `{op: "person.call", method, path, body?}` on the connection whose card was approved: core's
     /// `{status, body}`, or the code core refused it with (`not_on_card`, `limit_reached`, `expired`, …).
-    async fn call(&self, v: &Value, stream: &Stream, machine: &str) -> Result<Value, String> {
+    async fn call(&self, v: &SocketPersonCallRequest, stream: &Stream, machine: &str) -> Result<Line, String> {
         let id = {
             let card = self.card.lock().unwrap();
             match (&card.id, card.approved) {
@@ -198,17 +216,22 @@ impl Conn {
                 _ => return Err("nothing approved on this connection: person.ask first".into()),
             }
         };
-        let method = v["method"].as_str().ok_or("no method")?;
-        let path = v["path"].as_str().ok_or("no path")?;
+        let method = Some(v.method.as_str()).filter(|m| !m.is_empty()).ok_or("no method")?;
+        let path = Some(v.path.as_str()).filter(|p| !p.is_empty()).ok_or("no path")?;
         if method != "GET" && self.card.lock().unwrap().read {
             return Err("a read card only reads: GET calls only".into());
         }
         let mut body = json!({"machine": machine, "method": method, "path": path});
-        if !v["body"].is_null() {
-            body["body"] = v["body"].clone();
+        if let Some(sent) = v.body.as_deref().and_then(|b| serde_json::from_str::<Value>(b).ok()).filter(|b| !b.is_null()) {
+            body["body"] = sent;
         }
         let got = core(stream, "POST", &format!("/v1/node/approvals/{id}/calls"), None, Some(&body)).await?;
-        Ok(json!({"status": got["status"], "body": got["body"]}))
+        let said = SocketPersonCallAnswer {
+            status: got["status"].as_i64().map(|s| s as i32),
+            body: Some(got["body"].to_string()),
+            ..Default::default()
+        };
+        Ok(socketwire::answer(&said, &["status"]))
     }
 
     /// The connection closed: a wait stops, and core hears the command is done, so its card ends early.

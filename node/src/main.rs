@@ -66,6 +66,7 @@ mod sessions;
 mod settings_doc;
 mod signed;
 mod socket;
+mod socketwire; // TYPES-10: the socket's lines as the generated messages
 mod spawns;
 mod status;
 mod stream;
@@ -1651,11 +1652,17 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
     let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), ..Default::default() };
-    let line = serde_json::json!({"id": 1, "update": change}).to_string() + "\n";
+    let update = types::pointman::node::v1::SocketUpdateRequest {
+        id: Some(socketwire::pb_value(&serde_json::json!(1))).into(),
+        update: Some(socketwire::pb_struct(&serde_json::to_value(change)?)).into(),
+        ..Default::default()
+    };
+    let line = socketwire::request(None, None, &update).to_json() + "\n";
     w.write_all(line.as_bytes()).await?;
     let answer = BufReader::new(r).lines().next_line().await?.context("the node said nothing")?;
-    let v: serde_json::Value = serde_json::from_str(&answer)?;
-    let body = &v["body"];
+    let said: types::pointman::node::v1::SocketCallAnswer =
+        socketwire::read(&answer).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
+    let body: serde_json::Value = said.body.as_deref().and_then(|b| serde_json::from_str(b).ok()).unwrap_or_default();
     let when = if body["sent"] == true { "core has been told" } else { "core hears when the stream is back" };
     println!("the node takes {} now; {when}", body["kinds"]);
     Ok(())

@@ -17,11 +17,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
-use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use crate::sessions::{self, Sessions, State};
+use crate::socketwire::{self, Line};
+use crate::types::pointman::node::v1::{
+    SocketAgentRestartAnswer, SocketAgentRestartCancelAnswer, SocketAgentRestartCancelRequest,
+    SocketAgentRestartRequest, SocketAgentRestartStatusAnswer, SocketRestartPlan, SocketRestartState,
+};
 use crate::wakes::{Restarted, Waker};
 
 /// The socket ops this module answers.
@@ -29,19 +32,6 @@ pub const OPS: [&str; 3] = ["agent.restart", "agent.restart.status", "agent.rest
 
 fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
-
-/// An `agent.restart` (or `.cancel`) as the CLI asks: the agents, none for every one.
-#[derive(Deserialize, Debug, Default)]
-struct Ask {
-    #[serde(default)]
-    handles: Vec<String>,
-    /// Say what would restart, marking nothing.
-    #[serde(default)]
-    dry_run: bool,
-    /// Only sessions another build of the node started (or one it doesn't remember starting).
-    #[serde(default)]
-    outdated: bool,
 }
 
 /// A session marked to restart: `waiting` (for it to be idle), `restarting`, then `restarted`, `put away`,
@@ -58,9 +48,17 @@ struct Restart {
 }
 
 impl Restart {
-    fn view(&self, handle: &str) -> Value {
-        json!({"handle": handle, "state": self.state, "waiting_on": self.waiting_on, "pane": self.pane,
-               "why": self.why, "asked": self.asked, "at": self.at})
+    fn view(&self, handle: &str) -> SocketRestartState {
+        SocketRestartState {
+            handle: handle.into(),
+            state: self.state.into(),
+            waiting_on: self.waiting_on.clone(),
+            pane: self.pane.clone(),
+            why: self.why.clone(),
+            asked: self.asked,
+            at: self.at,
+            ..Default::default()
+        }
     }
 
     fn pending(&self) -> bool {
@@ -77,34 +75,47 @@ pub struct Restarts {
     poll: Duration,
 }
 
-type Answer = Result<Value, String>;
+type Answer<T> = Result<T, String>;
 
 impl Restarts {
     pub fn new(waker: Arc<Waker>, sessions: Arc<Sessions>, poll: Duration) -> Arc<Restarts> {
         Arc::new(Restarts { waker, sessions, list: Mutex::default(), running: AtomicBool::new(false), poll })
     }
 
-    /// One socket line whose op is one of [`OPS`].
-    pub async fn answer(self: &Arc<Self>, op: &str, line: &str) -> Answer {
-        let ask: Ask = serde_json::from_str(line).map_err(|e| format!("not a restart: {e}"))?;
+    /// One socket line whose op is one of [`OPS`]: its answer, in the socket's shape.
+    pub async fn answer(self: &Arc<Self>, op: &str, line: &str) -> Answer<Line> {
+        let bad = |e: String| format!("not a restart: {e}");
+        let ask = match op {
+            "agent.restart.cancel" => {
+                let c = socketwire::read::<SocketAgentRestartCancelRequest>(line).map_err(bad)?;
+                SocketAgentRestartRequest { handles: c.handles, ..Default::default() }
+            }
+            _ => socketwire::read::<SocketAgentRestartRequest>(line).map_err(bad)?,
+        };
         let handles: Vec<String> = ask.handles.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect();
         if let Some(h) = handles.iter().find(|h| !sessions::valid_handle(h)) {
             return Err(format!("{h:?}: an agent's name on the board, lowercase letters, digits, '-' and '_'"));
         }
+        let nulls = |_: &SocketAgentRestartAnswer| ["pane", "why"];
         match op {
-            "agent.restart" => self.mark(&handles, ask.dry_run, ask.outdated).await,
-            "agent.restart.status" => Ok(self.status()),
-            _ => Ok(self.cancel(&handles)),
+            "agent.restart" => {
+                let said = self.mark(&handles, ask.dry_run.unwrap_or(false), ask.outdated.unwrap_or(false)).await?;
+                Ok(socketwire::answer(&said, &nulls(&said)))
+            }
+            "agent.restart.status" => {
+                Ok(socketwire::answer(&self.status(), &["waiting_on", "pane", "why", "at"]))
+            }
+            _ => Ok(socketwire::answer(&self.cancel(&handles), &[])),
         }
     }
 
-    fn status(&self) -> Value {
+    fn status(&self) -> SocketAgentRestartStatusAnswer {
         let list = self.list.lock().unwrap();
-        let restarts: Vec<Value> = list.iter().map(|(h, r)| r.view(h)).collect();
-        json!({"ok": true, "build": self.waker.build(), "restarts": restarts})
+        let restarts = list.iter().map(|(h, r)| r.view(h)).collect();
+        SocketAgentRestartStatusAnswer { ok: true, build: self.waker.build().to_string(), restarts, ..Default::default() }
     }
 
-    fn cancel(&self, handles: &[String]) -> Value {
+    fn cancel(&self, handles: &[String]) -> SocketAgentRestartCancelAnswer {
         let mut cancelled = Vec::new();
         for (h, r) in self.list.lock().unwrap().iter_mut() {
             if r.state == "waiting" && (handles.is_empty() || handles.contains(h)) {
@@ -112,7 +123,7 @@ impl Restarts {
                 cancelled.push(h.clone());
             }
         }
-        json!({"ok": true, "cancelled": cancelled})
+        SocketAgentRestartCancelAnswer { ok: true, cancelled, ..Default::default() }
     }
 
     /// The workspace's MCP servers changed for these agents (core's `mcp.changed`, mcp_records.rs): each open
@@ -124,13 +135,7 @@ impl Restarts {
             return vec![]; // none named isn't every one, as it is for `agent.restart`
         }
         let marked: Vec<String> = match self.mark(handles, false, false).await {
-            Ok(said) => said["sessions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|s| s["will"] != "none")
-                .filter_map(|s| s["handle"].as_str().map(str::to_string))
-                .collect(),
+            Ok(said) => said.sessions.into_iter().filter(|s| s.will != "none").map(|s| s.handle).collect(),
             Err(e) => {
                 warn!("restarting sessions for their MCP servers: {e}");
                 vec![]
@@ -154,7 +159,7 @@ impl Restarts {
 
     /// The node's sessions (those named; with `outdated`, only another build's), each with what happens to it;
     /// marked to restart unless it's a dry run.
-    async fn mark(self: &Arc<Self>, handles: &[String], dry_run: bool, outdated: bool) -> Answer {
+    async fn mark(self: &Arc<Self>, handles: &[String], dry_run: bool, outdated: bool) -> Answer<SocketAgentRestartAnswer> {
         let views = self.sessions.views().await?;
         let own = self.waker.build().to_string();
         let mut out = Vec::new();
@@ -176,15 +181,27 @@ impl Restarts {
             } else {
                 ("restart", None)
             };
-            out.push(json!({"handle": v.handle, "pane": v.pane, "state": v.state.as_str(), "will": will,
-                            "why": why, "current": current}));
+            out.push(SocketRestartPlan {
+                handle: v.handle.clone(),
+                pane: Some(v.pane.clone()),
+                state: v.state.as_str().into(),
+                will: will.into(),
+                why: why.map(str::to_string),
+                current,
+                ..Default::default()
+            });
             if will != "none" {
                 marked.push(v.handle.clone());
             }
         }
         for h in handles.iter().filter(|h| !views.iter().any(|v| &v.handle == *h)) {
-            out.push(json!({"handle": h, "pane": null, "state": "missing", "will": "none",
-                            "why": "no session in this node", "current": false}));
+            out.push(SocketRestartPlan {
+                handle: h.clone(),
+                state: "missing".into(),
+                will: "none".into(),
+                why: Some("no session in this node".into()),
+                ..Default::default()
+            });
         }
         if !dry_run && !marked.is_empty() {
             {
@@ -201,7 +218,7 @@ impl Restarts {
             info!("restarting {} session(s) when each is next idle: {}", marked.len(), marked.join(", "));
             self.go();
         }
-        Ok(json!({"ok": true, "build": own, "dry_run": dry_run, "sessions": out}))
+        Ok(SocketAgentRestartAnswer { ok: true, build: own, dry_run, sessions: out, ..Default::default() })
     }
 
     /// The loop that restarts the waiting ones, unless it's going: every poll, each one that's idle.
@@ -318,10 +335,15 @@ mod tests {
 
     #[test]
     fn asks_are_read_from_socket_lines() {
-        let a: Ask = serde_json::from_str(r#"{"op":"agent.restart","handles":["loupe"],"dry_run":true}"#).unwrap();
-        assert_eq!((a.handles, a.dry_run, a.outdated), (vec!["loupe".to_string()], true, false));
-        let a: Ask = serde_json::from_str(r#"{"op":"agent.restart.status"}"#).unwrap();
-        assert!(a.handles.is_empty() && !a.dry_run && !a.outdated);
+        let a = socketwire::read::<SocketAgentRestartRequest>(
+            r#"{"op":"agent.restart","handles":["loupe"],"dry_run":true}"#,
+        )
+        .unwrap();
+        assert_eq!((a.handles, a.dry_run, a.outdated), (vec!["loupe".to_string()], Some(true), None));
+        let a = socketwire::read::<SocketAgentRestartRequest>(r#"{"op":"agent.restart.status"}"#).unwrap();
+        assert!(a.handles.is_empty() && a.dry_run.is_none() && a.outdated.is_none());
+        let a = socketwire::read::<SocketAgentRestartCancelRequest>(r#"{"op":"agent.restart.cancel","handles":["a"]}"#).unwrap();
+        assert_eq!(a.handles, ["a"]);
     }
 
     #[test]
@@ -331,6 +353,6 @@ mod tests {
         for done in ["restarted", "put away", "closed", "failed", "cancelled"] {
             assert!(!r(done).pending(), "{done}");
         }
-        assert_eq!(r("waiting").view("loupe")["handle"], "loupe");
+        assert_eq!(r("waiting").view("loupe").handle, "loupe");
     }
 }

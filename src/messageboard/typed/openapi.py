@@ -19,9 +19,12 @@ WELL_KNOWN = {".google.protobuf.Timestamp": {"type": "string", "format": "date-t
               ".google.protobuf.Struct": {"type": "object"},
               ".google.protobuf.Value": {},
               ".google.protobuf.ListValue": {"type": "array", "items": {}},
-              ".google.type.Date": {"type": "object", "properties": {"year": {"type": "integer"},
-                                                                     "month": {"type": "integer"},
-                                                                     "day": {"type": "integer"}}}}
+              # protobuf's JSON of an Any: its type's URL as `@type`, beside that message's own fields (typesapps, 5918 [20006])
+              ".google.protobuf.Any": {"type": "object", "properties": {"@type": {"type": "string"}}, "required": ["@type"],
+                                       "additionalProperties": True}}
+NAMED = {".google.type.Date": ("Date", {"type": "object", "properties": {"year": {"type": "integer"},
+                                                                        "month": {"type": "integer"},
+                                                                        "day": {"type": "integer"}}})}
 SCALAR = {F.TYPE_DOUBLE: {"type": "number"}, F.TYPE_FLOAT: {"type": "number"}, F.TYPE_BOOL: {"type": "boolean"},
           F.TYPE_STRING: {"type": "string"}, F.TYPE_BYTES: {"type": "string", "format": "byte"},
           F.TYPE_INT32: {"type": "integer", "format": "int32"}, F.TYPE_SINT32: {"type": "integer", "format": "int32"},
@@ -71,6 +74,10 @@ def spec(impls) -> dict:
     def ref(full: str) -> dict:
         if full in WELL_KNOWN:
             return dict(WELL_KNOWN[full])
+        if full in NAMED:   # one schema however many fields hold it
+            name, schema = NAMED[full]
+            wanted.setdefault(name, schema)
+            return {"$ref": f"#/components/schemas/{name}"}
         if full in enums:
             name = schema_name(full)
             wanted.setdefault(name, {"type": "string", "enum": [v.name for v in enums[full].value]})
@@ -81,19 +88,38 @@ def spec(impls) -> dict:
             wanted[name] = message_schema(full)
         return {"$ref": f"#/components/schemas/{name}"}
 
+    def field_schema(field) -> dict:
+        """A field's schema, a list's as an array of it (a map's as an object of its values)."""
+        s = ref(field.type_name) if field.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[field.type])
+        if field.label == F.LABEL_REPEATED:
+            entry = messages.get(field.type_name)
+            if entry and entry[0].options.map_entry:
+                value = entry[0].field[1]
+                inner = ref(value.type_name) if value.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[value.type])
+                return {"type": "object", "additionalProperties": inner}
+            return {"type": "array", "items": s}
+        return s
+
+    def query_schema(input_full: str, name: str) -> dict:
+        """A query parameter's schema: its field's type (`limit` an integer, `unread` a boolean), an id or a ref as its
+        text, and a field of `page` by its own name (typesapps, 5918 [20006])."""
+        msg = messages[input_full][0]
+        field = next((f for f in msg.field if f.name == name), None)
+        if field is None:   # after, limit: a field of the request's page
+            field = next((g for f in msg.field if f.type == F.TYPE_MESSAGE and f.type_name in messages
+                          for g in messages[f.type_name][0].field if g.name == name), None)
+        if field is None:
+            return {"type": "string"}
+        if field.type == F.TYPE_MESSAGE and field.type_name not in WELL_KNOWN and field.type_name not in NAMED:
+            one = {"type": "string"}   # an id or a ref, given as its text
+            return {"type": "array", "items": one} if field.label == F.LABEL_REPEATED else one
+        return field_schema(field)
+
     def message_schema(full: str) -> dict:
         msg, f, path = messages[full]
         props = {}
         for i, field in enumerate(msg.field):
-            s = ref(field.type_name) if field.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[field.type])
-            if field.label == F.LABEL_REPEATED:
-                entry = messages.get(field.type_name)
-                if entry and entry[0].options.map_entry:
-                    value = entry[0].field[1]
-                    inner = ref(value.type_name) if value.type in (F.TYPE_MESSAGE, F.TYPE_ENUM) else dict(SCALAR[value.type])
-                    s = {"type": "object", "additionalProperties": inner}
-                else:
-                    s = {"type": "array", "items": s}
+            s = field_schema(field)
             if doc := notes[f.name].get(path + (2, i)):
                 s = {**s, "description": doc} if "$ref" not in s else {"allOf": [s], "description": doc}
             props[field.json_name] = s
@@ -121,8 +147,9 @@ def spec(impls) -> dict:
             if door["where"] == "body":
                 op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(desc.input_type)}}}
             else:
-                params += [{"name": f["name"], "in": "query", "required": f["required"], "schema": {"type": "string"},
-                            "description": f["doc"]} for f in door["fields"]
+                params += [{"name": f["name"], "in": "query", "required": f["required"],
+                            "schema": query_schema(desc.input_type, f["name"]), "description": f["doc"]}
+                           for f in door["fields"]
                            if f["name"] not in in_path and f["name"] not in {v.split(".")[0] for v in in_path}]
             if params:
                 op["parameters"] = params
