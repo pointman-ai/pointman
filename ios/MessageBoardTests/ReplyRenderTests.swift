@@ -627,9 +627,9 @@ final class ProjectTileRenderTests: XCTestCase {
                      Self.item(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9),
                      Self.item(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
                      Self.item(22, "Costs we can see", "Todo", "todo", rank: "g", level: "epic", from: -24, to: 40)]
-        let linked = Typed.linkedItems(projects: [Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")],
-                                       epics: [Typed.epicSummary(21, "Relays near every editor", "In progress", "active", ref: "PFE-21"),
-                                               Typed.epicSummary(22, "Costs we can see", ref: "PFE-22")])
+        let linked = Typed.linkedItems(epics: [Typed.epicSummary(21, "Relays near every editor", "In progress", "active", ref: "PFE-21"),
+                                               Typed.epicSummary(22, "Costs we can see", ref: "PFE-22")],
+                                       projects: [Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
         let epic = { (card: [String: Any]) in ((card["id"] as? [String: Any])?["value"] as? String)?.hasPrefix("epic_") == true }
         let tasks = Typed.json(["tasks": cards.filter { !epic($0) }, "linked": linked])
         let epics = Typed.json(["epics": cards.filter(epic), "linked": linked])
