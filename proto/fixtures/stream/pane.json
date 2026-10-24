@@ -1,0 +1,535 @@
+{
+ "kind": "pane",
+ "frames": [
+  {
+   "name": "set blocks, from a node before the typed protocol",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 3,
+    "op": "set",
+    "blocks": [
+     {
+      "type": "heading",
+      "id": "h",
+      "text": "PR 42",
+      "level": 2
+     },
+     {
+      "type": "text",
+      "id": "why",
+      "markdown": "Fixes the **keeper**."
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "3",
+     "set": {
+      "blocks": [
+       {
+        "name": "h",
+        "text": {
+         "markdown": "PR 42",
+         "heading": {
+          "level": 2
+         }
+        }
+       },
+       {
+        "name": "why",
+        "text": {
+         "markdown": "Fixes the **keeper**."
+        }
+       }
+      ]
+     }
+    }
+   },
+   "one_way": true
+  },
+  {
+   "name": "set typed blocks",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 10,
+    "op": "set",
+    "blocks": [
+     {
+      "name": "h",
+      "text": {
+       "markdown": "PR 42",
+       "heading": {
+        "level": 2
+       }
+      }
+     },
+     {
+      "name": "s",
+      "layout": {
+       "stack": {
+        "children": [
+         {
+          "name": "why",
+          "text": {
+           "markdown": "Fixes the **keeper**."
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "10",
+     "set": {
+      "blocks": [
+       {
+        "name": "h",
+        "text": {
+         "markdown": "PR 42",
+         "heading": {
+          "level": 2
+         }
+        }
+       },
+       {
+        "name": "s",
+        "layout": {
+         "stack": {
+          "children": [
+           {
+            "name": "why",
+            "text": {
+             "markdown": "Fixes the **keeper**."
+            }
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "edit blocks",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 11,
+    "op": "edit",
+    "edits": [
+     {
+      "replace": {
+       "block": {
+        "name": "h",
+        "text": {
+         "markdown": "PR 42 · merged"
+        }
+       }
+      }
+     },
+     {
+      "insert": {
+       "block": {
+        "name": "note",
+        "text": {
+         "markdown": "Shipped."
+        }
+       },
+       "after": "h"
+      }
+     },
+     {
+      "move": {
+       "block": "why",
+       "after": "note"
+      }
+     },
+     {
+      "remove": "s"
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "11",
+     "edit": {
+      "edits": [
+       {
+        "replace": {
+         "block": {
+          "name": "h",
+          "text": {
+           "markdown": "PR 42 · merged"
+          }
+         }
+        }
+       },
+       {
+        "insert": {
+         "block": {
+          "name": "note",
+          "text": {
+           "markdown": "Shipped."
+          }
+         },
+         "after": "h"
+        }
+       },
+       {
+        "move": {
+         "block": "why",
+         "after": "note"
+        }
+       },
+       {
+        "remove": "s"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "edit items",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 12,
+    "op": "edit",
+    "edits": [
+     {
+      "putItems": {
+       "block": "t",
+       "items": [
+        {
+         "row": {
+          "id": "r2",
+          "cells": [
+           "Y",
+           2
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "removeItems": {
+       "block": "t",
+       "ids": [
+        "r1"
+       ]
+      }
+     },
+     {
+      "putItems": {
+       "items": [
+        {
+         "board": {
+          "id": "MB-1",
+          "title": "One",
+          "state": "Done"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "12",
+     "edit": {
+      "edits": [
+       {
+        "putItems": {
+         "block": "t",
+         "items": [
+          {
+           "row": {
+            "id": "r2",
+            "cells": [
+             "Y",
+             2.0
+            ]
+           }
+          }
+         ]
+        }
+       },
+       {
+        "removeItems": {
+         "block": "t",
+         "ids": [
+          "r1"
+         ]
+        }
+       },
+       {
+        "putItems": {
+         "items": [
+          {
+           "board": {
+            "title": "One",
+            "state": "Done",
+            "id": "MB-1"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "set board",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 4,
+    "op": "set",
+    "board": {
+     "project": "Eng",
+     "states": [
+      "Todo",
+      "Done"
+     ],
+     "items": [
+      {
+       "id": "ENG-1",
+       "title": "Keeper",
+       "state": "Todo"
+      }
+     ]
+    }
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "4",
+     "set": {
+      "board": {
+       "items": [
+        {
+         "title": "Keeper",
+         "state": "Todo",
+         "id": "ENG-1"
+        }
+       ],
+       "states": [
+        "Todo",
+        "Done"
+       ],
+       "project": "Eng"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "patch",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 5,
+    "op": "patch",
+    "patch": [
+     {
+      "op": "replace",
+      "path": "/b/files/2/status",
+      "value": "merged"
+     },
+     {
+      "op": "add",
+      "path": "/b/list/items/-",
+      "value": {
+       "id": "r3",
+       "title": "Third",
+       "count": 3
+      }
+     },
+     {
+      "op": "remove",
+      "path": "/b/old"
+     }
+    ]
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "5",
+     "patch": {
+      "ops": [
+       {
+        "op": "replace",
+        "path": "/b/files/2/status",
+        "value": "merged"
+       },
+       {
+        "op": "add",
+        "path": "/b/list/items/-",
+        "value": {
+         "title": "Third",
+         "count": 3.0,
+         "id": "r3"
+        }
+       },
+       {
+        "op": "remove",
+        "path": "/b/old"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "input",
+   "from": "app",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 6,
+    "op": "input",
+    "event": {
+     "kind": "tap",
+     "block": "approve",
+     "value": null
+    }
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "6",
+     "input": {
+      "kind": "tap",
+      "fields": {
+       "block": "approve",
+       "value": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "input: a board's move",
+   "from": "app",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 7,
+    "op": "input",
+    "event": {
+     "kind": "move",
+     "item": "ENG-1",
+     "to": "Done"
+    }
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "7",
+     "input": {
+      "kind": "move",
+      "fields": {
+       "item": "ENG-1",
+       "to": "Done"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "refused",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 8,
+    "op": "refused",
+    "input": 6,
+    "reason": "Linear decides when parents close"
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "8",
+     "refused": {
+      "input": "6",
+      "reason": "Linear decides when parents close"
+     }
+    }
+   }
+  },
+  {
+   "name": "file",
+   "from": "node",
+   "today": {
+    "t": "pane",
+    "id": "pane_12",
+    "seq": 9,
+    "op": "file",
+    "req": 2,
+    "path": "assets/app.js",
+    "status": 200,
+    "type": "text/javascript; charset=utf-8",
+    "data": "q83vASNFZ4mrze8BI0VniQ==",
+    "part": 0,
+    "last": false
+   },
+   "typed": {
+    "pane": {
+     "id": {
+      "value": "pane_12"
+     },
+     "seq": "9",
+     "file": {
+      "req": "2",
+      "path": "assets/app.js",
+      "status": 200,
+      "contentType": "text/javascript; charset=utf-8",
+      "data": "q83vASNFZ4mrze8BI0VniQ==",
+      "more": true
+     }
+    }
+   }
+  }
+ ]
+}

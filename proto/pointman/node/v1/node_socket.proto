@@ -21,6 +21,7 @@ syntax = "proto3";
 package pointman.node.v1;
 
 import "google/protobuf/struct.proto";
+import "pointman/v1/stream.proto";
 
 // What goes wrong: any op's answer, in place of its own.
 message SocketFailure {
@@ -520,11 +521,32 @@ message SocketCallAnswer {
   optional string error = 4;
 }
 
-// An update: what the node takes changed (`pointman-node update`). Answered as a call is, with the offer now as
-// `body`: `{kinds, extensions, sent}`, whether core was told in `sent`.
+// An update: what the node takes changed (`pointman-node update`). Answered as a call is, with a SocketUpdateBody as
+// `body`.
 message SocketUpdateRequest {
   google.protobuf.Value id = 1;
-  // `{kinds?, extensions?}`: a field left out stays as it is, an empty list clears it. It is stream.proto's offer
-  // (the stream's frames are typed there), so free-form here.
-  google.protobuf.Struct update = 2;
+  SocketOfferChange update = 2;
+}
+
+// A change to what the node takes: a part left out stays as it is, an empty one clears it.
+message SocketOfferChange {
+  optional SocketKindList kinds = 1;
+  // As stream.proto's offer has them.
+  optional SocketExtensionList extensions = 2;
+}
+
+message SocketKindList {
+  repeated string kinds = 1;
+}
+
+message SocketExtensionList {
+  repeated pointman.v1.NodeOffer.Extension extensions = 1;
+}
+
+// What an update answers with, in `body`: the offer now (stream.proto's NodeOffer, without its clients), and whether
+// core was told.
+message SocketUpdateBody {
+  repeated string kinds = 1;
+  repeated pointman.v1.NodeOffer.Extension extensions = 2;
+  bool sent = 3;
 }

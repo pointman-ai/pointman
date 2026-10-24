@@ -61,46 +61,50 @@ def ask(method, params):
     return m["result"]
 
 def tokens(person):
-    return ask("oauth.load", {"person": person})["data"]
+    return ask("oauth.load", {"person": {"handle": person}}).get("data")
 
 def handle(meth, p):
     if meth == "initialize":
-        state["dir"] = p["state_dir"]
-        return {"protocol": 1, "version": "0.1.0"}
+        state["dir"] = p["stateDir"]
+        return {"protocol": "PROTOCOL_TYPED", "id": "spacesheep", "version": "0.1.0"}
     if meth == "oauth.start":
-        if tokens(p["person"]):
-            return {"signed_in": True}
-        st = "st-" + p["person"]
-        return {"url": "https://auth.example/authorize?state=" + st + "&redirect_uri=" + p["redirect_uri"],
-                "state": st, "expires_in": 900}
+        who = p["person"]["handle"]
+        if tokens(who):
+            return {"signedIn": True}
+        st = "st-" + who
+        return {"url": "https://auth.example/authorize?state=" + st + "&redirect_uri=" + p["redirectUri"],
+                "state": st, "expiresIn": 900}
     if meth == "oauth.callback":
         person = p["state"][3:]
         token = "at-" + hashlib.sha256(p["code"].encode()).hexdigest()[:8]
-        ask("oauth.save", {"person": person, "data": {"access_token": token, "iss": p.get("iss")}, "state": p["state"]})
-        return {"signed_in": True, "person": person, "tools": 2}
+        ask("oauth.save", {"person": {"handle": person}, "data": {"access_token": token, "iss": p.get("iss")}, "state": p["state"]})
+        return {"signedIn": True, "person": {"handle": person}, "tools": 2}
     if meth == "mcp.info":
         return {"name": "Sheep", "instructions": "Sheep publishes pages."}
     if meth == "mcp.status":
-        return {"signed_in": bool(tokens(p["person"]))}
+        return {"signedIn": bool(tokens(p["person"]["handle"]))}
     if meth == "mcp.list_tools":
-        t = tokens(p["person"])
-        return {"signed_in": bool(t), "tools": [{"name": "stage_begin"}, {"name": "deploy"}] if t else []}
+        t = tokens(p["person"]["handle"])
+        return {"signedIn": bool(t), "tools": [{"name": "stage_begin"}, {"name": "deploy"}] if t else []}
     if meth == "mcp.call_tool" and p["name"] in ("load", "save", "people"):
         # the node's own methods, asked as the extension asks them, for its person
         a = p.get("arguments") or {}
         if p["name"] == "load":
             out = ask("oauth.load", {"person": p["person"]})
+            out.setdefault("refresh", False)
         elif p["name"] == "save":
             out = ask("oauth.save", dict({"person": p["person"], "data": a["data"]}, **({"state": a["state"]} if a.get("state") else {})))
         else:
             out = ask("oauth.people", {})
-        return {"content": [{"type": "text", "text": json.dumps(out)}]}
+            out = {"people": [x["handle"] for x in out.get("people", [])]}
+        return {"result": {"content": [{"type": "text", "text": json.dumps(out)}]}}
     if meth == "mcp.call_tool":
-        t = tokens(p["person"])
+        who = p["person"]["handle"]
+        t = tokens(who)
         if not t:
-            raise RuntimeError(p["person"] + " hasn't signed in to Sheep")
+            raise RuntimeError(who + " hasn't signed in to Sheep")
         with open(os.path.join(state["dir"], "calls.jsonl"), "a") as f:
-            f.write(json.dumps({"person": p["person"], "name": p["name"], "arguments": p.get("arguments")}) + "\n")
+            f.write(json.dumps({"person": who, "name": p["name"], "arguments": p.get("arguments")}) + "\n")
         a = p.get("arguments") or {}
         if p["name"] == "stage_begin":
             out = {"upload_url": "https://upload.example/stage", "already_staged": [f["sha"] for f in a["files"]]}
@@ -109,15 +113,15 @@ def handle(meth, p):
         elif p["name"] == "deploy":
             out = {"uuid": "u-" + a["slug"], "url": "https://spacesheep.dev/@james/" + a["slug"]}
         else:
-            out = {"person": p["person"], "token": t["access_token"][:3], "arguments": a}
-        return {"content": [{"type": "text", "text": json.dumps(out)}]}
+            out = {"person": who, "token": t["access_token"][:3], "arguments": a}
+        return {"result": {"content": [{"type": "text", "text": json.dumps(out)}]}}
     if meth == "health.check":
         out = []
-        for x in p.get("people") or []:
+        for x in [q["handle"] for q in p.get("people") or []]:
             ok = bool(tokens(x))
-            out.append({"id": x, "kind": "sign-in", "for": x, "state": "ok" if ok else "stopped",
-                        "needs": [] if ok else ["auth"]})
-        return out
+            out.append({"id": x, "kind": "sign-in", "person": {"handle": x}, "state": "STATE_OK" if ok else "STATE_STOPPED",
+                        "needs": [] if ok else ["ACTION_AUTH"]})
+        return {"parts": out}
     if meth == "shutdown":
         return {}
     raise RuntimeError("no " + str(meth))
@@ -142,7 +146,7 @@ for line in sys.stdin:
 "#;
 
 fn python() -> &'static str {
-    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")

@@ -1,0 +1,65 @@
+{
+ "kind": "command",
+ "frames": [
+  {
+   "name": "for a machine, by a member",
+   "from": "core",
+   "today": {
+    "t": "command",
+    "id": 412,
+    "kind": "node_ping",
+    "params": {
+     "delay_ms": 250
+    },
+    "machine": "studio",
+    "created_at": 1791040000.25,
+    "created_by": "james"
+   },
+   "typed": {
+    "command": {
+     "id": {
+      "value": "job_412"
+     },
+     "kind": "node_ping",
+     "params": {
+      "nodePing": {
+       "delayMs": "0.250s"
+      }
+     },
+     "machine": {
+      "value": "studio"
+     },
+     "createdAt": "2026-10-03T15:06:40.250Z",
+     "createdBy": {
+      "handle": "james"
+     }
+    }
+   }
+  },
+  {
+   "name": "for any machine",
+   "from": "core",
+   "today": {
+    "t": "command",
+    "id": 413,
+    "kind": "rota.status",
+    "params": {},
+    "machine": null,
+    "created_at": 1791040001.5,
+    "created_by": null
+   },
+   "typed": {
+    "command": {
+     "id": {
+      "value": "job_413"
+     },
+     "kind": "rota.status",
+     "params": {
+      "extension": {}
+     },
+     "createdAt": "2026-10-03T15:06:41.500Z"
+    }
+   }
+  }
+ ]
+}

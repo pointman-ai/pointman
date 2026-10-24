@@ -17,6 +17,7 @@ EXT = ROOT / "tests" / "fixtures" / "extensions" / "dailies"
 SDK = ROOT / "src" / "messageboard" / "extensions" / "sdk"
 sys.path.insert(0, str(SDK))
 
+import pointman_extension_types as types  # noqa: E402
 from pointman_extension_testing import ExtensionFailed, StandInNode  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg isn't installed")
@@ -34,8 +35,8 @@ class Core:
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
 
-    def files_publish(self, p: dict) -> dict:
-        body = p["body"]
+    def files_publish(self, p: types.FilesPublishRequest) -> types.FilesPublishResponse:
+        body = p.body
         for f in body["files"]:
             assert "sha256" not in f
             path = Path(f["file"]).resolve()
@@ -46,24 +47,28 @@ class Core:
             self.published.append(body)
             n = len(self.published)
             self.changed.notify_all()
-        return {"asset_id": 100 + n, "version_id": 200 + n, "number": 1, "deduped": False}
+        return types.FilesPublishResponse(file=types.FileId(value=f"file_{100 + n}"),
+                                          version=types.FileVersionId(value=f"ver_{200 + n}"))
 
-    def core_call(self, p: dict) -> dict:
-        method, path, body = p["method"], p["path"], p.get("body")
+    def core_call(self, p: types.CoreCallRequest) -> types.CoreCallResponse:
+        method, path, body = p.method, p.path, p.body
         with self.lock:
             self.calls.append((method, path, body))
+
+        def answer(status: int, body=None) -> types.CoreCallResponse:
+            return types.CoreCallResponse(status=status, body=body)
         if (method, path) == ("GET", "/v1/node/syncs"):
-            return {"status": 200, "body": self.syncs}
+            return answer(200, self.syncs)
         if method == "PATCH" and path.startswith("/v1/node/syncs/"):
-            return {"status": 200, "body": {}}
+            return answer(200, {})
         if (method, path) == ("PUT", "/v1/node/agent/index"):
-            assert p.get("gzip") is True
-            return {"status": 200, "body": {"ok": True, "files": len(body["files"])}}
+            assert p.gzip is True
+            return answer(200, {"ok": True, "files": len(body["files"])})
         if method == "GET" and path.startswith("/v1/node/notes"):
-            return {"status": 200, "body": []}
+            return answer(200, [])
         if method == "DELETE" and path.startswith("/v1/node/assets/"):
-            return {"status": 200, "body": None}
-        return {"status": 404, "body": {"detail": f"no {method} {path}"}}
+            return answer(200)
+        return answer(404, {"detail": f"no {method} {path}"})
 
     def wait_for(self, count: int, timeout: float = 30) -> list[dict]:
         with self.changed:
@@ -214,7 +219,7 @@ def test_publish_one_path_as_asked(tmp_path):
         body = core.published[0]
         assert body["post"] == {"request_id": 77}        # core posts it where the request asked, as them
         assert (body["caption"], body["by"]) == ("look", "james")
-        assert any(p["stage"] == "upload" for p in done.progress)
+        assert any(p.stage == "upload" for p in done.progress)
 
         n.run("dailies.publish", {"path": "proj/shot.png", "request_id": 78, "channel_id": 3})
         assert core.published[1]["post"] == {"request_id": 78}

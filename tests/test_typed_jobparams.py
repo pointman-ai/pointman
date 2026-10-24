@@ -79,6 +79,8 @@ def test_open_lists_skip_the_unknown():
     got = jobparams.params_pb("rota.status", {"week": 43, "who": ["scene"]})
     assert got.WhichOneof("kind") == "extension"
     assert jobparams.params_dict(got) == {"week": 43, "who": ["scene"]}
+    empty = jobparams.params_pb("rota.status", {})                                  # set even when it's empty
+    assert json_format.MessageToDict(empty) == {"extension": {}} and jobparams.params_dict(empty) == {}
     assert not jobparams.built_in("rota.status") and not jobparams.built_in("extension")
     # a field or a word a later core may send is skipped by a reader
     got = jobparams.params_pb("terminal.drive", {"terminal": "term_1", "op": "scroll", "lines": 5, "colour": "red"})

@@ -150,6 +150,9 @@ pub struct Incoming {
     pub params: Option<Value>,
     #[serde(default)]
     pub machine: Option<String>,
+    // command: when core logged it, in unix seconds
+    #[serde(default)]
+    pub created_at: Option<f64>,
     // command: the member who asked (an agent's share_file is posted as that agent)
     #[serde(default)]
     pub created_by: Option<String>,
@@ -182,6 +185,8 @@ pub struct Command {
     pub kind: String,
     pub params: Value,
     pub machine: Option<String>,
+    /// when core logged it, in unix seconds (core's `created_at`), when core says
+    pub created_at: Option<f64>,
     /// who asked (core's `created_by`, a handle), when core says
     pub created_by: Option<String>,
 }
@@ -322,10 +327,12 @@ mod tests {
     #[test]
     fn incoming_command_and_welcome() {
         let f: Incoming = serde_json::from_str(
-            r#"{"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio"}"#,
+            r#"{"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio",
+                "created_at": 1791040000.25}"#,
         )
         .unwrap();
         assert_eq!((f.id, f.kind.as_deref(), f.machine.as_deref()), (Some(412), Some("node_ping"), Some("studio")));
+        assert_eq!(f.created_at, Some(1791040000.25));
         let f: Incoming =
             serde_json::from_str(r#"{"t": "welcome", "protocol": 1, "core": "0.1.0", "node": "studio", "ping": 20}"#)
                 .unwrap();

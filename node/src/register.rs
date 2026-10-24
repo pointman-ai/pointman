@@ -135,7 +135,14 @@ mod tests {
     }
 
     fn cmd(params: Value) -> Command {
-        Command { id: 7, kind: KIND.into(), params, machine: Some("studio".into()), created_by: Some("james".into()) }
+        Command {
+            id: 7,
+            kind: KIND.into(),
+            params,
+            machine: Some("studio".into()),
+            created_at: None,
+            created_by: Some("james".into()),
+        }
     }
 
     /// James, thread 649 [12181]: any absolute folder, made if it isn't there; a relative one never reaches core.

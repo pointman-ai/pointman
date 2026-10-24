@@ -248,6 +248,7 @@ def _pb(oneof, holder, kind: str, d: dict | None):
         sub.SetInParent()
     elif not built_in(kind):
         out.extension.update(d or {})
+        out.extension.SetInParent()          # set even when empty: {"extension": {}}, as the node reads it
     return out
 
 

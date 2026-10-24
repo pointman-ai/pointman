@@ -27,7 +27,7 @@ use crate::stream::{clean_kinds, Stream};
 use crate::types::pointman::node::v1::{
     SocketCallAnswer, SocketCallRequest, SocketFailure, SocketHandleRequest, SocketNodeExtensionsAnswer,
     SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionPromptRequest, SocketSessionReportRequest,
-    SocketSessionStartRequest, SocketUpdateRequest,
+    SocketSessionStartRequest, SocketUpdateBody, SocketOfferChange,
 };
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
@@ -175,8 +175,8 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     }
     let req = match serde_json::from_str::<Op>(line) {
         Ok(Op { update: Some(_), .. }) => {
-            return match socketwire::read::<SocketUpdateRequest>(line) {
-                Ok(u) => update_line(u, ctx),
+            return match socketwire::read_update(line) {
+                Ok((id, change)) => update_line(id, change, ctx),
                 Err(e) => encode(&Value::Null, 400, None, Some(format!("not a request line: {e}"))),
             }
         }
@@ -243,20 +243,23 @@ impl Call {
 }
 
 /// An `update`: not a call, what the node takes changed (`pointman-node update`), sent to core.
-fn update_line(u: SocketUpdateRequest, ctx: &Ctx) -> String {
-    let id = u.id.as_option().map(socketwire::json_of).unwrap_or_default();
-    let change: OfferChange = match u.update.as_option().map(socketwire::struct_json).map(serde_json::from_value) {
-        Some(Ok(c)) => c,
-        _ => OfferChange::default(),
+fn update_line(id: Value, change: SocketOfferChange, ctx: &Ctx) -> String {
+    let change = OfferChange {
+        kinds: change.kinds.into_option().map(|k| k.kinds),
+        extensions: change
+            .extensions
+            .into_option()
+            .and_then(|e| serde_json::from_value(crate::frames::extensions_out(&e.extensions).into()).ok()),
+        clients: None,
     };
     let (offer, sent) = change_kinds(change, ctx);
     if offer.kinds.iter().any(|k| is_secret_kind(k)) {
         ctx.vault.announce(ctx.stream.clone()); // once: core needs this machine's key before any secret
     }
-    let body = serde_json::to_string(&serde_json::json!({
-        "kinds": offer.kinds, "extensions": offer.extensions, "sent": sent,
-    }))
-    .expect("an offer always encodes");
+    let extensions = crate::frames::offer_of(&serde_json::json!({"extensions": offer.extensions}))
+        .map(|o| o.extensions)
+        .unwrap_or_default();
+    let body = socketwire::update_body(&SocketUpdateBody { kinds: offer.kinds, extensions, sent, ..Default::default() });
     let body = RawValue::from_string(body).expect("an offer is JSON");
     encode(&id, 200, Some(&body), None)
 }

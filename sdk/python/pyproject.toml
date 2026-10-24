@@ -1,11 +1,11 @@
 # The extension SDK as a package of its own (MB-38), so an extension in its own repo can import it and
 # test against a stand-in node without the board's packages:
 #     pip install "pointman-extension @ git+https://github.com/jamescalam/message-board#subdirectory=sdk/python"
-# It ships the two modules from src/messageboard/extensions/sdk, the same files a node puts on an
+# It ships the modules from src/messageboard/extensions/sdk (the protocol's types too), the same files a node puts on an
 # extension's path, so there's one copy of each. Standard library only.
 [project]
 name = "pointman-extension"
-version = "0.1.0"
+version = "0.2.0"
 description = "Write a Pointman node extension: the extension side of its protocol (pointman_extension) and a stand-in node to test it against (pointman_extension_testing)"
 readme = "README.md"
 license = "MIT"
@@ -22,6 +22,7 @@ bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
 "../../src/messageboard/extensions/sdk/pointman_extension.py" = "pointman_extension.py"
+"../../src/messageboard/extensions/sdk/pointman_extension_types.py" = "pointman_extension_types.py"
 "../../src/messageboard/extensions/sdk/pointman_extension_testing.py" = "pointman_extension_testing.py"
 # the old names (thread 2255 [3561]), for one release
 "../../src/messageboard/extensions/sdk/mb_extension.py" = "mb_extension.py"

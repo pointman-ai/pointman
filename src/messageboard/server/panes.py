@@ -88,6 +88,7 @@ MAX_WINDOWS = 8
 MAX_TABS = 20
 APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (resend: all of it again, as a set;
                                                   # get: one of a page's files, answered by a `file` frame)
+MAX_EDITS = 1000                        # a pane's edits in one frame (as a patch's ops)
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
 IMAGE_SIDE = 4096                       # an image block's width and height, in px, at most: what the apps draw
@@ -521,6 +522,64 @@ def _call(value) -> dict | None:
     return {"down": down, "up": up} if down and up else None
 
 
+def typed(blocks: list) -> bool:
+    """A set's blocks as blocks.proto's, in protobuf's JSON (an extension on the typed protocol, TYPES-9), not today's
+    block dicts: none of them says its `type`."""
+    return bool(blocks) and all(isinstance(b, dict) and "type" not in b for b in blocks)
+
+
+def typed_content(content: dict):
+    """A pane's content (blocks.proto's blocks, or a board) as panes.proto's PaneContent, held to its rules; None for
+    one that isn't. A field this core doesn't know is skipped."""
+    import protovalidate
+    from google.protobuf import json_format
+
+    from pointman.v1 import panes_pb2
+
+    try:
+        out = json_format.ParseDict(content, panes_pb2.PaneContent(), ignore_unknown_fields=True)
+        protovalidate.validate(out)
+    except (json_format.ParseError, protovalidate.ValidationError, TypeError, ValueError, AttributeError):
+        return None
+    return out
+
+
+def typed_edits(edits: list) -> list | None:
+    """A pane's edits as panes.proto's PaneEdits, each held to its rules; None if any isn't one."""
+    import protovalidate
+    from google.protobuf import json_format
+
+    from pointman.v1 import panes_pb2
+
+    out = []
+    try:
+        for e in edits:
+            if not isinstance(e, dict):
+                return None
+            # one of a kind this core doesn't know is passed on (lists stay open), but can't apply to its snapshot
+            edit = json_format.ParseDict(e, panes_pb2.PaneEdit(), ignore_unknown_fields=True)
+            protovalidate.validate(edit)
+            out.append(edit)
+    except (json_format.ParseError, protovalidate.ValidationError, TypeError, ValueError, AttributeError):
+        return None
+    return out
+
+
+def edited(content: dict, edits: list) -> dict:
+    """A typed pane's content with its edits applied, all or none (typed/pane_edits.py, as the node and the apps apply
+    them); ValueError if they don't apply."""
+    from google.protobuf import json_format
+
+    from ..typed import pane_edits
+
+    now, changes = typed_content(content), typed_edits(edits)
+    if now is None or changes is None:
+        raise ValueError("not a typed pane's content and edits")
+    new = pane_edits.apply(now, changes)
+    out = json_format.MessageToDict(new)
+    return {"board": out["board"]} if new.HasField("board") else {"blocks": out.get("blocks", [])}
+
+
 def frame(msg: dict, side: str) -> tuple[int, dict] | None:
     """A `pane` or `pane_ctl` frame as core passes it on: only its own fields, checked; None for one that
     isn't well formed, or an op this side doesn't send ("app" or "node")."""
@@ -542,7 +601,15 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH \
                     or fmt == "blocks" and not _images_ok(msg[fmt]):
                 return None                   # blocks: a list of them; a board: its object; never too deep
+            if fmt == "blocks" and typed(msg["blocks"]) and typed_content({"blocks": msg["blocks"]}) is None:
+                return None                   # blocks.proto's, that don't read as them or break their rules
             out[fmt] = msg[fmt]
+        elif op == "edit":                    # a typed pane's changes (panes.proto's PaneEdit; TYPES-9)
+            edits = msg.get("edits")
+            if not isinstance(edits, list) or not 0 < len(edits) <= MAX_EDITS or depth(edits) > MAX_DEPTH \
+                    or typed_edits(edits) is None:
+                return None
+            out["edits"] = edits
         elif op == "patch":
             if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH or not _sizes_ok(msg["patch"]):
                 return None
@@ -866,6 +933,19 @@ class Relay:
                 self._save_soon(p)
             else:                             # a pane that sets often (a clock) is saved by the sweep
                 p.dirty = True
+            return True
+        if out["op"] == "edit":
+            if p.content is None:
+                return False
+            try:
+                p.content = edited(p.content, out["edits"])
+                if len(compact(p.content)) > MAX_CONTENT:
+                    raise ValueError("too big")
+            except ValueError:
+                log.info("pane pane_%d: edits didn't apply to its snapshot; it waits for the next set", p.id)
+                p.content = None          # a set brings it back
+                return True               # the node checked them: the apps may still take them
+            p.dirty, p.as_of = True, db.now()
             return True
         if out["op"] == "patch":
             if p.content is None:

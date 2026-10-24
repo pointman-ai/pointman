@@ -13,27 +13,13 @@
     }
   },
   "result": {
-    "person": "james@example.com",
-    "tools": [
-      {
-        "name": "list_issues"
-      },
-      {
-        "name": "create_issue"
-      }
-    ]
+    "person": "james",
+    "tools": 2
   },
   "typedResult": {
     "oauthCode": {
-      "person": "james@example.com",
-      "tools": [
-        {
-          "name": "list_issues"
-        },
-        {
-          "name": "create_issue"
-        }
-      ]
+      "person": "james",
+      "tools": 2.0
     }
   }
 }

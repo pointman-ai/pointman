@@ -716,6 +716,15 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             title = mention.sub(f"@{new}", r["title"]) if r["title"] else r["title"]
             if body != (r["body"] or "") or title != r["title"]:
                 conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
+        # a post that keeps its blocks as rows (TYPES-13) has its words in its text blocks too
+        for r in conn.execute(f"SELECT id, body FROM post_blocks WHERE family = 'text' AND {db.contains('body')}",
+                              (like,)).fetchall():
+            block = db.loads(r["body"], {})
+            text = block.get("text") or {}
+            words = mention.sub(f"@{new}", text.get("markdown") or "")
+            if words != (text.get("markdown") or ""):
+                text["markdown"] = words
+                conn.execute("UPDATE post_blocks SET body = ? WHERE id = ?", (db.dumps(block), r["id"]))
         conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
         conn.execute("UPDATE agent_sessions SET handle = ? WHERE handle = ?", (new, old))   # its one session
         if woken_on:

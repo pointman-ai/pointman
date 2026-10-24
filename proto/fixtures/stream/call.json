@@ -1,0 +1,79 @@
+{
+ "kind": "call",
+ "frames": [
+  {
+   "name": "a tool call",
+   "from": "node",
+   "today": {
+    "t": "call",
+    "id": 7,
+    "method": "POST",
+    "path": "/mcp",
+    "query": {},
+    "headers": {
+     "accept": "application/json",
+     "authorization": "Bearer s3ss10n",
+     "x-mb-session": "abc"
+    },
+    "body": {
+     "jsonrpc": "2.0",
+     "id": 3,
+     "method": "tools/call",
+     "params": {
+      "name": "whoami",
+      "arguments": {}
+     }
+    }
+   },
+   "typed": {
+    "call": {
+     "id": "7",
+     "method": "POST",
+     "path": "/mcp",
+     "query": {},
+     "headers": {
+      "x-mb-session": "abc",
+      "authorization": "Bearer s3ss10n",
+      "accept": "application/json"
+     },
+     "body": {
+      "id": 3.0,
+      "params": {
+       "arguments": {},
+       "name": "whoami"
+      },
+      "jsonrpc": "2.0",
+      "method": "tools/call"
+     }
+    }
+   }
+  },
+  {
+   "name": "a query, no body",
+   "from": "node",
+   "today": {
+    "t": "call",
+    "id": 8,
+    "method": "GET",
+    "path": "/v1/node/config",
+    "query": {
+     "limit": 50,
+     "machine": "studio"
+    },
+    "headers": {},
+    "body": null
+   },
+   "typed": {
+    "call": {
+     "id": "8",
+     "method": "GET",
+     "path": "/v1/node/config",
+     "query": {
+      "limit": 50.0,
+      "machine": "studio"
+     }
+    }
+   }
+  }
+ ]
+}

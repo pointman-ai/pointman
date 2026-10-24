@@ -23,7 +23,7 @@ import math
 
 from google.protobuf import any_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, ids_pb2
+from pointman.v1 import blocks_pb2, ids_pb2, traces_pb2, waterfall_pb2
 
 from ..server import charts
 from .jsonout import as_json
@@ -38,6 +38,10 @@ FIELD_KINDS = {"text": B.Input.Form.Field.KIND_TEXT, "secret-ref": B.Input.Form.
                "number": B.Input.Form.Field.KIND_NUMBER}
 FIELD_WORDS = {v: k for k, v in FIELD_KINDS.items()}
 VIEWS = ("review", "waterfall", "traces")
+W = waterfall_pb2.WaterfallView
+TOTALS = ("ms", "cost_usd", "tokens", "tokens_cached", "llm_calls", "tool_calls", "errors")
+SPAN_TEXTS = ("detail", "model", "service", "input", "output")
+SPAN_NUMBERS = ("end_ms", "cost_usd", "tokens_in", "tokens_out", "tokens_cached")
 CHANNELS = ("x", "y", "series", "size", "label", "x2", "z")
 
 
@@ -175,8 +179,10 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
         if d.get("lines"):
             raise NoHome("a diff's lines")
         for f in d["files"]:
-            fd = out.code.diff.files.add(path=f["path"], status=f.get("status") or "", patch=f.get("patch") or "",
-                                         additions=f.get("additions") or 0, deletions=f.get("deletions") or 0)
+            fd = out.code.diff.files.add(path=f["path"], status=f.get("status") or "", patch=f.get("patch") or "")
+            for count in ("additions", "deletions"):
+                if f.get(count) is not None:
+                    setattr(fd, count, f[count])
             if f.get("previous_path") is not None:
                 fd.previous_path = f["previous_path"]
     elif kind == "image":
@@ -191,11 +197,75 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
         out.empty.title = d.get("title") or ""
         if d.get("note") is not None:
             out.empty.note = d["note"]
+    elif kind == "waterfall":
+        waterfall_pb(d, out.view.waterfall)
+    elif kind == "traces":
+        traces_pb(d, out.view.traces)
     elif kind in VIEWS:
         getattr(out.view, kind).update({k: v for k, v in d.items() if k not in ("type", "id")})
     else:
         raise NoHome(f"no family for {kind!r} yet")
     return out
+
+
+def thread_pb(n) -> ids_pb2.ThreadId:
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise NoHome("a thread that isn't a thread's number")
+    return ids_pb2.ThreadId(value=f"thr_{n}")
+
+
+def totals_pb(d: dict, out: waterfall_pb2.WaterfallView.Totals) -> None:
+    for k, v in d.items():
+        if k not in TOTALS or not number(v):
+            raise NoHome(f"totals' {k}")
+        setattr(out, k, v if k == "cost_usd" else int(v))
+
+
+def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
+    """A waterfall block (docs/dev/panes.md) as its view: its thread a ThreadId, its agents' handles MemberRefs."""
+    out.title = text_of(d.get("title"), "a waterfall's title")
+    out.state = W.State.Value("STATE_" + text_of(d.get("state"), "a waterfall's state").upper())
+    if d.get("started") is not None:
+        out.started.CopyFrom(stamp(d["started"]))
+    totals_pb(d.get("totals") or {}, out.totals)
+    out.compact = bool(d.get("compact"))
+    if d.get("thread") is not None:
+        out.thread.CopyFrom(thread_pb(d["thread"]))
+    if d.get("machine") is not None:
+        out.machine.value = text_of(d["machine"], "a waterfall's machine")
+    for x in d.get("spans") or []:
+        sp = out.spans.add(id=text_of(x.get("id"), "a span's id"), name=text_of(x.get("name"), "a span's name"),
+                           start_ms=int(x["start_ms"]))
+        sp.kind = W.Span.Kind.Value("KIND_" + text_of(x.get("kind"), "a span's kind").upper())
+        sp.state = W.Span.State.Value("STATE_" + text_of(x.get("state"), "a span's state").upper())
+        if x.get("parent") is not None:
+            sp.parent = text_of(x["parent"], "a span's parent")
+        if x.get("agent") is not None:
+            sp.agent.handle = text_of(x["agent"], "a span's agent")
+        for k in SPAN_TEXTS:
+            if x.get(k) is not None:
+                setattr(sp, k, text_of(x[k], f"a span's {k}"))
+        for k in SPAN_NUMBERS:
+            if x.get(k) is not None:
+                setattr(sp, k, x[k] if k == "cost_usd" else int(x[k]))
+
+
+def traces_pb(d: dict, out: traces_pb2.TracesView) -> None:
+    """A traces block (docs/dev/panes.md) as its view."""
+    out.days, out.more, out.loading = int(d.get("days") or 0), bool(d.get("more")), bool(d.get("loading"))
+    for r in d.get("items") or []:
+        row = out.items.add(id=text_of(r.get("id"), "a row's id"), title=r.get("title") or "")
+        row.thread.CopyFrom(thread_pb(r.get("thread")))
+        row.state = W.State.Value("STATE_" + text_of(r.get("state"), "a row's state").upper())
+        if r.get("start") is not None:
+            row.start.CopyFrom(stamp(r["start"]))
+        if r.get("end") is not None:
+            row.end.CopyFrom(stamp(r["end"]))
+        for a in r.get("agents") or []:
+            row.agents.add(handle=text_of(a, "an agent"))
+        for m in r.get("machines") or []:
+            row.machines.add(value=text_of(m, "a machine"))
+        totals_pb(r.get("totals") or {}, row.totals)
 
 
 def button_pb(b: dict) -> blocks_pb2.Input.Actions.Button:
@@ -405,7 +475,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "code":
         put("diff", files=[{k: v for k, v in {
             "path": f.path, "previous_path": f.previous_path if f.HasField("previous_path") else None,
-            "status": f.status or None, "additions": f.additions or None, "deletions": f.deletions or None,
+            "status": f.status or None, "additions": f.additions if f.HasField("additions") else None,
+            "deletions": f.deletions if f.HasField("deletions") else None,
             "patch": f.patch or None}.items() if v is not None} for f in b.code.diff.files])
     elif family == "files":
         if len(b.files.files) != 1:
@@ -417,10 +488,56 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
         put("empty", title=b.empty.title or None, note=b.empty.note if b.empty.HasField("note") else None)
     elif family == "view":
         kind = b.view.WhichOneof("kind")
-        put(kind, **plain(getattr(b.view, kind)))
+        if kind == "waterfall":
+            put(kind, **waterfall_dict(b.view.waterfall))
+        elif kind == "traces":
+            put(kind, **traces_dict(b.view.traces))
+        else:
+            put(kind, **plain(getattr(b.view, kind)))
     else:
         raise NoHome(f"no block in today's blocks for {family}")
     return out
+
+
+def totals_dict(t: waterfall_pb2.WaterfallView.Totals) -> dict:
+    return {k: getattr(t, k) for k in TOTALS}
+
+
+def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
+    out = {"title": v.title, "state": word(W.State, v.state, "STATE_"), "totals": totals_dict(v.totals)}
+    if v.HasField("started"):
+        out["started"] = v.started.ToJsonString()
+    if v.compact:
+        out["compact"] = True
+    if v.HasField("thread"):
+        out["thread"] = int(v.thread.value.removeprefix("thr_"))
+    if v.HasField("machine"):
+        out["machine"] = v.machine.value
+    spans = []
+    for sp in v.spans:
+        x = {"id": sp.id, "parent": sp.parent if sp.HasField("parent") else None,
+             "kind": word(W.Span.Kind, sp.kind, "KIND_"), "name": sp.name, "start_ms": sp.start_ms,
+             "state": word(W.Span.State, sp.state, "STATE_")}
+        if sp.HasField("agent"):
+            x["agent"] = sp.agent.handle
+        for k in SPAN_TEXTS + SPAN_NUMBERS:
+            if sp.HasField(k):
+                x[k] = getattr(sp, k)
+        spans.append(x)
+    out["spans"] = spans
+    return out
+
+
+def traces_dict(v: traces_pb2.TracesView) -> dict:
+    items = []
+    for r in v.items:
+        items.append({"id": r.id, "thread": int(r.thread.value.removeprefix("thr_")), "title": r.title,
+                      "state": word(W.State, r.state, "STATE_"),
+                      "start": r.start.ToJsonString() if r.HasField("start") else None,
+                      "end": r.end.ToJsonString() if r.HasField("end") else None,
+                      "agents": [a.handle for a in r.agents], "machines": [m.value for m in r.machines],
+                      "totals": totals_dict(r.totals)})
+    return {"days": v.days, "more": v.more, "loading": v.loading, "items": items}
 
 
 def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:

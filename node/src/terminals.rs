@@ -354,6 +354,7 @@ pub fn valid_terminal_id(id: &str) -> bool {
 }
 
 /// A `terminal.open`'s params as today's JSON has them: read through its message, then checked field by field.
+#[cfg(test)]
 pub fn parse_open(p: &Value) -> Result<Open, String> {
     open_of(&jobparams::params(p)?)
 }

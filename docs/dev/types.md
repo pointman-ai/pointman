@@ -396,6 +396,8 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 | `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
 | Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
 | `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
+| Drawn blocks | an Ask (a decision, question, permission request or secret request), a Spawn card and an ExtensionAnswer: their row keeps its id, place and which record it follows (`{"ask":{"choice":{}}}`), and each read fills it in from that record |
+| Their records | `meta.decision`, `questions`, `permission_requests`, `meta.secret_request`, `meta.spawn` and `meta.extension`, where they are today, staying at the switch: they're records, not display blocks |
 
 - **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
   takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ. A
@@ -417,9 +419,35 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **Two changes at once** can't lose one: each reads the post's blocks inside the write transaction that saves them
   (`blockrows.change`), and those run one at a time.
 - **UpdateBlock** replaces the block; a layout or custom block sent with no children keeps the ones it has.
-- **At the switch:** every post moves in, its text becoming its first text block, its files a files block and each
-  of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
-  Then the meta's blocks are dropped.
+- **One rule per block** (shipwright, 5918 [19928]): stored whole, or drawn from a record, never both. Drawn: Ask,
+  Spawn and ExtensionAnswer (`blockrows.DRAWN`), whose state changes after posting through their own calls
+  (DecisionService, a question's answer, a permission's approval, a stored secret, the agent's spawn, the command's
+  job and TapAction). Every other family is stored whole.
+- **A drawn block is core's:** CreatePost and CreateBlock refuse one, UpdateBlock and DeleteBlock refuse to change or
+  drop one (422: "a decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
+  it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
+- **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
+  question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
+  answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
+- **At the switch:** every post moves in (`blockrows.move_in`, `move_all`), tested first on a copy of production's
+  posts with `move_all(c)`, a dry run that counts. Then the meta's display blocks are dropped, and only those.
+  - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their
+    families through typed/blocks.py's `block_pb`, its decision or secret request an Ask after them, and its files a
+    files block, last, pinned versions kept: the order the apps draw them in.
+  - An extension's answer (`blocks_version` 1): its text, chart and actions blocks, the actions kept whole as Custom
+    (a button runs one of its commands, which no family holds). Its words go first only when its text blocks don't
+    say them. Then its ExtensionAnswer (running, done or failed, its problems, who tapped), drawn from
+    `meta.extension`.
+  - A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
+    its writers keep in the body (a spawn's follow its state). A change through /next leaves that body as it is.
+  - A block `block_pb` can't hold is kept whole as Custom; `move_all` lists each with why. Its body stays as it was:
+    `move_all` lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
+    summary beside its text blocks).
+  - A post that has rows is skipped, so it can run again; a deleted post isn't moved.
+- **Writers to move at the switch:** these change a post after it's posted, and must rewrite its stored rows then:
+  `board.update_chart` (its chart and caption), `ext_commands.on_done` (an answer's blocks and words), a sync's
+  update (`board.py`: its files and words), and a rename (`board.py`: `@old` in every body, already a gap for posts
+  made through /next).
 
 ## Events (TYPES-6)
 
@@ -440,6 +468,90 @@ PostActivity, Task, Member, Run…), with the summaries of what they link in the
   The stream's `event` frame carries the same Event (stream.proto's EventFrame), made by the same `event_pb`.
 - **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
   a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
+
+## The stream's frames (TYPES-6)
+
+Every frame on the stream (stream.md) is one `Frame` (stream.proto): a oneof of its 17 kinds, `hello` and `welcome`
+each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `term_ctl`, 11 for `pane_ctl`, 5 for
+`pane`. A reader skips a kind or an op it doesn't know (none of the oneof's fields set).
+
+| On the wire | Today | Typed |
+|---|---|---|
+| The kind | `"t": "term_ctl"` | the member that's set: `termCtl` |
+| An op | `"op": "resize", "cols": 100` | `"resize": {"cols": 100}` |
+| A node's or an app's hello | told apart by `kind: "app"` | `nodeHello` or `appHello` |
+| A command's id | `412` | a JobId, `{"value": "job_412"}` |
+| Times | unix seconds (`created_at`, a driver's `until`) | Timestamps |
+| welcome's `ping`, `pane_resume`, `term_resume` | seconds | Durations (`"20s"`) |
+| A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
+| A page file's `last` | `true` when missing | `more`, so the default is the last part |
+
+- **Beside today's:** core's typed/stream.py and the node's frames.rs read today's frames as Frames and write them
+  back, the same as they came. proto/fixtures/stream/ holds 63 frames, one file per kind, which both sides' tests read
+  both ways. The node types proto.rs's Hello, Update, Call, Incoming and Command too.
+- **Live:** with `MB_STREAM_TYPED=<file>`, core makes every frame it sends or takes through the classes as well, and
+  notes in that file whether it came back the same and what the rules found. Sent frames must come back exactly; taken
+  ones as core reads them (an app's call leaves out `query` and `headers`, which core reads as empty). It never
+  touches the wire.
+- **Free-form on purpose:** a call's and a reply's body and query (another API's own JSON), a board, a patch's values,
+  a pane input's fields and an extension's target. Their whole numbers come back as integers today; stock protobuf
+  writers make them doubles (an MCP request's `"id": 3` is written `3.0` by Python and by buffa), so the switch needs
+  a decision there.
+- **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
+  TYPES-9), beside today's JSON Patch (`patch`) until the switch. Core's relay takes a typed `set` and `edit` from a
+  node on the typed protocol, checked as those messages, passes them on as they are, and keeps the snapshot with the
+  edits applied all or none (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't
+  know is passed on, but leaves no snapshot until the next `set`. A `set` of today's block dicts is read one way.
+- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs).
+
+**What the apps need (TYPES-11, loupe):**
+
+1. **Codable types for Frame.** Frames aren't calls, so they aren't in /next/openapi.json. Adding stream.proto's
+   messages to its `components` lets the same generator make them (the inventory's trial: frame schemas alone gave
+   Codable structs). That's a change in typed/openapi.py.
+2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
+   PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
+   the app reads `event` and `gap`.
+3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under
+   it (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); ids are `{"value": …}`; a `seq`, `req` or
+   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`.
+4. **Open lists:** decode a frame whose kind or op it doesn't know to nothing, and skip it.
+5. **Tests:** proto/fixtures/stream/ both ways, as core and the node read them: `from: app` cases are what an app
+   sends, the rest what it may get.
+
+## Extensions' protocol (TYPES-9)
+
+The node ⇄ extension protocol (extensions.md, "Running an extension") is `proto/pointman/extension/v1/protocol.proto`,
+a package of its own: it isn't the web API, so the doors serve `pointman.v1` only (shipwright, 5918 [19936]). It
+stays JSON-RPC 2.0 over the extension's stdio, one object a line; from the switch each method's params and answer are
+its messages in protobuf's standard JSON, and `initialize` says protocol 2.
+
+- **58 methods,** in two services: `ExtensionProcessService` (the extension answers: 20 requests, 8 notifications) and
+  `ExtensionHostService` (the node answers: 16 requests, 14 notifications). The inventory's 42 missed
+  credentials.code and .wait, mcp.*, the call and live-session methods and pane.viewers. `settings.changed` is gone:
+  the node never sent it (a settings change restarts the extension).
+- **Names by rule:** an rpc's JSON-RPC method is its first word, a dot, and the rest in snake case (PaneOpen is
+  `pane.open`). An rpc that returns `google.protobuf.Empty` is a notification (buf.yaml lets this file do that).
+- **Ids:** a live session and an agent's run are RunIds, a person or agent a MemberRef (by handle), a pane a PaneId, a
+  sign-in a SignInId. A command's id is the node's own (`CommandId`: req-412, local-…), also its work folder's name.
+- **Free-form on purpose:** an extension's own data (settings, a command's params and result, events, checkpoints, MCP
+  tools and results, a board's items) stays Struct or Value: its manifest defines it.
+- **Panes:** content is `PaneContent` (`repeated Block`, or a board's Struct), and `pane.patch`'s JSON Patch is
+  replaced by `pane.edit`: a list of `PaneEdit`s, each a block by its name (insert, replace, remove, move, as
+  BlockService does a post's) or a block's items by their ids (a list's or timeline's items, a table's rows, a
+  waterfall's spans, a traces block's rows, a board's items). Both live in panes.proto, so the stream's pane frame
+  carries them as they are (typesstream keeps today's `patch` beside `edit` until the switch, [19939]). On one real
+  run's waterfall (run 6296, 797 spans, 124 ticks) a tick's edits were 555 B at the median against today's 410 B
+  patch, and 89,738 B for the whole block.
+- **Views:** a waterfall and a traces block are typed (waterfall.proto, traces.proto); a review is still a Struct.
+  A waterfall says its `machine`, as trace sends it, so a pane on every machine merges them (EXT-65).
+- **Health:** an extension's health.check answers core's own `Health.Part`s. Its `person` is a MemberRef, so an
+  extension names a sign-in's person by handle and core answers with their id.
+- **Fixtures:** proto/fixtures/extension/<method>.json, one per method, its params and answer in standard JSON. Core's
+  tests (tests/test_extension_protocol.py), the node's and both SDKs' read the same files.
+- **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it
+  gets stdlib types generated from the descriptors; the Rust SDK (pointman-extension, public) gets buffa's types from
+  a copy of the descriptor set. Each extension repo moves on a `types` branch, released at the switch.
 
 ## Later
 
