@@ -38,9 +38,6 @@ def test_usage_and_the_telemetry_board_through_the_typed_routes(env):  # noqa: F
     titles = {ch["title"] for ch in u["charts"]}
     assert {"Tokens", "Output tokens by agent"} <= titles
     assert all(ch["palette"].startswith("PALETTE_") for ch in u["charts"])                   # charts, typed
-    # the same numbers through today's /v1
-    v1 = c.get("/v1/workspaces/ws_1/usage", headers=james, params={"days": 1, "tz": 480}).json()
-    assert v1["tokens"]["total"]["output"] == 500 and len(v1["charts"]) == len(u["charts"])
 
     r = c.get(f"{NEXT}/telemetry", headers=james, params={"days": 7})
     assert r.status_code == 200, r.text
@@ -105,5 +102,5 @@ def test_what_the_typed_usage_routes_refuse(env):  # noqa: F811
                                 (f"{NEXT}/usage", {"tz": 900}, "tz"), (f"{NEXT}/telemetry", {"days": 100}, "days")):
         r = c.get(path, headers=james, params=params)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (path, r.text)
-    assert c.get(f"{NEXT}/usage", headers=env["mac"]).status_code == 403                  # people and agents
-    assert c.get(f"{NEXT}/usage", headers=env["scene"]).status_code == 200
+    for who in (env["scene"], env["mac"]):                         # people, agents and nodes (a node's read, 294a09cb)
+        assert c.get(f"{NEXT}/usage", headers=who).status_code == 200

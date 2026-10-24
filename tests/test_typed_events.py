@@ -84,10 +84,8 @@ def test_posts_and_threads(env):  # noqa: F811
     # read in another app: the reader's own, with what they've read up to
     ok(c.patch(f"{NEXT}/threads/{thr['id']['value']}/readState", headers=editor, json={}))
     read = of(since(c, editor, later["next"]), "threadRead")
-    v1 = [e for e in ok(c.get("/v1/workspaces/ws_1/events", params={"after": later["next"]["value"]}, headers=editor))[
-        "items"] if e["type"] == "thread.read"]
-    assert read and read[-1]["thread"] == thr["id"] and read[-1]["threadRead"]["readThrough"]["value"] == v1[-1][
-        "read_through"]
+    theirs = ok(c.get(f"{NEXT}/threads/{thr['id']['value']}", headers=editor))["thread"]
+    assert read and read[-1]["thread"] == thr["id"] and read[-1]["threadRead"]["readThrough"] == theirs["readThrough"]
     assert "counts" in read[-1]["threadRead"] and read[-1]["threadRead"]["counts"].get("unread", 0) == 0   # (0s left out)
     assert not of(since(c, james, later["next"]), "threadRead")
     # caught up: nothing new, and the cursor holds
@@ -222,7 +220,7 @@ def test_members_joining_and_changing(env):  # noqa: F811
     [joined] = of(page, "memberCreated")
     olive = joined["memberCreated"]["member"]
     assert olive["handle"] == "olive" and olive["kind"] == "KIND_PERSON" and joined["memberCreated"]["id"] == olive["id"]
-    assert ok(c.patch("/v1/me", json={"name": "James B", "description": "Makes things"}, headers=james))
+    ok(c.patch("/v1/me", headers=james, json={"changes": {"name": "James B", "description": "Makes things"}}))
     changed = of(since(c, editor, page["next"]), "memberUpdated")
     assert changed and {e["memberUpdated"]["member"]["handle"] for e in changed} == {"james"}
     assert changed[-1]["memberUpdated"]["member"]["name"] == "James B"
@@ -247,14 +245,13 @@ def test_question_and_permission_cards(core):  # noqa: F811
     assert q["questionUpdated"]["question"]["state"] == "STATE_GONE"
     assert q["questionUpdated"]["question"]["kind"] == "KIND_PERMISSION"
     # a permission card declined: its post, and the request as it is now
-    perm = ask_permission(core).json()
-    r = c.post(f"/v1/workspaces/ws_1/permissions/{perm['id']}/decline", headers=james)
-    assert r.status_code == 200, r.text
+    perm = ok(ask_permission(core), 201)["permission"]
+    ok(c.post(f"{NEXT}/permissions/{perm['id']['value']}:decline", headers=james, json={}))
     later = since(c, james, page["next"])
     [p] = of(later, "permissionUpdated")
     assert p["thread"]["value"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["value"].startswith("mem_")
     got = p["permissionUpdated"]["permission"]
-    assert got["id"] == {"value": perm["id"]} and got["rule"] == perm["rule"] and got["machine"] == {"value": "studio"}
+    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == {"value": "studio"}
     assert got["state"] == "STATE_DECLINED" and got["decidedBy"]["value"].startswith("mem_")
     assert "james" in {m["handle"] for m in later["linked"]["members"]}
     # a card in a channel: everyone there hears it
@@ -295,11 +292,12 @@ def test_following_on_skipping_and_waiting(env):  # noqa: F811
     timer.join()
     assert of(live, "postCreated")[0]["postCreated"]["post"]["blocks"][0]["text"]["markdown"] == "live"
     assert time.monotonic() - began < 5
-    # what it refuses: a bad cursor, a wait past 55 seconds, a limit past 500; and a node doesn't follow events here
+    # what it refuses: a bad cursor, a wait past 55 seconds, a limit past 500. A node follows events as an agent
+    # does, as MB-549 gave it on /v1 (test_node_reads checks what it sees)
     assert c.get(f"{NEXT}/events", params={"after": "post_1"}, headers=james).status_code == 422
     assert c.get(f"{NEXT}/events", params={"wait": "56s"}, headers=james).status_code == 422
     assert c.get(f"{NEXT}/events", params={"limit": 501}, headers=james).status_code == 422
-    assert c.get(f"{NEXT}/events", headers=env["mac"]).status_code == 403
+    assert c.get(f"{NEXT}/events", headers=env["mac"]).status_code == 200
     # far behind, or past what the log keeps: a gap, so the app reloads, then follows on from `next`
     conn = db.connect(env["data"] / "board.db")
     try:

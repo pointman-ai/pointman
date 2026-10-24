@@ -491,9 +491,8 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
   sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
   rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
-  (`blockrows.unfiled`). A words edit from outside the blocks (`board.edit`: /v1's and /api's edits, until the REST
-  cutover) becomes the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes
-  through them.
+  (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes
+  the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes through them.
 - **A chart redrawn alone isn't an edit** through BlockService either: a change to chart blocks and nothing else moves
   the post's updated time (open apps reload it) without an edited mark or notice. A chart that doesn't check is a 422
   saying where, as post_blocks says it (`blocks[1].spec.encoding.x: CHART_…: …`).
