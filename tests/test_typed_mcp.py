@@ -239,3 +239,12 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
         assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
     finally:
         conn.close()
+
+
+def test_a_command_that_waits_on_the_loop_runs_through_its_tool(env):  # noqa: F811
+    """A sync call runs in a worker thread, as typed/routes.py runs it (shipwright, thread 20439 [20921]), so
+    run_command's verbs whose call is async (TakeInbox) wait on the event loop from there, as POST …/commands/run's
+    do, and nothing holds up the loop meanwhile."""
+    c, scene = env["client"], env["scene"]
+    text, err = call(c, scene, "run_command", command="inbox", args="take")
+    assert not err and "```json" in text and "not from here" not in text, text

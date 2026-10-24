@@ -18,6 +18,7 @@ import re
 from types import SimpleNamespace
 from typing import Annotated, Any, Callable, Literal
 
+import anyio
 import protovalidate
 from google.protobuf import json_format
 from mcp.server.mcpserver import Context
@@ -218,7 +219,8 @@ def touched(req, out) -> int | None:
     """The post or thread a call answered with or was about: core's number of it."""
     for msg, fields in ((out, ("post", "reply", "thread")), (req, ("post", "thread", "decision"))):
         for f in fields:
-            if f in msg.DESCRIPTOR.fields_by_name and msg.HasField(f):
+            fd = msg.DESCRIPTOR.fields_by_name.get(f)
+            if fd is not None and fd.message_type is not None and msg.HasField(f):   # (a message: a post, its id)
                 held = getattr(msg, f)
                 text = held.id.value if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
                 number = text.rsplit("_", 1)[-1]
@@ -318,9 +320,15 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
             try:
-                out = impl(req, Call(http_request(context, core), conn, w, p))
-                if inspect.isawaitable(out):   # (a long poll)
-                    out = await out
+                x = Call(http_request(context, core), conn, w, p)
+                if inspect.iscoroutinefunction(impl):   # an async implementation (a long poll), on the event loop
+                    out = await impl(req, x)
+                else:
+                    # a sync one in a worker thread, as typed/routes.py runs it: its reads never hold up the loop, and
+                    # one that waits on the loop can (RunCommand's /config update: shipwright, thread 20439 [20921])
+                    out = await anyio.to_thread.run_sync(impl, req, x)
+                    if inspect.isawaitable(out):
+                        out = await out
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
