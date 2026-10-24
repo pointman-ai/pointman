@@ -26,8 +26,10 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+
+use crate::socketwire;
+use crate::types::pointman::node::v1::SocketSessionReportRequest;
 
 /// The events hooked, in the order Claude Code meets them.
 pub const EVENTS: [&str; 9] = [
@@ -56,46 +58,7 @@ const MAX_STDIN: u64 = 64 << 20;
 const MAX_TEXT: usize = 500;
 
 /// What a hook sends the node: what Claude Code said, cut to what the node uses.
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
-pub struct Report {
-    pub event: String,
-    pub session_id: String,
-    /// When the hook started, in unix nanoseconds: reports are applied in this order.
-    pub seq: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    /// SessionStart's `source`: startup, resume, clear, compact, fork.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    /// SessionEnd's `reason`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Notification's `notification_type`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notification: Option<String>,
-    /// Notification's `message`, Claude Code's own words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    /// StopFailure's `error`: rate_limit, authentication_failed, billing_error, …
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    /// StopFailure's `error_details`, else the error as Claude Code showed it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_text: Option<String>,
-    /// The tool's name (PermissionRequest, PostToolUse).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool: Option<String>,
-    /// A subagent's `agent_id`, when the event is from one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subagent: Option<String>,
-    /// The node's own pane the session runs in, its keeper (`POINTMAN_PANE`, sessions.rs): one of the node's
-    /// resident sessions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane: Option<String>,
-    /// Claude Code's process.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pid: Option<u32>,
-}
+pub use crate::types::pointman::node::v1::SocketHookReport as Report;
 
 /// One line of text: control characters gone, runs of spaces as one, at most `max` characters.
 pub fn one_line(s: &str, max: usize) -> String {
@@ -134,6 +97,7 @@ pub fn report_of(event: &str, input: &Value, var: &dyn Fn(&str) -> Option<String
         subagent: text_field(input, "agent_id", 128),
         pane: var("POINTMAN_PANE").filter(|p| !p.is_empty()).map(|p| one_line(&p, 64)),
         pid: None,
+        ..Default::default()
     })
 }
 
@@ -232,7 +196,8 @@ pub fn run(event: &str, socket: &Path) -> i32 {
     let from_env = |k: &str| std::env::var(k).ok();
     let Some(mut report) = report_of(event, &input, &from_env, seq) else { return 0 };
     report.pid = claude_pid();
-    let line = json!({"id": 1, "op": "session.report", "report": report}).to_string();
+    let report = SocketSessionReportRequest { report: Some(report).into(), ..Default::default() };
+    let line = socketwire::request(Some("session.report"), Some(&json!(1)), &report).to_json();
     if let Err(e) = send(socket, &line, deadline) {
         // the node isn't there (or is slow): nothing for Claude Code to see, only a note for whoever looks
         if std::env::var_os("POINTMAN_HOOK_DEBUG").is_some() {

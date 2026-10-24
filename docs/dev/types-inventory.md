@@ -90,17 +90,22 @@ Core never sees these frames. It only relays where a path is (`direct: {port, ad
 
 ## 5. Node socket and CLI
 
-| Kind | Ops | Typed? |
-|---|---|---|
-| Call line | `{id, headers, body}` → `call` to `/mcp` | `LocalRequest`/`LocalReply` (serde) |
-| Update line | `{id, update: {kinds, extensions}}` | `OfferChange` (serde) |
-| Node | node.health, node.extensions, node.fix, node.gc | `Value` |
-| Sessions | session.list, .start, .stop, .status, .prompt, session.report | one flattened `sessions::Request`; `hooks::Report` |
-| Agents | agent.move.check, agent.move, .status, .cancel, agent.restart, .status, .cancel | `Value` |
-| Extensions | ext.call, ext.wait | `Value` |
-| Approvals | person.ask, person.call | `Value` |
+Typed in proto/pointman/node/v1/node_socket.proto (TYPES-10, package `pointman.node.v1`, not the API's): the 21 ops and
+the 2 lines are messages, which the node and the CLI (one crate) both use as generated Rust types.
 
-The CLI is in the node's crate, so the two could share types at compile time. Today the CLI writes `json!` and the node reads `Value`: that's how [34e071f4](https://github.com/pointman-ai/pointman/commit/34e071f40beab3f9d167e0b336b2cc6cd947a3fb) happened.
+| Kind | Ops | Typed by |
+|---|---|---|
+| Call line | `{id, headers, body}` → `call` to `/mcp` | `SocketCallRequest`, `SocketCallAnswer` |
+| Update line | `{id, update: {kinds, extensions}}` | `SocketUpdateRequest` (`update` is the stream's offer: `Struct` until stream.proto's is merged), `SocketCallAnswer` |
+| Node | node.health, node.extensions, node.fix, node.gc | `SocketNodeHealthAnswer`, `SocketNodeExtensionsAnswer`, `SocketNodeFix*`, `SocketNodeGc*` |
+| Sessions | session.list, .start, .stop, .status, .prompt, session.report | `SocketSession*`, `SocketHandleRequest`, `SocketHookReport` |
+| Agents | agent.move.check, agent.move, .status, .cancel, agent.restart, .status, .cancel | `SocketAgentMove*`, `SocketAgentRestart*` |
+| Extensions | ext.call, ext.wait | `SocketExtCall*`, `SocketExtWait*` |
+| Approvals | person.ask, person.call | `SocketPersonAsk*`, `SocketPersonCall*` |
+
+Until the switch the socket's JSON is what it was (snake_case, every field of an answer written, 64-bit numbers as
+numbers): node/src/socketwire.rs writes and reads the messages that way, and its tests hold every op's line to the
+`json!` it replaced. At the switch the socket takes standard JSON and socketwire.rs goes.
 
 ## Field drift live today
 

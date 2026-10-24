@@ -31,6 +31,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/me/apps`.
     /// - Remark: Generated from `#/paths//v1/me/apps/get(listApps)`.
     func listApps(_ input: Operations.ListApps.Input) async throws -> Operations.ListApps.Output
+    /// A new device signs in, with no token yet: it trades a pairing code from one of your devices, or a sign-in grant from api.pointman.ai, for its own app's token. Wrong codes and bad grants count against its address.
+    ///
+    /// - Remark: HTTP `POST /v1/me/apps`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/post(createApp)`.
+    func createApp(_ input: Operations.CreateApp.Input) async throws -> Operations.CreateApp.Output
     /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
     ///
     /// - Remark: HTTP `DELETE /v1/me/apps/{app}`.
@@ -1358,6 +1363,19 @@ extension APIProtocol {
         try await listApps(Operations.ListApps.Input(
             query: query,
             headers: headers
+        ))
+    }
+    /// A new device signs in, with no token yet: it trades a pairing code from one of your devices, or a sign-in grant from api.pointman.ai, for its own app's token. Wrong codes and bad grants count against its address.
+    ///
+    /// - Remark: HTTP `POST /v1/me/apps`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/post(createApp)`.
+    internal func createApp(
+        headers: Operations.CreateApp.Input.Headers = .init(),
+        body: Operations.CreateApp.Input.Body
+    ) async throws -> Operations.CreateApp.Output {
+        try await createApp(Operations.CreateApp.Input(
+            headers: headers,
+            body: body
         ))
     }
     /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.

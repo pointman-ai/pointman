@@ -290,7 +290,7 @@ final class ReadCore: ClientTransport, @unchecked Sendable {
 
     var reads: [Sent] { lock.withLock { log.filter { $0.path.hasSuffix("/readState") } } }
     /// the Needs-you acts: a post's clear, a record's dismiss or acknowledge (seen)
-    var dones: [Sent] { lock.withLock { log.filter { Self.acts.contains { act in $0.path.hasSuffix(act) } } } }
+    var dones: [Sent] { lock.withLock { log.filter { sent in Self.acts.contains { sent.path.hasSuffix($0) } } } }
     private static let acts = ["/needsYou:clear", "/needRecords:dismiss", "/needRecords:acknowledge"]
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {

@@ -1,4 +1,5 @@
 import Foundation
+@testable import MessageBoard
 
 /// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's /next writes it. camelCase
 /// keys, each id its own message (`{"value": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each

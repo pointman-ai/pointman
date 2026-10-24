@@ -25,10 +25,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::{json, Value};
 use tracing::{debug, info, warn};
 
 use crate::hooks::Report;
+use crate::types::pointman::node::v1::SocketSessionReportAnswer;
 use crate::needlink::{clean, NeedRecord, NeedSet, NeedSink};
 use crate::sessions::State;
 
@@ -308,7 +310,7 @@ impl Status {
     }
 
     /// One hook's report (`session.report` on the socket).
-    pub fn report(&self, r: Report) -> Result<Value, String> {
+    pub fn report(&self, r: Report) -> Result<SocketSessionReportAnswer, String> {
         if r.session_id.is_empty() || r.event.is_empty() {
             return Err("report: an event and a session id".into());
         }
@@ -324,7 +326,7 @@ impl Status {
             (fx, applied)
         };
         self.effects(fx);
-        Ok(json!({"ok": true, "applied": applied}))
+        Ok(SocketSessionReportAnswer { ok: true, applied, ..Default::default() })
     }
 
     fn apply(&self, g: &mut Inner, r: &Report, fx: &mut Effects) -> bool {
@@ -774,7 +776,7 @@ mod tests {
         }
 
         /// A hook's report, from a session in one of the node's panes (its keeper: sessions.rs), or in none.
-        fn hook(&mut self, session: &str, pane: &str, event: &str, more: Value) -> Value {
+        fn hook(&mut self, session: &str, pane: &str, event: &str, more: Value) -> SocketSessionReportAnswer {
             self.seq = (self.seq + 1).max(now_nanos()); // as a hook's: when it started
             let mut v = json!({"event": event, "session_id": session, "seq": self.seq});
             if !pane.is_empty() {
@@ -786,7 +788,7 @@ mod tests {
             self.status.report(serde_json::from_value(v).unwrap()).unwrap()
         }
 
-        fn agent(&mut self, session: &str, event: &str, more: Value) -> Value {
+        fn agent(&mut self, session: &str, event: &str, more: Value) -> SocketSessionReportAnswer {
             self.hook(session, "w1:p1", event, more)
         }
     }
@@ -936,7 +938,7 @@ mod tests {
         let late = serde_json::from_value(json!({"event": "Notification", "session_id": "s1", "seq": 5,
             "notification": "permission_prompt", "pane": "w1:p1"}))
         .unwrap();
-        assert_eq!(t.status.report(late).unwrap()["applied"], false);
+        assert!(!t.status.report(late).unwrap().applied);
         assert!(t.needs.keys().is_empty());
     }
 
@@ -1096,7 +1098,7 @@ mod tests {
         again.set_needs(needs.clone());
         assert_eq!(needs.keys(), vec!["sessions/loupe/permission"]);
         // and the next report goes on from there (an older one is still dropped)
-        assert_eq!(again.report(report("Stop", 1, json!({}))).unwrap()["applied"], false);
+        assert!(!again.report(report("Stop", 1, json!({}))).unwrap().applied);
         again.report(report("Stop", 3, json!({}))).unwrap();
         assert!(needs.keys().is_empty());
         std::fs::remove_dir_all(dir).ok();

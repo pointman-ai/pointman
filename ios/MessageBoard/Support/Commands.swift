@@ -68,32 +68,40 @@ struct CommandSuggestions: View {
         }
     }
 
-    /// /secrets, in core's menu's place. `add NAME` is the vault's form (Support/Secrets.swift), so a value is never
-    /// posted, only its pointer; `get NAME` posts the pointer of one stored already, the chip a tap reveals and copies
-    /// (thread 649 [15747]); `list`, `remove NAME` and `allow|disallow NAME @who` run in core (private: for you
-    /// only, but allow and disallow post their note in the thread; MB-243). The names come from the vault; who, for
-    /// allow, the people and agents who don't have it yet (most recently seen first), and for disallow, those who do.
+    /// /secrets, in core's menu's place, as TYPES-8's commands have it (docs/dev/commands.json). `add NAME` is the vault's
+    /// form (Support/Secrets.swift), so a value is never posted, only its pointer; `share NAME` posts the pointer of one
+    /// stored already, the chip a tap reveals and copies (thread 649 [15747]); `list`, `get`, `update`, `revoke` and
+    /// `reveal` are the typed calls, run for you only. The names come from the vault; for update's `--access-add`, the
+    /// people and agents who don't have it yet (most recently seen first), and for `--access-remove`, those who do.
     static func secrets(vault: [VaultItem] = [], members: [Member] = []) -> BoardCommand {
         let live = vault.filter { $0.revokedAt == nil }
         let names = live.map(\.name)
         let recent = members.sorted { ($0.lastSeen ?? 0) > ($1.lastSeen ?? 0) }.map(\.handle)
-        var who: [String: [String]] = [:]
+        var add: [String: [String]] = [:], remove: [String: [String]] = [:]
         for item in live {
             let has = item.access.map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 }
             let lowered = Set(has.map { $0.lowercased() })
-            who["allow \(item.name)"] = recent.filter { !lowered.contains($0.lowercased()) }.map { "@\($0)" }
-            who["disallow \(item.name)"] = has.map { "@\($0)" }
+            add["update \(item.name)"] = recent.filter { !lowered.contains($0.lowercased()) }.map { "@\($0)" }
+            remove["update \(item.name)"] = has.map { "@\($0)" }
         }
+        var access = BoardCommand.Arg(name: "access-add", hint: "@ an agent or a person to let use it", choices: nil, optional: true,
+                                      rest: nil, prefixes: nil, choicesBy: .init(arg: "action name", values: add))
+        access.flag = "--access-add"
+        var unaccess = BoardCommand.Arg(name: "access-remove", hint: "@ one who has it", choices: nil, optional: true, rest: nil,
+                                        prefixes: nil, choicesBy: .init(arg: "action name", values: remove))
+        unaccess.flag = "--access-remove"
         return BoardCommand(
-            name: "secrets", usage: "/secrets add|get|allow|disallow|remove|list <name> @who",
-            summary: "The vault: a value is sealed on your device and only its pointer is posted; get posts one to reveal "
-                + "and copy; who may use each",
-            args: [.init(name: "action", hint: nil, choices: ["add", "get", "allow", "disallow", "remove", "list"], optional: nil,
+            name: "secrets",
+            usage: "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret>"
+                + " · /secrets reveal <secret> --signed <Signed> · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
+            summary: "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or "
+                + "`pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
+            args: [.init(name: "action", hint: nil, choices: ["list", "get", "update", "revoke", "reveal", "add", "share"], optional: nil,
                          rest: nil, prefixes: nil, choicesBy: nil),
                    .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil,
-                         choicesBy: .init(arg: "action", values: ["get": names, "allow": names, "disallow": names, "remove": names])),
-                   .init(name: "who", hint: "@ an agent or a person", choices: nil, optional: nil, rest: nil, prefixes: nil,
-                         choicesBy: .init(arg: "action name", values: who))])
+                         choicesBy: .init(arg: "action", values: ["share": names, "get": names, "update": names, "revoke": names,
+                                                                 "reveal": names])),
+                   access, unaccess])
     }
 
     private func commandRow(_ cmd: BoardCommand) -> some View {
@@ -262,10 +270,10 @@ enum PrivateCommands {
     /// core marks them private; these are, too, before the "/" menu has loaded
     static let known: Set<String> = ["member", "token", "machine", "pair"]
 
-    /// The private command a reply box's text is, or nil to post it as usual (`/secrets get`, whose post is its chip).
+    /// The private command a reply box's text is, or nil to post it as usual (`/secrets share`, whose post is its chip).
     static func name(_ text: String, commands: [BoardCommand]) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix("/"), !SecretPointers.isGet(t),
+        guard t.hasPrefix("/"), !SecretPointers.isShare(t),
               let word = t.dropFirst().split(whereSeparator: \.isWhitespace).first?.lowercased()
         else { return nil }
         return commands.first(where: { $0.name == word })?.isPrivate == true || known.contains(word) ? word : nil
