@@ -39,9 +39,11 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use crate::claude_logs::folder_name as project_dir_name;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::sessions::{self, Sessions};
+use crate::types::pointman::v1::{agent, AgentsMoveParams, AgentsMoveResult, Conversation, MachineId};
 use crate::wakes::{MoveSpec, Waker};
 
 /// The socket ops this module answers.
@@ -87,6 +89,27 @@ fn records(ask: &Ask) -> Vec<crate::mcp_records::Record> {
             warn!("moving @{}: {e}: none of them", ask.handle);
             vec![]
         }
+    }
+}
+
+/// An `agents.move` job's params as the socket's ask has them: its records written as today's JSON, as the CLI
+/// sends them.
+fn ask_of(p: &AgentsMoveParams) -> Ask {
+    let text = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+    let mcp = p.mcp.and_then(|m| m.as_known()).map(|m| match m {
+        agent::Tools::TOOLS_ALL => "all".to_string(),
+        _ => "board".to_string(),
+    });
+    Ask {
+        handle: p.handle.clone(),
+        session_id: text(&p.session_id),
+        model: text(&p.model),
+        mcp,
+        mcp_servers: p.mcp_servers.clone(),
+        mcp_records: Some(Value::Array(p.mcp_records.iter().map(jobparams::value).collect())),
+        permissions: p.permissions.clone(),
+        fresh: false,
+        folder: text(&p.folder),
     }
 }
 
@@ -643,69 +666,55 @@ impl Moves {
     /// as the person who asked, and follows the move to its end. Its result: `{state, machine, pid, lives}` (a
     /// move out's: `{sealed, size, offer, folder, home, session_id}`).
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
-        let p = &cmd.params;
-        let text = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-        let strings = |k: &str| -> Vec<String> {
-            p.get(k)
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default()
+        let p: AgentsMoveParams = match jobparams::params(&cmd.params) {
+            Ok(p) => p,
+            Err(e) => return failed(format!("{JOB_KIND}'s params: {e}")),
         };
-        let handle = text("handle").unwrap_or_default();
+        let text = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+        let machine = |m: Option<&MachineId>| m.map(|m| m.value.clone()).filter(|m| !m.is_empty());
+        let handle = p.handle.clone();
         if !sessions::valid_handle(&handle) {
             return failed("handle: the agent's name on the board".into());
         }
-        let dry = p.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
-        if let Some(to) = text("to").filter(|t| *t != self.machine) {
-            let ask = Ask {
-                handle: handle.clone(),
-                session_id: text("session_id"),
-                model: text("model"),
-                mcp: text("mcp"),
-                mcp_servers: strings("mcp_servers"),
-                mcp_records: p.get("mcp_records").cloned(),
-                permissions: strings("permissions"),
-                ..Default::default()
-            };
-            return self.move_out(cmd, ask, &to, text("to_key"), dry).await;
+        let dry = p.dry_run.unwrap_or(false);
+        if let Some(to) = machine(p.to.as_option()).filter(|t| *t != self.machine) {
+            let ask = Ask { folder: None, ..ask_of(&p) };
+            return self.move_out(cmd, ask, &to, text(&p.to_key), dry).await;
         }
-        let (session_id, folder) = (text("session_id"), text("folder"));
-        let fresh = session_id.is_none();
-        let incoming = p.get("conversation").filter(|c| c.is_object());
-        if fresh && folder.is_none() && incoming.is_none() {
+        let ask = ask_of(&p);
+        let fresh = ask.session_id.is_none();
+        let incoming = p.conversation.as_option();
+        if fresh && ask.folder.is_none() && incoming.is_none() {
             return failed(format!("@{handle} not moved: core knows no conversation or folder of it"));
         }
         let ask = Ask {
-            handle: handle.clone(),
-            session_id: session_id.or_else(|| Some(crate::cli::setup::uuid4())),
+            session_id: ask.session_id.or_else(|| Some(crate::cli::setup::uuid4())),
             fresh: fresh && incoming.is_none(),
-            folder,
-            model: text("model"),
-            mcp: text("mcp"),
-            mcp_servers: strings("mcp_servers"),
-            mcp_records: p.get("mcp_records").cloned(),
-            permissions: strings("permissions"),
+            ..ask
         };
         // the second job of a move between nodes, as a dry run: core sends no conversation; whether it could
         // start here, in its folder here
-        if let (Some(from), None) = (text("from").filter(|f| *f != self.machine), incoming) {
+        if let (Some(from), None) = (machine(p.from_machine.as_option()).filter(|f| *f != self.machine), incoming) {
             if !dry {
                 return failed(format!("@{handle} not moved: core sent no conversation from {from}"));
             }
             let home = crate::config::home().to_string_lossy().into_owned();
             let folder = ask.folder.clone().unwrap_or_else(|| {
-                here_folder(&text("from_folder").unwrap_or_default(), &text("from_home").unwrap_or_default(), &home)
+                here_folder(&text(&p.from_folder).unwrap_or_default(), &text(&p.from_home).unwrap_or_default(), &home)
             });
             let found = Found::closed(ask.session_id.clone().unwrap_or_default(), folder);
             // a token of its own comes with the move itself, never with a dry run
             let spec = MoveSpec { token_later: true, ..Self::spec(&ask, &found) };
             return match self.waker.plan_move(&spec).await {
-                Ok(_) => done("Dry run: nothing changed.".into(), json!({"machine": self.machine})),
+                Ok(_) => {
+                    let r = AgentsMoveResult { machine: self.machine_id().into(), ..Default::default() };
+                    done("Dry run: nothing changed.".into(), &r)
+                }
                 Err(e) => failed(format!("@{handle} can't move to {}: {e}", self.machine)),
             };
         }
         if let Some(conversation) = incoming {
-            let from = (text("from_folder").unwrap_or_default(), text("from_home").unwrap_or_default());
+            let from = (text(&p.from_folder).unwrap_or_default(), text(&p.from_home).unwrap_or_default());
             return match self.move_in(cmd, &ask, conversation, from).await {
                 Ok((found, checked, fetched)) => self.finish(cmd, ask, found, checked, None, fetched).await,
                 Err(e) => failed(format!("@{handle} not moved: {e}")),
@@ -716,12 +725,17 @@ impl Moves {
             Err(e) => return failed(format!("@{handle} not moved: {e}")),
         };
         if checked["state"] == "in_node" {
-            let result = json!({"state": "in_node", "machine": self.machine, "lives": true});
-            return done(format!("@{handle} already lives in the node on {}.", self.machine), result);
+            let result = AgentsMoveResult {
+                state: Some("in_node".into()),
+                machine: self.machine_id().into(),
+                lives: Some(true),
+                ..Default::default()
+            };
+            return done(format!("@{handle} already lives in the node on {}.", self.machine), &result);
         }
         let said = where_line(&handle, &self.machine, &checked);
         if dry {
-            return done(format!("{said}\nDry run: nothing changed."), self.result(&checked));
+            return done(format!("{said}\nDry run: nothing changed."), &self.result(&checked));
         }
         let found = match self.find(&ask).await {
             Ok(f) => f,
@@ -730,8 +744,19 @@ impl Moves {
         self.finish(cmd, ask, found, checked, Some(said), None).await
     }
 
-    fn result(&self, checked: &Value) -> Value {
-        json!({"state": checked["state"], "machine": self.machine, "lives": false, "pid": checked["pid"]})
+    /// This machine, as a move's result names it.
+    fn machine_id(&self) -> MachineId {
+        MachineId { value: self.machine.clone(), ..Default::default() }
+    }
+
+    fn result(&self, checked: &Value) -> AgentsMoveResult {
+        AgentsMoveResult {
+            state: checked["state"].as_str().map(str::to_string),
+            machine: self.machine_id().into(),
+            lives: Some(false),
+            pid: checked["pid"].as_i64(),
+            ..Default::default()
+        }
     }
 
     /// A job's move once it's found: said (where it is, at once, as the move may wait long for it to be idle),
@@ -776,8 +801,8 @@ impl Moves {
             match st["state"].as_str() {
                 Some("done") => {
                     guard.armed = false;
-                    result["lives"] = json!(true);
-                    result["new_pane"] = st["new_pane"].clone();
+                    result.lives = Some(true);
+                    result.new_pane = st["new_pane"].as_str().map(str::to_string);
                     break;
                 }
                 Some("failed" | "cancelled") => {
@@ -795,7 +820,7 @@ impl Moves {
                 self.machine
             ));
         }
-        done(format!("@{handle} lives in the node on {} now.", self.machine), result)
+        done(format!("@{handle} lives in the node on {} now.", self.machine), &result)
     }
 
     /// A move to another machine's node, from here: once it's idle it's ended here (put away, if it's in this
@@ -855,9 +880,14 @@ impl Moves {
                 Ok(f) => f,
                 Err(e) => return not(e),
             };
-            let result = json!({"machine": self.machine, "folder": folder, "home": crate::config::home(),
-                                "session_id": id});
-            return done(format!("{said}\nDry run: nothing changed."), result);
+            let result = AgentsMoveResult {
+                machine: self.machine_id().into(),
+                folder: Some(folder),
+                home: Some(crate::config::home().to_string_lossy().into_owned()),
+                session_id: Some(id),
+                ..Default::default()
+            };
+            return done(format!("{said}\nDry run: nothing changed."), &result);
         }
         let path = format!("/v1/node/requests/{}", cmd.id);
         crate::jobs::patch(&self.stream, &path, &json!({"status": "running", "message": said}), "a move's progress")
@@ -899,10 +929,17 @@ impl Moves {
         self.offers.offer(&sha, self.offers.file(&sha), crate::moveoffer::KEPT);
         self.step(handle, format!("ended here, its conversation sealed for {to} and offered over iroh"));
         self.end(handle, "done", None);
-        let result = json!({"sealed": sha, "size": size, "offer": crate::moveoffer::offer_of(&endpoint),
-                            "folder": folder, "home": crate::config::home(), "session_id": id,
-                            "machine": self.machine});
-        done(said, result)
+        let result = AgentsMoveResult {
+            sealed: Some(sha),
+            size: Some(size as u64),
+            offer: crate::moveoffer::offer(&endpoint).into(),
+            folder: Some(folder),
+            home: Some(crate::config::home().to_string_lossy().into_owned()),
+            session_id: Some(id),
+            machine: self.machine_id().into(),
+            ..Default::default()
+        };
+        done(said, &result)
     }
 
     /// A move out that ended the agent's session here, then couldn't hand its conversation on: it's resumed in
@@ -966,7 +1003,7 @@ impl Moves {
         &self,
         cmd: &Command,
         ask: &Ask,
-        conversation: &Value,
+        conversation: &Conversation,
         (from_folder, from_home): (String, String),
     ) -> Result<(Found, Value, Option<PathBuf>), String> {
         let handle = ask.handle.as_str();
@@ -1023,7 +1060,7 @@ impl Moves {
         &self,
         endpoint: &iroh::Endpoint,
         ask: &Ask,
-        conversation: &Value,
+        conversation: &Conversation,
         from_folder: String,
         found: Found,
     ) -> Result<(Found, Value), String> {
@@ -1031,7 +1068,7 @@ impl Moves {
         let id = found.session_id.clone();
         let folder = found.folder.clone();
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
-        let sealed = crate::moveoffer::fetch(endpoint, conversation)
+        let sealed = crate::moveoffer::fetch_offered(endpoint, conversation)
             .await
             .map_err(|e| format!("fetching its conversation from its node over iroh: {e}"))?;
         let key = self.vault.key()?;
@@ -1117,8 +1154,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     f.write_all(bytes).map_err(|e| format!("writing {}: {e}", path.display()))
 }
 
-fn done(message: String, result: Value) -> Outcome {
-    Outcome { status: "done", message, result: Some(result) }
+fn done(message: String, result: &AgentsMoveResult) -> Outcome {
+    Outcome { status: "done", message, result: Some(jobparams::value(result)) }
 }
 
 fn failed(message: String) -> Outcome {
@@ -1344,6 +1381,30 @@ mod tests {
         assert_eq!(typed("❯ \u{1b}[48;2;55;55;55mtyped\u{1b}[49m").as_deref(), Some("typed"));
         // the plain screen of an old read is unchanged
         assert_eq!(without_ghosts("❯ plain\n"), "❯ plain\n");
+    }
+
+    /// The fixture's move (the second job of one between nodes), through its message: as the socket's ask has it,
+    /// its records read as the node keeps them, and the conversation it fetches from the node it comes from.
+    #[test]
+    fn the_fixtures_move() {
+        let p: AgentsMoveParams = jobparams::params(&crate::jobs::fixture(JOB_KIND)["params"]).unwrap();
+        let ask = ask_of(&p);
+        assert_eq!(
+            (ask.handle.as_str(), ask.session_id.as_deref(), ask.folder.as_deref(), ask.mcp.as_deref()),
+            ("scene", Some("6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b"), Some("/home/james/agents/scene"), Some("board"))
+        );
+        assert_eq!((ask.model.as_deref(), ask.mcp_servers.len(), ask.fresh), (None, 0, false));
+        assert_eq!(ask.permissions, ["Bash(git status:*)"]);
+        let kept = records(&ask);
+        assert_eq!(kept.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["docs"]);
+        assert_eq!(kept[0].secrets["docs_token"].as_ref().map(|s| s.secret_id), Some(77));
+        assert_eq!(kept[0].secrets["spare"], None);
+        let c = p.conversation.as_option().unwrap();
+        assert_eq!(
+            (c.size, c.relay.as_deref(), c.addrs.as_slice()),
+            (48213, None, ["192.168.1.20:4433".to_string()].as_slice())
+        );
+        assert_eq!((p.from_machine.value.as_str(), p.from_home.as_deref()), ("mac-m4", Some("/Users/james")));
     }
 
     #[test]

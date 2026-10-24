@@ -30,11 +30,13 @@ use tracing::{info, warn};
 use zeroize::Zeroizing;
 
 use crate::health::common::Part;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::restarts::Restarts;
 use crate::secrets::Vault;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{mcp_record, mcp_server, McpChangedParams, McpChangedResult, McpRecord};
 use crate::wakes::Waker;
 
 /// Core's job for these.
@@ -110,6 +112,47 @@ fn valid_env(s: &str) -> bool {
 }
 
 impl Record {
+    /// Core's record (jobs.proto's McpRecord) as the node keeps it, in wakes.json too: its words as today's JSON
+    /// has them, and each seal with its secret's number.
+    pub fn of(r: &McpRecord) -> Result<Record, String> {
+        let transport = match r.transport.and_then(|t| t.as_known()) {
+            Some(mcp_server::Transport::TRANSPORT_HTTP) => "http",
+            Some(mcp_server::Transport::TRANSPORT_STDIO) => "stdio",
+            _ => "",
+        };
+        let auth = match r.auth.and_then(|a| a.as_known()) {
+            Some(mcp_record::Auth::AUTH_NONE) => "none",
+            Some(mcp_record::Auth::AUTH_HEADER) => "header",
+            Some(mcp_record::Auth::AUTH_OAUTH) => "oauth",
+            _ => "",
+        };
+        let mut secrets = BTreeMap::new();
+        for (name, seal) in &r.secrets {
+            let sealed = match (seal.secret_id.as_option(), &seal.sealed) {
+                // not sealed to this machine yet
+                (None, None) => None,
+                (Some(id), Some(sealed)) => {
+                    let secret_id = crate::jobs::id_number(&id.value)
+                        .ok_or_else(|| format!("its secret {name}'s id {:?} isn't core's", id.value))?;
+                    Some(Sealed { secret_id, sealed: sealed.clone() })
+                }
+                _ => return Err(format!("its secret {name}'s seal isn't whole")),
+            };
+            secrets.insert(name.clone(), sealed);
+        }
+        Ok(Record {
+            name: r.name.clone(),
+            transport: transport.into(),
+            url: r.url.clone(),
+            command: r.command.clone(),
+            args: r.args.clone(),
+            headers: r.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            env: r.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            auth: auth.into(),
+            secrets,
+        })
+    }
+
     /// Its `auth`, as core reads one that's left out.
     pub fn auth(&self) -> &str {
         match self.auth.as_str() {
@@ -167,18 +210,11 @@ impl Record {
     }
 }
 
-/// `mcp_records` as core sends them: those that check, and why each other one was left out. Anything but a list
-/// of objects (or null) is refused whole.
-pub fn parse(v: Option<&Value>) -> Result<(Vec<Record>, Vec<String>), String> {
-    let items = match v {
-        None | Some(Value::Null) => return Ok((vec![], vec![])),
-        Some(Value::Array(a)) => a,
-        Some(_) => return Err("mcp_records: a list of MCP servers".into()),
-    };
+/// Records as they're read, each with its name: those that check, and why each other one was left out.
+fn checked(items: impl IntoIterator<Item = (String, Result<Record, String>)>) -> (Vec<Record>, Vec<String>) {
     let (mut ok, mut problems) = (Vec::new(), Vec::new());
-    for item in items {
-        let name = item.get("name").and_then(Value::as_str).unwrap_or("?").to_string();
-        match serde_json::from_value::<Record>(item.clone()).map_err(|e| e.to_string()).and_then(|r| {
+    for (name, got) in items {
+        match got.and_then(|r| {
             r.check()?;
             Ok(r)
         }) {
@@ -189,7 +225,33 @@ pub fn parse(v: Option<&Value>) -> Result<(Vec<Record>, Vec<String>), String> {
             Err(why) => problems.push(format!("MCP server {name}: {why}")),
         }
     }
-    Ok((ok, problems))
+    (ok, problems)
+}
+
+/// A record's name in what's said of it.
+fn shown(name: &str) -> String {
+    if name.is_empty() { "?" } else { name }.to_string()
+}
+
+/// Core's records for an agent, typed (an `agent.wake`'s or an `agents.move`'s `mcp_records`): those that check,
+/// and why each other one was left out.
+pub fn records(items: &[McpRecord]) -> (Vec<Record>, Vec<String>) {
+    checked(items.iter().map(|r| (shown(&r.name), Record::of(r))))
+}
+
+/// Records in today's JSON, each read as an McpRecord (a socket's move, core's list): those that check, and why
+/// each other one was left out. Anything but a list of objects (or null) is refused whole.
+pub fn parse(v: Option<&Value>) -> Result<(Vec<Record>, Vec<String>), String> {
+    let items = match v {
+        None | Some(Value::Null) => return Ok((vec![], vec![])),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("mcp_records: a list of MCP servers".into()),
+    };
+    Ok(checked(items.iter().map(|item| match jobparams::params::<McpRecord>(item) {
+        Ok(r) => (shown(&r.name), Record::of(&r)),
+        // one that doesn't read: named as it's sent
+        Err(e) => (item.get("name").and_then(Value::as_str).unwrap_or("?").to_string(), Err(e)),
+    })))
 }
 
 // ------------------------------------------------------------------------------- entries
@@ -318,21 +380,24 @@ pub struct Listed {
     pub agents: Vec<String>,
 }
 
-/// `GET /v1/node/agent/mcp-servers`'s answer: `{"servers": [Record + "agents"]}`; those that don't check are left
-/// out, each with why.
+/// `GET /v1/node/agent/mcp-servers`'s answer: `{"servers": [McpRecord with its agents]}`; those that don't check are
+/// left out, each with why.
 pub fn parse_list(body: &Value) -> Result<(Vec<Listed>, Vec<String>), String> {
     let items = body.get("servers").and_then(Value::as_array).ok_or("core's answer has no servers")?;
-    let (records, problems) = parse(Some(&Value::Array(items.clone())))?;
+    let (mut typed, mut problems) = (Vec::new(), Vec::new());
+    for item in items {
+        match jobparams::params::<McpRecord>(item) {
+            Ok(r) => typed.push(r),
+            Err(e) => {
+                problems.push(format!("MCP server {}: {e}", item.get("name").and_then(Value::as_str).unwrap_or("?")))
+            }
+        }
+    }
+    let (records, more) = records(&typed);
+    problems.extend(more);
     let agents_of = |name: &str| -> Vec<String> {
-        let item = items.iter().find(|i| i.get("name").and_then(Value::as_str) == Some(name));
-        item.and_then(|i| i.get("agents"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|h| crate::sessions::valid_handle(h))
-            .map(str::to_string)
-            .collect()
+        let item = typed.iter().find(|r| r.name == name);
+        item.into_iter().flat_map(|r| &r.agents).filter(|h| crate::sessions::valid_handle(h)).cloned().collect()
     };
     Ok((records.into_iter().map(|r| Listed { agents: agents_of(&r.name), record: r }).collect(), problems))
 }
@@ -407,34 +472,31 @@ impl McpServers {
     }
 
     /// An `mcp.changed`'s agents, as it names them.
-    fn agents_in(cmd: &Command) -> Vec<String> {
-        cmd.params
-            .get("agents")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|h| h.trim_start_matches('@').to_lowercase())
-            .collect()
+    fn agents_in(cmd: &Command) -> Result<Vec<String>, String> {
+        let p: McpChangedParams = jobparams::params(&cmd.params).map_err(|e| format!("mcp.changed's params: {e}"))?;
+        Ok(p.agents.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect())
     }
 
     /// Holds the posts of an `mcp.changed`'s agents until what's given back is dropped (jobs.rs, as it takes the job).
     pub fn hold(&self, cmd: &Command) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
         let agents: Vec<String> =
-            Self::agents_in(cmd).into_iter().filter(|h| crate::sessions::valid_handle(h)).collect();
+            Self::agents_in(cmd).unwrap_or_default().into_iter().filter(|h| crate::sessions::valid_handle(h)).collect();
         self.waker.hold_for_mcp(&agents)
     }
 
     /// `mcp.changed {agents}`.
     pub async fn perform(&self, cmd: &Command) -> Outcome {
-        let agents = Self::agents_in(cmd);
+        let agents = match Self::agents_in(cmd) {
+            Ok(a) => a,
+            Err(e) => return Outcome { status: "failed", message: e, result: None },
+        };
         if let Some(bad) = agents.iter().find(|h| !crate::sessions::valid_handle(h)) {
             return Outcome { status: "failed", message: format!("{bad:?} isn't an agent's handle"), result: None };
         }
         match self.refresh(Some(&agents)).await {
             Ok(said) => {
                 info!("mcp.changed: {said}");
-                Outcome { status: "done", message: said, result: Some(json!({})) }
+                Outcome { status: "done", message: said, result: Some(jobparams::value(&McpChangedResult::default())) }
             }
             Err(e) => Outcome { status: "failed", message: e, result: None },
         }
@@ -706,6 +768,32 @@ mod tests {
         assert_eq!(list[0].agents, ["scene", "loupe"]);
         assert_eq!(problems.len(), 1);
         assert!(parse_list(&json!({})).is_err());
+    }
+
+    /// The fixtures' jobs, through their messages: mcp.changed's agents, and the records an agent.wake carries, as
+    /// the node keeps them (a seal not sent here yet is none).
+    #[test]
+    fn the_fixtures_records_and_agents() {
+        let cmd =
+            |params: Value| Command { id: 1, kind: "mcp.changed".into(), params, machine: None, created_by: None };
+        let changed = crate::jobs::fixture("mcp.changed");
+        assert_eq!(McpServers::agents_in(&cmd(changed["params"].clone())).unwrap(), ["loupe", "scene"]);
+        assert_eq!(McpServers::agents_in(&cmd(json!({"agents": ["@Scene"]}))).unwrap(), ["scene"]);
+        assert_eq!(jobparams::value(&McpChangedResult::default()), changed["result"]);
+        let wake = crate::jobs::fixture("agent.wake");
+        let (got, problems) = parse(Some(&wake["params"]["mcp_records"])).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(got, [record(wake["params"]["mcp_records"][0].clone())], "as the node read today's JSON itself");
+        assert_eq!(
+            got[0].secrets["docs_token"],
+            Some(Sealed { secret_id: 77, sealed: "c2VhbGVkLWZvci1zdHVkaW8=".into() })
+        );
+        assert_eq!(got[0].secrets["spare"], None);
+        // a seal with half of what opens it isn't one
+        let half = json!([{"name": "docs", "transport": "http", "url": "https://d/mcp",
+                           "headers": {"A": "secret:K"}, "secrets": {"K": {"secret_id": 7}}}]);
+        let (got, problems) = parse(Some(&half)).unwrap();
+        assert!(got.is_empty() && problems[0].contains("isn't whole"), "{problems:?}");
     }
 
     /// Core's own words (tests/fixtures/mcp_servers_contract.json, which core's tests check it sends word for word):
