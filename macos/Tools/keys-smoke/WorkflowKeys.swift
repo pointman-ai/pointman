@@ -9,7 +9,7 @@ import SwiftUI
 // `KEYS_SMOKE_ONLY=workflows` runs just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as
 // mac-workflows-*.png.
 
-/// The stand-in core's raw calls (a save, a dry run, the vault's), which go on WorkflowCalls.wire, in /next's JSON. A
+/// The stand-in core's raw calls (a save, a dry run, the vault's), which go on WorkflowCalls.wire, in the typed JSON. A
 /// save's `ifMatch` is the revision it says it's from.
 final class WorkflowSmoke: URLProtocol, @unchecked Sendable {
     static let asked = Locked<[String]>([])

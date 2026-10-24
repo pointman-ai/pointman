@@ -8,7 +8,7 @@ import XCTest
 final class RepliesTests: XCTestCase {
     private func json(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
 
-    /// A typed post as core's /next sends it, with what's around it and what it links, as the apps draw it.
+    /// A typed post as core's typed /v1 sends it, with what's around it and what it links, as the apps draw it.
     private func decoded(_ p: [String: Any], activity: [String: Any]? = nil,
                          linked: [String: Any] = Typed.linked()) throws -> Message {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: json(p))

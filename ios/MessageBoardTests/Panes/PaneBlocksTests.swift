@@ -337,7 +337,7 @@ enum PostFixture {
 /// A post's components (James, thread 649 [16405]): every display block read from a stand-in core and drawn under the
 /// post's text, which stays its summary; taps only follow links; other versions are left alone; kept in the cache.
 final class PostComponentsTests: XCTestCase {
-    /// A typed post as /next sends it, with what it links.
+    /// A typed post as typed /v1 sends it, with what it links.
     private func typed(_ post: [String: Any], by handle: String, _ name: String) throws -> Message {
         try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(post)), activity: nil,
                                        linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,

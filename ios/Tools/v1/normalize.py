@@ -1,4 +1,4 @@
-"""Core's typed spec (/next/openapi.json, from the .proto files) as Apple's swift-openapi-generator reads it for the
+"""Core's typed spec (/v1/openapi.json, from the .proto files) as Apple's swift-openapi-generator reads it for the
 apps (ios/Tools/generate-v1-client.sh, TYPES-11).
 
 - **Open lists** (docs/dev/types.md, "Four rules", rule 3): a kind or a state is a string on the reading side, never

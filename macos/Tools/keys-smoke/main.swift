@@ -434,7 +434,7 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 }
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
-/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
+/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in the typed
 /// JSON), and a channel renamed, deleted and brought back (chanedit's routes); anything else is a 404. Each request is
 /// noted as "METHOD /path", and each settings update's body kept. With a `device`, the settings say it's this device's
 /// (This Mac's checks).
@@ -538,7 +538,7 @@ final class SidebarCore: @unchecked Sendable {
                 }
                 version += 1
                 return (200, config())
-            // the typed calls (TYPES-11): UpdateChannel, DeleteChannel and RestoreChannel, as /next answers them
+            // the typed calls (TYPES-11): UpdateChannel, DeleteChannel and RestoreChannel, as typed /v1 answers them
             case ("PATCH", _) where channel != nil && path.hasPrefix(TypedJSON.path("/channels/")):
                 names[channel!] = body?["name"] as? String
                 return (200, ["channel": ["id": ["value": "ch_\(channel!)"], "kind": "KIND_CHANNEL", "name": names[channel!] ?? ""]])
@@ -3125,7 +3125,7 @@ struct TaskSmokeStub: ClientTransport {
         await settle(0.6)
         await shoot("project-settings", sheet)
         await press("space", window: sheet)
-        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next, and the
+        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since the typed calls, and the
         // layout's save names the project's pane)
         @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":{"id":"#) } }
         for _ in 0..<20 where changed().isEmpty { await settle(0.25) }
@@ -3140,7 +3140,7 @@ struct TaskSmokeStub: ClientTransport {
         check("Esc closes the project's settings", window.attachedSheet == nil)
     }
     // (a core without auto mode, loupe 14876 [15015], isn't one with the typed API: its projects' false is left out of the
-    // JSON as every core's is, so the apps can't tell them apart, and every core with /next has auto mode. TYPES-11.)
+    // JSON as every core's is, so the apps can't tell them apart, and every core with the typed calls has auto mode. TYPES-11.)
     nav.sidebar = sidebarBefore
     nav.show(thread: 120)                                             // the board's panel a thread's again
     await settle(0.6)

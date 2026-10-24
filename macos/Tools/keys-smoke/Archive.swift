@@ -20,7 +20,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
 
     static func name(_ key: String) -> String { key == "PFE" ? "Pointman for Editors" : "Errand" }
 
-    /// A board as /next answers it: archived at a time, or live (standard JSON leaves an unset time out).
+    /// A board as typed /v1 answers it: archived at a time, or live (standard JSON leaves an unset time out).
     static func project(_ key: String, archived: Bool = false) -> [String: Any] {
         TypedJSON.project(key == "PFE" ? 1 : 2, key: key, title: name(key), rank: key == "PFE" ? "a" : "b",
                           extra: archived ? ["archivedAt": "2026-10-21T02:30:00.000Z"] : [:])

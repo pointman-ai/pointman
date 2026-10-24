@@ -698,7 +698,7 @@ final class ApprovalsTests: XCTestCase {
         }
     }
 
-    /// A card as /next serves it (protobuf's JSON): its person mem_9, @james in `linked`.
+    /// A card as typed /v1 serves it (protobuf's JSON): its person mem_9, @james in `linked`.
     nonisolated static func json(_ a: Approval) -> [String: Any] {
         var out: [String: Any] = ["id": ["value": a.id], "person": ["value": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
                                   "command": a.command, "summary": a.summary,

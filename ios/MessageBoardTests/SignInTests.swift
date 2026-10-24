@@ -133,7 +133,7 @@ final class SignInTests: XCTestCase {
                     }
                     return try fail(404, "not_found")
                 }
-                // a workspace's core: CreateApp (/next's JSON), with no token
+                // a workspace's core: CreateApp (the typed JSON), with no token
                 guard url.path == Typed.v1("/me/apps"), bearer == nil, let grant = body["grant"] as? String,
                       let name = (body["app"] as? [String: Any])?["name"] as? String, let kind = body["deviceKind"] as? String
                 else { return try fail(404, "not_found") }

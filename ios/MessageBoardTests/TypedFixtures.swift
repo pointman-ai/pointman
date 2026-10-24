@@ -5,7 +5,7 @@ import Foundation
 @testable import MessageBoard
 #endif
 
-/// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's /next writes it. camelCase
+/// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's typed /v1 writes it. camelCase
 /// keys, each id its own message (`{"value": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
 /// answer its resource with `linked`, the summaries of what it names. Tests build their stand-ins' answers from these,
 /// so every test speaks the same JSON.

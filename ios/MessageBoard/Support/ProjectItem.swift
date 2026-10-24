@@ -134,7 +134,7 @@ struct ProjectItemView: View {
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
-            // posts about it in other threads (MB-526). TYPES-11: /next lists a task's (ListPosts' `task`), not an epic's
+            // posts about it in other threads (MB-526). TYPES-11: typed /v1 lists a task's (ListPosts' `task`), not an epic's
             if (item.postCount ?? 0) > 0, item.level == "task" {
                 #if os(macOS)
                 TaskPostsSection(item: item, takesKeys: postsKeys)

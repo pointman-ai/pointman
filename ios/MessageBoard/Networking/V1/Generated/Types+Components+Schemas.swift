@@ -8139,6 +8139,10 @@ extension Components {
             internal var machines: [Components.Schemas.MachineId]?
             /// - Remark: Generated from `#/components/schemas/Dependency/name`.
             internal var name: Swift.String?
+            /// One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Dependency/repo`.
+            internal var repo: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Dependency/required`.
             internal var required: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Dependency/state`.
@@ -8164,6 +8168,7 @@ extension Components {
             ///   - kind: What it is: node, mcp, client, behaviour, profile, service.
             ///   - machines: Where that state holds.
             ///   - name:
+            ///   - repo: One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
             ///   - required:
             ///   - state:
             ///   - tier: The marketplace's tier for its publisher: official, verified, community.
@@ -8178,6 +8183,7 @@ extension Components {
                 kind: Swift.String? = nil,
                 machines: [Components.Schemas.MachineId]? = nil,
                 name: Swift.String? = nil,
+                repo: Swift.String? = nil,
                 required: Swift.Bool? = nil,
                 state: Components.Schemas.DependencyState? = nil,
                 tier: Swift.String? = nil,
@@ -8192,6 +8198,7 @@ extension Components {
                 self.kind = kind
                 self.machines = machines
                 self.name = name
+                self.repo = repo
                 self.required = required
                 self.state = state
                 self.tier = tier
@@ -8207,6 +8214,7 @@ extension Components {
                 case kind
                 case machines
                 case name
+                case repo
                 case required
                 case state
                 case tier
@@ -15080,7 +15088,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/nodes`.
             internal var nodes: [Components.Schemas.MachineId]?
-            /// The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
+            /// The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/want`.
             internal var want: Swift.String?
@@ -15092,7 +15100,7 @@ extension Components {
             ///   - allowUnverified: An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
             ///   - _extension: The extension.
             ///   - nodes: The machines whose nodes get it; unset: every node, ones that join later too.
-            ///   - want: The versions those nodes keep to, as uv's (>=0.4,<1); unset: what each kept to before.
+            ///   - want: The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
             ///   - workspace:
             internal init(
                 allowUnverified: Swift.Bool? = nil,
@@ -19414,6 +19422,72 @@ extension Components {
                 case post
             }
         }
+        /// - Remark: Generated from `#/components/schemas/MoveEpicRequest`.
+        internal struct MoveEpicRequest: Codable, Hashable, Sendable {
+            /// The epic: its id or ref (MB-3).
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/epic`.
+            internal var epic: Components.Schemas.EpicRef
+            /// Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/revision`.
+            internal var revision: Swift.Int32?
+            /// The project to move it to, with every task under it: its id or key (GTM).
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/to`.
+            internal var to: Components.Schemas.ProjectRef
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `MoveEpicRequest`.
+            ///
+            /// - Parameters:
+            ///   - epic: The epic: its id or ref (MB-3).
+            ///   - revision: Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///   - to: The project to move it to, with every task under it: its id or key (GTM).
+            ///   - workspace:
+            internal init(
+                epic: Components.Schemas.EpicRef,
+                revision: Swift.Int32? = nil,
+                to: Components.Schemas.ProjectRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.epic = epic
+                self.revision = revision
+                self.to = to
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case revision
+                case to
+                case workspace
+            }
+        }
+        /// What MoveEpic answers: the epic, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MoveEpicResponse`.
+        internal struct MoveEpicResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MoveEpicResponse/epic`.
+            internal var epic: Components.Schemas.Epic?
+            /// - Remark: Generated from `#/components/schemas/MoveEpicResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `MoveEpicResponse`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - linked:
+            internal init(
+                epic: Components.Schemas.Epic? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.epic = epic
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/MoveId`.
         internal struct MoveId: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/MoveId/value`.
@@ -19435,6 +19509,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/epic`.
             internal var epic: Components.Schemas.EpicRef?
+            /// Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/revision`.
+            internal var revision: Swift.Int32?
             /// The task: its id or ref (MB-12).
             ///
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/task`.
@@ -19449,22 +19527,26 @@ extension Components {
             ///
             /// - Parameters:
             ///   - epic: An epic in that project to put it under: its id or ref.
+            ///   - revision: Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
             ///   - task: The task: its id or ref (MB-12).
             ///   - to: The project to move it to: its id or key (GTM).
             ///   - workspace:
             internal init(
                 epic: Components.Schemas.EpicRef? = nil,
+                revision: Swift.Int32? = nil,
                 task: Components.Schemas.TaskRef,
                 to: Components.Schemas.ProjectRef,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.epic = epic
+                self.revision = revision
                 self.task = task
                 self.to = to
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case epic
+                case revision
                 case task
                 case to
                 case workspace

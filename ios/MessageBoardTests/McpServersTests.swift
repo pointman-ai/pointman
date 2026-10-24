@@ -8,7 +8,7 @@ import XCTest
 /// agent's extensions, an install to every machine, and the calls against a stand-in core with its routes.
 @MainActor
 final class McpServersTests: XCTestCase {
-    /// /v1's list (as a fixture's written) as /next answers it, read as the app keeps it.
+    /// /v1's list (as a fixture's written) as typed /v1 answers it, read as the app keeps it.
     private func extensions(_ json: String) throws -> [BoardV1.Extension] { try AgentProfilesTests.extensions(json) }
 
     /// The list's `kind: "mcp"` entries are servers: `scope` is "all" or machines, `oauth` a bool, headers and env
@@ -544,7 +544,7 @@ final class McpServersTests: XCTestCase {
     }
 }
 
-/// Core's typed extension routes (/next), on a port of 127.0.0.1: ListExtensions, Create, Update and DeleteMcpServer,
+/// Core's typed extension routes (/v1), on a port of 127.0.0.1: ListExtensions, Create, Update and DeleteMcpServer,
 /// Grant and RevokeAgentExtension, CreateSignIn, and Install and UninstallExtension, refusing what core refuses (a
 /// packaged extension's name, a header that isn't a secret's), and GetMe for the workspace. Every request is
 /// kept, with its token.
