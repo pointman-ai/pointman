@@ -356,63 +356,71 @@ def test_a_node_on_the_stream_says_so(env):
                        kinds=["publish"], token_name="mac",
                        extensions=[{"id": "resolve", "version": "0.1.0", "state": "ready"}])
     streams.nodes["conn-1"] = node
+    nodes = "/v1/workspaces/ws_1/nodes"
     try:
-        n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
-        assert n["via"] == "stream" and n["kinds"] == ["publish"] and n["version"] == "0.2.0-rust" and n["online"]
-        assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]
+        n = ok(c.get(nodes, headers=james))["nodes"][0]
+        assert n["via"] == "VIA_STREAM" and n["kinds"] == ["publish"] and n["version"] == "0.2.0-rust" and n["online"]
+        assert n["extensions"] == [{"id": {"value": "resolve"}, "version": "0.1.0", "state": "ready"}]
         # the stream says no more than that: an extension's forms still come from the heartbeat (1018 [4458])
         form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.", "item": "resolve.{label}",
                 "needed": 1, "have": 0, "sign_in": True}
         c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.1.0", "extensions": [
             {"id": "resolve", "version": "0.1.0", "state": "running", "credentials": [form]}]}}, headers=mac)
-        n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
-        assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready", "credentials": [form]}]
+        n = ok(c.get(nodes, headers=james))["nodes"][0]
+        typed_form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.",
+                      "item": "resolve.{label}", "needed": 1, "signIn": True}      # (have 0 goes unsaid)
+        assert n["extensions"] == [{"id": {"value": "resolve"}, "version": "0.1.0", "state": "ready",
+                                    "credentials": [typed_form]}]
         assert node.extensions == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]   # left as it said
     finally:
         streams.nodes.clear()
-    assert c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["via"] == "http"
+    assert ok(c.get(nodes, headers=james))["nodes"][0]["via"] == "VIA_HTTP"
 
 
 def test_a_python_node_lists_the_integrations_it_runs(env):
     """`mb nodes` and the Machines page: the Python node's extensions come from its heartbeat."""
     c, james, mac = env["client"], env["james"], env["mac"]
+    nodes = "/v1/workspaces/ws_1/nodes"
     info = {"hostname": "studio", "version": "0.1.0", "extensions": [
         {"id": "opendesign", "version": "0.1.0", "state": "running", "events": {"opendesign.status": {"running": True}}},
         {"id": "blender", "version": "0.1.0", "state": "failed"}, "junk", {"version": "1"}]}
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
-    n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
-    assert n["via"] == "http" and n["extensions"] == [{"id": "opendesign", "version": "0.1.0", "state": "running"},
-                                                      {"id": "blender", "version": "0.1.0", "state": "failed"}]
+    n = ok(c.get(nodes, headers=james))["nodes"][0]
+    assert n["via"] == "VIA_HTTP" and n["extensions"] == [
+        {"id": {"value": "opendesign"}, "version": "0.1.0", "state": "running"},
+        {"id": {"value": "blender"}, "version": "0.1.0", "state": "failed"}]
     # each event kind's latest reaches the apps with the extension, so they show it without asking (2255 [3517])
-    ext = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
+    ext = {e["id"]["value"]: e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]}
     (on,) = ext["opendesign"]["nodes"]
     assert on["events"] == {"opendesign.status": {"running": True}} and on["status"] == {"running": True}
-    assert ext["blender"]["nodes"][0]["events"] == {}
+    assert ext["blender"]["nodes"][0].get("events", {}) == {}
     # an extension's credential forms reach the apps (MB-154), only their known keys
     form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
             "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}
+    typed_form = {k: v for k, v in form.items() if k != "have"}           # (have 0 goes unsaid)
     info["extensions"] = [{"id": "rota", "version": "0.1.0", "state": "running",
                            "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
-    rota = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["extensions"][0]
-    assert rota["credentials"] == [{**form, "sign_in": False}]
+    rota = ok(c.get(nodes, headers=james))["nodes"][0]["extensions"][0]
+    assert rota["credentials"] == [typed_form]                            # (sign_in false goes unsaid)
     # one that signs the person in itself says so, so the apps offer Sign in (MB-216; it was dropped here)
     info["extensions"][0]["credentials"] = [{**form, "sign_in": True}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
-    rota = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["extensions"][0]
-    assert rota["credentials"] == [{**form, "sign_in": True}]
+    rota = ok(c.get(nodes, headers=james))["nodes"][0]["extensions"][0]
+    assert rota["credentials"] == [{**typed_form, "signIn": True}]
     info["extensions"] = [{"id": "opendesign", "version": "0.1.0", "state": "running"},
                           {"id": "blender", "version": "0.1.0", "state": "failed"}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
-
-    listed = {i["name"]: i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json()}
+    # (the deprecated …/integrations list went at the switch: the workspace's extensions list says it)
+    listed = {e["name"]: e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]}
     (on,) = listed["Open Design"]["nodes"]
-    assert (on["machine"], on["state"], on["version"], on["via"]) == ("studio", "running", "0.1.0", "heartbeat")
+    assert (on["machine"], on["state"], on["version"], on["via"]) == ({"value": "studio"}, "running", "0.1.0",
+                                                                      "VIA_HEARTBEAT")
 
 
 def test_extensions_catalogue_workspace_view_and_request_kinds(env):
     c, james, mac = env["client"], env["james"], env["mac"]
-    cat = {e["id"]: e for e in c.get("/v1/extensions", headers=james).json()}
+    cat = {e["id"]["value"]: e for e in ok(c.get("/v1/packages", headers=james))["packages"]}
     assert {"resolve", "blender"} <= set(cat)
     kinds = {cmd["kind"] for cmd in cat["resolve"]["commands"]}
     assert "resolve.render" in kinds and cat["resolve"]["settings"]["type"] == "object"
@@ -424,9 +432,10 @@ def test_extensions_catalogue_workspace_view_and_request_kinds(env):
                                       kinds=["resolve.render"], token_name="mac",
                                       extensions=[{"id": "resolve", "version": "0.1.0", "state": "ready"}])
     try:
-        ws = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
-        assert [(n["machine"], n["state"]) for n in ws["resolve"]["nodes"]] == [("studio", "ready")]
-        assert ws["blender"]["nodes"] == []
+        ws = {e["id"]["value"]: e
+              for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]}
+        assert [(n["machine"], n["state"]) for n in ws["resolve"]["nodes"]] == [({"value": "studio"}, "ready")]
+        assert ws["blender"].get("nodes", []) == []
     finally:
         streams.nodes.clear()
     # an extension's command kinds are request kinds; a made-up one isn't
