@@ -1678,6 +1678,7 @@ mod tests {
         let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         let stream = Stream::new(crate::proto::Offer::default());
         let panes = Panes::new(stream.clone(), "m".into());
+        let params = crate::jobs::wire(OPEN_KIND, &params);
         let cmd = Command { id: 1, kind: OPEN_KIND.into(), params, machine: None, created_at: None, created_by: None };
         let (live, _notes) = panes.register(Some(host), &cmd, &jobparams::params(&cmd.params).unwrap()).unwrap();
         (panes, live, stream, dir)
@@ -1707,13 +1708,14 @@ mod tests {
         let bad = Command {
             id: 2,
             kind: OPEN_KIND.into(),
-            params: json!({"pane": "pane_43", "open": ["counter"]}),
+            params: json!({"pane": {"value": "pane_43"}, "open": ["counter"]}),
             machine: None,
             created_at: None,
             created_by: None,
         };
         let out = panes.perform(|_| None, &bad).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", r#"open: ["counter"] isn't text"#));
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("PaneOpenParams: "), "{}", out.message);
         assert_eq!((thread_id(Some("thr_0")), thread_id(Some("5918")), thread_id(None)), (None, None, None));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1737,7 +1739,7 @@ mod tests {
     }
 
     fn frames(rx: &mut mpsc::UnboundedReceiver<String>) -> Vec<Value> {
-        std::iter::from_fn(|| rx.try_recv().ok()).map(|f| serde_json::from_str(&f).unwrap()).collect()
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|f| Stream::today_for_test(&f)).collect()
     }
 
     #[tokio::test]

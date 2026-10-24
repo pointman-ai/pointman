@@ -3,9 +3,14 @@ import Foundation
 /// Projects' answers as the typed calls send them (TYPES-11), for the checks' stand-in cores: tasks, epics and projects
 /// (each level its own type, its shared fields in `work`), their summaries in `linked`, and moves.
 extension TypedJSON {
-    /// The path a typed call goes to: `/next/v1/workspaces/ws_1/…` (BoardV1.typed until the switch).
+    /// The path a typed call goes to: `/v1/workspaces/ws_1/…`, under BoardV1.typed.
     static func path(_ rest: String) -> String {
-        (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/workspaces/ws_1" + (rest.hasPrefix("/") ? rest : "/" + rest)
+        v1("/workspaces/ws_1" + (rest.hasPrefix("/") ? rest : "/" + rest))
+    }
+
+    /// Any typed route's path, under BoardV1.typed: `v1("/me/config")`.
+    static func v1(_ rest: String) -> String {
+        BoardV1.typedPrefix + "/v1" + (rest.hasPrefix("/") ? rest : "/" + rest)
     }
 
     /// An item's state: its name, and the category it's in (`CATEGORY_ACTIVE`).

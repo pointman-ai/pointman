@@ -3,7 +3,7 @@ import SwiftUI
 /// The telemetry board: what the agents used (tokens, working time, woken runs), who wrote to whom,
 /// and each machine's CPU, memory, GPU and temperature. The board keeps the layout (which panels,
 /// how big, in what order: GetTelemetry, changed with UpdateTelemetryLayout or the
-/// telemetry_layout MCP tool) and turns each panel into a chart spec, so this is the same chart
+/// update_telemetry_layout MCP tool) and turns each panel into a chart spec, so this is the same chart
 /// cards a posted chart draws. Shared with the Mac.
 struct TelemetryView: View {
     @Environment(AppModel.self) private var model

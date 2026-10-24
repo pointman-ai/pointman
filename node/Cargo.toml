@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.1.0"
+version = "0.2.0"     # the switch (TYPES-12): extensions on the typed protocol ask for >=0.2.0
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

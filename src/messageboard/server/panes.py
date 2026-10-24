@@ -91,7 +91,6 @@ APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (re
 MAX_EDITS = 1000                        # a pane's edits in one frame (as a patch's ops)
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
-IMAGE_SIDE = 4096                       # an image block's width and height, in px, at most: what the apps draw
 NODE_OPS = ("opened", "title", "closed", "close", "direct", "controlled")   # direct: a direct-only pane's paths
                                                                             # (video.md); controlled: who controls it
 CODEC = re.compile(r"[a-z0-9]{1,16}")   # a direct-only pane's frames or sound, as the extension says ("mjpeg", "opus")
@@ -375,8 +374,8 @@ def _call(value) -> dict | None:
 
 
 def typed(blocks: list) -> bool:
-    """A set's blocks as blocks.proto's, in protobuf's JSON (an extension on the typed protocol, TYPES-9), not today's
-    block dicts: none of them says its `type`."""
+    """A snapshot's blocks as blocks.proto's, in protobuf's JSON, not today's block dicts (none of them says its
+    `type`): every set is since the switch (protocol 2), and one kept from before it holds today's."""
     return bool(blocks) and all(isinstance(b, dict) and "type" not in b for b in blocks)
 
 

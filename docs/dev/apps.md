@@ -765,11 +765,13 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 ### The client is generated from core's spec
 
 Since TYPES-11 the client is generated from the .proto files (docs/dev/types.md): core's typed spec, the OpenAPI that
-`/next/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls())`). The wire is
+`/v1/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls(), API_VERSION)`). The wire is
 protobuf's standard JSON: camelCase keys, each id its own message (`{"value": "post_1803"}`), kinds as prefixed enums
 (`CATEGORY_REVIEW`), times as RFC 3339, empty fields left out, and every answer its resource with `linked`, the summaries
-of what it names. The calls live at `BoardV1.typed` under the board's address: `next` until the switch (TYPES-12), when
-they take /v1's place and it becomes `""`.
+of what it names. The calls live at `BoardV1.typed` under the board's address: `""` since the switch (TYPES-12), when
+they took /v1's place (`next` before it). Everything else that builds a typed path derives it from `BoardV1.typed`
+(`BoardV1.typedPrefix` as a path's start): the plain requests (CompleteUpload, a workflow's verbs, SignIn's CreateApp) and the tests' stand-ins (`Typed.path`,
+`Typed.v1`; `TypedJSON`'s in keys-smoke), so moving the calls again is that one line.
 
 | Piece | Where |
 |---|---|
@@ -799,7 +801,8 @@ they take /v1's place and it becomes `""`.
   `Linked.holding(threads:posts:)` adds them; stand-ins that link everything hide this, so check a new read against a
   local core too.
 - **Tests' stand-ins** answer the typed JSON: `Typed` in MessageBoardTests/TypedFixtures.swift (posts, threads, Linked,
-  events), `TypedJSON` in keys-smoke.
+  events), `TypedJSON` in keys-smoke. The UI tests seed a real core with the typed calls by hand (camelCase, ids as
+  messages, prefixed enums), at /v1.
 - **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
 - **Not through the client:** upload pieces (`PUT …/uploads/{id}?offset=`) and `/media` links are bytes, so they stay
   plain requests at their own paths. `/v1/stream` keeps its path too; only its frames change.

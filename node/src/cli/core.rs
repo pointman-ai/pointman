@@ -6,9 +6,10 @@
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Args, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::api::{self, Card, Core};
+use super::mcp_servers::text;
 
 #[derive(Args)]
 #[command(after_help = "Core's own (serve, backup, db, storage, setup-local, token) and `pointman launchd` run \
@@ -58,7 +59,7 @@ pub fn run(a: CoreArgs) -> Result<()> {
         }
         CoreCmd::Ext(ExtArgs { cmd: ExtCmd::Remove { id } }) => {
             let card = Card::new(format!("Take {id} out of the workspace's catalogue"), 1)
-                .route("DELETE", "/v1/workspaces/{ws}/extensions/{ext}");
+                .route("DELETE", "/v1/workspaces/{ws}/extensions/{extension}");
             println!("{}", ext_remove(&super::board()?.as_person(card)?, &id)?);
             Ok(())
         }
@@ -74,25 +75,26 @@ pub fn run(a: CoreArgs) -> Result<()> {
 
 // ---------------------------------------------------------------- the catalogue
 
-/// `core ext list` (MB-37), as cli.py's `core_ext` says it, with this machine's token.
+/// `core ext list` (MB-37), as cli.py's `core_ext` says it, with this machine's token: the workspace's extensions
+/// (ListExtensions), every kind.
 fn ext_list(core: &Core) -> Result<String> {
     let ws = api::workspace(core)?;
-    let got = call(core, "GET", &format!("/v1/workspaces/{ws}/extensions"), None)?;
-    let rows = ext_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]));
+    let rows = ext_lines(&super::mcp_servers::catalogue(core, &ws)?.extensions);
     Ok(if rows.is_empty() { "  nothing yet".into() } else { rows.join("\n") })
 }
 
-/// `core ext remove <id>`, as you.
+/// `core ext remove <id>` (DeleteExtension), as you; what core said went wrong as `server: …`.
 fn ext_remove(core: &Core, id: &str) -> Result<String> {
     let ws = api::workspace(core)?;
-    let got = call(core, "DELETE", &format!("/v1/workspaces/{ws}/extensions/{}", api::part(id)), None)?;
+    let req = json!({"workspace": {"value": ws}, "extension": {"value": id}});
+    let got = super::typed::call(core, "ExtensionService.DeleteExtension", req)?;
     Ok(format!(
-        "{} is out of the catalogue ({} version(s)); machines keep what they have",
-        s(&got["removed"]),
-        got["versions"]
+        "{id} is out of the catalogue ({} version(s)); machines keep what they have",
+        got["versions"].as_i64().unwrap_or(0)
     ))
 }
 
+/// Each extension, where it's from (its repo and tag, or core) and the machines that have it.
 fn ext_lines(items: &[Value]) -> Vec<String> {
     items
         .iter()
@@ -106,22 +108,11 @@ fn ext_lines(items: &[Value]) -> Vec<String> {
             };
             let nodes = e["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let on: Vec<&str> =
-                nodes.iter().map(|n| n["machine"].as_str().filter(|m| !m.is_empty()).unwrap_or("?")).collect();
+                nodes.iter().map(|n| Some(text(&n["machine"])).filter(|m| !m.is_empty()).unwrap_or("?")).collect();
             let on = if on.is_empty() { String::new() } else { format!("  on {}", on.join(", ")) };
-            format!("  {:<14} {:<10} {from}{on}", s(&e["id"]), s(&e["version"]))
+            format!("  {:<14} {:<10} {from}{on}", text(&e["id"]), s(&e["version"]))
         })
         .collect()
-}
-
-// ---------------------------------------------------------------- core, as RemoteAdmin
-
-/// One call; what core said went wrong as `server: …`.
-fn call(core: &Core, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-    let (status, out) = core.request(method, path, body, &[])?;
-    if status >= 400 {
-        bail!("server: {}", s(&out["message"]));
-    }
-    Ok(out)
 }
 
 fn s(v: &Value) -> &str {
@@ -136,10 +127,10 @@ mod tests {
     #[test]
     fn the_catalogue_as_cli_py_printed_it() {
         let items = json!([
-            {"id": "rota", "version": "0.9.1",
+            {"id": {"value": "rota"}, "version": "0.9.1",
              "source": {"repo": "pointman-ai/mb-rota", "tag": "v0.9.1", "commit": "0123456789abcdef"},
-             "nodes": [{"machine": "mac-m4"}, {"machine": null}]},
-            {"id": "github", "version": "1.0.0", "source": null, "nodes": []}
+             "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}}, {"node": {"value": "node_2"}}]},
+            {"id": {"value": "github"}, "version": "1.0.0"}
         ]);
         assert_eq!(
             ext_lines(items.as_array().unwrap()),

@@ -1,7 +1,7 @@
-"""The stream's frames typed (TYPES-6, docs/dev/types.md): stream.proto's Frame for all 17 kinds and their 27 ops,
-read from today's frames and written back the same (typed/stream.py). proto/fixtures/stream/ holds one file per kind,
-which the node's tests (node/src/frames.rs) read too; and with MB_STREAM_TYPED core makes every frame it sends or
-takes through the classes as well, on a live stream."""
+"""The stream's frames (TYPES-6; the wire from TYPES-12, docs/dev/types.md): stream.proto's Frame for all 17 kinds
+and their ops, on the wire in the standard JSON, and inside core as the dicts its relays check (typed/stream.py).
+proto/fixtures/stream/ holds one file per kind, both forms, which the node's tests (node/src/frames.rs) read too.
+test_stream.py holds the live wire to it."""
 
 import json
 import pathlib
@@ -10,11 +10,8 @@ import pytest
 from google.protobuf import json_format
 
 from messageboard.server import panes, terminals
-from messageboard.typed import blocks
 from messageboard.typed import stream as T
 from pointman.v1 import stream_pb2 as S
-from tests.test_server import make_token
-from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
 
 FIXTURES = pathlib.Path(__file__).parent.parent / "proto" / "fixtures" / "stream"
 KINDS = {"hello", "welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event",
@@ -44,7 +41,7 @@ def test_every_kind_and_op_has_its_fixture():
     seen = {kind: {c["today"].get("op") for c in got[kind]} for kind in ("term_ctl", "pane_ctl", "pane")}
     assert seen["term_ctl"] == ops(S.TermCtlFrame) and len(seen["term_ctl"]) == 11
     assert seen["pane_ctl"] == ops(S.PaneCtlFrame) and len(seen["pane_ctl"]) == 11
-    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 6      # edit beside patch until the switch
+    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 5      # set, edit, input, refused, file
 
 
 @pytest.mark.parametrize(("kind", "case"), CASES, ids=[f"{k}: {c['name']}" for k, c in CASES])
@@ -56,9 +53,7 @@ def test_a_frame_reads_and_writes_back_the_same(kind, case):
         assert T.frame_pb(case["today"]) is None                   # one way: from its EventOut (event_frame)
         return
     f = T.frame_pb(case["today"])
-    assert f == typed                                               # today's frame, read
-    if case.get("one_way"):
-        return                                                      # a node's before TYPES-9: written back typed
+    assert f == typed                                               # the relays' dict, made into the Frame
     assert json.dumps(T.frame_dict(f), sort_keys=True) == json.dumps(case["today"], sort_keys=True)  # exactly: 2 as 2
 
 
@@ -87,6 +82,42 @@ def test_a_kind_an_op_or_a_field_it_doesnt_know_is_skipped():
     assert T.frame_dict(f) == {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 80, "rows": 24}
     op = T.loads('{"termCtl": {"id": {"value": "term_7"}, "tomorrow": {}}}')
     assert op.term_ctl.WhichOneof("op") is None and T.frame_dict(op) is None
+    # an enum's value of a later build's reads as unset: today's form says none, and the relay's rules drop it
+    later = T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW"}}}')
+    assert T.frame_dict(later)["format"] is None
+    driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"agent": {"handle": "scene"}}}}')
+    assert T.frame_dict(driver)["mode"] is None
+
+
+def test_every_kind_and_op_with_nothing_set_reads_without_raising():
+    """frame_dict runs in the stream's receive loop: one that raised there (a driver with no mode, KeyError) dropped
+    the node's whole stream. Each kind and op, with nothing else set, is today's frame or None."""
+    for kind in S.Frame.DESCRIPTOR.oneofs_by_name["kind"].fields:
+        ops = [o for oneof in kind.message_type.oneofs if not oneof.name.startswith("_") for o in oneof.fields]
+        for op in ops or [None]:
+            f = S.Frame()
+            m = getattr(f, kind.name)
+            m.SetInParent()
+            if op is not None and op.message_type is not None:
+                getattr(m, op.name).SetInParent()
+            elif op is not None:
+                setattr(m, op.name, op.default_value)
+            out = T.frame_dict(f)
+            assert out is None or isinstance(out, dict), (kind.name, op and op.name)
+
+
+def test_a_string_where_a_message_goes_or_a_bool_for_a_float_is_no_frame():
+    """protobuf's parser, skipping unknown fields, reads "opus" for a message as one with nothing set, and true for a
+    float as 1: loads refuses both, as the standard JSON has neither."""
+    assert T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_CALL", "call": "opus"}}}') \
+        is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "edit": {"edits": ["not one"]}}}') is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"value": "file_5"}, "width": true}]}}]}}}') is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"value": "file_5"}, "width": 640}]}}]}}}') is not None
+    assert T.loads('{"term": {"id": {"value": "term_7"}, "seq": "1", "data": "aGk="}}') is not None
+    assert T.loads('["not", "a", "frame"]') is None and T.loads("not JSON") is None
 
 
 def test_the_rules_refuse_what_core_or_the_node_refuses():
@@ -105,73 +136,9 @@ def test_the_rules_refuse_what_core_or_the_node_refuses():
                   "direct": {"port": 70000, "addrs": []}})[0].startswith("term_ctl.opened.direct.port")
     assert rules({"t": "term_ctl", "id": "7", "op": "keys", "on": True})[0].startswith("term_ctl.id.value")
     assert rules({"t": "reply", "id": 1, "status": 99, "body": None})[0].startswith("reply.status")
-    assert rules({"t": "pane", "id": "pane_1", "seq": 1, "op": "patch", "patch": [{"op": "move", "path": "/b/x"}]})
+    assert T.frame_pb({"t": "pane", "id": "pane_1", "seq": 1, "op": "patch", "patch": []}) is None   # gone at the switch
     assert rules({"t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "video", "title": "",
                   "video": {"codec": "mjpeg", "width": 0, "height": 1080, "fps": 30}})
-
-
-def wire(tmp_path, monkeypatch) -> pathlib.Path:
-    path = tmp_path / "typed.jsonl"
-    monkeypatch.setenv("MB_STREAM_TYPED", str(path))
-    return path
-
-
-def noted(path: pathlib.Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-
-
-@pytest.fixture
-def typed_core(tmp_path, monkeypatch):
-    """test_stream's core, with every frame also made through the classes (MB_STREAM_TYPED)."""
-    from fastapi.testclient import TestClient
-
-    from messageboard.server.app import create_app
-
-    path = wire(tmp_path, monkeypatch)
-    monkeypatch.setenv("MB_STORAGE", "local")
-    monkeypatch.setenv("MB_STREAM", "1")
-    with TestClient(create_app(tmp_path)) as c:
-        yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": make_token(tmp_path, "james", "admin"),
-               "scene": make_token(tmp_path, "scene", "member", "agent"), "data": tmp_path, "typed": path}
-
-
-def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core):
-    k = typed_core
-    c, james, scene = k["c"], k["james"], k["scene"]
-    hello = {**HELLO, "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
-             "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}
-    with connect(c, k["mac"], hello) as (ws, welcome):
-        assert welcome["t"] == "welcome" and welcome["term_resume"] == terminals.RESUME_SECONDS
-        ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/nodes", "query": {}, "headers": {},
-                      "body": None})
-        assert replies(ws, 1)[1]["status"] == 200
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"delay_ms": 1}}).json()["id"]
-        cmd = ws.receive_json()
-        assert cmd["t"] == "command" and cmd["id"] == rid and isinstance(cmd["created_at"], float)
-        ws.send_json({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})
-        assert c.patch(f"/api/requests/{rid}", headers=james, json={"status": "cancelled"}).status_code == 200
-        assert ws.receive_json() == {"t": "cancel", "id": rid}
-        ws.send_text('{"t": "update", "kinds": [], "n": 1e400}')        # out of bounds: an error frame says so
-        assert ws.receive_json()["t"] == "error"
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    with connect(c, james, APP) as (ws, welcome):
-        assert welcome["app"] == "iPhone"
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-               headers=scene)
-        assert events(ws, 1)[0]["type"] == "thread.created"
-        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[2]["body"]["handle"] == "james"
-        ws.send_json({"t": "panes_held", "ids": []})
-    lines = noted(k["typed"])
-    sent = {(n["t"], n["op"]) for n in lines if n["way"] == "sent"}
-    assert {("welcome", None), ("reply", None), ("command", None), ("cancel", None), ("error", None),
-            ("event", "thread.created")} <= sent
-    taken = {n["t"] for n in lines if n["way"] == "taken"}
-    assert {"hello", "call", "update", "panes_held"} <= taken
-    # what core sends comes back exactly; what it takes, as core reads it (an app's call leaves out query and headers)
-    bad = [n for n in lines if not n["exact" if n["way"] == "sent" else "alike"] or n["rules"] or n.get("error")]
-    assert bad == [], json.dumps(bad)
 
 
 def test_a_terminal_opens_at_most_as_big_as_its_node_takes():
@@ -196,15 +163,3 @@ def test_a_resize_past_the_nodes_size_stops_at_core():
         d = {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": cols, "rows": rows}
         assert (terminals.frame(d, terminals.APP_OPS) is not None) is ok
         assert (T.check(T.frame_pb(d)) == []) is ok
-
-
-def test_blocks_in_a_panes_set_come_back_as_the_apps_read_them():
-    d = {"t": "pane", "id": "pane_1", "seq": 1, "op": "set", "blocks": [
-        {"type": "stat", "id": "s", "label": "Tests", "value": "1584/0", "tone": "good"},
-        {"type": "stack", "id": "row", "axis": "h", "children": [{"type": "text", "id": "t", "markdown": "hi"}]},
-        {"type": "someday", "id": "x", "wide": 2}]}                 # a kind with no family: kept whole (Custom)
-    f = T.frame_pb(d)
-    assert [b.WhichOneof("family") for b in f.pane.set.blocks] == ["chart", "layout", "custom"]
-    assert blocks.same([blocks.block_dict(b) for b in f.pane.set.blocks], d["blocks"])
-    assert T.frame_dict(f)["blocks"][1] == {"name": "row", "layout": {"stack": {"children": [
-        {"name": "t", "text": {"markdown": "hi"}}], "horizontal": True}}}     # written back as the node sends them now

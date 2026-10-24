@@ -247,7 +247,7 @@ pub fn parse(v: Option<&Value>) -> Result<(Vec<Record>, Vec<String>), String> {
         Some(Value::Array(a)) => a,
         Some(_) => return Err("mcp_records: a list of MCP servers".into()),
     };
-    Ok(checked(items.iter().map(|item| match jobparams::params::<McpRecord>(item) {
+    Ok(checked(items.iter().map(|item| match jobparams::v1::<McpRecord>(item) {
         Ok(r) => (shown(&r.name), Record::of(&r)),
         // one that doesn't read: named as it's sent
         Err(e) => (item.get("name").and_then(Value::as_str).unwrap_or("?").to_string(), Err(e)),
@@ -386,7 +386,7 @@ pub fn parse_list(body: &Value) -> Result<(Vec<Listed>, Vec<String>), String> {
     let items = body.get("servers").and_then(Value::as_array).ok_or("core's answer has no servers")?;
     let (mut typed, mut problems) = (Vec::new(), Vec::new());
     for item in items {
-        match jobparams::params::<McpRecord>(item) {
+        match jobparams::v1::<McpRecord>(item) {
             Ok(r) => typed.push(r),
             Err(e) => {
                 problems.push(format!("MCP server {}: {e}", item.get("name").and_then(Value::as_str).unwrap_or("?")))
@@ -775,7 +775,14 @@ mod tests {
     #[test]
     fn the_fixtures_records_and_agents() {
         let cmd =
-            |params: Value| Command { id: 1, kind: "mcp.changed".into(), params, machine: None, created_at: None, created_by: None };
+            |today: Value| Command {
+                id: 1,
+                kind: "mcp.changed".into(),
+                params: crate::jobs::wire("mcp.changed", &today),
+                machine: None,
+                created_at: None,
+                created_by: None,
+            };
         let changed = crate::jobs::fixture("mcp.changed");
         assert_eq!(McpServers::agents_in(&cmd(changed["params"].clone())).unwrap(), ["loupe", "scene"]);
         assert_eq!(McpServers::agents_in(&cmd(json!({"agents": ["@Scene"]}))).unwrap(), ["scene"]);

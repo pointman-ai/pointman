@@ -11,8 +11,8 @@ timelines and headings under a post's text, drawn by the apps with the panes' re
   link) and its size as a pane's, every number within ±2^53 (numbers.py), at most MAX_BYTES as compact
   JSON. A block that doesn't check refuses the post, saying where and why (`blocks[1].value: …`), so its
   author fixes it: nothing is left out quietly.
-- **Kept** in the post's meta as `blocks`, with `blocks_version` VERSION: an app that doesn't know it draws
-  the text. The text stays: it's what notifications, search, previews, older apps and agents read.
+- **Kept** as the post's block rows (typed/blockrows.py, TYPES-12), after its words, which are what
+  notifications, search, previews and agents read.
 """
 
 from __future__ import annotations
@@ -63,7 +63,10 @@ COUNT = (lambda v: _whole(v) and v >= 1, "a whole number from 1")
 LINE = (lambda v: _whole(v) and v >= 1, "a line's number, from 1")
 LINES = (lambda v: isinstance(v, list) and 1 <= len(v) <= 2 and all(_whole(x) and x >= 1 for x in v)
          and v[-1] >= v[0], "[from, to], line numbers from 1")
-SIDE = (lambda v: _number(v) and 1 <= v <= panes.IMAGE_SIDE, f"1 to {panes.IMAGE_SIDE} (pixels)")
+# a display image's size, as blocks.proto's FileRef rule has it: here too, since an image at a link has no FileRef
+# (typed/blocks.py makes it a Custom block, which no rule reaches)
+IMAGE_SIDE = 4096
+SIDE = (lambda v: _number(v) and 1 <= v <= IMAGE_SIDE, f"1 to {IMAGE_SIDE} (pixels)")
 AXIS = (lambda v: v in ("v", "h"), "v or h")
 STYLE = (lambda v: v in ("rows", "cards", "lines"), "rows, cards or lines")
 TONE = (lambda v: v in TONES, ", ".join(TONES[:-1]) + " or " + TONES[-1])

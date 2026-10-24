@@ -91,24 +91,27 @@ final class NeedsActionsUITests: XCTestCase {
         shot(app, "needs-after-calls")
     }
 
-    /// Whether a post in your Needs you on core now says `words` (GET …/needs-you, as the app asks).
+    /// Whether a post in your Needs you on core now says `words` in a text block (ListNeedsYou, as the app asks).
     private func needs(_ server: String, _ token: String, has words: String) -> Bool {
-        get(server + "/v1/workspaces/ws_1/needs-you", token)
-            .compactMap { ($0["post"] as? [String: Any])?["text"] as? String }.contains { $0.contains(words) }
+        get(server + "/v1/workspaces/ws_1/needsYou", token, "items")
+            .flatMap { ($0["post"] as? [String: Any])?["blocks"] as? [[String: Any]] ?? [] }
+            .compactMap { ($0["text"] as? [String: Any])?["markdown"] as? String }.contains { $0.contains(words) }
     }
 
-    /// The ids of the records core lists for you now.
+    /// The ids of the records core lists for you now (ListNeedRecords).
     private func records(_ server: String, _ token: String) -> [String] {
-        get(server + "/v1/workspaces/ws_1/needs-you/records", token).compactMap { $0["id"] as? String }
+        get(server + "/v1/workspaces/ws_1/needRecords", token, "needRecords").compactMap { ($0["id"] as? [String: Any])?["value"] as? String }
     }
 
-    private func get(_ url: String, _ token: String) -> [[String: Any]] {
+    /// A list core answers, from its answer's `key`.
+    private func get(_ url: String, _ token: String, _ key: String) -> [[String: Any]] {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var list: [[String: Any]] = []
         let got = expectation(description: url)
         URLSession.shared.dataTask(with: req) { data, _, _ in
-            list = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+            let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            list = answer?[key] as? [[String: Any]] ?? []
             got.fulfill()
         }.resume()
         wait(for: [got], timeout: 10)

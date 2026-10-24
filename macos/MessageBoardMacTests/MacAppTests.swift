@@ -287,7 +287,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://thread/217")!])
     }
 
-    /// "[2578]", as read_thread shows a post, links to that post (MB-100).
+    /// "[2578]", as get_thread shows a post, links to that post (MB-100).
     func testPostNumbersInPostsAreLinks() {
         XCTAssertEqual(ThreadRefs.linkify("As in [2578] and ([2442], [2444]), thread 2484 [2620]; the [2578]s were mine."),
                        #"As in [\[2578\]](messageboard://message/2578) and ([\[2442\]](messageboard://message/2442), [\[2444\]](messageboard://message/2444)), [thread 2484](messageboard://thread/2484) [\[2620\]](messageboard://message/2620); the [\[2578\]](messageboard://message/2578)s were mine."#)
@@ -1639,7 +1639,7 @@ final class TimingsTests: XCTestCase {
         await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
         XCTAssertTrue(Timings.items.isEmpty)
         let asked = CoreRoutes.asked.withLock { $0 }
-        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test/next/v1/workspaces/ws_1/timings:record"])
+        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test\(Typed.path("/timings:record"))"])
         XCTAssertEqual(asked.first?.auth, "Bearer mb_timings")
         guard case .array(let items)? = asked.first?.body?.at("items"), case .object(let one)? = items.first else {
             return XCTFail("its items: \(String(describing: asked.first?.body))")
@@ -2417,7 +2417,7 @@ final class BoardV1Tests: XCTestCase {
             return (200, #"{"apps": [{"id": {"value": "app_12"}, "name": "iPhone", "createdAt": "2026-10-01T02:00:00Z", "lastUsedAt": "2026-10-03T13:50:00.250Z", "current": true, "device": true}, {"id": {"value": "app_3"}, "name": "mb"}]}"#)
         }
         let apps = try await v1.apps()
-        XCTAssertEqual(seen.all, ["GET /next/v1/me/apps?limit=500 Bearer mb_app"])   // /next under the board, then the route
+        XCTAssertEqual(seen.all, ["GET \(Typed.v1("/me/apps"))?limit=500 Bearer mb_app"])   // BoardV1.typed under the board, then the route
         XCTAssertEqual(apps.map(\.id), ["app_12", "app_3"])
         XCTAssertEqual(apps[0].lastUsedAt ?? 0, 1_791_035_400.25, accuracy: 0.01)
         XCTAssertTrue(apps[0].device)
@@ -3636,7 +3636,7 @@ final class ThisMacNodeTokenTests: XCTestCase {
         let (name, token) = try await ThisMacNode.newNode(named: "studio", api: api())
         XCTAssertEqual(name, "studio-3")
         XCTAssertEqual(token, "mb_node_studio-3")
-        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST /next/v1/me/machines", count: 3))
+        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST \(Typed.v1("/me/machines"))", count: 3))
         XCTAssertEqual(MachineCore.asked.map(\.name), ["studio", "studio-2", "studio-3"], "each name as the machine's id")
     }
 

@@ -192,8 +192,10 @@ def _direct(v) -> S.DirectPath:
 
 
 def _direct_out(d: S.DirectPath) -> dict:
-    """As terminals._direct passes it on: the listener as port and addrs, or neither."""
-    out: dict = {"port": d.port, "addrs": list(d.addrs)} if d.HasField("port") else {}
+    """As terminals._direct passes it on: the listener as port and addrs, or neither; addresses without a port as they
+    came, which the relays refuse."""
+    out: dict = {"port": d.port, "addrs": list(d.addrs)} if d.HasField("port") else {"addrs": list(d.addrs)} if d.addrs \
+        else {}
     for k in ("iroh", "relay"):
         if d.HasField(k):
             out[k] = getattr(d, k)
@@ -361,11 +363,9 @@ def _pane(d: dict) -> Frame | None:
                 raise Bad("blocks: a list")
             if not all(isinstance(b, dict) for b in d["blocks"]):
                 raise Bad("blocks: blocks.proto's, each an object")
-            out.set.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block(), ignore_unknown_fields=True)
-                                  for b in d["blocks"])
+            out.set.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block()) for b in d["blocks"])
     elif op == "edit":
-        out.edit.edits.extend(json_format.ParseDict(e, panes_pb2.PaneEdit(), ignore_unknown_fields=True)
-                              for e in _list(d.get("edits"), "edits"))
+        out.edit.edits.extend(json_format.ParseDict(e, panes_pb2.PaneEdit()) for e in _list(d.get("edits"), "edits"))
     elif op == "input":
         event = d["event"]
         if not isinstance(event, dict):
@@ -523,9 +523,13 @@ def event_frame(x, out) -> Frame | None:
 
 def frame_dict(f: Frame) -> dict | None:
     """A Frame as today's frame, its fields as today's senders write them; None for a kind this side doesn't know,
-    and for an event (one way: see event_frame)."""
+    for an event (one way: see event_frame), and for one it can't write so (a value of a later build's, read as unset).
+    Never raises: it runs in the stream's receive loop, where an exception would drop the whole stream."""
     kind = f.WhichOneof("kind")
-    return _OUT[kind](getattr(f, kind)) if kind in _OUT else None
+    try:
+        return _OUT[kind](getattr(f, kind)) if kind in _OUT else None
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
 
 
 def _offer_out(o: S.NodeOffer) -> dict:
@@ -612,7 +616,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
             out["direct"] = _direct_out(x.direct)
     elif op == "driver":
         if x.HasField("agent"):
-            out.update(handle=x.agent.handle, until=x.until.seconds, mode=MODE_WORDS[x.mode])
+            out.update(handle=x.agent.handle, until=x.until.seconds, mode=MODE_WORDS.get(x.mode))
         else:
             out.update(handle=None, until=None, mode=None)
     elif op == "resumed":
@@ -659,7 +663,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
     out["op"] = op
     x = getattr(f, op)
     if op == "opened":
-        out["format"] = FORMAT_WORDS[x.format]
+        out["format"] = FORMAT_WORDS.get(x.format)
         if x.HasField("path"):
             out["path"] = x.path
         if x.HasField("video"):
@@ -745,10 +749,42 @@ def loads(text: str | bytes) -> Frame | None:
     """A frame in the standard JSON (from the switch): a field or kind this side doesn't know is skipped."""
     out = Frame()
     try:
-        json_format.Parse(text, out, ignore_unknown_fields=True)
-    except json_format.ParseError:
+        js = json.loads(text)
+        if not _shaped(js, Frame.DESCRIPTOR):
+            return None
+        json_format.ParseDict(js, out, ignore_unknown_fields=True)
+    except (ValueError, json_format.ParseError):
         return None
     return out
+
+
+def _shaped(js, d) -> bool:
+    """Every message in this JSON an object, and no float a bool, as the standard JSON writes them. Told to skip
+    unknown fields, protobuf's parser reads a string where a message goes as a message with nothing set (each of its
+    characters a field it doesn't know), and it reads true as a float's 1: `"call": "opus"` would be a call pane's
+    sound, empty, and `"width": true` an image 1 px wide. The well-known types write their own way."""
+    if not isinstance(js, dict):
+        return False
+    for key, v in js.items():
+        f = d.fields_by_camelcase_name.get(key) or d.fields_by_name.get(key)
+        if f is not None and f.type in (f.TYPE_DOUBLE, f.TYPE_FLOAT) \
+                and any(isinstance(x, bool) for x in (v if isinstance(v, list) else [v])):
+            return False
+        if f is None or v is None or f.message_type is None or f.message_type.full_name.startswith("google.protobuf."):
+            continue
+        if f.message_type.GetOptions().map_entry:
+            value = f.message_type.fields_by_name["value"].message_type
+            if not isinstance(v, dict):
+                return False
+            if value is not None and not value.full_name.startswith("google.protobuf.") \
+                    and not all(x is None or _shaped(x, value) for x in v.values()):
+                return False
+        elif f.is_repeated:
+            if not isinstance(v, list) or not all(x is None or _shaped(x, f.message_type) for x in v):
+                return False
+        elif not _shaped(v, f.message_type):
+            return False
+    return True
 
 
 def dumps(f: Frame) -> str:

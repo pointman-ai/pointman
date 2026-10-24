@@ -6,37 +6,58 @@ from messageboard.server import board, db, pane_agents, wake_prompts
 from tests.fake_waker import on_node
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_events import cursor, since
 
 W = "/v1/workspaces/ws_1"
 
 
-def general(c, h) -> str:
-    return next(ch["id"] for ch in c.get(f"{W}/channels", headers=h).json() if ch["name"] == "general")
-
-
-def start(c, h, title="Loft", text="Too blue?") -> dict:
-    return c.post(f"{W}/channels/{general(c, h)}/threads", json={"title": title, "text": text}, headers=h).json()
-
-
-def say(c, h, thr: str, text: str, **kw) -> dict:
-    r = c.post(f"{W}/threads/{thr}/posts", json={"text": text, **kw}, headers=h)
-    assert r.status_code == 201, r.text
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
     return r.json()
 
 
-def refused(c, h, thr: str, **kw) -> str:
-    r = c.post(f"{W}/threads/{thr}/posts", json={"text": "x", **kw}, headers=h)
+def plain(x) -> str:
+    """An id as a string, from the typed calls' {"value": "post_12"} or the string itself."""
+    return x["value"] if isinstance(x, dict) else x
+
+
+def general(c, h) -> str:
+    return next(ch["id"]["value"] for ch in ok(c.get(f"{W}/channels", headers=h))["channels"]
+                if ch.get("name") == "general")
+
+
+def start(c, h, title="Loft", text="Too blue?", channel=None) -> dict:
+    """A thread (CreateThread's), started with `text` in `channel` (general unless given)."""
+    return ok(c.post(f"{W}/threads", headers=h, json={"channel": {"value": channel or general(c, h)}, "title": title,
+                                                      "blocks": [{"text": {"markdown": text}}]}), 201)["thread"]
+
+
+def post_json(thr, text: str, reply_to=None, side_of=None, side=False, also_in_thread=False) -> dict:
+    """CreatePost's body: ids as strings or {"value": …}."""
+    return {"thread": {"value": plain(thr)}, "blocks": [{"text": {"markdown": text}}],
+            **({"replyTo": {"value": plain(reply_to)}} if reply_to else {}),
+            **({"sideOf": {"value": plain(side_of)}} if side_of else {}),
+            **({"side": True} if side else {}), **({"alsoInThread": True} if also_in_thread else {})}
+
+
+def say(c, h, thr, text: str, **kw) -> dict:
+    """A post (CreatePost's) in thread `thr`; reply_to, side_of, side and also_in_thread as CreatePost has them."""
+    return ok(c.post(f"{W}/posts", json=post_json(thr, text, **kw), headers=h), 201)["post"]
+
+
+def refused(c, h, thr, **kw) -> str:
+    r = c.post(f"{W}/posts", json=post_json(thr, "x", **kw), headers=h)
     assert r.status_code == 422, r.text
     assert r.json()["error"]["code"] == "invalid_request"
     return r.json()["error"]["message"]
 
 
 def first(t: dict) -> str:
-    return t["id"].replace("thr", "post")
+    return plain(t["id"]).replace("thr", "post")
 
 
-def n(post_id: str) -> int:
-    return int(post_id.split("_")[1])
+def n(post_id) -> int:
+    return int(plain(post_id).split("_")[1])
 
 
 def member_id(data, handle: str) -> int:
@@ -48,7 +69,26 @@ def member_id(data, handle: str) -> int:
 
 
 def inbox(c, h) -> list[tuple[str, str]]:
-    return [(i["why"], i["post"]["id"]) for i in c.get(f"{W}/inbox", headers=h).json()["items"]][::-1]
+    return [(i["why"], i["post"]["id"]["value"]) for i in ok(c.get(f"{W}/inbox", headers=h)).get("items", [])][::-1]
+
+
+def posts(c, h, thr, **params) -> dict:
+    """ListPosts' answer for thread `thr`."""
+    return ok(c.get(f"{W}/posts", params={"thread": plain(thr), **params}, headers=h))
+
+
+def ids(body) -> list[str]:
+    return [p["id"]["value"] for p in body.get("posts", [])]
+
+
+def sides(body) -> dict[str, dict | None]:
+    """Each post's side thread line, by post id, from the activity beside the posts."""
+    return {a["post"]["value"]: a.get("side") for a in body.get("activity", [])}
+
+
+def handles(body, members) -> list[str]:
+    by_id = {m["id"]["value"]: m["handle"] for m in body.get("linked", {}).get("members", [])}
+    return [by_id[m["value"]] for m in members]
 
 
 def test_where_a_post_can_go(env):
@@ -56,13 +96,16 @@ def test_where_a_post_can_go(env):
     goes in the same one; also_in_thread is for a side-thread post; the rest is a 422."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    q = say(c, scene, t["id"], "warmer?")
-    assert q["reply_to"] is None and q["side_of"] is None and not q["also_in_thread"] and q["reply_quote"] is None
-    a = say(c, james, t["id"], "yes", reply_to=q["id"], side=True)            # starts q's side thread
-    assert a["side_of"] == q["id"] and a["reply_to"] == q["id"] and a["reply_quote"]["text"] == "warmer?"
+    made = ok(c.post(f"{W}/posts", json=post_json(t["id"], "warmer?"), headers=scene), 201)
+    q = made["post"]
+    assert not {"replyTo", "sideOf", "alsoInThread"} & set(q) and "posts" not in made["linked"]   # quotes nothing
+    made = ok(c.post(f"{W}/posts", json=post_json(t["id"], "yes", reply_to=q["id"], side=True), headers=james), 201)
+    a = made["post"]                                                         # starts q's side thread
+    assert a["sideOf"] == q["id"] and a["replyTo"] == q["id"]
+    assert [(x["id"], x["preview"]) for x in made["linked"]["posts"]] == [(q["id"], "warmer?")]   # its quote
     b = say(c, scene, t["id"], "how warm?", reply_to=a["id"], side=True)      # a reply in it stays in it
-    assert b["side_of"] == q["id"] and b["reply_to"] == a["id"]
-    assert say(c, scene, t["id"], "3200K", side_of=q["id"])["reply_to"] is None    # side_of alone answers nothing
+    assert b["sideOf"] == q["id"] and b["replyTo"] == a["id"]
+    assert "replyTo" not in say(c, scene, t["id"], "3200K", side_of=q["id"])   # side_of alone answers nothing
 
     assert "one level deep" in refused(c, james, t["id"], side_of=a["id"])            # a side post's side thread
     other = start(c, james, "Other")
@@ -75,12 +118,14 @@ def test_where_a_post_can_go(env):
     assert "side thread" in refused(c, james, t["id"], side=True, side_of=q2["id"], reply_to=a["id"])
 
     # "Quote in thread": a reply to a side-thread post, in the main stream with its quote
-    m = say(c, james, t["id"], "quoting", reply_to=b["id"])
-    assert m["side_of"] is None and m["reply_quote"]["id"] == b["id"] and m["reply_quote"]["author"]["handle"] == "scene"
+    made = ok(c.post(f"{W}/posts", json=post_json(t["id"], "quoting", reply_to=b["id"]), headers=james), 201)
+    m, [quote] = made["post"], made["linked"]["posts"]
+    assert "sideOf" not in m and m["replyTo"] == b["id"] and quote["id"] == b["id"]
+    assert handles(made, [quote["author"]]) == ["scene"]
     also = say(c, scene, t["id"], "also here", side_of=q["id"], also_in_thread=True)
-    assert also["side_of"] == q["id"] and also["also_in_thread"]
+    assert also["sideOf"] == q["id"] and also["alsoInThread"]
     # the thread's first post has a side thread too
-    assert say(c, scene, t["id"], "on the title", reply_to=first(t), side=True)["side_of"] == first(t)
+    assert say(c, scene, t["id"], "on the title", reply_to=first(t), side=True)["sideOf"]["value"] == first(t)
 
 
 def test_main_stream_side_threads_and_counts(env):
@@ -94,38 +139,37 @@ def test_main_stream_side_threads_and_counts(env):
     also = say(c, scene, t["id"], "3200K, posted here too", side_of=q["id"], also_in_thread=True)
     after = say(c, scene, t["id"], "next thing")
 
-    main = c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"]
-    assert [p["id"] for p in main] == [first(t), q["id"], also["id"], after["id"]]
-    side = main[1]["side"]
-    assert side["count"] == 3 and side["last_id"] == also["id"] and side["people"] == ["scene", "james"]
+    tid, qid = t["id"]["value"], q["id"]["value"]
+    main = posts(c, james, tid)
+    assert ids(main) == [first(t), qid, also["id"]["value"], after["id"]["value"]]
+    side = sides(main)[qid]
+    assert side["count"] == 3 and side["last"] == also["id"] and handles(main, side["people"]) == ["scene", "james"]
     assert side["unread"] == 2                         # james follows it (he replied): scene's two since his
-    assert main[0]["side"] is None and main[2]["side"] is None
-    inside = c.get(f"{W}/threads/{t['id']}/posts", params={"side_of": q["id"]}, headers=james).json()["items"]
-    assert [p["id"] for p in inside] == [q["id"], a["id"], b["id"], also["id"]]
-    newest = c.get(f"{W}/threads/{t['id']}/posts", params={"side_of": q["id"], "order": "newest", "limit": 2},
-                   headers=james).json()
-    assert [p["id"] for p in newest["items"]] == [also["id"], b["id"]] and newest["next"] == b["id"]
-    r = c.get(f"{W}/threads/{t['id']}/posts", params={"side_of": a["id"]}, headers=james)
+    assert sides(main)[first(t)] is None and sides(main)[also["id"]["value"]] is None
+    inside = posts(c, james, tid, sideOf=qid)
+    assert ids(inside) == [qid, a["id"]["value"], b["id"]["value"], also["id"]["value"]]
+    newest = posts(c, james, tid, sideOf=qid, order="ORDER_NEWEST", limit=2)
+    assert ids(newest) == [also["id"]["value"], b["id"]["value"]] and newest["page"]["next"] == b["id"]["value"]
+    r = c.get(f"{W}/posts", params={"thread": tid, "sideOf": a["id"]["value"]}, headers=james)
     assert r.status_code == 422                        # a side post has no side thread of its own
-    got = c.get(f"{W}/threads/{t['id']}", params={"include": "posts"}, headers=james).json()
-    assert [p["id"] for p in got["posts"]] == [p["id"] for p in main]
+    got = ok(c.get(f"{W}/threads/{tid}", params={"includePosts": "true"}, headers=james))
+    assert ids(got) == ids(main)
 
     # someone who doesn't follow it: everything in it by others is new until they've read the thread past it
-    assert c.get(f"{W}/threads/{t['id']}/posts", headers=editor).json()["items"][1]["side"]["unread"] == 3
-    thread = c.get(f"{W}/threads/{t['id']}", headers=editor).json()
+    assert sides(posts(c, editor, tid))[qid]["unread"] == 3
+    thread = ok(c.get(f"{W}/threads/{tid}", headers=editor))["thread"]
     assert thread["unread"] == 4                       # the main stream's four: the side thread's are on q
     # james reads the side thread up to b: only it moves
-    c.post(f"{W}/threads/{t['id']}/read", json={"through": b["id"]}, headers=james)
-    mine = c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"]
-    assert mine[1]["side"]["unread"] == 1
-    assert c.get(f"{W}/threads/{t['id']}", headers=james).json()["unread"] == 3      # (q, also, after: scene's)
-    c.post(f"{W}/threads/{t['id']}/read", json={}, headers=james)                    # the whole thread
-    assert c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"][1]["side"]["unread"] == 0
+    ok(c.patch(f"{W}/threads/{tid}/readState", json={"through": b["id"]}, headers=james))
+    assert sides(posts(c, james, tid))[qid]["unread"] == 1
+    assert ok(c.get(f"{W}/threads/{tid}", headers=james))["thread"]["unread"] == 3   # (q, also, after: scene's)
+    ok(c.patch(f"{W}/threads/{tid}/readState", json={}, headers=james))             # the whole thread
+    assert sides(posts(c, james, tid))[qid].get("unread", 0) == 0
 
-    # a reply deleted: the root's line counts what's left
-    assert c.delete(f"{W}/posts/{also['id']}", headers=scene).status_code == 204
-    side = c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"][1]["side"]
-    assert side["count"] == 2 and side["last_id"] == b["id"]
+    # a reply deleted: the root's line counts what's left (DeletePost is a person's: james, an owner, deletes it)
+    assert ok(c.delete(f"{W}/posts/{also['id']['value']}", headers=james)) == {}
+    side = sides(posts(c, james, tid))[qid]
+    assert side["count"] == 2 and side["last"] == b["id"]
 
 
 def test_following_side_threads(env):
@@ -135,39 +179,43 @@ def test_following_side_threads(env):
     t = start(c, james)
     q = say(c, scene, t["id"], "warmer?")
     q2 = say(c, scene, t["id"], "and the rim light?")
-    assert c.get(f"{W}/follows", headers=scene).json() == []         # no side thread yet: nothing followed
+    assert ok(c.get(f"{W}/follows", headers=scene)).get("follows", []) == []   # no side thread yet: nothing followed
     a = say(c, james, t["id"], "yes, @editor see this", reply_to=q["id"], side=True)
 
     def follows(h, **params) -> list[dict]:
-        return c.get(f"{W}/follows", params=params, headers=h).json()
+        return ok(c.get(f"{W}/follows", params=params, headers=h)).get("follows", [])
+
+    def unread_done(f) -> tuple[int, bool]:
+        return f.get("unread", 0), f.get("done", False)
 
     mine = follows(scene)
-    assert [(f["root"]["id"], f["reason"], f["unread"], f["done"]) for f in mine] == [(q["id"], "started", 1, False)]
-    assert mine[0]["latest"]["id"] == a["id"] and mine[0]["thread"]["id"] == t["id"]
-    assert [(f["reason"], f["unread"]) for f in follows(james)] == [("replied", 0)]
-    assert [(f["reason"], f["unread"]) for f in follows(editor)] == [("mentioned", 1)]
+    assert [(f["post"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
+    assert mine[0]["latest"] == a["id"] and mine[0]["thread"] == t["id"]
+    assert [(f["reason"], unread_done(f)[0]) for f in follows(james)] == [("REASON_REPLIED", 0)]
+    assert [(f["reason"], unread_done(f)[0]) for f in follows(editor)] == [("REASON_MENTIONED", 1)]
 
     # done: off the unread ones (and read), until something new comes
-    assert c.post(f"{W}/posts/{q['id']}/follow/done", headers=scene).status_code == 204
-    assert [(f["unread"], f["done"]) for f in follows(scene)] == [(0, True)] and follows(scene, unread="true") == []
+    assert ok(c.post(f"{W}/follows:complete", json={"post": q["id"]}, headers=scene)) == {}
+    assert [unread_done(f) for f in follows(scene)] == [(0, True)] and follows(scene, unread="true") == []
     say(c, james, t["id"], "warmer still", side_of=q["id"])
-    assert [(f["unread"], f["done"]) for f in follows(scene, unread="true")] == [(1, False)]
+    assert [unread_done(f) for f in follows(scene, unread="true")] == [(1, False)]
 
     # by hand: one with no side thread yet, then gone; never a side post's
-    put = c.put(f"{W}/posts/{q2['id']}/follow", headers=james)
-    assert put.status_code == 200 and put.json()["reason"] == "manual" and put.json()["latest"] is None
-    assert c.put(f"{W}/posts/{q2['id']}/follow", headers=james).json()["reason"] == "manual"      # twice: once
-    assert [f["root"]["id"] for f in follows(james)] == [q["id"], q2["id"]]                       # newest reply first
-    assert c.put(f"{W}/posts/{a['id']}/follow", headers=james).status_code == 422
-    assert c.delete(f"{W}/posts/{q2['id']}/follow", headers=james).status_code == 204
-    assert [f["root"]["id"] for f in follows(james)] == [q["id"]]
-    assert c.post(f"{W}/posts/{q2['id']}/follow/done", headers=james).status_code == 404     # not followed
+    put = ok(c.post(f"{W}/follows", json={"post": q2["id"]}, headers=james), 201)["follow"]
+    assert put["reason"] == "REASON_MANUAL" and "latest" not in put
+    again = ok(c.post(f"{W}/follows", json={"post": q2["id"]}, headers=james), 201)["follow"]
+    assert again["reason"] == "REASON_MANUAL"                                                     # twice: once
+    assert [f["post"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
+    assert c.post(f"{W}/follows", json={"post": a["id"]}, headers=james).status_code == 422
+    assert ok(c.delete(f"{W}/follows/{q2['id']['value']}", headers=james)) == {}
+    assert [f["post"] for f in follows(james)] == [q["id"]]
+    assert c.post(f"{W}/follows:complete", json={"post": q2["id"]}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
-    c.delete(f"{W}/posts/{q['id']}/follow", headers=editor)
+    ok(c.delete(f"{W}/follows/{q['id']['value']}", headers=editor))
     say(c, editor, t["id"], "on it", side_of=q["id"])
-    assert [f["reason"] for f in follows(editor)] == ["replied"]
+    assert [f["reason"] for f in follows(editor)] == ["REASON_REPLIED"]
     say(c, scene, t["id"], "thanks", side_of=q["id"])
-    assert [f["reason"] for f in follows(scene)] == ["started"]
+    assert [f["reason"] for f in follows(scene)] == ["REASON_STARTED"]
 
 
 def test_the_inbox_shows_whats_for_you(env):
@@ -175,24 +223,25 @@ def test_the_inbox_shows_whats_for_you(env):
     follow, a post that needs you. Not every post in a thread you've posted in (the old reply rule)."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    plain = say(c, scene, t["id"], "a plain post in james's thread")
+    plain_post = say(c, scene, t["id"], "a plain post in james's thread")
     assert inbox(c, james) == []                                                 # not for him any more
     reply = say(c, scene, t["id"], "this answers you", reply_to=first(t))
     mention = say(c, scene, t["id"], "@james look")
     q = say(c, james, t["id"], "warmer?")
     say(c, scene, t["id"], "yes", reply_to=q["id"], side=True)                  # a reply to his: `reply`
     side = say(c, scene, t["id"], "and more", side_of=q["id"])                  # in his side thread: `side`
-    dm = c.post(f"{W}/dms", json={"with": ["james"]}, headers=scene).json()
-    dm_thread = c.post(f"{W}/channels/{dm['id']}/threads", json={"title": "hi", "text": "a word"}, headers=scene).json()
-    text, err = call(c, scene, "post_message", text="please approve the deploy", thread_id=n(t["id"].replace("thr", "post")),
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene))["channel"]
+    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
+    text, err = call(c, scene, "post_message", text="please approve the deploy", thread_id=n(first(t)),
                      needs=["james"])
     assert not err, text
     needed = text.split("[")[1].split("]")[0]
     got = inbox(c, james)
-    assert got == [("reply", reply["id"]), ("mention", mention["id"]), ("reply", got[2][1]), ("side", side["id"]),
-                   ("dm", first(dm_thread)), ("needs", f"post_{needed}")]
-    assert plain["id"] not in {p for _, p in got}
-    page = c.get(f"{W}/inbox", headers=james).json()
+    assert got == [("WHY_REPLY", reply["id"]["value"]), ("WHY_MENTION", mention["id"]["value"]),
+                   ("WHY_REPLY", got[2][1]), ("WHY_SIDE", side["id"]["value"]), ("WHY_DM", first(dm_thread)),
+                   ("WHY_NEEDS", f"post_{needed}")]
+    assert plain_post["id"]["value"] not in {p for _, p in got}
+    page = ok(c.get(f"{W}/inbox", headers=james))
     assert page["unread"] == 6 and all(i["unread"] for i in page["items"])
 
 
@@ -309,25 +358,26 @@ def test_events_for_replies(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     t = start(c, james)
     q = say(c, scene, t["id"], "warmer?")
-    begin = {h: c.get(f"{W}/events", headers=x).json()["next"] for h, x in (("james", james), ("editor", editor))}
+    begin = {"james": cursor(c, james), "editor": cursor(c, editor)}
     a = say(c, james, t["id"], "yes", reply_to=q["id"], side=True)
 
     def events(h, who):
-        return c.get(f"{W}/events", params={"after": begin[who]}, headers=h).json()["items"]
+        return since(c, h, begin[who]).get("events", [])
     mine = events(james, "james")
-    created = next(e for e in mine if e["type"] == "post.created")
-    assert created["post"]["side_of"] == q["id"] and created["post"]["reply_to"] == q["id"]
-    side = next(e for e in mine if e["type"] == "side.updated")
-    assert side["root"] == q["id"] and side["thread"] == t["id"] and side["side"]["count"] == 1
-    assert side["side"]["unread"] == 0                         # (his own reply)
-    followed = [e for e in mine if e["type"] == "follow.updated"]
-    assert followed and followed[0]["root"] == q["id"] and followed[0]["follow"]["reason"] == "replied"
+    created = next(e["postCreated"] for e in mine if "postCreated" in e)
+    assert created["post"]["sideOf"] == q["id"] and created["post"]["replyTo"] == q["id"]
+    side = next(e for e in mine if "sideUpdated" in e)
+    assert side["sideUpdated"]["root"] == q["id"] and side["thread"] == t["id"]
+    assert side["sideUpdated"]["side"]["count"] == 1
+    assert side["sideUpdated"]["side"].get("unread", 0) == 0          # (his own reply)
+    followed = [e["followUpdated"] for e in mine if "followUpdated" in e]
+    assert followed and followed[0]["root"] == q["id"] and followed[0]["follow"]["reason"] == "REASON_REPLIED"
     theirs = events(editor, "editor")
-    assert next(e for e in theirs if e["type"] == "side.updated")["side"]["unread"] == 1
-    assert not [e for e in theirs if e["type"] == "follow.updated"]             # james's and scene's follows
-    c.delete(f"{W}/posts/{q['id']}/follow", headers=james)
-    gone = [e for e in events(james, "james") if e["type"] == "follow.updated"][-1]
-    assert gone["root"] == q["id"] and gone["follow"] is None
+    assert next(e["sideUpdated"] for e in theirs if "sideUpdated" in e)["side"]["unread"] == 1
+    assert not [e for e in theirs if "followUpdated" in e]            # james's and scene's follows
+    ok(c.delete(f"{W}/follows/{q['id']['value']}", headers=james))
+    gone = [e["followUpdated"] for e in events(james, "james") if "followUpdated" in e][-1]
+    assert gone["root"] == q["id"] and "follow" not in gone
 
 
 def test_an_agents_pane_goes_beside_the_thread_not_its_side_thread():

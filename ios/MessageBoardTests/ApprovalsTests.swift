@@ -182,7 +182,7 @@ final class ApprovalsTests: XCTestCase {
                         Self.json(Self.approval(id: "apr_2", expires: Self.expiry(500), created: "2026-10-15T07:22:00.000Z"))]
         let model = await core.model()
         await model.loadApprovals()
-        XCTAssertTrue(core.hits.contains("GET /next/v1/workspaces/ws_1/approvals"))
+        XCTAssertTrue(core.hits.contains("GET \(Typed.path("/approvals"))"))
         XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_2", "apr_1"])
         XCTAssertEqual(model.approvalsWaiting, 2)
         XCTAssertEqual(model.needsYou, 2)
@@ -269,7 +269,7 @@ final class ApprovalsTests: XCTestCase {
         let a = Self.approval(expires: Self.expiry(300))
         model.keepApproval(a)
         try await model.deny(a)
-        XCTAssertTrue(core.hits.contains("POST /next/v1/workspaces/ws_1/approvals/apr_12:deny"))
+        XCTAssertTrue(core.hits.contains("POST \(Typed.path("/approvals/apr_12:deny"))"))
         let denied = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(core.denyBody)) as? [String: Any])
         XCTAssertEqual(denied as? [String: [String: String]], ["approval": ["value": "apr_12"]], "the card's id alone: nothing signed")
         XCTAssertEqual(model.approvals.first?.state, "denied")
@@ -299,8 +299,8 @@ final class ApprovalsTests: XCTestCase {
         core.one = Self.json(approved)
         model.keepApproval(open)
         try await model.approve(open)
-        XCTAssertTrue(core.hits.contains("POST /next/v1/workspaces/ws_1/approvals/apr_12:approve"))
-        XCTAssertTrue(core.hits.contains("GET /next/v1/workspaces/ws_1/approvals/apr_12"), "the card as core has it, after the 409")
+        XCTAssertTrue(core.hits.contains("POST \(Typed.path("/approvals/apr_12:approve"))"))
+        XCTAssertTrue(core.hits.contains("GET \(Typed.path("/approvals/apr_12"))"), "the card as core has it, after the 409")
         XCTAssertEqual(model.approvals.first?.state, "approved")
         XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_12"], "decided here: it stays, with its calls")
         XCTAssertEqual(model.needsYou, 0)
@@ -698,7 +698,7 @@ final class ApprovalsTests: XCTestCase {
         }
     }
 
-    /// A card as /next serves it (protobuf's JSON): its person mem_9, @james in `linked`.
+    /// A card as typed /v1 serves it (protobuf's JSON): its person mem_9, @james in `linked`.
     nonisolated static func json(_ a: Approval) -> [String: Any] {
         var out: [String: Any] = ["id": ["value": a.id], "person": ["value": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
                                   "command": a.command, "summary": a.summary,

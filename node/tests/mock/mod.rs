@@ -1,6 +1,9 @@
 //! A small stand-in for core's `/v1/stream`, for tests: it checks the token, answers `hello`, answers
 //! calls the way core would (`/mcp` as JSON-RPC, `PATCH /v1/node/requests/{id}`), and tells the test
 //! everything it sees. The test can send frames, close the connection, or make core go silent.
+//!
+//! The wire is protocol 2's, stream.proto's Frames in the standard JSON (TYPES-12); the tests write and read
+//! today's `{"t": …}` objects, which [`Frames`] converts at the stand-in's edge with the node's own converter.
 
 #![allow(dead_code)]
 
@@ -50,6 +53,8 @@ pub struct Opts {
     /// What the welcome says of terminal resume: seconds core holds a dropped node's terminals (none: it doesn't)
     pub term_resume: Option<f64>,
     pub refuse_hello: bool,
+    /// Answer hello as a core from before the switch would: one error in protocol 1's `{"t": …}` JSON, then 4400.
+    pub old_core: bool,
     /// Never answer the first `PATCH /v1/node/requests/...` (as if the stream dropped before the reply).
     pub hang_first_patch: Arc<AtomicBool>,
     /// Answer this many `PATCH /v1/node/runs/...` with 429, as core's rate limit does, then as usual.
@@ -133,6 +138,7 @@ impl Default for Opts {
             pane_resume: None,
             term_resume: None,
             refuse_hello: false,
+            old_core: false,
             hang_first_patch: Arc::new(AtomicBool::new(false)),
             limit_run_patches: Arc::default(),
             vault: Arc::default(),
@@ -157,6 +163,73 @@ pub struct Mock {
     pub events: mpsc::UnboundedReceiver<Event>,
     /// Every call frame core got, in order (events are consumed by waits; this isn't).
     pub history: Arc<Mutex<Vec<Value>>>,
+    /// Every frame the node sent, its hello first, as the wire had it.
+    pub wire: Arc<Mutex<Vec<String>>>,
+    /// The stand-in's converter, for a test that passes the node's frames on as the wire has them (an app's relay).
+    pub frames: Arc<Frames>,
+}
+
+/// The node's own converter for the stream's frames (`pointman frames typed|today`), one of each way kept running for
+/// a stand-in core. A command's params go through core's mapping (jobparams::params_pb), as core sends them.
+pub struct Frames {
+    typed: Mutex<Pipe>,
+    today: Mutex<Pipe>,
+}
+
+struct Pipe {
+    child: Child,
+    to: std::process::ChildStdin,
+    from: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Pipe {
+    fn start(way: &str) -> Pipe {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["frames", way])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let to = child.stdin.take().unwrap();
+        let from = std::io::BufReader::new(child.stdout.take().unwrap());
+        Pipe { child, to, from }
+    }
+
+    /// One line the other way; None for `null`, one that isn't a frame.
+    fn convert(&mut self, line: &str) -> Option<String> {
+        use std::io::{BufRead, Write};
+        writeln!(self.to, "{line}").unwrap();
+        self.to.flush().unwrap();
+        let mut got = String::new();
+        self.from.read_line(&mut got).unwrap();
+        let got = got.trim_end();
+        (got != "null").then(|| got.to_string())
+    }
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Frames {
+    pub fn start() -> Frames {
+        Frames { typed: Mutex::new(Pipe::start("typed")), today: Mutex::new(Pipe::start("today")) }
+    }
+
+    /// One of today's frames as it goes on the wire: its Frame. One stream.proto hasn't got goes as the test wrote it,
+    /// as a frame of a kind a later core might send.
+    pub fn wire(&self, today: &Value) -> String {
+        let text = today.to_string();
+        self.typed.lock().unwrap().convert(&text).unwrap_or(text)
+    }
+
+    /// A frame off the wire as today's object; null for one that isn't a Frame.
+    pub fn today(&self, wire: &str) -> Value {
+        self.today.lock().unwrap().convert(wire).map_or(Value::Null, |t| serde_json::from_str(&t).unwrap())
+    }
 }
 
 impl Mock {
@@ -174,16 +247,19 @@ impl Mock {
         let addr = listener.local_addr().unwrap();
         let (tx, events) = mpsc::unbounded_channel();
         let history: Arc<Mutex<Vec<Value>>> = Arc::default();
-        let h = history.clone();
+        let wire: Arc<Mutex<Vec<String>>> = Arc::default();
+        let frames = Arc::new(Frames::start());
+        let (h, w, f) = (history.clone(), wire.clone(), frames.clone());
         tokio::spawn(async move {
             let mut n = 0;
             loop {
                 let (tcp, _) = listener.accept().await.unwrap();
                 n += 1;
-                tokio::spawn(connection(tcp, n, opts.clone(), tx.clone(), h.clone()));
+                let seen = Seen { history: h.clone(), wire: w.clone(), frames: f.clone() };
+                tokio::spawn(connection(tcp, n, opts.clone(), tx.clone(), seen));
             }
         });
-        Mock { addr, events, history }
+        Mock { addr, events, history, wire, frames }
     }
 
     /// Waits for a call frame in the history, from position `from` on, that `want` takes.
@@ -237,6 +313,13 @@ impl Mock {
     }
 }
 
+/// What a connection keeps for the test, and its converter.
+struct Seen {
+    history: Arc<Mutex<Vec<Value>>>,
+    wire: Arc<Mutex<Vec<String>>>,
+    frames: Arc<Frames>,
+}
+
 // tungstenite's handshake callback returns its error response by value
 #[allow(clippy::result_large_err)]
 async fn connection(
@@ -244,8 +327,9 @@ async fn connection(
     conn: usize,
     opts: Opts,
     events: mpsc::UnboundedSender<Event>,
-    history: Arc<Mutex<Vec<Value>>>,
+    seen: Seen,
 ) {
+    let Seen { history, wire, frames } = seen;
     let mut auth = None;
     let want = format!("Bearer {}", opts.token);
     // a small file the node sends in one PUT, over HTTP beside the stream (files.rs's put_small)
@@ -273,24 +357,32 @@ async fn connection(
         return;
     };
     let hello: Value = match ws.next().await {
-        Some(Ok(Message::Text(t))) => serde_json::from_str(t.as_str()).unwrap_or(Value::Null),
+        Some(Ok(Message::Text(t))) => {
+            wire.lock().unwrap().push(t.to_string());
+            frames.today(t.as_str())
+        }
         _ => return,
     };
     let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
     let _ = events.send(Event::Hello { conn, hello: hello.clone(), auth, ctl: ctl_tx });
-    if opts.refuse_hello {
-        let _ = ws.send(Message::text(json!({"t": "error", "error": "core speaks protocol [2]"}).to_string())).await;
+    if opts.refuse_hello || opts.old_core {
+        let refused = if opts.old_core {
+            json!({"t": "error", "error": "core speaks protocol [1]; say hello with one of them"}).to_string()
+        } else {
+            frames.wire(&json!({"t": "error", "error": "core speaks protocol [3]"}))
+        };
+        let _ = ws.send(Message::text(refused)).await;
         let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4400), reason: "".into() }))).await;
         return;
     }
-    let mut welcome = json!({"t": "welcome", "protocol": 1, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    let mut welcome = json!({"t": "welcome", "protocol": 2, "core": "mock", "node": hello["node"], "ping": opts.ping});
     if let Some(s) = opts.term_resume {
         welcome["term_resume"] = json!(s);
     }
     if let Some(s) = opts.pane_resume {
         welcome["pane_resume"] = json!(s);
     }
-    if ws.send(Message::text(welcome.to_string())).await.is_err() {
+    if ws.send(Message::text(frames.wire(&welcome))).await.is_err() {
         return;
     }
     let (out_tx, mut out) = mpsc::unbounded_channel::<String>();
@@ -298,7 +390,8 @@ async fn connection(
         tokio::select! {
             msg = ws.next() => match msg {
                 Some(Ok(Message::Text(t))) => {
-                    let frame: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                    wire.lock().unwrap().push(t.to_string());
+                    let frame = frames.today(t.as_str());
                     if frame["t"] == "call" {
                         history.lock().unwrap().push(frame.clone());
                         let out_tx = out_tx.clone();
@@ -318,13 +411,14 @@ async fn connection(
                         let mcp_servers = opts.mcp_servers.clone();
                         let extfiles = opts.extfiles.clone();
                         let live = opts.live.clone();
+                        let frames = frames.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
                             if limited {
                                 let body = json!({"error": {"code": "rate_limited", "message": "too many requests"}});
-                                let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": 429, "body": body}).to_string());
+                                let _ = out_tx.send(frames.wire(&json!({"t": "reply", "id": f["id"], "status": 429, "body": body})));
                                 return;
                             }
                             let got = mcp_servers_answer(&f, &mcp_servers)
@@ -336,7 +430,7 @@ async fn connection(
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
-                                let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
+                                let _ = out_tx.send(frames.wire(&json!({"t": "reply", "id": f["id"], "status": status, "body": body})));
                             }
                         });
                     }
@@ -349,7 +443,7 @@ async fn connection(
             Some(line) = out.recv() => { if ws.send(Message::text(line)).await.is_err() { return; } }
             // (a test that drops its handle leaves the connection be)
             Some(c) = ctl.recv() => match c {
-                Ctl::Send(v) => { let _ = ws.send(Message::text(v.to_string())).await; }
+                Ctl::Send(v) => { let _ = ws.send(Message::text(frames.wire(&v))).await; }
                 Ctl::Close => {
                     let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::Away, reason: "restarting".into() }))).await;
                     return;
@@ -647,13 +741,18 @@ fn answer(
                 .collect();
         return Some((Duration::ZERO, 200, json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries})));
     }
-    // what each extension's presence looks like on each platform (the heartbeat's `detected`)
-    if method == "GET" && path == "/v1/extensions/detect" {
+    // what each extension's presence looks like on each platform (the heartbeat's `detected`): each package's
+    // `detect`, as ListPackages gives them
+    if method == "GET" && path == "/v1/packages" {
+        let package = |id: &str, detect: Value| json!({"id": {"value": id}, "name": id, "detect": detect});
         return Some((
             Duration::ZERO,
             200,
-            json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/Resolve.app"]},
-                   "unlisted": {"macos": ["/"], "linux": ["/"]}}),
+            json!({"packages": [
+                package("blender", json!({"macos": ["/"], "linux": ["/"]})),
+                package("resolve", json!({"macos": ["/nonexistent/Resolve.app"]})),
+                package("unlisted", json!({"macos": ["/"], "linux": ["/"]})),
+            ]}),
         ));
     }
     if method == "PATCH" && path.starts_with("/api/requests/") {

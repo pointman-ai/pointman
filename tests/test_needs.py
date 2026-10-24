@@ -8,7 +8,7 @@ from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
-R = "/v1/workspaces/ws_1/needs-you/records"
+R = "/v1/workspaces/ws_1/needRecords"
 E = "/v1/workspaces/ws_1/events"
 
 
@@ -36,26 +36,34 @@ def report(env, *records, who="mac", rev=None, incarnation=1):
 
 
 def seen(env, rid, version, who="james"):
-    return env["client"].post(f"{R}/{rid}/seen", headers=env[who], json={"version": version})
+    """AcknowledgeNeedRecord: its id is a path, so it goes in the body."""
+    return env["client"].post(f"{R}:acknowledge", headers=env[who], json={"record": {"value": rid}, "version": version})
 
 
 def dismiss(env, rid, version, who="james"):
-    return env["client"].post(f"{R}/{rid}/dismiss", headers=env[who], json={"version": version})
+    return env["client"].post(f"{R}:dismiss", headers=env[who], json={"record": {"value": rid}, "version": version})
 
 
 def mine(env, who="james") -> list[dict]:
-    r = env["client"].get(R, headers=env[who])
+    """ListNeedRecords: the records waiting on `who`, in standard JSON."""
+    r = env["client"].get("/v1/workspaces/ws_1/needRecords", headers=env[who])
     assert r.status_code == 200, r.text
-    return r.json()
+    return r.json().get("needRecords", [])
+
+
+def ids(env, who="james") -> list[str]:
+    return [r["id"]["value"] for r in mine(env, who)]
 
 
 def cursor(env) -> str:
-    return env["client"].get(E, headers=env["james"]).json()["next"]
+    """ListEvents' cursor, as `after` takes it."""
+    return env["client"].get(E, headers=env["james"]).json()["next"]["value"]
 
 
 def changed(env, after) -> list[list[str]]:
-    items = env["client"].get(E, params={"after": after, "limit": 500}, headers=env["james"]).json()["items"]
-    return [[r["id"] for r in e["needs_records"]] for e in items if e["type"] == "needs_you.changed"]
+    events = env["client"].get(E, params={"after": after, "limit": 500}, headers=env["james"]).json().get("events", [])
+    return [[r["id"]["value"] for r in e["needsYouChanged"].get("records", [])]
+            for e in events if "needsYouChanged" in e]
 
 
 BUILD = {"id": "studio/checks/build", "state": "blocked", "kind": "permission", "app": "terraform",
@@ -70,8 +78,9 @@ def test_a_node_reports_its_whole_set(env):  # noqa: F811
     assert report(env, BUILD, SHELL).status_code == 200
     got = mine(env)
     # blocked shows; working is kept but isn't waiting on anyone
-    assert [r["id"] for r in got] == [BUILD["id"]]
-    assert got[0]["kind"] == "permission" and got[0]["title"] == "terraform apply" and got[0]["action"] == BUILD["action"]
+    assert [r["id"]["value"] for r in got] == [BUILD["id"]]
+    assert got[0]["kind"] == "KIND_PERMISSION" and got[0]["title"] == "terraform apply"
+    assert got[0]["action"] == BUILD["action"]
     assert changed(env, start) == [[BUILD["id"]]]
 
     # the same set again changes nothing, and is no event
@@ -89,7 +98,7 @@ def test_a_node_reports_its_whole_set(env):  # noqa: F811
                      ({**SHELL}, "each id once")):
         r = report(env, BUILD, SHELL, bad)
         assert r.status_code == 200 and len(r.json()["refused"]) == 1 and why in r.json()["refused"][0]["why"], (bad, r.text)
-        assert [r["id"] for r in mine(env)] == [BUILD["id"]]
+        assert ids(env) == [BUILD["id"]]
     assert report(env, *[SHELL] * 1025).status_code == 400                   # a set that big is no set
     assert report(env, BUILD, SHELL).json() == {"refused": [], "stale": False}
 
@@ -109,11 +118,11 @@ def test_a_terminals_records_are_for_whoever_opened_it(env):  # noqa: F811
     # the node says Ana; the terminal is James's. term_8 is closed and term_9 core never opened: gone already
     said = [{**BUILD, "id": f"studio/terminals/{t}/build", "for": ["ana"]} for t in ("term_7", "term_8", "term_9")]
     assert report(env, *said).status_code == 200
-    assert [r["id"] for r in mine(env)] == ["studio/terminals/term_7/build"]
+    assert ids(env) == ["studio/terminals/term_7/build"]
     assert mine({**env, "ana": ana}, "ana") == []
     # one without `for` is fine for a terminal: core knows whose it is
     assert report(env, {k: v for k, v in said[0].items() if k != "for"}).status_code == 200
-    assert [r["id"] for r in mine(env)] == ["studio/terminals/term_7/build"]
+    assert ids(env) == ["studio/terminals/term_7/build"]
 
 
 def test_an_agents_session_records_are_for_its_person(env):  # noqa: F811
@@ -125,8 +134,8 @@ def test_an_agents_session_records_are_for_its_person(env):  # noqa: F811
     # an agent no one spawned (the editor) is the owners'
     other = {**blocked, "id": "studio/sessions/editor/permission"}
     assert report(env, blocked, other).json()["refused"] == []
-    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [blocked["id"]]
-    assert [r["id"] for r in mine(env)] == [other["id"]]
+    assert ids({**env, "ana": ana}, "ana") == [blocked["id"]]
+    assert ids(env) == [other["id"]]
 
 
 def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
@@ -136,17 +145,17 @@ def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
              "title": "fseventsd is at 13 GB: apps that watch files (dailies, Xcode, Spotlight) miss changes"}
     # no person approved the machine's key: the workspace's owner's
     assert report(env, check).json()["refused"] == []
-    assert [r["id"] for r in mine(env)] == [check["id"]]
+    assert ids(env) == [check["id"]]
     assert mine({**env, "ana": ana}, "ana") == []
     # Ana approved it: hers
     sql(env, """INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by)
                 VALUES ('studio', 'k', 'mac', 0, 'k', 'ana')""")
     assert report(env, check).json()["refused"] == []
-    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [check["id"]]
+    assert ids({**env, "ana": ana}, "ana") == [check["id"]]
     assert mine(env) == []
     # one that names its people keeps them
     assert report(env, {**check, "for": ["james"]}).json()["refused"] == []
-    assert [r["id"] for r in mine(env)] == [check["id"]]
+    assert ids(env) == [check["id"]]
 
 
 def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
@@ -154,7 +163,7 @@ def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
     sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
                 SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
     rec = {**BUILD, "id": "studio/terminals/term_7/root"}
-    assert report(env, rec).json()["refused"] == [] and [r["id"] for r in mine(env)] == [rec["id"]]
+    assert report(env, rec).json()["refused"] == [] and ids(env) == [rec["id"]]
     # core closes it; the node hasn't said anything since (it's away, or slow)
     sql(env, "UPDATE terminals SET closed_at = ? WHERE id = 7", (db.now(),))
     assert mine(env) == []
@@ -181,7 +190,7 @@ def test_hostile_text_is_refused_record_by_record(env):  # noqa: F811
     refused = r.json()["refused"]
     assert len(refused) == len(bad), refused
     assert all(x["why"].encode("utf-8") and (x["id"] is None or x["id"].encode("utf-8")) for x in refused)
-    assert [x["id"] for x in mine(env)] == [BUILD["id"]]
+    assert ids(env) == [BUILD["id"]]
 
 
 def test_only_a_bound_node_reports_and_never_as_core_or_agents(env):  # noqa: F811
@@ -199,29 +208,29 @@ def test_a_done_record_shows_until_seen_at_its_version(env):  # noqa: F811
     done = {"id": "studio/checks/render", "state": "done", "app": "cargo", "title": "cargo build", "for": ["james", "ana"]}
     assert report(env, done).status_code == 200
     [shown] = mine(env)
-    v1 = shown["version"]
+    v1 = int(shown["version"])
 
     start = cursor(env)
-    assert seen(env, done["id"], v1).status_code == 204
+    assert seen(env, done["id"], v1).status_code == 200
     assert mine(env) == [] and changed(env, start) == [[]]
-    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [done["id"]]     # still Ana's
+    assert ids({**env, "ana": ana}, "ana") == [done["id"]]     # still Ana's
     # reported again as it was: still seen; changed: back, at a newer version
     assert report(env, done).status_code == 200 and mine(env) == []
     assert report(env, {**done, "msg": "built again"}).status_code == 200
     [shown] = mine(env)
-    v2 = shown["version"]
+    v2 = int(shown["version"])
     assert shown["msg"] == "built again" and v2 > v1
     # seen at the version the app showed: a late one for the old version doesn't hide the new; one it never had
     # is refused
-    assert seen(env, done["id"], v1).status_code == 204 and len(mine(env)) == 1
+    assert seen(env, done["id"], v1).status_code == 200 and len(mine(env)) == 1
     assert seen(env, done["id"], v2 + 1).status_code == 409
-    assert seen(env, done["id"], v2).status_code == 204 and mine(env) == []
+    assert seen(env, done["id"], v2).status_code == 200 and mine(env) == []
     # cleared and made again: a new version, which a late seen of the old one doesn't hide
     assert report(env).status_code == 200
     assert report(env, done).status_code == 200
     [again] = mine(env)
-    assert again["version"] > v2
-    assert seen(env, done["id"], v2).status_code == 204 and [r["id"] for r in mine(env)] == [done["id"]]
+    assert int(again["version"]) > v2
+    assert seen(env, done["id"], v2).status_code == 200 and ids(env) == [done["id"]]
 
     assert seen(env, "studio/checks/none", 1).status_code == 404
     assert seen(env, done["id"], 1, who="scene").status_code == 403       # agents have no Needs you
@@ -234,37 +243,37 @@ def test_a_dismissed_record_is_hidden_until_it_changes(env):  # noqa: F811
     stuck = {**BUILD, "for": ["james", "ana"]}
     assert report(env, stuck).status_code == 200
     [shown] = mine(env)
-    v1 = shown["version"]
+    v1 = int(shown["version"])
     # blocked: seen doesn't hide it, a dismiss does, his alone, and his other apps hear at once
-    assert seen(env, stuck["id"], v1).status_code == 204 and len(mine(env)) == 1
+    assert seen(env, stuck["id"], v1).status_code == 200 and len(mine(env)) == 1
     start = cursor(env)
-    assert dismiss(env, stuck["id"], v1).status_code == 204
+    assert dismiss(env, stuck["id"], v1).status_code == 200
     assert mine(env) == [] and changed(env, start) == [[]]
-    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [stuck["id"]]
+    assert ids({**env, "ana": ana}, "ana") == [stuck["id"]]
     # reported again as it was: still dismissed; changed: back, at a newer version
     assert report(env, stuck).status_code == 200 and mine(env) == []
     after = cursor(env)
     assert report(env, {**stuck, "msg": "Apply 4 to add?"}).status_code == 200
     [back] = mine(env)
-    assert back["version"] > v1 and changed(env, after) == [[stuck["id"]]]
+    assert int(back["version"]) > v1 and changed(env, after) == [[stuck["id"]]]
     # a late dismiss of the old version doesn't hide the new; one it never had is refused
-    assert dismiss(env, stuck["id"], v1).status_code == 204 and len(mine(env)) == 1
-    assert dismiss(env, stuck["id"], back["version"] + 1).status_code == 409
+    assert dismiss(env, stuck["id"], v1).status_code == 200 and len(mine(env)) == 1
+    assert dismiss(env, stuck["id"], int(back["version"]) + 1).status_code == 409
     # failed or done, the same
     for state in ("error", "done"):
         assert report(env, {**stuck, "state": state, "kind": None}).status_code == 200
         [r] = mine(env)
-        assert r["state"] == state
-        assert dismiss(env, stuck["id"], r["version"]).status_code == 204 and mine(env) == []
+        assert r["state"] == f"STATE_{state.upper()}"
+        assert dismiss(env, stuck["id"], int(r["version"])).status_code == 200 and mine(env) == []
     # cleared and made again: a new record, shown
     assert report(env).status_code == 200 and report(env, stuck).status_code == 200
-    assert [r["id"] for r in mine(env)] == [stuck["id"]]
+    assert ids(env) == [stuck["id"]]
     # only his own: someone else's, or none, is 404; agents have no Needs you
     assert report(env, stuck, {**BUILD, "id": "studio/checks/anas", "for": ["ana"]}).status_code == 200
     assert dismiss(env, "studio/checks/anas", 1).status_code == 404
     assert dismiss(env, "studio/checks/none", 1).status_code == 404
     assert dismiss(env, stuck["id"], 1, who="scene").status_code == 403
-    assert sorted(r["id"] for r in mine({**env, "ana": ana}, "ana")) == ["studio/checks/anas", stuck["id"]]
+    assert sorted(ids({**env, "ana": ana}, "ana")) == ["studio/checks/anas", stuck["id"]]
 
 
 def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa: F811
@@ -300,8 +309,8 @@ def test_a_full_size_program_id_fits_under_a_terminal(env):  # noqa: F811
     program = "/".join(["a" * 15] * 8)                                       # OSC 7501's most: 8 levels, 127 bytes
     full = {**BUILD, "id": f"studio/terminals/term_7/id/{program}"}
     r = report(env, full)
-    assert r.json()["refused"] == [] and [x["id"] for x in mine(env)] == [full["id"]]
-    assert seen(env, full["id"], 1).status_code == 204                        # and its URL works
+    assert r.json()["refused"] == [] and ids(env) == [full["id"]]
+    assert seen(env, full["id"], 1).status_code == 200                        # and its id works
     deeper = {**BUILD, "id": f"studio/terminals/term_7/id/{program}/b/c"}
     assert "segments" in report(env, deeper).json()["refused"][0]["why"]
 
@@ -312,7 +321,8 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
                      link="pointman://thread/1", label="Open the thread")
     assert not err and "agents/scene/deploy/creds" in text and "@james" in text, text
     got = mine(env)
-    assert [(r["id"], r["state"], r["kind"], r["app"]) for r in got] == [("agents/scene/deploy/creds", "blocked", "auth", "pointman")]
+    assert [(r["id"]["value"], r["state"], r["kind"], r["app"]) for r in got] == \
+        [("agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman")]
     assert got[0]["action"] == {"label": "Open the thread", "open": "pointman://thread/1"}
 
     for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "@nobody"),
@@ -344,7 +354,13 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
                "action": {"label": "Open", "open": "pointman://thread/40?post=1170"}}
     assert report(env, blocked).json()["refused"] == []
     got = mine(env)[0]
-    assert (got["agent"], got["node"], got["thread"], got["post"]) == ("scene", "studio", "thr_40", "post_1170")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    finally:
+        conn.close()
+    assert (got["agent"], got["node"], got["thread"], got["post"]) == \
+        ({"value": f"mem_{scene}"}, {"value": "studio"}, {"value": "thr_40"}, {"value": "post_1170"})
     none = {"agent": None, "node": None, "thread": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})

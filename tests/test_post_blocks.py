@@ -1,12 +1,14 @@
 """Blocks in posts (James, thread 649 [16405]; post_blocks.py): an agent's post carries display blocks v2 under its
-text, checked whole and refused saying where and why; PostOut, events and read_thread carry them; and an agent's
-reply to one post goes in that post's side thread by default (MCP post_message), while people's posts are as before."""
+text, checked whole and refused saying where and why, kept as its block rows (TYPES-12); /next's posts and events and
+read_thread carry them; and an agent's reply to one post goes in that post's side thread by default (MCP
+post_message), while people's posts are as before."""
 
 import json
 
-from messageboard.server import db, post_blocks, wake_prompts
+from messageboard.server import db, wake_prompts
+from messageboard.typed import blockrows
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
-from tests.test_replies import W, first, general, n, say, start
+from tests.test_replies import W, first, n, plain as plain_id, say, start
 
 REPORT = [
     {"type": "heading", "id": "h", "text": "Release 18", "level": 2, "subtitle": "core + nodes"},
@@ -39,12 +41,34 @@ EVERY = REPORT + [
 ]
 
 
-def post(c, h, thr, text="Release 18 is out", **kw):
-    return c.post(f"{W}/threads/{thr}/posts", json={"text": text, **kw}, headers=h)
+def shown(env, post: str) -> list[dict]:
+    """A post's display blocks, as its rows keep them, in today's shape (blockrows.shown_today)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        r = conn.execute("SELECT id, body FROM messages WHERE id = ?", (int(post.split("_")[1]),)).fetchone()
+        return blockrows.shown_today(conn, [r])[r["id"]]
+    finally:
+        conn.close()
 
 
-def refused(c, h, thr, blocks, text="x") -> str:
-    r = post(c, h, thr, text, blocks=blocks)
+def meta_of(env, mid: int) -> dict:
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return db.loads(conn.execute("SELECT meta FROM messages WHERE id = ?", (mid,)).fetchone()[0], {}) or {}
+    finally:
+        conn.close()
+
+
+def post(c, env, thr, text="Release 18 is out", **kw):
+    """A reply with today's display blocks, as `pointman post --blocks` sends them: the node's route, their one way in
+    since the switch (TYPES-12: typed calls take Blocks, test_typed_post_blocks has those)."""
+    ch = channel_id(c, env["mac"], "general")
+    return c.post(f"/v1/node/channels/{ch}/messages", json={"body": text, "thread_id": n(thr), **kw},
+                  headers=env["mac"])
+
+
+def refused(c, env, thr, blocks, text="x") -> str:
+    r = post(c, env, thr, text, blocks=blocks)
     assert r.status_code == 400, r.text
     assert r.json()["error"]["code"] == "invalid_request"
     return r.json()["error"]["message"]
@@ -53,38 +77,37 @@ def refused(c, h, thr, blocks, text="x") -> str:
 def test_a_post_carries_every_display_block(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    r = post(c, scene, t["id"], blocks=EVERY)
-    assert r.status_code == 201, r.text
+    r = post(c, env, t["id"], blocks=EVERY)
+    assert r.status_code == 200, r.text
     p = r.json()
-    assert p["blocks_version"] == post_blocks.VERSION == 2 and p["text"] == "Release 18 is out"
-    assert [b["id"] for b in p["blocks"]] == [b["id"] for b in EVERY]
-    assert p["blocks"][1]["children"][0] == EVERY[1]["children"][0] and p["blocks"][2] == EVERY[2]
-    chart = p["blocks"][3]["spec"]
+    assert p["body"] == "Release 18 is out" and p["kind"] == "message"
+    drawn = shown(env, f"post_{p['id']}")                         # its rows have the rest, each under its own id
+    assert [b["id"] for b in drawn] == [b["id"] for b in EVERY]
+    assert drawn[1]["children"][0] == EVERY[1]["children"][0] and drawn[2] == EVERY[2]
+    chart = drawn[3]["spec"]
     assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as post_chart's
-    assert p["kind"] == "message" and p["chart"] is None                                # older apps draw the text
-    # the thread's posts and the post itself say the same
-    got = c.get(f"{W}/posts/{p['id']}", headers=james).json()["post"]
-    assert got["blocks"] == p["blocks"] and got["blocks_version"] == 2
+    assert not set(meta_of(env, p["id"])) & {"blocks", "blocks_version", "chart"}   # none of it in meta
     # a thread can start with them too
-    ch = general(c, james)
-    r = c.post(f"{W}/channels/{ch}/threads", json={"title": "Nightly", "text": "All green", "blocks": REPORT[:2]},
-               headers=scene)
-    assert r.status_code == 201, r.text
-    root = c.get(f"{W}/posts/{first(r.json())}", headers=scene).json()["post"]
-    assert root["blocks_version"] == 2 and len(root["blocks"]) == 2
-    # a post without them is as before
+    ch = channel_id(c, env["mac"], "general")
+    r = c.post(f"/v1/node/channels/{ch}/messages", json={"title": "Nightly", "body": "All green",
+                                                          "blocks": REPORT[:2]}, headers=env["mac"])
+    assert r.status_code == 200, r.text
+    assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
+    # a post without them is its words alone
     plain = say(c, scene, t["id"], "no blocks")
-    assert plain["blocks"] is None and plain["blocks_version"] is None
+    assert shown(env, plain["id"]["value"]) == []
 
 
 def test_events_carry_them(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    begin = c.get(f"{W}/events", headers=james).json()["next"]
-    p = post(c, scene, t["id"], blocks=REPORT).json()
-    items = c.get(f"{W}/events", params={"after": begin}, headers=james).json()["items"]
-    created = next(e for e in items if e["type"] == "post.created" and e["post"]["id"] == p["id"])
-    assert created["post"]["blocks"] == p["blocks"] and created["post"]["blocks_version"] == 2
+    begin = c.get(f"{W}/events", headers=james).json()["next"]["value"]
+    p = post(c, env, t["id"], blocks=REPORT).json()
+    events = c.get(f"{W}/events", params={"after": begin}, headers=james).json()["events"]
+    created = next(e["postCreated"]["post"] for e in events
+                   if "postCreated" in e and e["postCreated"]["post"]["id"]["value"] == f"post_{p['id']}")
+    assert [b.get("name") for b in created["blocks"]] == [None, "h", "row", "checks", "c"]   # words, then blocks
+    assert created["blocks"][1]["text"]["heading"]["level"] == 2
 
 
 def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
@@ -92,48 +115,48 @@ def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     t = start(c, james)
     thr = t["id"]
     stat = {"type": "stat", "id": "s", "label": "Tests", "value": 3}
-    assert refused(c, scene, thr, [{**stat, "value": [3]}]) == "blocks[0].value: must be text or a number"
-    assert refused(c, scene, thr, [{"type": "stat", "id": "s", "value": 3}]).startswith("blocks[0].label: missing")
-    assert refused(c, scene, thr, [{**stat, "lable": "x"}]).startswith("blocks[0].lable: a stat block has no lable")
-    assert "tone" in refused(c, scene, thr, [{**stat, "tone": "green"}])
-    assert refused(c, scene, thr, [{"type": "stat", "label": "x", "value": 1}]).startswith("blocks[0].id: missing")
-    assert "is another block's id too" in refused(c, scene, thr, [
+    assert refused(c, env, thr, [{**stat, "value": [3]}]) == "blocks[0].value: must be text or a number"
+    assert refused(c, env, thr, [{"type": "stat", "id": "s", "value": 3}]).startswith("blocks[0].label: missing")
+    assert refused(c, env, thr, [{**stat, "lable": "x"}]).startswith("blocks[0].lable: a stat block has no lable")
+    assert "tone" in refused(c, env, thr, [{**stat, "tone": "green"}])
+    assert refused(c, env, thr, [{"type": "stat", "label": "x", "value": 1}]).startswith("blocks[0].id: missing")
+    assert "is another block's id too" in refused(c, env, thr, [
         {"type": "stack", "id": "s", "children": [stat]}])                                # ids across the tree
-    assert refused(c, scene, thr, [{"type": "stack", "id": "row", "children": [{**stat, "value": None}]}]) \
+    assert refused(c, env, thr, [{"type": "stack", "id": "row", "children": [{**stat, "value": None}]}]) \
         .startswith("blocks[0].children[0].value: missing")
-    assert "no 'gauge' block" in refused(c, scene, thr, [{"type": "gauge", "id": "g"}])
+    assert "no 'gauge' block" in refused(c, env, thr, [{"type": "gauge", "id": "g"}])
     # nothing that takes input: no extension answers a post (loupe, [16416])
-    assert refused(c, scene, thr, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
+    assert refused(c, env, thr, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
         "blocks[0]: a post's blocks can't have buttons: ask with options= (a decision) instead"
     for kind in ("tabs", "checklist", "form", "credential", "review", "waterfall"):
-        assert "a post's blocks can't" in refused(c, scene, thr, [{"type": kind, "id": "x"}])
-    assert "open the review with /review" in refused(c, scene, thr, [{"type": "review", "id": "rv"}])   # a pane's
-    assert "Open the trace with /trace" in refused(c, scene, thr, [{"type": "waterfall", "id": "tr"}])   # EXT-54
-    assert "nothing answers a tap" in refused(c, scene, thr, [
+        assert "a post's blocks can't" in refused(c, env, thr, [{"type": kind, "id": "x"}])
+    assert "open the review with /review" in refused(c, env, thr, [{"type": "review", "id": "rv"}])   # a pane's
+    assert "Open the trace with /trace" in refused(c, env, thr, [{"type": "waterfall", "id": "tr"}])   # EXT-54
+    assert "nothing answers a tap" in refused(c, env, thr, [
         {"type": "table", "id": "t", "columns": ["a"], "rows": [], "tap": True}])
-    assert refused(c, scene, thr, [{"type": "list", "id": "l", "items": [
+    assert refused(c, env, thr, [{"type": "list", "id": "l", "items": [
         {"id": "a", "title": "x", "swipe": [{"id": "s", "title": "Done"}]}]}]).startswith("blocks[0].items[0].swipe")
     # tables: rows by cells or by column, ids unique
     table = {"type": "table", "id": "t", "columns": ["a", "b"]}
-    assert "not a column" in refused(c, scene, thr, [{**table, "rows": [{"id": "r", "c": 1}]}])
-    assert "3 cells for 2 columns" in refused(c, scene, thr, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
-    assert "two rows with the id 'r'" in refused(c, scene, thr, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
+    assert "not a column" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "c": 1}]}])
+    assert "3 cells for 2 columns" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
+    assert "two rows with the id 'r'" in refused(c, env, thr, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
     # a chart's spec as post_chart's, with its path
     bad = json.loads(json.dumps(REPORT[3]))
     bad["spec"]["encoding"]["x"]["field"] = "suit"
-    why = refused(c, scene, thr, [bad])
+    why = refused(c, env, thr, [bad])
     assert why.startswith("blocks[0].spec") and "suit" in why
-    assert "1 to 4096" in refused(c, scene, thr, [{"type": "image", "id": "i", "file": "https://x/a.png", "width": 5e9}])
-    assert "an https:// link" in refused(c, scene, thr, [{"type": "image", "id": "i", "file": "http://x/a.png"}])
+    assert "1 to 4096" in refused(c, env, thr, [{"type": "image", "id": "i", "file": "https://x/a.png", "width": 5e9}])
+    assert "an https:// link" in refused(c, env, thr, [{"type": "image", "id": "i", "file": "http://x/a.png"}])
     # the text stays: it's the summary
-    r = post(c, scene, thr, " ", blocks=[stat])
-    assert r.status_code == 422 and "needs text too" in r.json()["error"]["message"], r.text
+    r = post(c, env, thr, " ", blocks=[stat])
+    assert r.status_code == 400 and "needs text" in r.json()["error"]["message"], r.text
     # 64 KB at most
     big = [{"type": "text", "id": f"t{i}", "markdown": "x" * 1000} for i in range(70)]
-    assert "over the 65,536" in refused(c, scene, thr, big)
+    assert "over the 65,536" in refused(c, env, thr, big)
     # nothing was posted
-    posts = c.get(f"{W}/threads/{thr}/posts", headers=james).json()["items"]
-    assert [p["text"] for p in posts] == ["Too blue?"]
+    posts = c.get(f"{W}/posts", params={"thread": plain_id(thr)}, headers=james).json()["posts"]
+    assert len(posts) == 1                                                     # the thread's own "Too blue?"
 
 
 def test_an_image_is_a_file_in_the_posts_workspace(env):
@@ -147,10 +170,10 @@ def test_an_image_is_a_file_in_the_posts_workspace(env):
                      "VALUES (?, ?, 'a.png', 'a', 'image', 0, 0)", (pid, pid))
     conn.close()
     t = start(c, james)
-    r = post(c, scene, t["id"], blocks=[{"type": "image", "id": "i", "file": "asset_9001", "alt": "frame"}])
-    assert r.status_code == 201, r.text
+    r = post(c, env, t["id"], blocks=[{"type": "image", "id": "i", "file": "asset_9001", "alt": "frame"}])
+    assert r.status_code == 200, r.text
     # another workspace's file is as good as none: no id reaches across the wall
-    assert refused(c, scene, t["id"], [{"type": "image", "id": "i", "file": "asset_9002"}]) == \
+    assert refused(c, env, t["id"], [{"type": "image", "id": "i", "file": "asset_9002"}]) == \
         "blocks[0].file: no asset_9002 here"
 
 
@@ -192,10 +215,8 @@ def test_pointman_post_sends_blocks_through_the_nodes_route(env):
     ch = channel_id(c, mac, "general")
     r = c.post(f"/v1/node/channels/{ch}/messages", json={"body": "Backups OK", "blocks": REPORT[:2]}, headers=mac)
     assert r.status_code == 200, r.text
-    conn = db.connect(env["data"] / "board.db")
-    meta = db.loads(conn.execute("SELECT meta FROM messages WHERE id = ?", (r.json()["id"],)).fetchone()[0], {})
-    conn.close()
-    assert meta["blocks_version"] == 2 and [b["id"] for b in meta["blocks"]] == ["h", "row"]
+    assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
+    assert not set(meta_of(env, r.json()["id"])) & {"blocks", "blocks_version"}
     r = c.post(f"/v1/node/channels/{ch}/messages", json={"body": "x", "blocks": [{"type": "nope", "id": "n"}]},
                headers=mac)
     assert r.status_code == 400 and r.json()["error"]["message"].startswith("blocks[0].type: no 'nope' block"), r.text
@@ -218,7 +239,7 @@ def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
     assert "side thread" not in text and "replying to" not in text
     # a person's reply through the API stays where it says: in the thread unless side or side_of
     p = say(c, james, t["id"], "thanks", reply_to=q["id"])
-    assert p["side_of"] is None and p["reply_to"] == q["id"]
+    assert "sideOf" not in p and p["replyTo"] == q["id"]
 
 
 def test_the_wake_prompt_steers_to_blocks_and_side_threads():

@@ -786,7 +786,7 @@ mod tests {
         let (s, seen) = (stream.clone(), calls.clone());
         tokio::spawn(async move {
             while let Some(frame) = frames.recv().await {
-                let f: Value = serde_json::from_str(&frame).unwrap();
+                let f: Value = crate::stream::Stream::today_for_test(&frame);
                 if f["t"] != "call" {
                     continue;
                 }

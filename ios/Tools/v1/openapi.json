@@ -2933,7 +2933,7 @@
    "CreateChannelRequest": {
     "properties": {
      "name": {
-      "description": "Its name, without the #: lower case, dashes for spaces.",
+      "description": "Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).",
       "type": "string"
      },
      "topic": {
@@ -5924,7 +5924,7 @@
      },
      "mcpServer": {
       "$ref": "#/components/schemas/McpServer",
-      "description": "An MCP server: the server."
+      "description": "An MCP server, or an extension that serves one (its [mcp]): the server."
      },
      "name": {
       "type": "string"
@@ -6918,7 +6918,7 @@
       "description": "pinned; the latest when unset"
      },
      "width": {
-      "description": "an image's, in points",
+      "description": "An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).",
       "type": "number"
      }
     },
@@ -10470,16 +10470,13 @@
       "$ref": "#/components/schemas/ExtensionId",
       "description": "Its name: its id among the workspace's extensions."
      },
-     "nodes": {
-      "description": "The nodes it's on; unset: every node, ones that join later too.",
-      "items": {
-       "$ref": "#/components/schemas/MachineId"
-      },
-      "type": "array"
-     },
      "oauth": {
       "description": "Signed in to, each person once: an http server with no headers.",
       "type": "boolean"
+     },
+     "scope": {
+      "$ref": "#/components/schemas/ExtensionScope",
+      "description": "Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say \"none\": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)"
      },
      "signedIn": {
       "description": "OAuth: the nodes in its scope that hold your tokens.",
@@ -10920,6 +10917,43 @@
     },
     "type": "object"
    },
+   "MoveEpicRequest": {
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/EpicRef",
+      "description": "The epic: its id or ref (MB-3)."
+     },
+     "revision": {
+      "description": "Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "to": {
+      "$ref": "#/components/schemas/ProjectRef",
+      "description": "The project to move it to, with every task under it: its id or key (GTM)."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "epic",
+     "to"
+    ],
+    "type": "object"
+   },
+   "MoveEpicResponse": {
+    "description": "What MoveEpic answers: the epic, with the summaries of what it links.",
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/Epic"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "MoveId": {
     "properties": {
      "value": {
@@ -10933,6 +10967,11 @@
      "epic": {
       "$ref": "#/components/schemas/EpicRef",
       "description": "An epic in that project to put it under: its id or ref."
+     },
+     "revision": {
+      "description": "Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.",
+      "format": "int32",
+      "type": "integer"
      },
      "task": {
       "$ref": "#/components/schemas/TaskRef",
@@ -16858,6 +16897,10 @@
       "format": "int32",
       "type": "integer"
      },
+     "label": {
+      "description": "What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)",
+      "type": "string"
+     },
      "object": {
       "$ref": "#/components/schemas/ObjectId",
       "description": "What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows."
@@ -17899,7 +17942,7 @@
       "description": "The channel."
      },
      "name": {
-      "description": "Its new name, without the #: lower case, dashes for spaces.",
+      "description": "Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.",
       "type": "string"
      },
      "workspace": {
@@ -20255,7 +20298,7 @@
  },
  "info": {
   "title": "Pointman API, from the .proto files",
-  "version": "next"
+  "version": "2.0.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -23374,6 +23417,55 @@
      }
     },
     "summary": "A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "tags": [
+     "EpicService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/epics/{epic}:move": {
+   "post": {
+    "operationId": "moveEpic",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "epic",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MoveEpicRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoveEpicResponse"
+        }
+       }
+      },
+      "description": "MoveEpicResponse"
+     }
+    },
+    "summary": "Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.",
     "tags": [
      "EpicService"
     ]
@@ -32527,7 +32619,7 @@
  },
  "servers": [
   {
-   "url": "/next"
+   "url": "/"
   }
  ]
 }

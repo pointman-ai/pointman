@@ -434,7 +434,7 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 }
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
-/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
+/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in the typed
 /// JSON), and a channel renamed, deleted and brought back (chanedit's routes); anything else is a 404. Each request is
 /// noted as "METHOD /path", and each settings update's body kept. With a `device`, the settings say it's this device's
 /// (This Mac's checks).
@@ -525,21 +525,21 @@ final class SidebarCore: @unchecked Sendable {
             let channel = path.split(separator: "/").first { $0.hasPrefix("ch_") }
                 .flatMap { Int($0.dropFirst(3).prefix { $0.isNumber }) }
             switch (method, path) {
-            case ("GET", "/next/v1/me"):
+            case ("GET", TypedJSON.v1("/me")):
                 return (200, TypedJSON.me)
             case ("GET", TypedJSON.path("/projects")):          // ListProjects (TYPES-11)
                 return (200, ["projects": [TypedJSON.project(1, key: "MB", title: "Message Board")]])
-            case ("GET", "/next/v1/me/config"):
+            case ("GET", TypedJSON.v1("/me/config")):
                 return (200, config())
-            case ("PATCH", "/next/v1/me/config"):
+            case ("PATCH", TypedJSON.v1("/me/config")):
                 puts.append(body ?? [:])
                 for (k, v) in body?["values"] as? [String: Any] ?? [:] {
                     if v is NSNull { values[k] = nil } else { values[k] = v }
                 }
                 version += 1
                 return (200, config())
-            // the typed calls (TYPES-11): UpdateChannel, DeleteChannel and RestoreChannel, as /next answers them
-            case ("PATCH", _) where channel != nil && path.hasPrefix("/next/v1/workspaces/ws_1/channels/"):
+            // the typed calls (TYPES-11): UpdateChannel, DeleteChannel and RestoreChannel, as typed /v1 answers them
+            case ("PATCH", _) where channel != nil && path.hasPrefix(TypedJSON.path("/channels/")):
                 names[channel!] = body?["name"] as? String
                 return (200, ["channel": ["id": ["value": "ch_\(channel!)"], "kind": "KIND_CHANNEL", "name": names[channel!] ?? ""]])
             case ("DELETE", _) where channel != nil:
@@ -663,7 +663,7 @@ final class SidebarCore: @unchecked Sendable {
     await settle(0.8)
     let sideRenamed = sideModel.channels.first { $0.id == 5 }?.name
     check("R renames a channel in place, its name selected so typing replaces it: core's PATCH, and the sidebar has the new name", onC5 == .channel(5) && sideRenaming == "c5"
-          && sideCore.hits("PATCH /next/v1/workspaces/ws_1/channels/ch_5") == 1 && sideRenamed == "five",
+          && sideCore.hits("PATCH \(TypedJSON.path("/channels/ch_5"))") == 1 && sideRenamed == "five",
           "on \(String(describing: onC5)), the field said \(String(describing: sideRenaming)), PATCHes \(sideCore.hits("PATCH")), now \(String(describing: sideRenamed))")
 
     // DD asks; Return deletes: core's DELETE, c5 gone, c4 open; U brings it back
@@ -681,8 +681,8 @@ final class SidebarCore: @unchecked Sendable {
     await settle(0.4)
     await press("u", window: sideWindow, gap: 1.0)
     check("DD asks before deleting a channel; Return deletes it (the one beside it opens) and U brings it back",
-          sideAsked != nil && sideCore.hits("DELETE /next/v1/workspaces/ws_1/channels/ch_5") == 1 && sideDeleted && sideAfter == .channel(4)
-          && sideCore.hits("POST /next/v1/workspaces/ws_1/channels/ch_5:restore") == 1 && sideModel.channels.contains { $0.id == 5 },
+          sideAsked != nil && sideCore.hits("DELETE \(TypedJSON.path("/channels/ch_5"))") == 1 && sideDeleted && sideAfter == .channel(4)
+          && sideCore.hits("POST \(TypedJSON.path("/channels/ch_5:restore"))") == 1 && sideModel.channels.contains { $0.id == 5 },
           "asked \(sideAsked != nil), DELETEs \(sideCore.hits("DELETE")), gone \(sideDeleted), open \(String(describing: sideAfter)), restores \(sideCore.hits("POST")), back \(sideModel.channels.contains { $0.id == 5 })")
 
     // K K from c4 to spark's heading (c3, then the heading); DD takes the group away, U puts it back
@@ -1987,9 +1987,9 @@ final class MarketSmoke: URLProtocol {
 
     await settle(0.8)                                                           // its page loads
     await press("i", window: window)
-    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/cam:install") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST \(TypedJSON.path("/extensions/cam:install"))") { await settle(0.25) }
     check("I on its page installs it: its repo into the catalogue, then onto every machine",
-          posts() == ["POST /next/v1/workspaces/ws_1/extensions", "POST /next/v1/workspaces/ws_1/extensions/cam:install"],
+          posts() == ["POST \(TypedJSON.path("/extensions"))", "POST \(TypedJSON.path("/extensions/cam:install"))"],
           "posts \(posts()), first responder \(String(describing: window.firstResponder))")
 
     await press("h", window: window)
@@ -2050,9 +2050,9 @@ final class MarketSmoke: URLProtocol {
     await settle(1.0)
     let removeAsked = window.attachedSheet
     if let removeAsked { await press("enter", window: removeAsked, gap: 1.0) }
-    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST \(TypedJSON.path("/extensions/pomodoro:uninstall"))") { await settle(0.25) }
     check("⌫ on an installed one's page asks, and Return removes it from every machine", removeAsked != nil
-          && posts().last == "POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall" && window.attachedSheet == nil,
+          && posts().last == "POST \(TypedJSON.path("/extensions/pomodoro:uninstall"))" && window.attachedSheet == nil,
           "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
 
     // the app back in front (James, thread 9921 [14478]: resolve 0.3.0 in the panel with 0.4.1 out): the panel reads the
@@ -3125,7 +3125,7 @@ struct TaskSmokeStub: ClientTransport {
         await settle(0.6)
         await shoot("project-settings", sheet)
         await press("space", window: sheet)
-        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next, and the
+        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since the typed calls, and the
         // layout's save names the project's pane)
         @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":{"id":"#) } }
         for _ in 0..<20 where changed().isEmpty { await settle(0.25) }
@@ -3140,7 +3140,7 @@ struct TaskSmokeStub: ClientTransport {
         check("Esc closes the project's settings", window.attachedSheet == nil)
     }
     // (a core without auto mode, loupe 14876 [15015], isn't one with the typed API: its projects' false is left out of the
-    // JSON as every core's is, so the apps can't tell them apart, and every core with /next has auto mode. TYPES-11.)
+    // JSON as every core's is, so the apps can't tell them apart, and every core with the typed calls has auto mode. TYPES-11.)
     nav.sidebar = sidebarBefore
     nav.show(thread: 120)                                             // the board's panel a thread's again
     await settle(0.6)
@@ -3188,11 +3188,11 @@ struct TaskSmokeStub: ClientTransport {
                          typedPost(1075, "Only what's for you.", by: 9, extra: ["sideOf": ["value": "post_1070"], "replyTo": ["value": "post_1070"]])]
             return (200, json(["posts": posts, "linked": linked]))
         }
-        if method == "POST", path.hasSuffix("/next/v1/workspaces/ws_1/posts") {
+        if method == "POST", path.hasSuffix(TypedJSON.path("/posts")) {
             return (201, json(["post": typedPost(1080, "sent", by: 9), "linked": linked]))
         }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
-        if method == "POST", path.hasSuffix("/next/v1/workspaces/ws_1/follows") {
+        if method == "POST", path.hasSuffix(TypedJSON.path("/follows")) {
             return (201, json(["follow": ["post": ["value": "post_1070"], "thread": ["value": "thr_107"], "reason": "REASON_MANUAL",
                                           "followedAt": "2026-10-18T06:00:00Z"], "linked": linked]))
         }
@@ -3263,7 +3263,7 @@ struct TaskSmokeStub: ClientTransport {
     await settle(0.5)
     await press("k", window: window)
     await press("f", window: window)
-    @Sendable func follows(_ list: [String]) -> Bool { list.contains { $0.hasPrefix("POST") && $0.hasSuffix("/next/v1/workspaces/ws_1/follows") } }
+    @Sendable func follows(_ list: [String]) -> Bool { list.contains { $0.hasPrefix("POST") && $0.hasSuffix(TypedJSON.path("/follows")) } }
     for _ in 0..<20 where !sent.withLock({ follows($0) }) { await settle(0.25) }
     let followed = sent.withLock { follows($0) } && bodies.withLock { $0.contains { $0.contains(#""post":{"value":"post_1070"}"#) } }
     check("F follows the selected post's side thread", followed,
@@ -4963,7 +4963,7 @@ Task { @MainActor in
             {"extensions": [
               {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
               {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
-              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "nodes": [{"value": "mac-m4"}], "signedIn": [{"value": "mac-m4"}]}}]}
+              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "scope": {"machines": [{"value": "mac-m4"}]}, "signedIn": [{"value": "mac-m4"}]}}]}
             """.utf8)                                                    // as ListExtensions answers it
         BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {

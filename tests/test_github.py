@@ -24,8 +24,8 @@ def gh(env, monkeypatch):  # noqa: F811
     c = env["client"]
     james = app_token(env["data"], "james", "iPhone")
     ch = channel_id(c, env["james"], "general")
-    r = c.post("/v1/workspaces/ws_1/github/follows", json={"repo": "jamescalam/message-board", "channel": f"ch_{ch}"},
-               headers=james)
+    r = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {   # CreateGithubFollow
+        "repo": "jamescalam/message-board", "channel": {"value": f"ch_{ch}"}}})
     assert r.status_code == 201, r.text
     deliveries = iter(range(1, 1000))
 
@@ -137,15 +137,17 @@ def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
 
 def test_follows(gh):
     c, james = gh["client"], gh["james"]
-    follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()
-    assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", f"ch_{gh['channel']}")]
-    bad = c.post("/v1/workspaces/ws_1/github/follows", json={"repo": "not a repo", "channel": f"ch_{gh['channel']}"},
-                 headers=james)
-    assert bad.status_code == 400
-    status = c.get("/v1/github", headers=james).json()
-    assert status["connected"] and status["hook_url"].endswith("/v1/hooks/github") and "workflow_run" in status["events"]
-    assert c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']}", headers=james).status_code == 204
-    assert c.get("/v1/workspaces/ws_1/github/follows", headers=james).json() == []
+    follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()["follows"]       # ListGithubFollows
+    channel = {"value": f"ch_{gh['channel']}"}
+    assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", channel)]
+    bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {"repo": "not a repo",
+                                                                               "channel": channel}})
+    assert bad.status_code == 422 and bad.json()["error"]["violations"][0]["field"] == "follow.repo", bad.text
+    status = c.get("/v1/github", headers=james).json()["github"]                                 # GetGithub
+    assert status["connected"] and status["hookUrl"].endswith("/v1/hooks/github") and "workflow_run" in status["events"]
+    r = c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']['value']}", headers=james)
+    assert r.status_code == 200, r.text                                                        # DeleteGithubFollow
+    assert "follows" not in c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()
 
 
 def test_quiet():

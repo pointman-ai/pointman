@@ -347,9 +347,8 @@ enum WorkflowCalls {
     private static func send(_ method: String, _ name: String, verb: String, _ body: some Encodable, api: API, ws: String,
                              wire: Wire) async throws -> Data {
         let name = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/:"))) ?? name
-        let typed = BoardV1.typed.isEmpty ? "" : BoardV1.typed + "/"
         guard let url = URL(string: api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                            + "/\(typed)v1/workspaces/\(ws)/workflows/\(name):\(verb)") else {
+                            + "\(BoardV1.typedPrefix)/v1/workspaces/\(ws)/workflows/\(name):\(verb)") else {
             throw Refused(status: 0, message: "That isn't a workflow's address.")
         }
         var req = URLRequest(url: url)

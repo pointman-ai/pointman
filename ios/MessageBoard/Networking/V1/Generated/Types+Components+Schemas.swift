@@ -5424,7 +5424,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateChannelRequest`.
         internal struct CreateChannelRequest: Codable, Hashable, Sendable {
-            /// Its name, without the #: lower case, dashes for spaces.
+            /// Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
             ///
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/name`.
             internal var name: Swift.String
@@ -5437,7 +5437,7 @@ extension Components {
             /// Creates a new `CreateChannelRequest`.
             ///
             /// - Parameters:
-            ///   - name: Its name, without the #: lower case, dashes for spaces.
+            ///   - name: Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
             ///   - topic: What it's for, in a line.
             ///   - workspace:
             internal init(
@@ -10865,7 +10865,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/links`.
             internal var links: [Components.Schemas.ExtensionLink]?
-            /// An MCP server: the server.
+            /// An MCP server, or an extension that serves one (its [mcp]): the server.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/mcpServer`.
             internal var mcpServer: Components.Schemas.McpServer?
@@ -10931,7 +10931,7 @@ extension Components {
             ///   - id:
             ///   - kind:
             ///   - links: Its links in posts, drawn as pills.
-            ///   - mcpServer: An MCP server: the server.
+            ///   - mcpServer: An MCP server, or an extension that serves one (its [mcp]): the server.
             ///   - name:
             ///   - nodes: The workspace's nodes that have it.
             ///   - npm: A client: npm's package, where its newest version is said.
@@ -12708,7 +12708,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/version`.
             internal var version: Components.Schemas.FileVersionId?
-            /// an image's, in points
+            /// An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).
             ///
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/width`.
             internal var width: Swift.Double?
@@ -12719,7 +12719,7 @@ extension Components {
             ///   - file:
             ///   - height:
             ///   - version: pinned; the latest when unset
-            ///   - width: an image's, in points
+            ///   - width: An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).
             internal init(
                 alt: Swift.String? = nil,
                 file: Components.Schemas.FileId? = nil,
@@ -19099,14 +19099,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/name`.
             internal var name: Components.Schemas.ExtensionId?
-            /// The nodes it's on; unset: every node, ones that join later too.
-            ///
-            /// - Remark: Generated from `#/components/schemas/McpServer/nodes`.
-            internal var nodes: [Components.Schemas.MachineId]?
             /// Signed in to, each person once: an http server with no headers.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/oauth`.
             internal var oauth: Swift.Bool?
+            /// Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServer/scope`.
+            internal var scope: Components.Schemas.ExtensionScope?
             /// OAuth: the nodes in its scope that hold your tokens.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/signedIn`.
@@ -19126,8 +19126,8 @@ extension Components {
             ///   - env: A stdio server's environment, each a vault secret: secret:NAME.
             ///   - headers: An http server's headers, each a vault secret: secret:NAME (the whole value, like `Bearer …`).
             ///   - name: Its name: its id among the workspace's extensions.
-            ///   - nodes: The nodes it's on; unset: every node, ones that join later too.
             ///   - oauth: Signed in to, each person once: an http server with no headers.
+            ///   - scope: Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)
             ///   - signedIn: OAuth: the nodes in its scope that hold your tokens.
             ///   - transport:
             ///   - url: An http server's address: https://, or http:// on the node's own machine.
@@ -19138,8 +19138,8 @@ extension Components {
                 env: Components.Schemas.McpServer.EnvPayload? = nil,
                 headers: Components.Schemas.McpServer.HeadersPayload? = nil,
                 name: Components.Schemas.ExtensionId? = nil,
-                nodes: [Components.Schemas.MachineId]? = nil,
                 oauth: Swift.Bool? = nil,
+                scope: Components.Schemas.ExtensionScope? = nil,
                 signedIn: [Components.Schemas.MachineId]? = nil,
                 transport: Components.Schemas.McpServerTransport? = nil,
                 url: Swift.String? = nil
@@ -19150,8 +19150,8 @@ extension Components {
                 self.env = env
                 self.headers = headers
                 self.name = name
-                self.nodes = nodes
                 self.oauth = oauth
+                self.scope = scope
                 self.signedIn = signedIn
                 self.transport = transport
                 self.url = url
@@ -19163,8 +19163,8 @@ extension Components {
                 case env
                 case headers
                 case name
-                case nodes
                 case oauth
+                case scope
                 case signedIn
                 case transport
                 case url
@@ -19980,6 +19980,72 @@ extension Components {
                 case post
             }
         }
+        /// - Remark: Generated from `#/components/schemas/MoveEpicRequest`.
+        internal struct MoveEpicRequest: Codable, Hashable, Sendable {
+            /// The epic: its id or ref (MB-3).
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/epic`.
+            internal var epic: Components.Schemas.EpicRef
+            /// Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/revision`.
+            internal var revision: Swift.Int32?
+            /// The project to move it to, with every task under it: its id or key (GTM).
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/to`.
+            internal var to: Components.Schemas.ProjectRef
+            /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `MoveEpicRequest`.
+            ///
+            /// - Parameters:
+            ///   - epic: The epic: its id or ref (MB-3).
+            ///   - revision: Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///   - to: The project to move it to, with every task under it: its id or key (GTM).
+            ///   - workspace:
+            internal init(
+                epic: Components.Schemas.EpicRef,
+                revision: Swift.Int32? = nil,
+                to: Components.Schemas.ProjectRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.epic = epic
+                self.revision = revision
+                self.to = to
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case revision
+                case to
+                case workspace
+            }
+        }
+        /// What MoveEpic answers: the epic, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MoveEpicResponse`.
+        internal struct MoveEpicResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MoveEpicResponse/epic`.
+            internal var epic: Components.Schemas.Epic?
+            /// - Remark: Generated from `#/components/schemas/MoveEpicResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `MoveEpicResponse`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - linked:
+            internal init(
+                epic: Components.Schemas.Epic? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.epic = epic
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/MoveId`.
         internal struct MoveId: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/MoveId/value`.
@@ -20001,6 +20067,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/epic`.
             internal var epic: Components.Schemas.EpicRef?
+            /// Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/revision`.
+            internal var revision: Swift.Int32?
             /// The task: its id or ref (MB-12).
             ///
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/task`.
@@ -20015,22 +20085,26 @@ extension Components {
             ///
             /// - Parameters:
             ///   - epic: An epic in that project to put it under: its id or ref.
+            ///   - revision: Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
             ///   - task: The task: its id or ref (MB-12).
             ///   - to: The project to move it to: its id or key (GTM).
             ///   - workspace:
             internal init(
                 epic: Components.Schemas.EpicRef? = nil,
+                revision: Swift.Int32? = nil,
                 task: Components.Schemas.TaskRef,
                 to: Components.Schemas.ProjectRef,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.epic = epic
+                self.revision = revision
                 self.task = task
                 self.to = to
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case epic
+                case revision
                 case task
                 case to
                 case workspace
@@ -30802,6 +30876,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/end`.
             internal var end: Swift.Int32?
+            /// What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TextRef/label`.
+            internal var label: Swift.String?
             /// What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/object`.
@@ -30823,6 +30901,7 @@ extension Components {
             /// - Parameters:
             ///   - block: The text block it's in, in a post; unset in a task's body.
             ///   - end: Where it ends, exclusive.
+            ///   - label: What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
             ///   - object: What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
             ///   - start: Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///   - state: Whether what it names is still there for you.
@@ -30830,6 +30909,7 @@ extension Components {
             internal init(
                 block: Components.Schemas.BlockId? = nil,
                 end: Swift.Int32? = nil,
+                label: Swift.String? = nil,
                 object: Components.Schemas.ObjectId? = nil,
                 start: Swift.Int32? = nil,
                 state: Components.Schemas.TextRefState? = nil,
@@ -30837,6 +30917,7 @@ extension Components {
             ) {
                 self.block = block
                 self.end = end
+                self.label = label
                 self.object = object
                 self.start = start
                 self.state = state
@@ -30845,6 +30926,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case block
                 case end
+                case label
                 case object
                 case start
                 case state
@@ -32731,7 +32813,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/channel`.
             internal var channel: Components.Schemas.ChannelId
-            /// Its new name, without the #: lower case, dashes for spaces.
+            /// Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/name`.
             internal var name: Swift.String
@@ -32741,7 +32823,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - channel: The channel.
-            ///   - name: Its new name, without the #: lower case, dashes for spaces.
+            ///   - name: Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelId,

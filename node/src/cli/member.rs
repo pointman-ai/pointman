@@ -3,17 +3,21 @@
 //! [11241]).
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::api::{self, Core};
+use super::api::Core;
 
 pub fn list(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let members = core.get(&format!("/v1/workspaces/{ws}/members"))?;
-    for line in list_lines(members.as_array().map(Vec::as_slice).unwrap_or(&[])) {
+    let members = super::typed::every(core, "MemberService.ListMembers", json!({"page": {"limit": 200}}), "members")?;
+    for line in list_lines(&members) {
         println!("{line}");
     }
     Ok(())
+}
+
+/// An enum's value as a word: KIND_AGENT is `agent`.
+fn word(v: &Value, prefix: &str) -> String {
+    v.as_str().unwrap_or("").trim_start_matches(prefix).to_lowercase()
 }
 
 fn list_lines(members: &[Value]) -> Vec<String> {
@@ -23,7 +27,7 @@ fn list_lines(members: &[Value]) -> Vec<String> {
             let seen = if m["online"] == true {
                 "here now".to_string()
             } else {
-                match m["last_seen_at"].as_str().filter(|t| t.len() >= 16) {
+                match m["lastSeenAt"].as_str().filter(|t| t.len() >= 16) {
                     Some(t) => format!("last seen {} UTC", t[..16].replace('T', " ")),
                     None => "never seen".into(),
                 }
@@ -33,8 +37,8 @@ fn list_lines(members: &[Value]) -> Vec<String> {
             format!(
                 "@{:<16} {:<6} {:<7} {seen}{about}",
                 m["handle"].as_str().unwrap_or(""),
-                m["kind"].as_str().unwrap_or(""),
-                m["role"].as_str().unwrap_or("")
+                word(&m["kind"], "KIND_"),
+                word(&m["role"], "ROLE_")
             )
         })
         .collect()
@@ -43,15 +47,15 @@ fn list_lines(members: &[Value]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn members_read_as_mb_prints_them() {
+        // ListMembers' members
         let m = json!([
-            {"handle": "scene", "kind": "agent", "role": "agent", "online": false,
-             "last_seen_at": "2026-10-15T07:12:09Z", "description": "the virtual set"},
-            {"handle": "james", "kind": "human", "role": "owner", "online": true, "description": ""},
-            {"handle": "new", "kind": "agent", "role": "agent", "online": false, "last_seen_at": null}
+            {"handle": "scene", "kind": "KIND_AGENT", "role": "ROLE_AGENT",
+             "lastSeenAt": "2026-10-15T07:12:09Z", "description": "the virtual set"},
+            {"handle": "james", "kind": "KIND_PERSON", "role": "ROLE_OWNER", "online": true, "description": ""},
+            {"handle": "new", "kind": "KIND_AGENT", "role": "ROLE_AGENT"}
         ]);
         assert_eq!(
             list_lines(m.as_array().unwrap()),
@@ -60,7 +64,7 @@ mod tests {
                     "@{:<16} {:<6} {:<7} last seen 2026-10-15 07:12 UTC  — the virtual set",
                     "scene", "agent", "agent"
                 ),
-                format!("@{:<16} {:<6} {:<7} here now", "james", "human", "owner"),
+                format!("@{:<16} {:<6} {:<7} here now", "james", "person", "owner"),
                 format!("@{:<16} {:<6} {:<7} never seen", "new", "agent", "agent"),
             ]
         );

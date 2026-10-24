@@ -62,15 +62,15 @@ final class NeedsRecordsUITests: XCTestCase {
         }
     }
 
-    /// The ids of the records core lists for you now (GET …/needs-you/records, as the app asks).
+    /// The ids of the records core lists for you now (ListNeedRecords, as the app asks).
     private func records(_ server: String, _ token: String) -> [String] {
-        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/needs-you/records")!)
+        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/needRecords")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var ids: [String] = []
         let got = expectation(description: "records")
         URLSession.shared.dataTask(with: req) { data, _, _ in
-            let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]
-            ids = (list ?? []).compactMap { $0["id"] as? String }
+            let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            ids = (answer?["needRecords"] as? [[String: Any]] ?? []).compactMap { ($0["id"] as? [String: Any])?["value"] as? String }
             got.fulfill()
         }.resume()
         wait(for: [got], timeout: 10)

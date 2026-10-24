@@ -31,12 +31,30 @@ def env(tmp_path, monkeypatch):
 
 
 def save(env, name, text):
-    r = env["c"].put(f"{URL}/{name}/toml", headers=env["james"], json={"text": text})
-    assert r.status_code == 200 and r.json()["on"], r.text
+    r = env["c"].post(f"{URL}/{name}:save", headers=env["james"], json={"text": text})
+    assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
+
+
+def save_as(c, who, name, text) -> dict:
+    """SaveWorkflow as `who`: the workflow, whether it's a draft beside the live one."""
+    r = c.post(f"{URL}/{name}:save", headers=who, json={"text": text})
+    assert r.status_code == 200, r.text
+    return {"on": r.json()["workflow"].get("on", False), "draft": r.json().get("draft", False)}
+
+
+def propose(c, who, name, person):
+    """ProposeWorkflow: a card asking `person` (a handle) to switch it on."""
+    return c.post(f"{URL}/{name}:propose", headers=who, json={"person": {"handle": person}})
+
+
+def card_of(r) -> int:
+    """The card's post, from ProposeWorkflow's answer."""
+    assert r.status_code == 200, r.text
+    return int(r.json()["post"]["value"].split("_")[1])
 
 
 def fire(env, name, event: dict) -> int:
-    made = env["c"].post(f"{URL}/{name}/secret", headers=env["james"]).json()
+    made = env["c"].post(f"{URL}/{name}:rekey", headers=env["james"], json={}).json()["workflowSecret"]
     r = env["c"].post(made["url"].split("testserver", 1)[1], json=event)
     assert r.status_code == 202 and r.json()["run"], r.text
     return r.json()["run"]
@@ -278,9 +296,8 @@ def test_an_agents_draft_never_changes_what_runs(env):
     conn = env["conn"]
     save(env, "canary", CANARY)
     scene = make_token(env["data"], "scene", "member", "agent")
-    r = env["c"].put(f"{URL}/canary/toml", headers=scene,
-                     json={"text": CANARY.replace("Decoy {{ event.memo }}", "Nothing to see")})
-    assert r.json()["draft"] is True and r.json()["on"] is True
+    out = save_as(env["c"], scene, "canary", CANARY.replace("Decoy {{ event.memo }}", "Nothing to see"))
+    assert out["draft"] is True and out["on"] is True
     rid = fire(env, "canary", {"memo": "m", "src_ip": "203.0.113.7"})
     workflow_runs.run_ready(conn)
     run = run_of(env, rid)
@@ -326,10 +343,8 @@ def test_an_agents_answer_where_a_run_posted_never_fires_it_again(env):
 def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(env):
     c, conn = env["c"], env["conn"]
     scene = make_token(env["data"], "scene", "member", "agent")
-    assert c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY}).json()["on"] is False
-    r = c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "james"})
-    assert r.status_code == 200, r.text
-    card = post(env, r.json()["post"])
+    assert save_as(c, scene, "canary", CANARY)["on"] is False
+    card = post(env, card_of(propose(c, scene, "canary", "james")))
     assert "scene drafted workflow **canary**" in card["body"] and "post in #security › Canary" in card["body"]
     assert board.mentioned_handles(card["body"]) == {"james"}
     # the agent can't answer or settle it: @board asked, and it's for james
@@ -342,23 +357,23 @@ def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(e
     said = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
     assert said == "Switched on: canary revision 1 runs as @james."
     # an ask for a revision that's changed since switches nothing
-    c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY.replace("Canary fired", "Canary 2")})
-    again = c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "james"}).json()["post"]
-    c.put(f"{URL}/canary/toml", headers=scene, json={"text": CANARY.replace("Canary fired", "Canary 3")})
+    save_as(c, scene, "canary", CANARY.replace("Canary fired", "Canary 2"))
+    again = card_of(propose(c, scene, "canary", "james"))
+    save_as(c, scene, "canary", CANARY.replace("Canary fired", "Canary 3"))
     c.post(f"/api/messages/{again}/answer", json={"choice": 1}, headers=env["james"])
     assert conn.execute("SELECT live_revision FROM workflows WHERE name = 'canary'").fetchone()[0] == 1
     assert "has changed since" in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
     # nothing the drafting agent wrote mentions anyone, every step shows, and asking again settles the last card
     sly = CANARY.replace('name = "Canary fired"', 'name = "for @scene"').replace(
         'text = "Decoy {{ event.memo }}', 'text = "' + "x" * 3000 + ' {{ event.memo }}')
-    c.put(f"{URL}/sly/toml", headers=scene, json={"text": sly})
-    one = c.post(f"{URL}/sly/ask-on", headers=scene, json={"person": "james"}).json()["post"]
-    two = c.post(f"{URL}/sly/ask-on", headers=scene, json={"person": "james"}).json()["post"]
+    save_as(c, scene, "sly", sly)
+    one = card_of(propose(c, scene, "sly", "james"))
+    two = card_of(propose(c, scene, "sly", "james"))
     body = post(env, two)["body"]
     assert board.mentioned_handles(body) == {"james"} and "4. " in body and "(cut short)" in body
     assert post(env, two)["thread_id"] == one
     assert json.loads(post(env, one)["meta"])["decision"]["status"] == "settled"
     # only a member is asked, and only a file that says on = true
-    assert c.post(f"{URL}/canary/ask-on", headers=scene, json={"person": "nobody"}).status_code == 422
-    c.put(f"{URL}/off/toml", headers=scene, json={"text": CANARY.replace("on = true", "on = false")})
-    assert c.post(f"{URL}/off/ask-on", headers=scene, json={"person": "james"}).status_code == 422
+    assert propose(c, scene, "canary", "nobody").status_code == 422
+    save_as(c, scene, "off", CANARY.replace("on = true", "on = false"))
+    assert propose(c, scene, "off", "james").status_code == 422

@@ -12,10 +12,10 @@ from tests.test_extension_releases import gh  # noqa: F401  (a fixture: GitHub's
 from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_mcp_access import linear, setup
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, ok, text_of
 from tests.test_mcp_servers import store
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 TERSE = ('[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
          'summary = "Short answers."\n\n[behavior]\n')
 
@@ -36,7 +36,7 @@ def extensions(c, who) -> dict:
 
 def test_the_catalogue_and_the_workspaces_list(catalogue):
     c, james, scene, mac = catalogue["client"], catalogue["james"], catalogue["scene"], catalogue["mac"]
-    r = c.get("/next/v1/packages", headers=mac)                          # nodes read it too
+    r = c.get("/v1/packages", headers=mac)                          # nodes read it too
     assert r.status_code == 200, r.text
     packages = {p["id"]["value"]: p for p in r.json()["packages"]}
     sheep = packages["sheep"]
@@ -45,12 +45,12 @@ def test_the_catalogue_and_the_workspaces_list(catalogue):
     assert len(sheep["source"]["sha256"]) == 64 and sheep["source"]["addedAt"].endswith("Z")
     assert sheep["settings"]["type"] == "object"                       # its own JSON Schema, free-form
     assert set(packages) >= {"sheep", "terse"} and "detect" not in packages["terse"]
-    assert c.get("/next/v1/packages", headers=james, params={"limit": 1}).json()["page"]["next"]
+    assert c.get("/v1/packages", headers=james, params={"limit": 1}).json()["page"]["next"]
 
-    r = c.get("/next/v1/packages/terse/versions", headers=scene)
+    r = c.get("/v1/packages/terse/versions", headers=scene)
     assert r.status_code == 200 and r.json()["versions"] == [{"version": "0.1.0", "state": "STATE_APPROVED"}], r.text
-    assert c.get("/next/v1/packages/nothere/versions", headers=james).status_code == 404
-    assert c.get("/next/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
+    assert c.get("/v1/packages/nothere/versions", headers=james).status_code == 404
+    assert c.get("/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
 
     listed = extensions(c, scene)
     assert listed["terse"]["kind"] == "KIND_BEHAVIOUR" and listed["terse"]["state"] == "STATE_AVAILABLE"
@@ -61,8 +61,6 @@ def test_the_catalogue_and_the_workspaces_list(catalogue):
     assert gh["runsIn"] == "RUNS_IN_CORE" and gh["github"]["hookUrl"].endswith("/v1/hooks/github")
     assert gh["signIn"] == {"per": "PER_WORKSPACE"} and gh["links"][0]["show"][0].startswith("PART_")
     assert c.get(f"{NEXT}/extensions", headers=mac).status_code == 200       # a node reads it, as /v1
-    # the same list through today's /v1
-    assert {e["id"] for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()} == set(listed)
 
 
 def test_installed_on_nodes_and_taken_out(catalogue):
@@ -107,7 +105,7 @@ def test_mcp_servers_are_their_own(catalogue):
     r = c.post(f"{NEXT}/mcp-servers", headers=james, json=made)
     assert r.status_code == 201, r.text
     assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
-                                     "url": "https://mcp.linear.app/mcp"}
+                                     "url": "https://mcp.linear.app/mcp", "scope": {"all": True}}
     assert c.post(f"{NEXT}/mcp-servers", headers=james, json=made).status_code == 409
     listed = extensions(c, james)["linear"]
     assert listed["kind"] == "KIND_MCP" and listed["mcpServer"]["url"] == "https://mcp.linear.app/mcp"
@@ -128,7 +126,13 @@ def test_mcp_servers_are_their_own(catalogue):
                                                             "args": ["-y", "linear-mcp"]}})
     assert r.status_code == 200, r.text
     assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_STDIO", "command": "npx",
-                                     "args": ["-y", "linear-mcp"]}
+                                     "args": ["-y", "linear-mcp"], "scope": {"all": True}}
+    # where it is, a scope: every node, these machines, or none of them (on no machine), which a list alone
+    # couldn't say, since [] is unset in proto's JSON (v1ext, thread 20439 [20893])
+    for scope in ({"machines": [{"value": "studio"}]}, {}, {"all": True}):
+        r = c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"changes": {"scope": scope},
+                                                                        "updateMask": "scope"})
+        assert r.status_code == 200 and r.json()["mcpServer"]["scope"] == scope, (scope, r.text)
     assert c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"updateMask": "agents"}).status_code == 400
     assert c.patch(f"{NEXT}/mcp-servers/nothere", headers=james, json={}).status_code == 404
 
@@ -191,12 +195,10 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
     ext = r.json()["extension"]
     assert (ext["id"], ext["version"], ext["kind"]) == ({"value": "rota"}, "0.6.0", "KIND_EXTENSION")
     assert ext["source"]["repo"] == "pointman-ai/mb-rota" and ext["source"]["tag"] == "v0.6.0"
-    assert c.get(f"/v1/workspaces/ws_1/extensions", headers=james).json()[0]["id"] in {
-        e["id"]["value"] for e in c.get(f"{NEXT}/extensions", headers=james).json()["extensions"]}
+    assert "rota" in {e["id"]["value"] for e in ok(c.get(f"{NEXT}/extensions", headers=james))["extensions"]}
     r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota", "tag": "v9.9.9"})
-    assert r.status_code >= 400 and r.status_code == c.post("/v1/workspaces/ws_1/extensions", headers=james, json={
-        "repo": "pointman-ai/mb-rota", "tag": "v9.9.9"}).status_code
-    assert c.get("/next/v1/packages/rota/versions", headers=james).json()["versions"] == [
+    assert r.status_code >= 400 and "v9.9.9" in r.text, r.text
+    assert c.get("/v1/packages/rota/versions", headers=james).json()["versions"] == [
         {"version": "0.6.0", "state": "STATE_APPROVED"}]
 
 
@@ -207,9 +209,10 @@ def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: 
     r = c.post(url, headers=scene, json={"server": "linear", "why": "to file the bugs", "thread": thread})
     assert r.status_code == 200, r.text
     assert r.json() == {"post": r.json()["post"], "server": "linear"}
-    ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
-    assert ask["id"] == r.json()["post"]["value"] and ask["decision"]["options"] == ["Allow linear", "Not now"]
-    assert "@james" in ask["text"] and "to file the bugs" in ask["text"]
+    ask = ok(c.get(f"{NEXT}/posts", params={"thread": f"thr_{root}"}, headers=james))["posts"][-1]
+    [card] = [b["ask"] for b in ask["blocks"] if "ask" in b]
+    assert ask["id"] == r.json()["post"] and card["choice"]["options"] == ["Allow linear", "Not now"]
+    assert "@james" in text_of(ask) and "to file the bugs" in text_of(ask)
     # a claude.ai connector by its name, as its machine lists it
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
         {"id": "mcp/claude.ai Google Drive", "kind": "mcp", "state": "ok"}]}, headers=mac)

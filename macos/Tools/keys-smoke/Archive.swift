@@ -20,7 +20,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
 
     static func name(_ key: String) -> String { key == "PFE" ? "Pointman for Editors" : "Errand" }
 
-    /// A board as /next answers it: archived at a time, or live (standard JSON leaves an unset time out).
+    /// A board as typed /v1 answers it: archived at a time, or live (standard JSON leaves an unset time out).
     static func project(_ key: String, archived: Bool = false) -> [String: Any] {
         TypedJSON.project(key == "PFE" ? 1 : 2, key: key, title: name(key), rank: key == "PFE" ? "a" : "b",
                           extra: archived ? ["archivedAt": "2026-10-21T02:30:00.000Z"] : [:])
@@ -34,7 +34,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         let method = request.httpMethod ?? "GET"
         Self.asked.withLock { $0.append("\(method) \(url.path)\(url.query.map { "?\($0)" } ?? "")") }
-        let parts = url.path.split(separator: "/").map(String.init)          // next v1 workspaces ws_1 projects KEY:verb
+        let parts = url.path.dropFirst(BoardV1.typedPrefix.count).split(separator: "/").map(String.init)   // v1 workspaces ws_1 projects KEY:verb
         var status = 404
         var body: Any = ["error": ["code": "not_found", "message": "Not Found"]]
         let core = Self.core.withLock { $0 }
@@ -43,8 +43,8 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
             body = ["projects": core == .older
                 ? Self.live.withLock { $0 }.map { Self.project($0) }
                 : Self.shelf.withLock { $0 }.map { Self.project($0, archived: true) }]
-        } else if method == "POST", parts.count == 6, core != .older, parts[5].contains(":") {
-            let key = String(parts[5].split(separator: ":")[0]), verb = String(parts[5].split(separator: ":")[1])
+        } else if method == "POST", parts.count == 5, core != .older, parts[4].contains(":") {
+            let key = String(parts[4].split(separator: ":")[0]), verb = String(parts[4].split(separator: ":")[1])
             if core == .refuses || key == "ERR" {
                 status = 403
                 body = ["error": ["code": "forbidden", "message": Self.refusal]]
@@ -136,7 +136,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
     for _ in 0..<20 where model.connectedProjects.archived.isEmpty { await settle(0.25) }
     await settle(0.5)
     check("Return archives it: core asked once, out of the list at once, in Archived",
-          posts() == ["POST /next/v1/workspaces/ws_1/projects/PFE:archive"] && model.projects.projects.compactMap(\.ref) == ["ERR"]
+          posts() == ["POST \(TypedJSON.path("/projects/PFE:archive"))"] && model.projects.projects.compactMap(\.ref) == ["ERR"]
           && model.connectedProjects.archived.map(\.key) == ["PFE"] && model.notice == "Archived PFE. Restore brings it back.", said())
     await shoot("archived-folded")
 
@@ -172,7 +172,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
     }
     await settle(0.5)
     check("⇧⌘A on the archived board restores it at once: out of Archived, back in the list",
-          posts().last == "POST /next/v1/workspaces/ws_1/projects/PFE:restore" && window.attachedSheet == nil
+          posts().last == "POST \(TypedJSON.path("/projects/PFE:restore"))" && window.attachedSheet == nil
           && model.connectedProjects.archived.isEmpty && Set(model.projects.projects.compactMap(\.ref)) == ["PFE", "ERR"]
           && model.notice == "Restored PFE", said())
     await shoot("restored")
@@ -182,7 +182,7 @@ final class ArchiveSmoke: URLProtocol, @unchecked Sendable {
     await up(to: "ERR")
     await press("shift+cmd+a", window: window, gap: 0.8)
     await press("enter", window: window, gap: 0.8)
-    for _ in 0..<20 where posts().last != "POST /next/v1/workspaces/ws_1/projects/ERR:archive" { await settle(0.25) }
+    for _ in 0..<20 where posts().last != "POST \(TypedJSON.path("/projects/ERR:archive"))" { await settle(0.25) }
     await settle(0.5)
     check("a refusal shows in core's words and leaves the board in the list",
           model.notice == "Couldn't archive ERR: \(ArchiveSmoke.refusal)" && model.projects.projects.contains { $0.ref == "ERR" }

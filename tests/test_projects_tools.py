@@ -3,16 +3,26 @@ move them, and read a whole project as TOML, through the same /v1 routes the app
 
 from messageboard.projects import parse_project
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_projects import member, ok
 
 BASE = "/v1/workspaces/ws_1"
 
 
+def mb(c, env):  # noqa: F811
+    """MB, owned by James, through CreateProject."""
+    ok(c.post(f"{BASE}/projects", headers=env["james"], json={"project": {"key": "MB", "work": {
+        "title": "Message Board", "owner": {"value": member(env, "james")}}}}), 201)
+
+
+def task(c, who, ref) -> dict:
+    return ok(c.get(f"{BASE}/tasks/{ref}", headers=who))["task"]
+
+
 def test_agents_plan_and_track_work_through_the_tools(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB",
-                                         "owner": "james"}, headers=james).status_code == 201
-    assert c.post(f"{BASE}/milestones", json={"project": "MB", "slug": "v1", "title": "Projects v1",
-                                              "target": "2026-10-31"}, headers=james).status_code == 201
+    mb(c, env)
+    ok(c.post(f"{BASE}/milestones", json={"project": {"key": "MB"}, "milestone": {
+        "slug": "v1", "title": "Projects v1", "target": {"year": 2026, "month": 10, "day": 31}}}, headers=james), 201)
 
     text, err = call(c, scene, "add_item", project="MB", title="Projects in core", level="epic", owner="@scene")
     assert not err and text.startswith("Added MB-1 · ") and "Projects in core" in text and "owner @scene" in text
@@ -33,8 +43,8 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, err = call(c, scene, "update_item", ref="MB-2", changes={"priority": "high"}, state="In progress",
                      reason="started the draft")
     assert not err and text.startswith("MB-2 · In progress · Syntax spec") and "moved Backlog → In progress" in text
-    item = c.get(f"{BASE}/items/MB-2", headers=james).json()
-    assert item["priority"] == "high" and item["state"] == "In progress"
+    item = task(c, james, "MB-2")
+    assert item["priority"] == "PRIORITY_HIGH" and item["work"]["state"]["name"] == "In progress"
     text, err = call(c, scene, "update_item", ref="MB-2", state="Shipped")
     assert err and "Shipped" in text
     text, err = call(c, scene, "update_item", ref="MB-2", changes={"priority": "whenever"})
@@ -66,13 +76,13 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     edited = edited.replace('title = "Core model"', 'title = "Core model and routes"')
     text, err = call(c, scene, "edit_project", key="MB", text=edited, revision=revision)
     assert not err and text.startswith("Applied to MB: ") and "new: MB-4 (parser)" in text
-    assert c.get(f"{BASE}/items/MB-3", headers=james).json()["title"] == "Core model and routes"
-    assert c.get(f"{BASE}/items/MB-4", headers=james).json()["owner"] == "scene"
+    assert task(c, james, "MB-3")["work"]["title"] == "Core model and routes"
+    assert task(c, james, "MB-4")["work"]["owner"] == {"value": member(env, "scene")}
 
     # mistakes come back with their line; a stale edit that crosses someone else's is a conflict
     text, err = call(c, scene, "edit_project", key="MB", text=toml + "\n[task.bad]\nownr = 3\n", revision=revision)
     assert err and "line " in text and "ownr" in text
-    c.patch(f"{BASE}/items/MB-3", json={"title": "Core model (James)"}, headers=james)
+    ok(c.patch(f"{BASE}/tasks/MB-3", json={"changes": {"work": {"title": "Core model (James)"}}}, headers=james))
     text, err = call(c, scene, "edit_project", key="MB", text=edited.replace("Core model and routes", "Core"),
                      revision=revision)
     assert err and "MB-3 title" in text and "Read the project again" in text
@@ -84,7 +94,7 @@ def test_edit_project_makes_a_new_project_without_a_revision(env):
     text, err = call(c, scene, "edit_project", key="SR", text='[project]\nkey = "SR"\ntitle = "semantic-router"\n'
                                                               '[task.docs]\ntitle = "Docs refresh"\nowner = "@scene"\n')
     assert not err and text.startswith("Applied to SR: ") and "new: SR-1 (docs)" in text
-    assert c.get(f"{BASE}/items/SR-1", headers=env["james"]).json()["owner"] == "scene"
+    assert task(c, env["james"], "SR-1")["work"]["owner"] == {"value": member(env, "scene")}
 
 
 
@@ -107,20 +117,20 @@ def test_links_add_and_remove_change_some_of_an_items_links(env):
     takes some off, in one go, so agents adding their pages to a task never drop each other's; links replaces
     them all, and the two together are refused."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB",
-                                         "owner": "james"}, headers=james).status_code == 201
+    mb(c, env)
     text, err = call(c, scene, "add_item", project="MB", title="Pages", owner="@scene")
     assert not err and "MB-1" in text
-    links = lambda: c.get(f"{BASE}/items/MB-1", headers=james).json()["links"]  # noqa: E731
+    links = lambda: task(c, james, "MB-1")["work"]["links"]  # noqa: E731
+    patch = lambda body: c.patch(f"{BASE}/tasks/MB-1", json=body, headers=james)  # noqa: E731
     a, b, d = "https://github.com/pointman-ai/pointman/pull/1", "https://spacesheep.dev/@james/b", "https://x.dev/d"
-    assert c.patch(f"{BASE}/items/MB-1", json={"links": [a]}, headers=james).status_code == 200
-    r = c.patch(f"{BASE}/items/MB-1", json={"links_add": [b, a]}, headers=james)
-    assert r.status_code == 200 and r.json()["links"] == [a, b], r.text
+    assert patch({"changes": {"work": {"links": [a]}}}).status_code == 200
+    r = patch({"linksAdd": [b, a]})
+    assert r.status_code == 200 and r.json()["task"]["work"]["links"] == [a, b], r.text
     text, err = call(c, scene, "update_item", ref="MB-1", changes={"links_add": [d]})
     assert not err, text
     assert links() == [a, b, d]
-    assert c.patch(f"{BASE}/items/MB-1", json={"links_remove": [a]}, headers=james).json()["links"] == [b, d]
-    r = c.patch(f"{BASE}/items/MB-1", json={"links": [a], "links_add": [b]}, headers=james)
+    assert ok(patch({"linksRemove": [a]}))["task"]["work"]["links"] == [b, d]
+    r = patch({"changes": {"work": {"links": [a]}}, "linksAdd": [b]})
     assert r.status_code == 400 and "one or the other" in r.json()["error"]["message"]
     assert links() == [b, d], "nothing changed"
 
@@ -130,31 +140,30 @@ def test_a_duplicate_names_its_original_as_it_closes(env):
     closed through /v1 or the tool names its original, linked in the same step; a mirror or a file closes as its
     tracker says."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB",
-                                         "owner": "james"}, headers=james).status_code == 201
+    mb(c, env)
     for title in ("Archive boards", "Hide boards", "Old idea"):
         assert not call(c, scene, "add_item", project="MB", title=title, owner="@scene")[1]
-    item = lambda ref: c.get(f"{BASE}/items/{ref}", headers=james).json()  # noqa: E731
+    item = lambda ref: task(c, james, ref)  # noqa: E731
+    close = lambda ref, **body: c.post(f"{BASE}/tasks/{ref}:transition", json=body, headers=james)  # noqa: E731
     # a duplicate with no original is refused, and nothing moves
-    r = c.post(f"{BASE}/items/MB-2/moves", json={"to": "dropped", "outcome": "duplicate"}, headers=james)
+    r = close("MB-2", to="dropped", outcome="OUTCOME_DUPLICATE")
     assert r.status_code == 400 and "names its original" in r.json()["error"]["message"]
-    assert item("MB-2")["category"] != "dropped"
+    assert item("MB-2")["work"]["state"]["category"] != "CATEGORY_DROPPED"
     # named: closed and linked in one step
     text, err = call(c, scene, "update_item", ref="MB-2", state="dropped", outcome="duplicate", duplicate_of="MB-1")
     assert not err, text
     it = item("MB-2")
-    assert (it["category"], it["outcome"], it["duplicates"]) == ("dropped", "duplicate", ["MB-1"]), it
+    assert (it["work"]["state"]["category"], it["work"]["outcome"], it["duplicateOf"]) == (
+        "CATEGORY_DROPPED", "OUTCOME_DUPLICATE", item("MB-1")["id"]), it
     # not needed: no original
-    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "not_planned"}, headers=james)
-    assert r.status_code == 201 and item("MB-3")["outcome"] == "not_planned"
+    r = close("MB-3", to="dropped", outcome="OUTCOME_NOT_PLANNED")
+    assert r.status_code == 200 and item("MB-3")["work"]["outcome"] == "OUTCOME_NOT_PLANNED"
     # duplicate_of only with a duplicate, never itself, and only a real item
-    r = c.post(f"{BASE}/items/MB-1/moves", json={"to": "done", "duplicate_of": "MB-2"}, headers=james)
+    r = close("MB-1", to="done", duplicateOf={"ref": "MB-2"})
     assert r.status_code == 400 and "outcome duplicate" in r.json()["error"]["message"], r.text
-    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "Todo"}, headers=james)
-    assert r.status_code == 201, r.text
-    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "duplicate", "duplicate_of": "MB-3"},
-               headers=james)
+    r = close("MB-3", to="Todo")
+    assert r.status_code == 200, r.text
+    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"ref": "MB-3"})
     assert r.status_code == 400 and "itself" in r.json()["error"]["message"], r.text
-    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "duplicate", "duplicate_of": "MB-99"},
-               headers=james)
+    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"ref": "MB-99"})
     assert r.status_code == 404, r.text

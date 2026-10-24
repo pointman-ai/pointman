@@ -1,4 +1,5 @@
-//! The stream's frames (docs/dev/stream.md, protocol 1) and the local socket's lines.
+//! What the node says on the stream (docs/dev/stream.md, protocol 2) and the local socket's lines. On the wire each is
+//! stream.proto's Frame in the standard JSON (frames.rs).
 //!
 //! Bodies stay as raw JSON (`RawValue`) on their way through the node: a tool call's arguments
 //! and answers are read by core and by the session, never by the node, so it neither parses nor
@@ -10,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-/// The stream protocol this node speaks.
-pub const PROTOCOL: u32 = 1;
+/// The stream protocol this node speaks: 2, stream.proto's frames in the standard JSON (TYPES-12); 1 was `{"t": …}`.
+pub const PROTOCOL: u32 = 2;
 
 /// The node's own version, sent in `hello`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -67,7 +68,7 @@ pub struct TodaySection {
     pub target: Value,
 }
 
-/// What the node takes: sent in `hello`, and in `update` when it changes.
+/// What the node takes: sent in its hello, and in an update when it changes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Offer {
     pub kinds: Vec<String>,
@@ -77,9 +78,8 @@ pub struct Offer {
     pub clients: Vec<crate::clients::Installed>,
 }
 
-#[derive(Serialize)]
+/// The node's hello (NodeHelloFrame).
 pub struct Hello<'a> {
-    pub t: &'static str,
     pub protocol: u32,
     pub node: &'a str,
     pub machine: &'a str,
@@ -92,7 +92,6 @@ pub struct Hello<'a> {
 impl<'a> Hello<'a> {
     pub fn new(node: &'a str, machine: &'a str, offer: &'a Offer) -> Self {
         Hello {
-            t: "hello",
             protocol: PROTOCOL,
             node,
             machine,
@@ -104,10 +103,8 @@ impl<'a> Hello<'a> {
     }
 }
 
-/// What the node takes changed, without reconnecting.
-#[derive(Serialize)]
+/// What the node takes changed, without reconnecting (UpdateFrame).
 pub struct Update<'a> {
-    pub t: &'static str,
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
     pub clients: &'a [crate::clients::Installed],
@@ -115,14 +112,12 @@ pub struct Update<'a> {
 
 impl<'a> Update<'a> {
     pub fn new(offer: &'a Offer) -> Self {
-        Update { t: "update", kinds: &offer.kinds, extensions: &offer.extensions, clients: &offer.clients }
+        Update { kinds: &offer.kinds, extensions: &offer.extensions, clients: &offer.clients }
     }
 }
 
-/// One request to core's HTTP API, carried on the stream.
-#[derive(Serialize)]
+/// One request to core's HTTP API, carried on the stream (CallFrame).
 pub struct Call<'a> {
-    pub t: &'static str,
     pub id: u64,
     pub method: &'a str,
     pub path: &'a str,
@@ -131,58 +126,13 @@ pub struct Call<'a> {
     pub body: Option<&'a RawValue>,
 }
 
-/// Every frame core sends, flattened: `t` says which fields mean something.
-#[derive(Deserialize, Debug, Default)]
-pub struct Incoming {
-    pub t: String,
-    // reply: the call's id; command: the request's id in core's log
-    #[serde(default)]
-    pub id: Option<i64>,
-    // reply
-    #[serde(default)]
-    pub status: Option<u16>,
-    #[serde(default)]
-    pub body: Option<Box<RawValue>>,
-    // command
-    #[serde(default)]
-    pub kind: Option<String>,
-    #[serde(default)]
-    pub params: Option<Value>,
-    #[serde(default)]
-    pub machine: Option<String>,
-    // command: when core logged it, in unix seconds
-    #[serde(default)]
-    pub created_at: Option<f64>,
-    // command: the member who asked (an agent's share_file is posted as that agent)
-    #[serde(default)]
-    pub created_by: Option<String>,
-    // welcome
-    #[serde(default)]
-    pub protocol: Option<u32>,
-    #[serde(default)]
-    pub core: Option<String>,
-    #[serde(default)]
-    pub node: Option<String>,
-    #[serde(default)]
-    pub ping: Option<f64>,
-    /// How long core holds a dropped node's panes for it to claim back (`pane_ctl {op: "resume"}`), in
-    /// seconds; none from a core that doesn't (pane resume, thread 6216 [6278])
-    #[serde(default)]
-    pub pane_resume: Option<f64>,
-    /// How long core holds a dropped node's terminals for it to claim back (`term_ctl {op: "resume"}`), in
-    /// seconds; none from a core that doesn't (docs/dev/terminals.md, Resume)
-    #[serde(default)]
-    pub term_resume: Option<f64>,
-    // error
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
 /// A job from core's request log.
 #[derive(Debug, Clone)]
 pub struct Command {
     pub id: i64,
     pub kind: String,
+    /// Its kind's message in the standard JSON, as CommandFrame's JobParams holds it (jobparams::params_of): read with
+    /// `jobparams::params::<ItsParams>`. An extension's own kind's is its object.
     pub params: Value,
     pub machine: Option<String>,
     /// when core logged it, in unix seconds (core's `created_at`), when core says
@@ -230,14 +180,19 @@ mod tests {
         assert_eq!(got["authorization"], "Bearer s");
     }
 
+    /// The node's own frames as they go out: stream.proto's, in the standard JSON (frames.rs).
+    fn wire(kind: impl Into<crate::types::pointman::v1::frame::Kind>) -> Value {
+        serde_json::to_value(crate::frames::frame(kind)).unwrap()
+    }
+
     #[test]
     fn hello_and_update_match_the_doc() {
+        use crate::types::pointman::v1::{NodeHelloFrame, UpdateFrame};
         let offer = Offer { kinds: vec!["node_ping".to_string()], ..Default::default() };
-        let v: Value = serde_json::to_value(Hello::new("studio", "studio", &offer)).unwrap();
         assert_eq!(
-            v,
-            serde_json::json!({"t": "hello", "protocol": 1, "node": "studio", "machine": "studio",
-                               "version": VERSION, "kinds": ["node_ping"], "extensions": [], "clients": []})
+            wire(NodeHelloFrame::from(&Hello::new("studio", "studio", &offer))),
+            serde_json::json!({"nodeHello": {"protocol": 2, "node": "studio", "machine": {"value": "studio"},
+                                             "version": VERSION, "offer": {"kinds": ["node_ping"]}}})
         );
         let offer = Offer {
             kinds: vec!["node_ping".into(), "resolve_render".into()],
@@ -253,12 +208,11 @@ mod tests {
                 how: "pointman".into(),
             }],
         };
-        let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
         assert_eq!(
-            v,
-            serde_json::json!({"t": "update", "kinds": ["node_ping", "resolve_render"],
-                               "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
-                               "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]})
+            wire(UpdateFrame::from(&Update::new(&offer))),
+            serde_json::json!({"update": {"offer": {"kinds": ["node_ping", "resolve_render"],
+                               "extensions": [{"id": {"value": "resolve"}, "version": "1.0.0", "state": "running"}],
+                               "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}}})
         );
         let section = TodaySection {
             id: "accounts".into(),
@@ -276,72 +230,22 @@ mod tests {
             }],
             ..Default::default()
         };
-        let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
         assert_eq!(
-            v["extensions"][0]["today"],
+            wire(UpdateFrame::from(&Update::new(&offer)))["update"]["offer"]["extensions"][0]["today"],
             serde_json::json!([{"id": "accounts", "title": "Accounts", "pane": "accounts", "target": {}}])
         );
     }
 
     #[test]
     fn call_carries_the_body_untouched() {
-        let body = RawValue::from_string(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.into()).unwrap();
+        use crate::types::pointman::v1::CallFrame;
+        let body = RawValue::from_string(r#"{"jsonrpc":"2.0", "id":3,"method":"tools/list"}"#.into()).unwrap();
         let headers = allowed_headers([("Accept", "application/json")]);
         let query = Map::new();
-        let s = serde_json::to_string(&Call {
-            t: "call",
-            id: 7,
-            method: "POST",
-            path: "/mcp",
-            query: &query,
-            headers: &headers,
-            body: Some(&body),
-        })
-        .unwrap();
+        let call = Call { id: 7, method: "POST", path: "/mcp", query: &query, headers: &headers, body: Some(&body) };
         assert_eq!(
-            s,
-            r#"{"t":"call","id":7,"method":"POST","path":"/mcp","query":{},"headers":{"accept":"application/json"},"body":{"jsonrpc":"2.0","id":3,"method":"tools/list"}}"#
+            serde_json::to_string(&crate::frames::frame(CallFrame::from(&call))).unwrap(),
+            r#"{"call":{"id":"7","method":"POST","path":"/mcp","query":{},"headers":{"accept":"application/json"},"body":"{\"jsonrpc\":\"2.0\", \"id\":3,\"method\":\"tools/list\"}"}}"#
         );
-    }
-
-    #[test]
-    fn incoming_reply_keeps_raw_body() {
-        let f: Incoming =
-            serde_json::from_str(r#"{"t":"reply","id":7,"status":200,"body":{"ok": true, "n": [1,2]}}"#).unwrap();
-        assert_eq!(f.t, "reply");
-        assert_eq!(f.id, Some(7));
-        assert_eq!(f.status, Some(200));
-        assert_eq!(f.body.unwrap().get(), r#"{"ok": true, "n": [1,2]}"#);
-    }
-
-    #[test]
-    fn incoming_text_and_null_bodies() {
-        let f: Incoming = serde_json::from_str(r#"{"t":"reply","id":1,"status":202,"body":""}"#).unwrap();
-        assert_eq!(f.body.unwrap().get(), r#""""#);
-        let f: Incoming = serde_json::from_str(r#"{"t":"reply","id":1,"status":202,"body":null}"#).unwrap();
-        assert!(f.body.is_none());
-        let f: Incoming = serde_json::from_str(r#"{"t":"reply","id":1,"status":204}"#).unwrap();
-        assert!(f.body.is_none());
-    }
-
-    #[test]
-    fn incoming_command_and_welcome() {
-        let f: Incoming = serde_json::from_str(
-            r#"{"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio",
-                "created_at": 1791040000.25}"#,
-        )
-        .unwrap();
-        assert_eq!((f.id, f.kind.as_deref(), f.machine.as_deref()), (Some(412), Some("node_ping"), Some("studio")));
-        assert_eq!(f.created_at, Some(1791040000.25));
-        let f: Incoming =
-            serde_json::from_str(r#"{"t": "welcome", "protocol": 1, "core": "0.1.0", "node": "studio", "ping": 20}"#)
-                .unwrap();
-        assert_eq!((f.protocol, f.ping), (Some(1), Some(20.0)));
-    }
-
-    #[test]
-    fn incoming_cancel() {
-        let f: Incoming = serde_json::from_str(r#"{"t": "cancel", "id": 412}"#).unwrap();
-        assert_eq!((f.t.as_str(), f.id), ("cancel", Some(412)));
     }
 }

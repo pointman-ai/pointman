@@ -61,20 +61,21 @@ final class TourUITests: XCTestCase {
     /// A channel's number on the board, by its name.
     private func channel(_ name: String) throws -> Int {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
-        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/channels")!)
+        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/channels?limit=200")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var id: Int?
         let done = expectation(description: "channels")
         URLSession.shared.dataTask(with: req) { data, _, _ in
-            let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
-            id = list.first { $0["name"] as? String == name }.flatMap { ($0["id"] as? String)?.split(separator: "_").last }.flatMap { Int($0) }
+            let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["channels"] as? [[String: Any]] ?? []
+            id = list.first { $0["name"] as? String == name }.flatMap { (($0["id"] as? [String: Any])?["value"] as? String)?.split(separator: "_").last }
+                .flatMap { Int($0) }
             done.fulfill()
         }.resume()
         wait(for: [done], timeout: 10)
         return try XCTUnwrap(id, name)
     }
 
-    /// Saves your layout in the board (as PanesUITests does): its front tab's tree.
+    /// Saves your layout in the board (as PanesUITests does): its front tab's tree, as UpdatePaneLayout takes it.
     private func setLayout(_ root: String) throws {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
         func call(_ method: String, _ body: Data?) -> [String: Any] {
@@ -92,8 +93,8 @@ final class TourUITests: XCTestCase {
             wait(for: [done], timeout: 10)
             return out
         }
-        let version = call("GET", nil)["version"] as? Int ?? 0
-        _ = call("PUT", Data(#"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#.utf8))
+        let version = (call("GET", nil)["layout"] as? [String: Any])?["version"] as? Int ?? 0
+        _ = call("PATCH", Data(#"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#.utf8))
     }
 
     /// The iPad's tiles: with two up, the long thread in the first still scrolls under a finger (each tile
@@ -101,7 +102,7 @@ final class TourUITests: XCTestCase {
     @MainActor
     func testIPadTilesScroll() throws {
         guard !phone else { throw XCTSkip("the iPad's") }
-        try setLayout(#"{"split": "h", "children": [{"pane": {"kind": "thread", "thread": "thr_21"}}, {"pane": {"kind": "inbox"}}]}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [{"pane": {"kind": "thread", "thread": "thr_21"}}, {"pane": {"kind": "inbox"}}]}}"#)
         let app = try launch()
         XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two tiles")
         sleep(4)
@@ -143,9 +144,9 @@ final class TourUITests: XCTestCase {
             wait(for: [done], timeout: 10)
             return out
         }
-        let version = call("GET", nil)["version"] as? Int ?? 0
+        let version = (call("GET", nil)["config"] as? [String: Any])?["version"] as? Int ?? 0
         let values: [String: Any] = [key: value.map { $0 as Any } ?? NSNull()]
-        _ = call("PUT", try JSONSerialization.data(withJSONObject: ["version": version, "values": values]))
+        _ = call("PATCH", try JSONSerialization.data(withJSONObject: ["version": version, "values": values]))
     }
 
     /// A file's ⋯ › Share link (24 h) brings up the share sheet, and with app.links.open = browser a web

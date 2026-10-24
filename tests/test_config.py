@@ -12,49 +12,59 @@ from tests.test_server import make_token
 ON_EXIT = "app.panes.terminal.on_exit"
 
 
+def mine(c, headers) -> dict:
+    """Your settings as GetConfig gives them."""
+    r = c.get("/v1/me/config", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["config"]
+
+
 def test_core_keeps_no_list_of_settings(env):  # noqa: F811
     """James, thread 649 [7053]: core stores app.* values as they come, so a new setting needs no core deploy;
     the list (settings/app.toml, keys/keys.toml) ships with the clients, and the schema route is gone."""
     c, james = env["client"], env["james"]
     assert c.get("/v1/config/schema", headers=james).status_code == 404
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {
         "app.compose.vim": True, "app.some_new.thing": [ "a", "b"], "app.vignette": 0.7, "app.keys.new.thread": ["cmd+e"]}})
     assert r.status_code == 200, r.text
-    assert r.json()["values"] == {"app.compose.vim": True, "app.some_new.thing": ["a", "b"], "app.vignette": 0.7,
+    assert r.json()["config"]["values"] == {"app.compose.vim": True, "app.some_new.thing": ["a", "b"], "app.vignette": 0.7,
                                   "app.keys.new.thread": ["cmd+e"]}
     # core doesn't check what a setting takes, nor a clash: the clients do, before they send
-    r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": {
+    r = c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {
         "app.vignette": 7, "app.keys.go.jump": ["cmd+e"], "app.panes.terminal.theme": "nowhere"}})
     assert r.status_code == 200, r.text
 
 
 def test_settings_are_set_shaped_versioned_and_reach_only_their_own_apps(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    first = c.get("/v1/me/config", headers=james).json()
-    assert first["version"] == 0 and first["values"] == {} and first["set"] == []     # the clients know the defaults
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "retry"}})
+    first = mine(c, james)
+    assert first == {}                                  # version 0, no values set: the clients know the defaults
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "retry"}})
     assert r.status_code == 200, r.text
-    assert r.json()["version"] == 1 and r.json()["values"] == {ON_EXIT: "retry"} and r.json()["set"] == [ON_EXIT]
-    assert r.json()["updated_by"] == "james"
+    got = r.json()["config"]
+    assert got["version"] == 1 and got["values"] == {ON_EXIT: "retry"} and list(got["sources"]) == [ON_EXIT]
+    assert got["updatedBy"] == {m["handle"]: m["id"] for m in r.json()["linked"]["members"]}["james"]
     # another device with the old version: 409, with what's there now
-    stale = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "close"}})
+    stale = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "close"}})
     assert stale.status_code == 409 and stale.json()["error"]["current"]["values"][ON_EXIT] == "retry"
     # not an app setting's name, or a value of no kind core keeps
     for bad in ({"panes.bar": "always"}, {"app.Panes": 1}, {"app": 1}, {"app.a.b.c.d.e.f.g": 1}, {"app.x-y": 1},
-                {"app.x": {"a": 1}}, {"app.x": [1]}, {"app.x": "s" * 2001}, {"app.x": ["s"] * 65}, {}):
-        r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": bad})
+                {"app.x": {"a": 1}}, {"app.x": [1]}, {"app.x": "s" * 2001}, {"app.x": ["s"] * 65}):
+        r = c.patch("/v1/me/config", headers=james, json={"version": 1, "values": bad})
         assert r.status_code == 400, (bad, r.text)
-    events = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=james).json()["items"]
-    [e] = [e for e in events if e["type"] == "config.updated"]
-    assert e["config"]["values"][ON_EXIT] == "retry" and e["post_id"] is None
+    assert c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {}}).status_code == 422   # none
+    events = c.get("/v1/workspaces/ws_1/events", params={"after": cursor}, headers=james).json()["events"]
+    [e] = [e for e in events if "configUpdated" in e]
+    assert e["configUpdated"]["config"]["values"][ON_EXIT] == "retry" and "thread" not in e
     olive = make_token(env["data"], "olive", "member", "human")
-    theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json()["items"]
-    assert not [e for e in theirs if e["type"] == "config.updated"]
-    assert c.get("/v1/me/config", headers=olive).json()["values"] == {}               # theirs are their own
+    theirs = c.get("/v1/workspaces/ws_1/events", params={"after": cursor}, headers=olive).json().get("events", [])
+    assert not [e for e in theirs if "configUpdated" in e]
+    assert "values" not in mine(c, olive)                                                # theirs are their own
     # null: back to the default
-    r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": {ON_EXIT: None}})
-    assert ON_EXIT not in r.json()["values"] and r.json()["set"] == [] and r.json()["version"] == 2
+    r = c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {ON_EXIT: None}})
+    got = r.json()["config"]
+    assert "values" not in got and "sources" not in got and got["version"] == 2
     conn = db.connect(env["data"] / "board.db")
     assert [row[0] for row in conn.execute("SELECT action FROM audit WHERE action = 'config.set'")] == ["config.set"] * 2
 
@@ -64,9 +74,9 @@ def test_core_keeps_a_persons_settings_to_a_size(env):  # noqa: F811
 
     c, james = env["client"], env["james"]
     many = {f"app.x.k{i}": "v" * 100 for i in range(700)}                # about 77 KiB
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": many})
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": many})
     assert r.status_code == 400 and "more than core keeps" in r.json()["error"]["message"]
-    assert person_config.MOST_BYTES == 64 << 10 and c.get("/v1/me/config", headers=james).json()["version"] == 0
+    assert person_config.MOST_BYTES == 64 << 10 and "version" not in mine(c, james)
 
 
 def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
@@ -76,10 +86,10 @@ def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
     c, james = env["client"], env["james"]
     groups = [{"name": "Work", "channels": [3, 5], "folded": True}, {"name": "Later", "channels": [], "x": 0.5},
               {"name": "s" * 200, "channels": [9], "tags": ["a", True, 1], "k" + "_2" * 15 + "x": 1}]  # 32 characters
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.sidebar.groups": groups}})
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.sidebar.groups": groups}})
     assert r.status_code == 200, r.text
-    assert r.json()["values"]["app.sidebar.groups"] == groups
-    assert c.get("/v1/me/config", headers=james).json()["values"]["app.sidebar.groups"] == groups
+    assert r.json()["config"]["values"]["app.sidebar.groups"] == groups
+    assert mine(c, james)["values"]["app.sidebar.groups"] == groups
     one = {"name": "Work", "channels": [3]}
     for bad in ([one] * 65,                                                  # over 64 tables
                 [{"name": "Work", "inner": {"a": 1}}],                       # a table in a table
@@ -90,9 +100,9 @@ def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
                 *([{k: 1}] for k in ("", "a b", 'a"b', "Name", "1st", "a-b", "é")),  # not shaped like a key's part
                 [{"name": "Work", "channels": list(range(65))}],             # a list over 64
                 [one, "Work"]):                                              # tables and strings mixed
-        r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.sidebar.groups": bad}})
+        r = c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {"app.sidebar.groups": bad}})
         assert r.status_code == 400 and "tables" in r.json()["error"]["message"], (bad, r.text)
-    assert c.get("/v1/me/config", headers=james).json()["version"] == 1
+    assert mine(c, james)["version"] == 1
 
 
 def test_agents_may_arrange_your_panes_unless_you_say_not(env):  # noqa: F811
@@ -105,12 +115,12 @@ def test_agents_may_arrange_your_panes_unless_you_say_not(env):  # noqa: F811
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     assert pane_agents.allowed(conn, me, "scene")                                       # unset: yes
-    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene", " "]}})
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene", " "]}})
     assert r.status_code == 200, r.text
     assert not pane_agents.allowed(conn, me, "scene") and pane_agents.allowed(conn, me, "loupe")
-    c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False}})
+    c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False}})
     assert not pane_agents.allowed(conn, me, "loupe")
-    c.put("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": "no", "app.panes.blocked": "x"}})
+    c.patch("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": "no", "app.panes.blocked": "x"}})
     assert pane_agents.allowed(conn, me, "loupe"), "a value of the wrong kind reads as the default"
 
 
@@ -122,9 +132,9 @@ def test_agents_open_web_pages_in_a_pane_unless_links_open_in_your_browser(env):
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     assert pane_agents.pages_in_panes(conn, me)
-    c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}})
+    c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}})
     assert not pane_agents.pages_in_panes(conn, me)
-    c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.links.open": True}})
+    c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {"app.links.open": True}})
     assert pane_agents.pages_in_panes(conn, me), "a value of the wrong kind reads as the default"
 
 
@@ -147,7 +157,7 @@ def test_a_node_keeps_the_settings_of_who_approved_its_machine(env):  # noqa: F8
     assert ON_EXIT not in c.get("/v1/node/config", headers=mac).json()["values"]     # at its default
     r = c.put("/v1/node/config", headers=mac, json={"version": 0, "values": {ON_EXIT: "retry"}})   # app.toml edited
     assert r.status_code == 200 and r.json()["updated_by"] == "james"
-    assert c.get("/v1/me/config", headers=james).json()["values"][ON_EXIT] == "retry"
+    assert mine(c, james)["values"][ON_EXIT] == "retry"
 
 
 def test_the_old_panes_switch_rows_move_into_the_settings_once(env):  # noqa: F811
@@ -161,7 +171,7 @@ def test_the_old_panes_switch_rows_move_into_the_settings_once(env):  # noqa: F8
     conn.execute("INSERT INTO pane_settings VALUES (?, 1, '[\"scene\"]', ?)", (me, time.time()))
     move = pg.SCHEMA[pg.SCHEMA.index("DO $$ BEGIN\n    IF to_regclass('pane_settings')"):]
     conn.execute(move[:move.index("END $$;") + len("END $$;")])
-    got = env["client"].get("/v1/me/config", headers=env["james"]).json()
+    got = mine(env["client"], env["james"])
     assert got["values"]["app.panes.blocked"] == ["scene"] and got["values"]["app.panes.agents"] is True
     assert not pane_agents.allowed(conn, me, "scene")
     assert conn.execute("SELECT to_regclass('pane_settings')").fetchone()[0] is None
@@ -178,7 +188,7 @@ def test_the_old_panes_switch_rows_move_into_the_settings_once(env):  # noqa: F8
     conn.execute("INSERT INTO pane_settings VALUES (?, 1, '[\"scene\"]', ?)", (me, time.time()))
     move = pg.SCHEMA[pg.SCHEMA.index("DO $$ BEGIN\n    IF to_regclass('pane_settings')"):]
     conn.execute(move[:move.index("END $$;") + len("END $$;")])
-    got = env["client"].get("/v1/me/config", headers=env["james"]).json()
+    got = mine(env["client"], env["james"])
     assert got["values"]["app.panes.blocked"] == ["scene"] and got["values"]["app.panes.agents"] is True
     assert not pane_agents.allowed(conn, me, "scene")
     assert conn.execute("SELECT to_regclass('pane_settings')").fetchone()[0] is None

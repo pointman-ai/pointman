@@ -1453,7 +1453,7 @@ mod tests {
     /// its records read as the node keeps them, and the conversation it fetches from the node it comes from.
     #[test]
     fn the_fixtures_move() {
-        let p: AgentsMoveParams = jobparams::params(&crate::jobs::fixture(JOB_KIND)["params"]).unwrap();
+        let p: AgentsMoveParams = jobparams::params(&crate::jobs::fixture_params(JOB_KIND)).unwrap();
         let ask = ask_of(&p);
         assert_eq!(
             (ask.handle.as_str(), ask.session_id.as_deref(), ask.folder.as_deref(), ask.mcp.as_deref()),

@@ -277,7 +277,7 @@ enum JumpBoard {
 /// from a stand-in core answering autoproj/core's shape (thread 14876 [14903], [14908], [14916]).
 @MainActor
 final class TaskLinkTests: XCTestCase {
-    /// A typed post as /next sends it, with what it links: the task (PFE-12) and the thread it's in.
+    /// A typed post as typed /v1 sends it, with what it links: the task (PFE-12) and the thread it's in.
     private func typed(_ p: [String: Any], tasks: [[String: Any]] = []) throws -> Message? {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
@@ -308,7 +308,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(LivePosts.message(e)?.message.task?.id, "item_12")
     }
 
-    /// core's own answers, as /next gives them for what autoproj/core a7c53adc made on a local core (19 Oct: a post about
+    /// core's own answers, as typed /v1 gives them for what autoproj/core a7c53adc made on a local core (19 Oct: a post about
     /// PFE-1 in thread Relays, one in PFE-1's own thread, `auto` on): each decodes into what the apps draw.
     func testCoresOwnAnswersDecode() throws {
         let james = Typed.member(1, "james", name: "James Briggs", kind: "person")
@@ -466,7 +466,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertTrue(posts.missing)
         XCTAssertNil(posts.failed)
         XCTAssertTrue(posts.entries.isEmpty)
-        // a project from a core without auto mode leaves it unset (every core with /next has it, so its projects say false)
+        // a project from a core without auto mode leaves it unset (every core with the typed calls has it, so its projects say false)
         let older = BoardV1.Item(id: "item_1", level: "project", kind: "project", title: "Pointman for Editors", state: "Active",
                                  category: "active", ref: "PFE")
         XCTAssertFalse(ProjectSettingsView.hasAutoMode(older))
@@ -643,7 +643,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(titles(), ["Message Board", "Extensions"], "there without a relaunch")
         try await Task.sleep(for: .milliseconds(300))
         // one read for the page by each list that shows projects: the sidebar's and the connected boards' (one call,
-        // ListProjects, since /next; /v1 had a route for each)
+        // ListProjects, since the typed calls; /v1 had a route for each)
         XCTAssertEqual(lists.withLock { $0 }, 3, "one read for the page")
 
         model.apply([try event("item.updated", "task", 9, "EXT-1", "spacesheep 0.5.0")])

@@ -121,7 +121,7 @@ enum BareLinks {
 }
 
 /// Agents cite threads and posts by number: "thread 217" in a post links to the thread
-/// (messageboard://thread/217), and "[2578]", the way read_thread shows a post, to that post
+/// (messageboard://thread/217), and "[2578]", the way get_thread shows a post, to that post
 /// (messageboard://message/2578), which opens its thread there.
 enum ThreadRefs {
     private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)

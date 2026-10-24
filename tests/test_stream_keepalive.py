@@ -3,7 +3,6 @@ and core kept calling it running). TestClient never pings, so this serves core w
 (stream.keepalive), only with short pings, and the node is a raw socket that can go silent as a Mac asleep does."""
 
 import base64
-import json
 import os
 import socket
 import struct
@@ -16,10 +15,11 @@ import uvicorn
 
 from messageboard.server import stream
 from messageboard.server.app import create_app
+from tests import stream_wire
 from tests.test_server import make_token
 
 PING = 0.5
-HELLO = {"t": "hello", "protocol": 1, "node": "air-rs", "machine": "air", "version": "0.1.0", "kinds": ["node_ping"]}
+HELLO = {"t": "hello", "protocol": 2, "node": "air-rs", "machine": "air", "version": "0.1.0", "kinds": ["node_ping"]}
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ class Node:
         while b"\r\n\r\n" not in head:
             head += self.sock.recv(1)
         assert head.startswith(b"HTTP/1.1 101"), head
-        self.send(0x1, json.dumps(HELLO).encode())
+        self.send(0x1, stream_wire.text(HELLO).encode())
         assert self.next_text()["t"] == "welcome"
 
     def send(self, opcode: int, data: bytes) -> None:
@@ -90,7 +90,7 @@ class Node:
             if first & 0x0F == 0x9:
                 self.send(0xA, data)          # a pong, as tungstenite answers
             elif first & 0x0F == 0x1:
-                return json.loads(data)
+                return stream_wire.read(data.decode())
 
     def answer_for(self, seconds: float) -> None:
         """Awake for a while: core's pings answered, nothing else coming."""

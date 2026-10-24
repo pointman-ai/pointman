@@ -134,11 +134,11 @@ mod tests {
         (Register::new("studio".into(), stream), d)
     }
 
-    fn cmd(params: Value) -> Command {
+    fn cmd(today: Value) -> Command {
         Command {
             id: 7,
             kind: KIND.into(),
-            params,
+            params: crate::jobs::wire(KIND, &today),
             machine: Some("studio".into()),
             created_at: None,
             created_by: Some("james".into()),

@@ -362,7 +362,7 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 - **Until the switch the wire is today's JSON:** the same fields under the same names (`from` and `for` by their JSON
   names). Where the type doesn't say how a field goes, `(pointman.v1.v1_form)` does: an id as core's number (12, not
   thr_12), a Timestamp as unix seconds, a Duration in milliseconds. Otherwise an id is its text, a Timestamp RFC 3339,
-  a Duration seconds and an enum its word in lower case. At the switch both bridges and `v1_form` go.
+  a Duration seconds and an enum its word in lower case. At the switch the wire's bridge goes; core's rows keep today's dicts, so `params_pb`/`params_dict` and `v1_form` stay as their mapping (below, "The switch").
 - **Null, an empty list and an empty map are the same as leaving a field out**, as every reader takes them. A map's
   null value (an MCP record's secret with no seal here) is an empty message.
 - **Readers skip what they don't know:** an unknown kind goes to `extension`, an unknown field or word is skipped.
@@ -455,7 +455,8 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 
 ## Posts' blocks in their own table (TYPES-13)
 
-A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py):
+A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py). From the switch
+(TYPES-12) every post is its rows, and nothing reads or writes `messages.meta`'s display blocks:
 
 | Kept | How |
 |---|---|
@@ -463,7 +464,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 | Ids | never reused, kept through edits and moves: a block sent back with its id keeps its row, one without is new, one left out goes; nested blocks have their own |
 | `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
 | Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
-| `messages.meta` blocks | today's JSON list: read until the switch, gone at it |
+| `messages.meta` blocks | gone at the switch (`blocks`, `blocks_version`, a chart post's `chart`): the move-in reads them once, then drops them |
 | Drawn blocks | an Ask (a decision, question, permission request or secret request), a Spawn card and an ExtensionAnswer: their row keeps its id, place and which record it follows (`{"ask":{"choice":{}}}`), and each read fills it in from that record |
 | Their records | `meta.decision`, `questions`, `permission_requests`, `meta.secret_request`, `meta.spawn` and `meta.extension`, where they are today, staying at the switch: they're records, not display blocks |
 
@@ -473,16 +474,28 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   attach). Its row keeps only the choice; the rest (state, who asked and decides, the answer) is the post's decision,
   read back into the block, and a change may move the block but not change, add or remove it. A /spawn card is
   core's. A post with other blocks needs words saying what they show, as /v1's does.
-- **Calls:** CreatePost and CreateThread write the rows in the post's own transaction (`post_reply` and
-  `post_thread`, /v1's with a `then`; a command's post gets none). UpdatePost replaces them whole; BlockService
+- **Every post gets its rows as it's made,** in its own transaction (`board.post` → `blockrows.made`): a typed post's
+  own blocks (CreatePost and CreateThread pass them through `post_reply` and `post_thread`, with a files block for any
+  file its words link that they don't name), or, for every post core makes, its words, its display blocks (a chart
+  post's chart, a v2 post's blocks, through `block_pb`), its drawn card and its files, in the order the apps draw
+  them (`blockrows.composed`). A card whose record is made after its post adds its row (`blockrows.carded`): a
+  decision (`decisions.attach`) and a secret request before the post's files, a question or permission request in
+  place of its words. A post whose words are a /command is those words alone: blocks beside them are refused (422),
+  as post_message refused them.
+- **Calls:** UpdatePost replaces a post's rows whole; BlockService
   creates after another block (or first), updates by `{block.id}`, deletes, and moves after another (into that one's
   list) or first among its siblings. Each saves the whole post through the same check, so its words, mentions,
   references, files and audit follow.
-- **Before the switch** (on `shipwright/types`): /v1 reads a /next post's words and files, not its other blocks, and
-  refuses to edit it (`board.edit`: it changes through its blocks). A post made through /v1 has no rows: /next shows
-  its words and files as blocks with placeholder ids (10^15 + its post's number × 100 + 1 and + 2, and + 99 for an
-  Empty saying what else it has: above every row's id, so none is ever both). One with only words and files moves in on its first change, those ids taken as new rows;
-  any other is changed through /v1 until the switch (409).
+- **What core changes after posting** rewrites the rows in the same write transaction, made again as a new post's
+  are, each keeping its row's id where it's the same block (`blockrows.rewrite`): a chart redrawn
+  (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
+  sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
+  rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
+  (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes
+  the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes through them.
+- **A chart redrawn alone isn't an edit** through BlockService either: a change to chart blocks and nothing else moves
+  the post's updated time (open apps reload it) without an edited mark or notice. A chart that doesn't check is a 422
+  saying where, as post_blocks says it (`blocks[1].spec.encoding.x: CHART_…: …`).
 - **What a post's words name** (PostActivity.refs) is found in its body, then given back in the text block it's in,
   counted from that block's start in UTF-16. A heading isn't in the body, so a mention or reference in one isn't
   found (yet).
@@ -501,25 +514,24 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
   question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
   answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
-- **At the switch:** every post moves in (`blockrows.move_in`, `move_all`), tested first on a copy of production's
-  posts with `move_all(c)`, a dry run that counts. Then the meta's display blocks are dropped, and only those.
+- **The move-in, a deploy step** (`python -m messageboard.typed.movein --db <url> [--dry-run] [--json FILE]`), run
+  once with core stopped: it refuses while core is up (a connection is listening to the board's change feed). Every
+  post made before the switch moves in, a batch a transaction, and then its meta's display blocks go, and only those.
+  It prints counts (by shape, Custom blocks, failures), is safe to run again (a post that has rows is skipped), and
+  `--dry-run` writes nothing. On production's copy before the switch: 19,853 of 19,881 moved, 0 failed, a rerun 0.
   - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their
     families through typed/blocks.py's `block_pb`, its decision or secret request an Ask after them, and its files a
-    files block, last, pinned versions kept: the order the apps draw them in.
+    files block, last, pinned versions kept: the order the apps draw them in, as a post made now (`composed`).
   - An extension's answer (`blocks_version` 1): its text, chart and actions blocks, the actions kept whole as Custom
     (a button runs one of its commands, which no family holds). Its words go first only when its text blocks don't
     say them. Then its ExtensionAnswer (running, done or failed, its problems, who tapped), drawn from
     `meta.extension`.
   - A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
     its writers keep in the body (a spawn's follow its state). A change through /next leaves that body as it is.
-  - A block `block_pb` can't hold is kept whole as Custom; `move_all` lists each with why. Its body stays as it was:
-    `move_all` lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
+  - A block `block_pb` can't hold is kept whole as Custom; the report lists each with why. Its body stays as it was:
+    the report lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
     summary beside its text blocks).
-  - A post that has rows is skipped, so it can run again; a deleted post isn't moved.
-- **Writers to move at the switch:** these change a post after it's posted, and must rewrite its stored rows then:
-  `board.update_chart` (its chart and caption), `ext_commands.on_done` (an answer's blocks and words), a sync's
-  update (`board.py`: its files and words), and a rename (`board.py`: `@old` in every body, already a gap for posts
-  made through /next).
+  - A deleted post isn't moved.
 
 ## Events (TYPES-6)
 
@@ -558,31 +570,33 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
 | A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
 | A page file's `last` | `true` when missing | `more`, so the default is the last part |
 
-- **Beside today's:** core's typed/stream.py and the node's frames.rs read today's frames as Frames and write them
-  back, the same as they came. proto/fixtures/stream/ holds 63 frames, one file per kind, which both sides' tests read
-  both ways. The node types proto.rs's Hello, Update, Call, Incoming and Command too.
-- **Live:** with `MB_STREAM_TYPED=<file>`, core makes every frame it sends or takes through the classes as well, and
-  notes in that file whether it came back the same and what the rules found. Sent frames must come back exactly; taken
-  ones as core reads them (an app's call leaves out `query` and `headers`, which core reads as empty). It never
-  touches the wire.
+- **The wire from the switch (protocol 2, TYPES-12):** every frame both ways is a Frame in the standard JSON.
+  Inside, core's relays and the node's still check a frame as a dict of its fields (`today` in the fixtures), made
+  from and into the Frame at the edge: typed/stream.py's `frame_dict` and `frame_pb`, the node's frames.rs.
+  proto/fixtures/stream/ holds each kind both ways; both sides' tests read it. A hello in protocol 1's `{"t": …}`
+  gets one `{"t": "error"}` in that shape, saying to update, and a close: the one frame core writes in today's JSON.
+- **Still today's JSON after the switch, on purpose:** the node's direct paths (LAN and iroh: the attach handshakes
+  and their lines, not in any .proto), the sealed controls inside a signed terminal's ciphertext, /v1/node's routes
+  (a job's result through `PATCH /v1/node/requests/{id}`), and a job's params as core keeps them in `requests`
+  (typed/jobparams.py maps them to JobParams for the command frame and back).
 - **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
   it's a `string` kept byte for byte, as node_socket.proto's are; a Value's stock writers would make an MCP request's
-  `"id": 3` into `3.0`. Free-form JSON core reads itself (a call's query, a board, a patch's values, a pane input's
-  fields, an extension's target) stays a Struct or Value, written with whole numbers as ints (typed/jsonout.py).
+  `"id": 3` into `3.0`. Core checks a body's numbers as it checks the frame's. Free-form JSON core reads itself (a
+  call's query, a board, a pane input's fields, an extension's target) stays a Struct or Value, written with whole
+  numbers as ints (typed/jsonout.py).
 - **The node's Any registry** holds the well-known types (types.rs's `install_registry`, first thing in `main`), so a
   Custom block's value reads; an extension's own kinds join it with their .proto.
 - **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
-  TYPES-9), beside today's JSON Patch (`patch`) until the switch. Core's relay takes a typed `set` and `edit` from a
-  node on the typed protocol, checked as those messages, passes them on as they are, and keeps the snapshot with the
-  edits applied all or none (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't
-  know is passed on, but leaves no snapshot until the next `set`. A `set` of today's block dicts is read one way.
-- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs).
+  TYPES-9); JSON Patch is gone (PaneFrame's field 4 reserved). Core's relay takes a `set` and an `edit`, checked as
+  those messages, passes them on as they are, and keeps the snapshot with the edits applied all or none
+  (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't know is passed on, but
+  leaves no snapshot until the next `set`. A snapshot kept before the switch in today's block dicts still reads.
+- **A command's params** are jobs.proto's `JobParams`; the node reads them as the kind's message.
 
 **What the apps need (TYPES-11, loupe):**
 
-1. **Codable types for Frame.** Frames aren't calls, so they aren't in /next/openapi.json. Adding stream.proto's
-   messages to its `components` lets the same generator make them (the inventory's trial: frame schemas alone gave
-   Codable structs). That's a change in typed/openapi.py.
+1. **Codable types for Frame.** Frames aren't calls, but the generated OpenAPI lists `Frame` and all it holds in its
+   `components` (TYPES-12), so the same generator makes them.
 2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
    PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
    the app reads `event` and `gap`.
@@ -627,6 +641,27 @@ its messages in protobuf's standard JSON, and `initialize` says protocol 2.
 - **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it
   gets stdlib types generated from the descriptors; the Rust SDK (pointman-extension, public) gets buffa's types from
   a copy of the descriptor set. Each extension repo moves on a `types` branch, released at the switch.
+
+## The switch (TYPES-12, on `shipwright/switch`)
+
+Every program moves to the .proto's JSON in one release (thread 20439). What changes, and what stays as it is:
+
+| Where | From the switch | Stays as it is |
+|---|---|---|
+| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node and /v1/admin, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
+| The stream | stream.proto's frames only, protocol 2; a hello in today's shape gets one old-shape error, then 4400 | |
+| Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
+| Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
+| Posts | every post is its block rows, every writer through blockrows; the move-in runs at deploy, core stopped | the records (decisions, questions, permissions, secret requests, spawns, extension answers) |
+| MCP | /mcp is the typed tools under derived names (James, [19891]) and the 13 hand-written ones | |
+| Nodes, extensions | the node is 0.2.0; extensions on the typed protocol ask for `node >=0.2.0` | |
+
+- **Tests ask what's served.** A test that sent today's /v1 JSON moves onto its typed call, keeping what it checks. A
+  test-only mount of today's /v1 would keep testing a layer nobody can call, so there's none. A check that only proved
+  typed equals today's JSON goes, naming the typed test that covers it.
+- **The release, in order:** the apps uploaded to TestFlight and the Mac download published first (nothing changes
+  yet); James's go; core deployed with the move-in, core stopped while it runs (~6 min at production's size); every
+  node upgraded; the extensions released; the apps installed.
 
 ## Later
 

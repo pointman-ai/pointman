@@ -83,8 +83,8 @@ pub enum Reach {
     Unknown,
 }
 
-/// The nodes picked, as core lists the workspace's (`GET /v1/workspaces/{ws}/nodes`), in the order asked, or
-/// core's for `all`. This machine's node is reached from here whatever core says of it.
+/// The nodes picked, as core lists the workspace's (NodeService.ListNodes' `nodes`), in the order asked, or core's
+/// for `all`. This machine's node is reached from here whatever core says of it.
 pub fn targets(pick: &Pick, here: &str, listed: &[Value]) -> Vec<Node> {
     let names: Vec<String> = match pick {
         Pick::Here => vec![here.to_string()],
@@ -103,7 +103,8 @@ pub fn targets(pick: &Pick, here: &str, listed: &[Value]) -> Vec<Node> {
         .into_iter()
         .map(|name| {
             let here = name == here;
-            let reach = match listed.iter().find(|n| n["name"] == name.as_str() || n["machine"] == name.as_str()) {
+            let named = |n: &&Value| n["name"] == name.as_str() || n["machine"]["value"] == name.as_str();
+            let reach = match listed.iter().find(named) {
                 _ if here => Reach::Online,
                 None => Reach::Unknown,
                 Some(n) if n["online"] == true => Reach::Online,
@@ -134,7 +135,7 @@ pub struct Sent {
     pub job: String,
 }
 
-/// Follows jobs sent to nodes (`get`: `GET …/jobs/{job}`) until each is done, failed or cancelled, or `wait`
+/// Follows jobs sent to nodes (`get`: JobService.GetJob's `job`) until each is done, failed or cancelled, or `wait`
 /// passes: a line each, as each ends, but with `done` a node whose job is done goes there instead (for one line
 /// after). How many didn't go well (failed, cancelled, or still going).
 pub fn follow(
@@ -161,8 +162,8 @@ pub fn follow(
                 }
             };
             let said = got["message"].as_str().filter(|m| !m.is_empty());
-            match got["status"].as_str().unwrap_or_default() {
-                "done" => match done.as_deref_mut() {
+            match got["state"].as_str().unwrap_or_default() {
+                "STATE_DONE" => match done.as_deref_mut() {
                     Some(nodes) => nodes.push(s.node),
                     None => writeln!(
                         out,
@@ -171,11 +172,11 @@ pub fn follow(
                         said.map_or_else(|| format!("{}: done", s.doing), str::to_string)
                     )?,
                 },
-                "failed" => {
+                "STATE_FAILED" => {
                     writeln!(out, "{}: {} failed: {}", s.node, s.doing, said.unwrap_or("it didn't say why"))?;
                     bad += 1;
                 }
-                "cancelled" => {
+                "STATE_CANCELLED" => {
                     writeln!(out, "{}: {} was cancelled", s.node, s.doing)?;
                     bad += 1;
                 }
@@ -227,13 +228,13 @@ mod tests {
         assert!(!Pick::Named(v(&["mac-m4", "nixos"])).only_here("mac-m4") && !Pick::All.only_here("mac-m4"));
 
         let listed = vec![
-            json!({"name": "mac-m4", "machine": "mac-m4", "online": true}),
-            json!({"name": "nixos", "machine": "nixos", "online": false}),
-            json!({"name": "studio", "machine": "studio", "online": true}),
+            json!({"name": "mac-m4", "machine": {"value": "mac-m4"}, "online": true}),
+            json!({"name": "nixos", "machine": {"value": "nixos"}}),
+            json!({"name": "box", "machine": {"value": "studio"}, "online": true}),
         ];
         let got = targets(&Pick::All, "mac-m4", &listed);
         let names: Vec<&str> = got.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!(names, ["mac-m4", "nixos", "studio"]);
+        assert_eq!(names, ["mac-m4", "nixos", "box"]);
         assert_eq!((got[0].here, &got[0].reach), (true, &Reach::Online));
         assert_eq!(got[1].unreachable().unwrap(), "nixos: offline, so nothing was sent");
         assert_eq!(got[2].unreachable(), None);
@@ -255,11 +256,11 @@ mod tests {
         let jobs =
             || vec![sent("nixos", "job_1"), sent("studio", "job_2"), sent("laptop", "job_3"), sent("old", "job_4")];
         let answer = |job: &str, asked: u32| match (job, asked) {
-            ("job_1", _) => json!({"status": "done", "message": "spacesheep 0.2.0 is running"}),
-            ("job_2", n) if n < 5 => json!({"status": "running"}),
-            ("job_2", _) => json!({"status": "failed", "message": "core has no spacesheep for linux-arm64"}),
-            ("job_3", _) => json!({"status": "queued"}),
-            _ => json!({"status": "cancelled"}),
+            ("job_1", _) => json!({"state": "STATE_DONE", "message": "spacesheep 0.2.0 is running"}),
+            ("job_2", n) if n < 5 => json!({"state": "STATE_RUNNING"}),
+            ("job_2", _) => json!({"state": "STATE_FAILED", "message": "core has no spacesheep for linux-arm64"}),
+            ("job_3", _) => json!({"state": "STATE_QUEUED"}),
+            _ => json!({"state": "STATE_CANCELLED"}),
         };
         let mut asked = 0;
         let mut get = |job: &str| -> Result<Value> {

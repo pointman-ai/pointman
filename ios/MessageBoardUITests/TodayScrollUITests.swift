@@ -169,36 +169,38 @@ final class TodayScrollUITests: XCTestCase {
     /// Three things waiting on you (the agent asks them, in #general) and the 16 todos "Scroll todo 01"…"16", each
     /// made again if an earlier run swiped it away; the open todos, in Today's order.
     private func seed(_ server: String, token: String, agent: String) -> [Todo] {
-        let me = call(server, token, "GET", "/v1/me") as? [String: Any]
+        let me = (call(server, token, "GET", "/v1/me") as? [String: Any])?["me"] as? [String: Any]
         let handle = me?["handle"] as? String ?? "james"
-        let channels = call(server, token, "GET", "/v1/workspaces/ws_1/channels") as? [[String: Any]] ?? []
-        let general = (channels.first { $0["name"] as? String == "general" } ?? channels.first)?["id"] as? String ?? "ch_1"
+        let channels = (call(server, token, "GET", "/v1/workspaces/ws_1/channels?limit=200") as? [String: Any])?["channels"] as? [[String: Any]] ?? []
+        let general = ((channels.first { $0["name"] as? String == "general" } ?? channels.first)?["id"] as? [String: Any])?["value"] as? String ?? "ch_1"
         let asked = waiting(server, token: token).count, build = Int(Date().timeIntervalSince1970) % 1000
         for n in asked..<max(3, asked) {      // each its own build number, so a card's text names one post
-            _ = call(server, agent, "POST", "/v1/workspaces/ws_1/channels/\(general)/threads",
-                     ["title": "Build \(build + n) for review", "text": "@\(handle) can you look at build \(build + n) before I ship it?"])
+            _ = call(server, agent, "POST", "/v1/workspaces/ws_1/threads",
+                     ["channel": ["value": general], "title": "Build \(build + n) for review",
+                      "blocks": [["text": ["markdown": "@\(handle) can you look at build \(build + n) before I ship it?"]]]])
         }
         let have = Set(open(server, token: token).map(\.text))
         for n in 1...16 where !have.contains(String(format: "Scroll todo %02d", n)) {
-            _ = call(server, token, "POST", "/next/v1/me/todos", ["todo": ["text": String(format: "Scroll todo %02d", n)]])
+            _ = call(server, token, "POST", "/v1/me/todos", ["todo": ["text": String(format: "Scroll todo %02d", n)]])
         }
         return open(server, token: token).filter { $0.text.hasPrefix("Scroll todo ") }
     }
 
     /// Your open todos, as core lists them (ListTodos: each id its own message, `{"value": "todo_12"}`).
     private func open(_ server: String, token: String) -> [Todo] {
-        let day = call(server, token, "GET", "/next/v1/me/todos?tz=\(TimeZone.current.identifier)") as? [String: Any]
+        let day = call(server, token, "GET", "/v1/me/todos?tz=\(TimeZone.current.identifier)") as? [String: Any]
         return (day?["open"] as? [[String: Any]] ?? []).compactMap { t in
             guard let id = (t["id"] as? [String: Any])?["value"] as? String, let text = t["text"] as? String else { return nil }
             return Todo(id: id, text: text)
         }
     }
 
-    /// The posts waiting on you (GET …/needs-you): their ids and texts.
+    /// The posts waiting on you (ListNeedsYou): their ids and words (their first text block's).
     private func waiting(_ server: String, token: String) -> [(id: String, text: String)] {
-        let items = call(server, token, "GET", "/v1/workspaces/ws_1/needs-you") as? [[String: Any]] ?? []
+        let items = (call(server, token, "GET", "/v1/workspaces/ws_1/needsYou") as? [String: Any])?["items"] as? [[String: Any]] ?? []
         return items.compactMap { item in
-            guard let post = item["post"] as? [String: Any], let id = post["id"] as? String, let text = post["text"] as? String
+            guard let post = item["post"] as? [String: Any], let id = (post["id"] as? [String: Any])?["value"] as? String,
+                  let text = (post["blocks"] as? [[String: Any]] ?? []).lazy.compactMap({ ($0["text"] as? [String: Any])?["markdown"] as? String }).first
             else { return nil }
             return (id, text)
         }

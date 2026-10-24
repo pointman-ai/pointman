@@ -1,9 +1,9 @@
 # API v1: the design
 
-**Built.** James OK'd this outline, and `/v1` is live in core: the apps, `mb` and the nodes have
-moved to it from `/api`, which goes once nothing calls it (MB-135). What's built, route by route,
-is in [core.md](core.md), with the spec at `/v1/openapi.json`. This page stays as the design and
-the reasons for it.
+**Built, then typed.** James OK'd this outline, and `/v1` went live in core: the apps, `mb` and the nodes moved
+to it from `/api`, which goes once nothing calls it (MB-135). Since the switch (TYPES-12) its calls are the .proto
+files' in protobuf's standard JSON, with a few plain routes beside them ([types.md](types.md), "The switch"); the spec
+is `/v1/openapi.json`. This page stays as the design and the reasons for it.
 
 James (thread 868 [1670]–[1673]): the engine is the product, **API first**: the CLI and the apps are
 clients of one API. This is the shape before building it. It goes with accounts and workspaces

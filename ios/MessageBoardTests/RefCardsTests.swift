@@ -123,7 +123,7 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(ProjectItemView.number(item.threadKey), 868)
         XCTAssertTrue(item.needRefs.allSatisfy(\.resolved))
         XCTAssertEqual(item.needRefs.map(\.state), [.done, .noAccess])
-        XCTAssertTrue(item.waitingOnRefs.isEmpty, "/next has no waiting_on: its attention and needs say it")
+        XCTAssertTrue(item.waitingOnRefs.isEmpty, "typed /v1 has no waiting_on: its attention and needs say it")
         // a lead and a channel are a project's
         let project = try XCTUnwrap(BoardV1.Item(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
             Typed.project(10, key: "VOICE", title: "Voice calls", extra: ["lead": Typed.id("mem", 1), "channel": Typed.id("ch", 3)]))),
@@ -164,7 +164,7 @@ final class RefCardsTests: XCTestCase {
     }
 
     /// What it waits on, once the app has it, is what the status chip names and opens: a person it waits on, or a task
-    /// it needs. (/next has no waiting_on, so the app sets these itself: TYPES-11.)
+    /// it needs. (typed /v1 has no waiting_on, so the app sets these itself: TYPES-11.)
     func testTheStatusChipNamesWhatItWaitsOn() throws {
         var item = try Self.full()
         item.workingRefs = []                           // no one at work on it, which the chip would say first
@@ -386,7 +386,7 @@ final class RefCardsTests: XCTestCase {
                  plans: BoardV1.Plans(sprints: ["sprint_41": "Sprint 41"], milestones: ["ms_3": "Beta"]))
     }
 
-    /// A task as /next answers it, read as the app keeps it, with what its answer linked.
+    /// A task as typed /v1 answers it, read as the app keeps it, with what its answer linked.
     private static func task(_ task: [String: Any], linked: [String: Any] = [:], plans: BoardV1.Plans = .init()) throws -> BoardV1.Item {
         let t = try BoardV1.decode(Components.Schemas.Task.self, from: Typed.json(task))
         return try XCTUnwrap(BoardV1.Item(t, linked: Linked(BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(linked))),
