@@ -11,7 +11,6 @@ from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixt
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
-
 W = "/v1/workspaces/ws_1"
 
 

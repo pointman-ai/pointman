@@ -153,7 +153,7 @@ def test_allow_approves_the_version_and_closes_the_other_owners_card(world):
     got = got.json()["approval"]
     assert got["state"] == "STATE_DONE" and [(x["path"], x["status"]) for x in got["calls"]] == [(APPROVE, 200)]
     assert upgrade_cards(w, w.kim) == [] and upgrade_cards(w, w.kim, "done")
-    assert versions(w) == [{"version": "0.4.0", "state": "STATE_APPROVED"}, {"version": "0.3.0", "state": "STATE_APPROVED"}]
+    assert served(w) == ["0.4.0", "0.3.0"] and pending(w) == []
     assert w.c.get("/v1/extensions/loupe/package", headers=w.mac).headers["x-mb-version"] == "0.4.0"
     # nodes move on their next `pointman upgrade`: health says studio's is behind now
     part = loupe_part(w)
@@ -181,7 +181,7 @@ def test_deny_keeps_the_old_one_and_asks_no_more(world):
     assert upgrade_cards(w) == [] and upgrade_cards(w, w.kim) == []
     # a later one is asked about, from the approved version
     land(w.data, loupe("0.5.0", rules='["Bash(npm:*)"]'))
-    assert [x["upgrade"]["fromVersion"] + "→" + x["upgrade"]["toVersion"] for x in upgrade_cards(w)] == ["0.3.0→0.5.0"]
+    assert [(x["upgrade"]["fromVersion"], x["upgrade"]["toVersion"]) for x in upgrade_cards(w)] == [("0.3.0", "0.5.0")]
 
 
 def test_no_diff_approves_at_once(world):
@@ -190,7 +190,7 @@ def test_no_diff_approves_at_once(world):
     w = world
     land(w.data, loupe("0.3.1", rules="[]", persona=b"You design, carefully.\n",
                        files={"skills/new.md": b"# New\n"}))
-    assert versions(w) == [{"version": "0.3.1", "state": "STATE_APPROVED"}, {"version": "0.3.0", "state": "STATE_APPROVED"}]
+    assert served(w) == ["0.3.1", "0.3.0"] and pending(w) == []
     assert upgrade_cards(w) == []
     assert kept(w.data, "SELECT count(*) FROM extension_holds") == 0
 
@@ -226,7 +226,7 @@ def test_a_new_required_dependency_is_installed_where_the_profile_is(world):
                          plan_approves("0.4.0")]
     assert a["summary"] == "Upgrade the loupe profile 0.3.0 → 0.4.0: adds penpot"
     got = allow(w, a).json()["approval"]
-    assert [x["status"] for x in got["calls"]] == [202, 200]
+    assert [x["status"] for x in got["calls"]] == [200, 200]
     jobs = [(json.loads(r[0])["id"], r[1]) for r in db.connect(w.data / "board.db").execute(
         "SELECT params, machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
     assert jobs == [("penpot", "linbox"), ("penpot", "studio")]
@@ -270,7 +270,7 @@ def test_a_newer_release_closes_an_older_ones_cards_and_an_owner_can_approve_aft
     r = approve(w, "0.5.0")
     assert r.status_code == 200 and r.json() == {"extension": {"value": "loupe"}, "version": "0.5.0",
                                                  "was": "pending"}, r.text
-    assert versions(w) == [{"version": "0.5.0", "state": "STATE_APPROVED"}, {"version": "0.3.0", "state": "STATE_APPROVED"}]
+    assert served(w) == ["0.5.0", "0.3.0"] and pending(w) == []
     assert approve(w, "9.9.9").status_code == 404
     # a profile taken out of the catalogue takes its holds and cards with it
     land(w.data, loupe("0.6.0", rules='["Bash(npm:*)", "Bash(pnpm:*)", "Bash(yarn:*)"]'))
