@@ -2173,6 +2173,47 @@
     "properties": {},
     "type": "object"
    },
+   "CreateAppRequest": {
+    "properties": {
+     "app": {
+      "$ref": "#/components/schemas/App",
+      "description": "The new app: what it's called. A pairing's own name, when it has one, comes first."
+     },
+     "deviceKind": {
+      "$ref": "#/components/schemas/DeviceKind",
+      "description": "With a grant: the device it's on, mobile (iPhone, iPad) or desktop (the Mac)."
+     },
+     "grant": {
+      "description": "A sign-in grant, as api.pointman.ai gave it (a JWT): the app is a device's from the start.",
+      "type": "string"
+     },
+     "pairingCode": {
+      "description": "A pairing code, from one of your devices (CreatePairing): it works once.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CreateAppResponse": {
+    "properties": {
+     "app": {
+      "$ref": "#/components/schemas/App"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberSummary",
+      "description": "Who it's signed in as."
+     },
+     "token": {
+      "description": "The app's own token: keep it in the keychain.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId",
+      "description": "With a grant: the workspace it signed in to."
+     }
+    },
+    "type": "object"
+   },
    "CreateBlockRequest": {
     "properties": {
      "after": {
@@ -16108,6 +16149,35 @@
      }
     },
     "summary": "The apps signed in as you, most recently used first.",
+    "tags": [
+     "AppService"
+    ]
+   },
+   "post": {
+    "operationId": "createApp",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateAppRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateAppResponse"
+        }
+       }
+      },
+      "description": "CreateAppResponse"
+     }
+    },
+    "summary": "A new device signs in, with no token yet: it trades a pairing code from one of your devices, or a sign-in grant from api.pointman.ai, for its own app's token. Wrong codes and bad grants count against its address.",
     "tags": [
      "AppService"
     ]
