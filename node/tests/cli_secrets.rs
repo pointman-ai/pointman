@@ -124,7 +124,22 @@ fn me() -> (u16, Value) {
     (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
 }
 
-/// Two machines' keys, as core lists them in `seal_to`.
+/// CreateSecretVersion's answer: the version `id` of `name`, to seal to each of `to` (a machine and its key).
+fn made(id: &str, name: &str, version: i64, to: &[(&str, String)]) -> (u16, Value) {
+    let seal_to: Vec<Value> = to.iter().map(|(m, k)| json!({"machine": {"value": m}, "key": k})).collect();
+    (
+        201,
+        json!({"secretVersion": {"id": {"value": id}, "secret": name, "version": version, "status": "STATUS_READING"},
+               "sealTo": seal_to}),
+    )
+}
+
+/// SealSecretVersion's answer.
+fn sealed(name: &str, version: i64) -> (u16, Value) {
+    (200, json!({"secret": {"name": name, "kind": "KIND_ENV", "version": version}}))
+}
+
+/// Two machines' keys, as core lists them in `sealTo`.
 fn machine_keys(dir: &Path) -> Vec<(String, pointman_vault::MachineKey)> {
     ["studio", "laptop"]
         .iter()
@@ -137,11 +152,11 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     let keys_dir = std::env::temp_dir().join(format!("pointman-p4-keys-{}", std::process::id()));
     std::fs::create_dir_all(&keys_dir).unwrap();
     let keys = machine_keys(&keys_dir);
-    let seal_to: Vec<Value> = keys.iter().map(|(m, k)| json!({"machine": m, "key": k.public_key()})).collect();
+    let to: Vec<(&str, String)> = keys.iter().map(|(m, k)| (m.as_str(), k.public_key())).collect();
     let core = Core::start(vec![
         me(),
-        (201, json!({"id": "sec_412", "item": "GRAFANA_API_KEY", "version": 3, "seal_to": seal_to})),
-        (200, json!({"name": "GRAFANA_API_KEY", "version": 3})),
+        made("sec_412", "GRAFANA_API_KEY", 3, &to),
+        sealed("GRAFANA_API_KEY", 3),
         (200, json!({"reply": "GRAFANA_API_KEY is in the vault"})),
     ]);
     let (dir, node) = scratch(&core);
@@ -170,8 +185,8 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         core.calls(),
         [
             "GET /v1/me",
-            "POST /v1/workspaces/ws_1/secrets",
-            "PUT /v1/workspaces/ws_1/secrets/sec_412/seals",
+            "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions",
+            "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/sec_412:seal",
             "POST /v1/workspaces/ws_1/commands/run"
         ]
     );
@@ -188,19 +203,28 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     assert_eq!(cards[0]["summary"], "Run /secrets add GRAFANA_API_KEY: a new version of it, its value sealed here");
     assert_eq!(
         cards[0]["routes"],
-        json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets"},
-               {"method": "PUT", "path": "/v1/workspaces/ws_1/secrets/{secret}/seals"},
+        json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions"},
+               {"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions/{secret_version}:seal"},
                {"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}])
     );
     assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(3), 3));
     // then said as /secrets add says it, by its pointer (thread 7431 [13774])
     assert_eq!(got[3].body, json!({"text": "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"}));
     assert!(!cards[0].to_string().contains(VALUE), "the value went on the card");
-    assert_eq!(got[1].body, json!({"name": "GRAFANA_API_KEY", "access": ["scene", "editor"], "note": "dashboards"}));
+    let ws = json!({"value": "ws_1"});
+    assert_eq!(
+        got[1].body,
+        json!({"workspace": ws, "secret": "GRAFANA_API_KEY", "access": [{"handle": "scene"}, {"handle": "editor"}],
+               "note": "dashboards"})
+    );
+    assert_eq!(
+        (&got[2].body["workspace"], &got[2].body["secret"], &got[2].body["secretVersion"]),
+        (&ws, &json!("GRAFANA_API_KEY"), &json!({"value": "sec_412"}))
+    );
     let seals = got[2].body["seals"].as_array().unwrap();
     assert_eq!(seals.len(), 2);
     for ((machine, key), seal) in keys.iter().zip(seals) {
-        assert_eq!(seal["machine"], json!(machine));
+        assert_eq!(seal["machine"], json!({"value": machine}));
         let opened = pointman_vault::unseal(seal["sealed"].as_str().unwrap(), key, 412).unwrap();
         assert_eq!(pointman_vault::environment(&opened).unwrap(), [("GRAFANA_API_KEY".to_string(), VALUE.to_string())]);
     }
@@ -218,11 +242,8 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
     let core = Core::start(vec![
         me(),
-        (
-            201,
-            json!({"id": "sec_9", "item": "PIPED", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
-        ),
-        (200, json!({})),
+        made("sec_9", "PIPED", 1, &[("studio", key.public_key())]),
+        sealed("PIPED", 1),
         (200, json!({"reply": ""})),
     ]);
     let (dir, _node) = scratch(&core);
@@ -231,7 +252,11 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     let seal = core.got()[2].body["seals"][0]["sealed"].as_str().unwrap().to_string();
     let opened = pointman_vault::unseal(&seal, &key, 9).unwrap();
     assert_eq!(pointman_vault::environment(&opened).unwrap(), [("PIPED".to_string(), "from-a-pipe\n".to_string())]);
-    assert_eq!(core.got()[1].body, json!({"name": "PIPED", "access": []}), "no note: none sent");
+    assert_eq!(
+        core.got()[1].body,
+        json!({"workspace": {"value": "ws_1"}, "secret": "PIPED", "access": []}),
+        "no note: none sent"
+    );
 
     let core = Core::start(vec![]);
     let (dir, node) = scratch(&core);
@@ -251,20 +276,15 @@ fn add_says_it_in_a_thread_by_its_pointer() {
     let keys_dir = std::env::temp_dir().join(format!("pointman-p4-thread-{}", std::process::id()));
     std::fs::create_dir_all(&keys_dir).unwrap();
     let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
-    let made = || {
-        (
-            201,
-            json!({"id": "sec_5", "item": "K", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
-        )
-    };
+    let new_k = || made("sec_5", "K", 1, &[("studio", key.public_key())]);
     let core = Core::start(vec![
         me(),
-        made(),
-        (200, json!({})),
+        new_k(),
+        sealed("K", 1),
         (200, json!({"reply": "🔑 **K** is in the vault", "post": "post_77"})),
         me(),
-        made(),
-        (200, json!({})),
+        new_k(),
+        sealed("K", 1),
         (400, json!({"error": {"code": "invalid_request", "message": "no thread 9"}})),
     ]);
     let (dir, _node) = scratch(&core);

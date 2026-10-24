@@ -18,6 +18,7 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 
 use super::api::Core;
+use super::typed;
 use crate::appconfig::{self, Layers, Put, Store, Synced};
 use crate::config;
 use crate::extensions::settings as ext;
@@ -53,18 +54,30 @@ pub enum ConfigCmd {
     Unset { key: String },
 }
 
-/// Core's settings for you: `/v1/me/config` with an app token of yours, else `/v1/node/config` with this
+/// Core's settings for you: ConfigService's calls with an app token of yours, else `/v1/node/config` with this
 /// machine's own token, as the person who approved its key (the same person the node keeps app.toml for).
 struct Me {
     core: Core,
-    path: &'static str,
+    /// An app token's: GetConfig and UpdateConfig, not /v1/node/config.
+    typed: bool,
 }
+
+const NODE_CONFIG: &str = "/v1/node/config";
 
 impl Store for Me {
     async fn get(&self, query: Option<(&str, &str)>) -> Result<Value, String> {
+        if self.typed {
+            let req = match query {
+                Some(("layers", _)) => json!({"layers": true}),
+                Some((k, v)) => json!({k: v}),
+                None => json!({}),
+            };
+            let out = typed::call(&self.core, "ConfigService.GetConfig", req).map_err(|e| format!("{e:#}"))?;
+            return Ok(as_node(&out["config"]));
+        }
         let path = match query {
-            Some((k, v)) => format!("{}?{k}={v}", self.path),
-            None => self.path.to_string(),
+            Some((k, v)) => format!("{NODE_CONFIG}?{k}={v}"),
+            None => NODE_CONFIG.to_string(),
         };
         self.core.get(&path).map_err(|e| format!("{e:#}"))
     }
@@ -74,11 +87,16 @@ impl Store for Me {
         if let Some(on) = on {
             body["on"] = json!(on);
         }
-        let (status, v) = self.core.request("PUT", self.path, Some(&body), &[]).map_err(|e| format!("{e:#}"))?;
+        let sent = match self.typed {
+            true => typed::send(&self.core, "ConfigService.UpdateConfig", body),
+            false => self.core.request("PUT", NODE_CONFIG, Some(&body), &[]),
+        };
+        let (status, v) = sent.map_err(|e| format!("{e:#}"))?;
         let said = || v["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("core answered {status}"));
         match status {
             200..=299 => Ok(Put::Done),
             409 => Ok(Put::Stale(match v.get("current").filter(|c| c.is_object()) {
+                Some(c) if self.typed => as_node(c),
                 Some(c) => c.clone(),
                 None => self.get(None).await?,
             })),
@@ -86,6 +104,23 @@ impl Store for Me {
             _ => Err(said()),
         }
     }
+}
+
+/// A Config (ConfigService's) as /v1/node/config gives it, which is what appconfig reads: a device's kind without
+/// its prefix (KIND_MOBILE: mobile), and what standard JSON leaves out (a 0, an empty list or map) put back.
+fn as_node(config: &Value) -> Value {
+    let or = |k: &str, none: Value| config.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(none);
+    let devices: Vec<Value> = config["devices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let kind = d["kind"].as_str().unwrap_or_default().trim_start_matches("KIND_").to_lowercase();
+            json!({"name": d["name"], "kind": kind})
+        })
+        .collect();
+    json!({"version": config["version"].as_i64().unwrap_or(0), "values": or("values", json!({})),
+           "groups": or("groups", json!([])), "layers": or("layers", json!([])), "devices": devices})
 }
 
 /// Runs one of [`Store`]'s calls here, where nothing else is waiting (`Me`'s calls block).
@@ -102,8 +137,8 @@ fn connect(token: Option<&str>) -> Result<Me> {
         .filter(|t| !t.is_empty())
         .or_else(|| config::env("TOKEN").map(|v| v.to_string_lossy().into_owned()).filter(|t| !t.is_empty()));
     Ok(match given {
-        Some(t) => Me { core: Core::new(&board.server, &t)?, path: "/v1/me/config" },
-        None => Me { core: board.core(None)?, path: "/v1/node/config" },
+        Some(t) => Me { core: Core::new(&board.server, &t)?, typed: true },
+        None => Me { core: board.core(None)?, typed: false },
     })
 }
 

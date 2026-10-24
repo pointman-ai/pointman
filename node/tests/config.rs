@@ -229,7 +229,53 @@ fn extension_settings_from_the_command_line() {
     assert!(err.contains("`pointman config update` changes them"), "{err}");
 }
 
-/// Core over HTTP, as /v1/node/config answers it (mock::config_answer), on a port of its own: every call kept.
+/// ConfigService's GetConfig and UpdateConfig at /v1/me/config, as core answers an app token since the switch
+/// (TYPES-12): /v1/node/config's answer (mock::config_answer) as a typed Config, in standard JSON.
+fn typed_answer(call: &Value, config: &Mutex<Value>) -> Option<(u16, Value)> {
+    let (method, full) = (call["method"].as_str()?, call["path"].as_str()?);
+    let (path, asked) = full.split_once('?').unwrap_or((full, ""));
+    let method = match (method, path) {
+        ("GET", "/v1/me/config") => "GET",
+        ("PATCH", "/v1/me/config") => "PUT",
+        _ => return None,
+    };
+    let query = asked.replace("layers=true", "layers=1");
+    let node = json!({"method": method, "path": format!("/v1/node/config?{query}"), "body": call["body"]});
+    let (_, status, reply) = mock::config_answer(&node, config)?;
+    Some(match status {
+        200 => (200, json!({"config": typed_config(&reply), "linked": {}})),
+        409 => (409, json!({"error": {"code": "conflict", "message": "stale",
+                                      "current": typed_config(&reply["error"]["current"])}})),
+        _ => (status, reply),
+    })
+}
+
+/// /v1/node/config's answer as a Config: its keys' files as `sources`, a device's kind prefixed (KIND_MOBILE), and
+/// nothing that's 0, empty or unset, as standard JSON leaves them out.
+fn typed_config(c: &Value) -> Value {
+    let given = |v: &Value| {
+        !(v.is_null() || *v == json!(0) || v.as_array().is_some_and(Vec::is_empty))
+            && !v.as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    let layers: Vec<Value> = c["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| Value::Object(l.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect()))
+        .collect();
+    let devices: Vec<Value> = c["devices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| json!({"name": d["name"], "kind": format!("KIND_{}", d["kind"].as_str().unwrap().to_uppercase())}))
+        .collect();
+    let out = json!({"version": c["version"], "values": c["values"], "sources": c["from"], "groups": c["groups"],
+                     "layers": layers, "devices": devices});
+    Value::Object(out.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect())
+}
+
+/// Core over HTTP, as /v1/node/config answers it (mock::config_answer) and /v1/me/config (typed_answer), on a port
+/// of its own: every call kept.
 fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String {
     use std::io::{BufRead, Read, Write};
     let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -255,9 +301,12 @@ fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String
             let call = json!({"method": words.next(), "path": words.next(),
                               "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)});
             calls.lock().unwrap().push(call.clone());
-            let (status, reply) = match mock::config_answer(&call, &config) {
-                Some((_, status, reply)) => (status, reply),
-                None => (404, json!({"error": {"message": "not here"}})),
+            let (status, reply) = match typed_answer(&call, &config) {
+                Some(answer) => answer,
+                None => match mock::config_answer(&call, &config) {
+                    Some((_, status, reply)) => (status, reply),
+                    None => (404, json!({"error": {"message": "not here"}})),
+                },
             };
             let reply = reply.to_string();
             let _ = r.get_mut().write_all(
@@ -404,6 +453,70 @@ fn config_edit_on_a_device_or_a_group() {
     assert!(code != 0 && err.contains(said), "{err}");
     assert!(!dir.path("xdg/pointman/app.nope.toml").exists(), "no editor opened for it");
     assert_eq!(puts().len(), 1, "{:?}", puts());
+}
+
+/// `pointman config edit` with an app token of yours (TYPES-12): ConfigService's GetConfig and UpdateConfig at
+/// /v1/me/config, in their typed shapes, never /v1/node/config; a key taken out of the file goes as null, and a
+/// layer's edit with its `on`. HOME and XDG_CONFIG_HOME are the scratch folder.
+#[test]
+fn config_edit_with_your_token_calls_config_service() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("config-typed");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    let config = Arc::new(Mutex::new(json!({"version": 1, "values": {"app.panes.bar": "hidden"},
+        "set": ["app.panes.bar"], "groups": [], "layers": [], "devices": [{"name": "iphone", "kind": "mobile"}]})));
+    let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let url = http_core(config.clone(), calls.clone());
+    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
+    // an editor that takes a set key out, and one that sets another
+    let unsets = dir.path("unsets.sh");
+    std::fs::write(&unsets, "#!/bin/sh\nsed -i.bak '/^bar = /d' \"$1\"\n").unwrap();
+    let sets = dir.path("sets.sh");
+    std::fs::write(&sets, "#!/bin/sh\nprintf '\\n[panes]\\nagents = false\\n' >> \"$1\"\n").unwrap();
+    for e in [&unsets, &sets] {
+        std::fs::set_permissions(e, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let pointman = |args: &[&str], editor: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["config"])
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .env("POINTMAN_TOKEN", "person")
+            .env("EDITOR", editor)
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    };
+    let patches = || -> Vec<Value> {
+        calls.lock().unwrap().iter().filter(|c| c["method"] == "PATCH").map(|c| c["body"].clone()).collect()
+    };
+    let file = |f: &str| std::fs::read_to_string(dir.path("xdg/pointman").join(f)).unwrap_or_default();
+
+    let (code, out, err) = pointman(&["edit"], &unsets);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(patches(), vec![json!({"version": 1, "values": {"app.panes.bar": null}})]);
+    assert_eq!(config.lock().unwrap()["values"], json!({}), "taken off");
+    assert!(file("app.toml").contains("# version 2 "), "{}", file("app.toml"));
+
+    let (code, out, err) = pointman(&["edit", "--on", "mobile"], &sets);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(patches()[1], json!({"version": 2, "values": {"app.panes.agents": false}, "on": "mobile"}));
+    assert!(file("app.mobile.toml").contains("\n[panes]\nagents = false\n"), "{}", file("app.mobile.toml"));
+
+    let calls = calls.lock().unwrap();
+    let paths: std::collections::BTreeSet<String> =
+        calls.iter().map(|c| format!("{} {}", c["method"].as_str().unwrap(), c["path"].as_str().unwrap())).collect();
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        ["GET /v1/me/config?layers=true", "PATCH /v1/me/config"],
+        "ConfigService's calls alone"
+    );
 }
 
 /// `pointman config set|unset node.keep_awake` (MB-577): this machine's node.toml, written without core, which the
