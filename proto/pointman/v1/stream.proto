@@ -1,7 +1,6 @@
-// The stream's frames (docs/dev/stream.md, protocol 1; TYPES-6): one WebSocket between core and each node or app,
-// and every frame on it one of these. Until the switch (TYPES-12) the wire is today's `{"t": …}` objects, which
-// typed/stream.py converts both ways; then frames are a Frame in the standard JSON. A reader skips a frame, an op or a
-// field it doesn't know, and never refuses one for it.
+// The stream's frames (docs/dev/stream.md, protocol 2; TYPES-6, the wire from TYPES-12): one WebSocket between core
+// and each node or app, and every frame on it one of these, in protobuf's standard JSON. A reader skips a frame, an op
+// or a field it doesn't know, and never refuses one for it.
 syntax = "proto3";
 
 package pointman.v1;
@@ -104,7 +103,7 @@ message NodeOffer {
 // A node's hello. Its token is a node's (kind `node`); a hello naming a machine its token doesn't speak for is refused
 // (4403).
 message NodeHelloFrame {
-  // The protocol it speaks: 1.
+  // The protocol it speaks: 2.
   uint32 protocol = 1 [(buf.validate.field).uint32.gte = 1];
   // What it goes by, like studio. Core keeps 64 characters.
   string node = 2;
@@ -158,13 +157,13 @@ message CallFrame {
   string method = 2 [(buf.validate.field).string.pattern = "^[A-Za-z]{1,16}$"];
   // A path of core's API, like /v1/node/requests/412: not the stream's own, nor a file's.
   string path = 3 [(buf.validate.field).string.prefix = "/"];
-  // The query, as today's callers send it: each value a string, number, bool or a list of them.
+  // The query: each value a string, number, bool or a list of them.
   google.protobuf.Struct query = 4;
   // Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are
   // kept; names in lower case.
   map<string, string> headers = 5;
   // Its body: JSON text, another API's own (an MCP request, a route's body), passed to core byte for byte and not
-  // read on the way, as node_socket.proto's bodies are. Unset: none (today's null).
+  // read on the way, as node_socket.proto's bodies are. Unset: none.
   optional string body = 6;
 }
 
@@ -173,7 +172,7 @@ message ReplyFrame {
   uint64 id = 1;
   int32 status = 2 [(buf.validate.field).int32 = {gte: 100, lte: 599}];
   // The answer: JSON text, as core's route gave it, byte for byte (an answer that isn't JSON is a JSON string of its
-  // text). Unset: none (today's null). Over 8 MiB comes back as 413.
+  // text). Unset: none. Over 8 MiB comes back as 413.
   optional string body = 3;
 }
 
@@ -338,17 +337,18 @@ message TermCtlFrame {
   message Away {}
 }
 
-// A pane's content and inputs (docs/dev/panes.md, Frames). set, edit, patch, refused and file are the node's; input the
+// A pane's content and inputs (docs/dev/panes.md, Frames). set, edit, refused and file are the node's; input the
 // app's. A receiver drops a frame whose seq isn't above the last it took.
 message PaneFrame {
+  // Today's JSON Patch before the switch (TYPES-12): edit is the only way to change content now.
+  reserved 4;
+  reserved "patch";
   PaneId id = 1;
   // Each side counts its own from 0; core renumbers an app's inputs per pane.
   uint64 seq = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
   oneof op {
     // The whole content: a blocks pane's blocks, or a board pane's board.
     PaneContent set = 3;
-    // Today's JSON Patch, from a node before TYPES-9's protocol; reserved at the switch, when edit is the only way.
-    Patch patch = 4;
     // Something done in the pane's content, for its extension.
     PaneInput input = 5;
     Refused refused = 6;
@@ -357,17 +357,6 @@ message PaneFrame {
     Edit edit = 8;
   }
 
-  // RFC 6902 add, replace and remove on today's content, by block id (/b/<id>/…) or a board's item (/i/<id>/…).
-  message Patch {
-    repeated Op ops = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
-    message Op {
-      // add, replace or remove, as RFC 6902 writes them.
-      string op = 1 [(buf.validate.field).string = {in: ["add", "replace", "remove"]}];
-      string path = 2 [(buf.validate.field).string.prefix = "/"];
-      // add's and replace's: a block, a field's value. Free-form: what's at the path.
-      google.protobuf.Value value = 3;
-    }
-  }
   message Edit {
     repeated PaneEdit edits = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
   }

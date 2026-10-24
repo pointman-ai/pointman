@@ -322,113 +322,6 @@ def left_open(conn) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-# ---------------------------------------------------------------- content: set and patch
-
-
-def _block_home(node, bid: str):
-    """(the list a block is in, its index), wherever it is: a pane's blocks are a list (docs/dev/panes.md),
-    and containers hold theirs in `children` (tabs: each tab's `children`)."""
-    if isinstance(node, list):
-        for i, child in enumerate(node):
-            if isinstance(child, dict) and child.get("id") == bid and "type" in child:
-                return node, i
-            found = _block_home(child, bid)
-            if found is not None:
-                return found
-        return None
-    if isinstance(node, dict):
-        for k in ("children", "tabs"):
-            found = _block_home(node.get(k) or [], bid)
-            if found is not None:
-                return found
-    return None
-
-
-def _item_home(content: dict, iid: str):
-    items = (content.get("board") or {}).get("items")
-    for i, it in enumerate(items or []):
-        if isinstance(it, dict) and it.get("id") == iid:
-            return items, i
-    return None
-
-
-def _locate(content: dict, path: str):
-    """(the container, the key in it) a path names: /b/<id>[/…] a block by its id, /i/<id>[/…] a board's
-    item by its id, else a plain JSON pointer from the content's top (/blocks/-, /board/items/-)."""
-    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
-    if len(parts) >= 2 and parts[0] in ("b", "i"):
-        home = _block_home(content.get("blocks"), parts[1]) if parts[0] == "b" else _item_home(content, parts[1])
-        if home is None:
-            raise KeyError(path)
-        container, key = home
-        rest = parts[2:]
-    else:
-        container, key, rest = content, None, parts
-        if not rest:
-            raise KeyError(path)
-    for part in rest:
-        if key is not None:
-            container = _step(container, key)
-        key = part
-    return container, key
-
-
-def _get(container, key):
-    return container[int(key)] if isinstance(container, list) else container[key]
-
-
-def _put(container, key, value, op: str) -> None:
-    if isinstance(container, list):
-        if key == "-":
-            container.append(value)
-        elif op == "replace":
-            container[int(key)] = value
-        else:
-            container.insert(int(key), value)
-    elif isinstance(container, dict):
-        container[key] = value
-    else:
-        raise TypeError("not a list or an object")
-
-
-def _drop(container, key):
-    if isinstance(container, list):
-        return container.pop(int(key))
-    return container.pop(key)
-
-
-def _step(target, key: str):
-    if isinstance(target, list):
-        return target[int(key)]
-    return target[key]
-
-
-def apply_patch(content: dict, ops: list) -> None:
-    """RFC 6902 on a pane's content (add, replace, remove, move, copy, test), with the protocol's paths by
-    id: /b/<block id>[/…] in a blocks pane, /i/<item id>[/…] in a board's (with nothing after the id: the
-    block or item itself), else a plain JSON pointer from the top. Raises KeyError, IndexError, TypeError
-    or ValueError on one that doesn't apply (some of the patch may have been applied by then: the caller
-    drops the snapshot, and a `set` brings it back)."""
-    for op in ops:
-        kind = op["op"]
-        if kind == "test":
-            container, key = _locate(content, op["path"])
-            if _get(container, key) != op["value"]:
-                raise ValueError(f"test failed at {op['path']}")
-            continue
-        if kind in ("move", "copy"):
-            source, skey = _locate(content, op["from"])
-            value = _drop(source, skey) if kind == "move" else json.loads(compact(_get(source, skey)))
-            container, key = _locate(content, op["path"])
-            _put(container, key, value, "add")
-            continue
-        container, key = _locate(content, op["path"])
-        if kind == "remove":
-            _drop(container, key)
-        else:
-            _put(container, key, op["value"], kind)
-
-
 # ---------------------------------------------------------------- frames
 
 
@@ -440,47 +333,6 @@ def _id(value) -> int | None:
 
 def _seq(value) -> bool:
     return type(value) is int and 0 <= value <= numbers.MAX_WHOLE
-
-
-def _side(value) -> bool:
-    return type(value) in (int, float) and 1 <= value <= IMAGE_SIDE
-
-
-def _images_ok(value) -> bool:
-    """Every image block in a pane's blocks (or a patch's values) is 1 to 4096 px wide and high, as the apps
-    draw them: a width of 5e18 trapped in the apps' image cache (iobugs, thread 7376)."""
-    todo = [value]
-    while todo:
-        v = todo.pop()
-        if isinstance(v, dict):
-            if v.get("type") == "image" and not all(_side(v[k]) for k in ("width", "height") if k in v):
-                return False
-            todo.extend(v.values())
-        elif isinstance(v, list):
-            todo.extend(v)
-    return True
-
-
-def _sizes_ok(ops: list) -> bool:
-    """A patch's images, whole (`add /b/x/children/-`) or a size alone (`replace /b/img/width`: only an image
-    block has one)."""
-    for o in ops:
-        if o["op"] == "remove":
-            continue
-        if o["path"].startswith(("/b/", "/blocks/")) and o["path"].rsplit("/", 1)[1] in ("width", "height") \
-                and not _side(o["value"]):
-            return False
-        if not _images_ok(o["value"]):
-            return False
-    return True
-
-
-def _patch_ok(ops) -> bool:
-    """add, replace and remove only, as the node lets through (panenode, 5179 [5249]): a patch with
-    anything else is dropped whole. Each has a path, and add and replace a value."""
-    return isinstance(ops, list) and 0 < len(ops) <= 1000 and all(
-        isinstance(o, dict) and o.get("op") in ("add", "replace", "remove") and isinstance(o.get("path"), str)
-        and o["path"].startswith("/") and (o["op"] == "remove" or "value" in o) for o in ops)
 
 
 def _video(value) -> dict | None:
@@ -598,11 +450,10 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["event"] = event
         elif op == "set":
             fmt = next((f for f in KEPT if f in msg), None)
-            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH \
-                    or fmt == "blocks" and not _images_ok(msg[fmt]):
+            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH:
                 return None                   # blocks: a list of them; a board: its object; never too deep
-            if fmt == "blocks" and typed(msg["blocks"]) and typed_content({"blocks": msg["blocks"]}) is None:
-                return None                   # blocks.proto's, that don't read as them or break their rules
+            if fmt == "blocks" and typed_content({"blocks": msg["blocks"]}) is None:
+                return None                   # blocks.proto's, that read as them and keep their rules
             out[fmt] = msg[fmt]
         elif op == "edit":                    # a typed pane's changes (panes.proto's PaneEdit; TYPES-9)
             edits = msg.get("edits")
@@ -610,10 +461,6 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
                     or typed_edits(edits) is None:
                 return None
             out["edits"] = edits
-        elif op == "patch":
-            if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH or not _sizes_ok(msg["patch"]):
-                return None
-            out["patch"] = msg["patch"]
         elif op == "refused":
             if not _seq(msg.get("input")):
                 return None
@@ -947,18 +794,6 @@ class Relay:
                 return True               # the node checked them: the apps may still take them
             p.dirty, p.as_of = True, db.now()
             return True
-        if out["op"] == "patch":
-            if p.content is None:
-                return False
-            try:
-                apply_patch(p.content, out["patch"])
-                if depth(p.content) > MAX_DEPTH:
-                    raise ValueError("too deep")
-            except (KeyError, IndexError, TypeError, ValueError, RecursionError):
-                log.info("pane pane_%d: a patch didn't apply to its snapshot; it waits for the next set", p.id)
-                p.content = None          # a set brings it back
-                return True               # the node checked it: the apps may still take it
-            p.dirty, p.as_of = True, db.now()
         return True
 
     def _save_soon(self, p: Live) -> None:

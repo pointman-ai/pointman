@@ -381,21 +381,7 @@ class TermCtlFrame(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., resize: _Optional[_Union[TermCtlFrame.Resize, _Mapping]] = ..., keys: _Optional[_Union[TermCtlFrame.Keys, _Mapping]] = ..., close: _Optional[_Union[TermCtlFrame.Close, _Mapping]] = ..., reattach: _Optional[_Union[TermCtlFrame.Reattach, _Mapping]] = ..., opened: _Optional[_Union[TermCtlFrame.Opened, _Mapping]] = ..., closed: _Optional[_Union[TermCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[TermCtlFrame.Direct, _Mapping]] = ..., driver: _Optional[_Union[TermCtlFrame.Driver, _Mapping]] = ..., resumed: _Optional[_Union[TermCtlFrame.Resumed, _Mapping]] = ..., resume: _Optional[_Union[TermCtlFrame.Resume, _Mapping]] = ..., away: _Optional[_Union[TermCtlFrame.Away, _Mapping]] = ...) -> None: ...
 
 class PaneFrame(_message.Message):
-    __slots__ = ("id", "seq", "set", "patch", "input", "refused", "file", "edit")
-    class Patch(_message.Message):
-        __slots__ = ("ops",)
-        class Op(_message.Message):
-            __slots__ = ("op", "path", "value")
-            OP_FIELD_NUMBER: _ClassVar[int]
-            PATH_FIELD_NUMBER: _ClassVar[int]
-            VALUE_FIELD_NUMBER: _ClassVar[int]
-            op: str
-            path: str
-            value: _struct_pb2.Value
-            def __init__(self, op: _Optional[str] = ..., path: _Optional[str] = ..., value: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
-        OPS_FIELD_NUMBER: _ClassVar[int]
-        ops: _containers.RepeatedCompositeFieldContainer[PaneFrame.Patch.Op]
-        def __init__(self, ops: _Optional[_Iterable[_Union[PaneFrame.Patch.Op, _Mapping]]] = ...) -> None: ...
+    __slots__ = ("id", "seq", "set", "input", "refused", "file", "edit")
     class Edit(_message.Message):
         __slots__ = ("edits",)
         EDITS_FIELD_NUMBER: _ClassVar[int]
@@ -428,7 +414,6 @@ class PaneFrame(_message.Message):
     ID_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
     SET_FIELD_NUMBER: _ClassVar[int]
-    PATCH_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
     REFUSED_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
@@ -436,12 +421,11 @@ class PaneFrame(_message.Message):
     id: _ids_pb2.PaneId
     seq: int
     set: _panes_pb2.PaneContent
-    patch: PaneFrame.Patch
     input: _panes_pb2.PaneInput
     refused: PaneFrame.Refused
     file: PaneFrame.File
     edit: PaneFrame.Edit
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., patch: _Optional[_Union[PaneFrame.Patch, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
 
 class PaneCtlFrame(_message.Message):
     __slots__ = ("id", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")

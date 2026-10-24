@@ -6,7 +6,7 @@
    "from": "node",
    "today": {
     "t": "hello",
-    "protocol": 1,
+    "protocol": 2,
     "node": "studio",
     "machine": "studio",
     "version": "0.1.0",
@@ -51,7 +51,7 @@
    },
    "typed": {
     "nodeHello": {
-     "protocol": 1,
+     "protocol": 2,
      "node": "studio",
      "machine": {
       "value": "studio"
@@ -108,7 +108,7 @@
    "from": "app",
    "today": {
     "t": "hello",
-    "protocol": 1,
+    "protocol": 2,
     "kind": "app",
     "app": "iPhone",
     "version": "2.0",
@@ -116,7 +116,7 @@
    },
    "typed": {
     "appHello": {
-     "protocol": 1,
+     "protocol": 2,
      "app": "iPhone",
      "version": "2.0",
      "after": {
@@ -130,14 +130,14 @@
    "from": "app",
    "today": {
     "t": "hello",
-    "protocol": 1,
+    "protocol": 2,
     "kind": "app",
     "app": "Mac",
     "version": "2.1"
    },
    "typed": {
     "appHello": {
-     "protocol": 1,
+     "protocol": 2,
      "app": "Mac",
      "version": "2.1"
     }
