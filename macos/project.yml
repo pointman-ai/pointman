@@ -332,11 +332,14 @@ targets:
             UTTypeConformsTo: [public.data]
     # no App Sandbox (James, thread 1018 [13712], [13731]): macOS refuses a sandboxed app's SMAppService register of
     # a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents and
-    # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. The
-    # file is kept by hand (no `properties`): only audio input, the hardened runtime's for a call's mic (VOICE-10);
-    # LeftTheSandbox carries the old container's settings over
+    # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. One
+    # entitlement: audio input, which the hardened runtime needs for a call's mic (VOICE-10; release.sh signs with the
+    # file). xcodegen rewrites the file from `properties`, so the key is here too and survives a regeneration; its
+    # comment doesn't, so put that back. LeftTheSandbox carries the old container's settings over
     entitlements:
       path: MessageBoardMac/MessageBoardMac.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
   MessageBoardMacTests:
     # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)
     type: bundle.unit-test
