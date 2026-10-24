@@ -25,8 +25,7 @@ use crate::types;
 
 /// clap's own groups that typed commands join (each keeps verbs no method has: `secrets run`). Named here so that
 /// `pointman mcp` and hooks start without deriving the doors; a test holds it to them.
-pub const SHARED: [&str; 9] =
-    ["agents", "config", "devices", "github", "permissions", "projects", "secrets", "themes", "workflows"];
+pub const SHARED: [&str; 8] = ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
 
 /// Where core serves the routes from the .proto files until the switch (TYPES-12).
 pub const BASE: &str = "/next";
@@ -50,7 +49,7 @@ pub fn groups() -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
     for s in services() {
         let mine: Vec<&str> = s.methods.iter().map(|d| words(d).0).collect();
-        for d in &s.methods {
+        for d in s.methods.iter().filter(|d| !app_only(d)) {
             let name = words(d).0;
             match out.iter_mut().find(|g| g.name == name) {
                 Some(g) => g.doors.push(d),
@@ -67,6 +66,33 @@ pub fn groups() -> Vec<Group> {
         g.about = format!("{}: {}", g.name, verbs.join(", "));
     }
     out
+}
+
+/// Routes an approval card never carries (core's approvals.NEVER, under /v1): a token, a pairing, a device's key, an
+/// approval itself. What only people may call there is made in an app alone, never from a machine (James, thread 7431
+/// [13870]), so it has no command here; core's table marks its group `app`, and cli_mirror.rs holds the two equal.
+const NEVER: [&str; 10] = [
+    "/v1/node",
+    "/v1/auth",
+    "/v1/admin",
+    "/v1/stream",
+    "/v1/me/pairings",
+    "/v1/me/devices",
+    "/v1/me/tokens",
+    "/v1/me/nodes",
+    "/v1/workspaces/*/tokens",
+    "/v1/workspaces/*/approvals",
+];
+
+/// A method only people may call, at a route an approval card never carries: an app's alone (`pairings create`).
+pub fn app_only(d: &Door) -> bool {
+    let Some(path) = d.path.as_deref() else { return false };
+    let parts: Vec<&str> = path.split(':').next().unwrap_or("").split('/').collect();
+    let under = |n: &str| {
+        let want: Vec<&str> = n.split('/').collect();
+        parts.len() >= want.len() && want.iter().zip(&parts).all(|(w, p)| w == p || (*w == "*" && !p.is_empty()))
+    };
+    d.callers.iter().all(|c| c == "people") && NEVER.iter().any(|n| under(n))
 }
 
 /// `cli` with a command for each group (`posts`) and, under it, one for each method (`posts create`); a group clap
@@ -136,14 +162,14 @@ pub fn command(d: &Door) -> Command {
 
 /// Whether `pointman <group> <verb>` is a method's command.
 pub fn is_method(group: &str, verb: &str) -> bool {
-    services().iter().flat_map(|s| &s.methods).any(|d| words(d) == (group, verb))
+    services().iter().flat_map(|s| &s.methods).any(|d| words(d) == (group, verb) && !app_only(d))
 }
 
 /// The door of the command `m` holds, and that command's own matches, when it's one of these.
 pub fn matched(m: &ArgMatches) -> Option<(&'static Door, &ArgMatches)> {
     let (group, sub) = m.subcommand()?;
     let (verb, args) = sub.subcommand()?;
-    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb))?;
+    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb) && !app_only(d))?;
     Some((door, args))
 }
 
@@ -553,6 +579,20 @@ mod tests {
         assert!(!routed("GET", "/next/v1/workspaces/ws_1/nothing"));
     }
 
+    /// What only an app can do has no command: a pairing, a device's key, an approval.
+    #[test]
+    fn what_only_an_app_does_has_no_command() {
+        let app: Vec<&str> =
+            services().iter().flat_map(|s| &s.methods).filter(|d| app_only(d)).map(|d| d.cli.as_str()).collect();
+        for cli in ["pointman pairings create", "pointman devices join", "pointman approvals approve"] {
+            assert!(app.contains(&cli), "{cli}: {app:?}");
+        }
+        assert!(!app_only(door("pointman posts delete")), "a person's, through the card");
+        assert!(!app_only(door("pointman agents list")));
+        let cli = with_commands(Command::new("pointman"));
+        assert!(cli.find_subcommand("pairings").is_none() && cli.find_subcommand("approvals").is_none());
+    }
+
     /// The groups clap has too are [`SHARED`]: clap's own verbs there beside the methods', none of the same name.
     #[test]
     fn shared_groups_are_the_ones_clap_has_too() {
@@ -634,6 +674,9 @@ mod tests {
         let mut checked = vec![];
         for s in theirs["services"].as_array().unwrap() {
             for m in s["methods"].as_array().unwrap() {
+                if app_only(door(m["cli"].as_str().unwrap())) {
+                    continue;
+                }
                 let words: Vec<&str> = m["cli"].as_str().unwrap().split(' ').collect();
                 let cmd = cli.find_subcommand_mut(words[1]).unwrap().find_subcommand_mut(words[2]).unwrap();
                 assert_eq!(cmd.render_usage().to_string(), format!("Usage: {}", m["usage"].as_str().unwrap()));
@@ -682,7 +725,8 @@ mod tests {
                 checked.push(m["cli"].as_str().unwrap().to_string());
             }
         }
-        let all: Vec<&str> = services().iter().flat_map(|s| &s.methods).map(|d| d.cli.as_str()).collect();
+        let all: Vec<&str> =
+            services().iter().flat_map(|s| &s.methods).filter(|d| !app_only(d)).map(|d| d.cli.as_str()).collect();
         assert_eq!(checked, all);
         assert!(checked.len() > 250, "{}", checked.len());
         // every command takes --json, but for none of its own fields

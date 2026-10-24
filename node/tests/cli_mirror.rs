@@ -4,7 +4,7 @@
 //! its `local` list of what only a machine does for itself, and every one in the table is in clap's tree with the
 //! same verbs; one the table says runs in a thread takes `--thread`. What the table marks `app` (/token, /member,
 //! /pair: they make a token or a pairing) runs only in the apps, so it has no `pointman` form (James, thread 7431
-//! [13870]), but for what the machine reads with its own token. An extension's own commands are in neither: the CLI
+//! [13870]), but for what the machine reads with its own token and what's local (`devices add`). An extension's own commands are in neither: the CLI
 //! reads them from core at run time (src/cli/slash.rs).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,8 +53,9 @@ struct Slash {
     app: bool,
 }
 
-/// What an `app` command's `pointman` form may be: what the machine reads with its own token, making nothing.
-const MACHINE_READS: [&str; 1] = ["member list"];
+/// What an `app` command's `pointman` form may be: what the machine reads with its own token, making nothing (`devices
+/// list`: /v1/node/devices, and whether this machine trusts each; the API's `/devices list` is an app's alone).
+const MACHINE_READS: [&str; 2] = ["member list", "devices list"];
 
 /// Each way the two differ, a line each.
 fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
@@ -83,7 +84,7 @@ fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
             Some(c) if c.verbs.is_empty() => vec![path.clone()],
             Some(c) => c.verbs.iter().map(|v| format!("{path} {v}")).collect(),
         };
-        for p in forms.iter().filter(|p| !MACHINE_READS.contains(&p.as_str())) {
+        for p in forms.iter().filter(|p| !MACHINE_READS.contains(&p.as_str()) && !local.contains(*p)) {
             out.push(format!("`pointman {p}` is there, but /{} runs only in the apps", s.name));
         }
     }
