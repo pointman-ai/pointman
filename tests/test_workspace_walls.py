@@ -648,9 +648,9 @@ def test_b_cant_mention_into_as_inbox(walls):
     assert not any("click this" in (i["message"]["body"] or "") for i in inbox["items"])
 
 
-@gap("reads", "A post's mentions name A's handles to B: posting '@axel' answers mentions == ['axel']",
-     "board.post (board.py:531)", "resolve mentions within the channel's workspace")
 def test_bs_mentions_dont_name_as_members(walls):
+    """A post's answer never names A's handles to B. /v1's did (mentions == ['axel']); a typed post has no mentions,
+    and Linked names only B's own. Core still resolves the handle core-wide: the wake and inbox walls above."""
     b = b_thread(walls)
     post = made(reply(walls, "bea", 2, b["thread"], "anyone called @axel or @ada?"))
     assert not {"axel", "ada"} & {m.get("handle") for m in post["linked"].get("members", [])}, post
@@ -990,13 +990,13 @@ def test_bs_folders_show_none_of_as_files(walls):
     assert not leaks_json(got), got
 
 
-@gap("reads", "A memory B keeps can cite A's post, and its answer gives that post's thread title",
-     "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
+@gap("reads", "A memory B keeps can cite A's post, and its answer names that post's thread (its id; /v1's gave its "
+     "title)", "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
      "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_thread):
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
                         json={"text": "a note", "posts": [{"value": a_thread["post"]}]})
-    assert refused(r) or r.status_code in (400, 422) or not leaks_json(r.json()), r.text[:300]
+    assert refused(r) or r.status_code in (400, 422) or not r.json()["memory"].get("sources"), r.text[:300]
 
 
 @gap("writes", "RenameGithubRepo (POST /v1/workspaces/ws_2/github/repos:rename) renames A's repos too (follows, "
