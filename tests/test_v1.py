@@ -1345,7 +1345,7 @@ def test_the_thread_screen_and_profiles(env):
     post = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene).json()["items"][0]
     assert post["author"]["avatar_url"]                     # posts show their author's picture
     assert c.delete("/v1/me/avatar", headers=james).json()["avatar_url"] is None
-    assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: set_profile
+    assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: update_me
     # board's checks answer, on the trimmed values (MB-384): a description of 600, a name of 64, a handle of 32
     for change, why in (({"description": "x" * 601}, "a profile description is up to 600 characters (this is 601)"),
                         ({"name": "x" * 65}, "a display name is up to 64 characters (this is 65)"),
