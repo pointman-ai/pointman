@@ -160,7 +160,8 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert r.json()["detail"] == f"not on the board: delivered node to node, it's on mac-m4:{LANDED}, studio:{SENT}"
     assert c.get("/api/status", headers=james).json()["counts"]["stored_bytes"] == 0
     assert c.get("/v1/workspaces/ws_1/status", headers=james).json()["counts"]["bytes_stored"] == 0
-    text, err = call(c, core["scene"], "get_asset", asset_id=landed["asset_id"])
+    text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
+    print("GOT", text)
     assert not err and f"file: not on the board, delivered node to node: it's on mac-m4:{LANDED}, studio:{SENT}" in text
 
 
