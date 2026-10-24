@@ -3,7 +3,9 @@ import Foundation
 // One open pane (docs/dev/panes.md, "Opening a pane", "Frames", "Kept when the node is away"): what
 // core answered the open with, then the node's frames by id. It draws at once from the open's answer
 // (the pane's last content, kept by core), and the node's own content replaces it when it comes.
-// Inputs go out with this side's seq; the node answers with a patch, or `refused` and why, and then
+// Frames are stream.proto's (StreamFrames): the content is kept as the node sent it (PaneContent), edits
+// apply to that (PaneEdits), and it's drawn as today's blocks and boards (TypedBlocks, BoardV1.plain).
+// Inputs go out with this side's seq; the node answers with an edit, or `refused` and why, and then
 // what showed early snaps back (`revision` moves, and the views drop their local state).
 // Shared with the Mac.
 
@@ -29,6 +31,12 @@ struct PaneContext: Hashable {
         if let post { c["post"] = post }
         if let file { c["file"] = file }
         return c
+    }
+
+    /// As stream.proto and CreatePane carry it: ids as messages, the agent by handle.
+    var typed: Components.Schemas.PaneContext {
+        .init(agent: agent.map { .init(handle: $0) }, file: file.map { .init($0) }, item: item, post: post.map { .init($0) },
+              thread: thread.map { .init($0) })
     }
 }
 
@@ -56,8 +64,11 @@ struct PaneOpened: Decodable, Hashable {
         var title: String?
         /// when it was last the node's own (ISO, as every /v1 time)
         var asOf: String?
+        /// as it's drawn: today's blocks, or the board
         var blocks: JSONValue?
         var board: JSONValue?
+        /// as core keeps it, the node's edits' base (CreatePane's answer has it; what this device kept, PaneMemory, doesn't)
+        var content: Components.Schemas.PaneContent? = nil
 
         enum CodingKeys: String, CodingKey {
             case format, title, blocks, board
@@ -93,7 +104,7 @@ struct PaneOpened: Decodable, Hashable {
         let snapshot = p.snapshot.map { s in
             Snapshot(format: format(s.format), title: s.title, asOf: s.asOf.map { BoardV1.fractional.string(from: $0) },
                      blocks: s.blocks.map { .array($0.compactMap { TypedBlocks.dict($0, linked: linked) }) },
-                     board: s.board.flatMap { BoardV1.plain($0) })
+                     board: s.board.flatMap { BoardV1.plain($0) }, content: .init(blocks: s.blocks, board: s.board))
         }
         self.init(id: p.id?.value, extension: p._extension ?? "", open: p.open, machine: p.machine?.value, state: BoardV1.word(p.state, "STATE_"),
                   format: format(p.format), title: p.title, openedBy: linked.member(p.openedBy)?.handle, snapshot: snapshot,
@@ -143,13 +154,15 @@ final class PaneSession: Identifiable {
     private(set) var phase: Phase
     private(set) var format: PaneFormat?
     private(set) var title: String?
-    /// `blocks`: the array of blocks; `board`: the board object
+    /// as it's drawn: `blocks`, the array of today's blocks; `board`, the board object
     private(set) var content: JSONValue?
+    /// as the node sent it, which its edits apply to (nil while only what this device kept shows)
+    @ObservationIgnored private(set) var typed: Components.Schemas.PaneContent?
     /// moves on whenever the content is the node's anew, and on a refusal: views key local state to it
     private(set) var revision = 0
     /// the node's reason for the last input it refused, until the next input
     private(set) var refusal: String?
-    /// a patch didn't apply: what shows may be wrong until the node sends the whole content again
+    /// an edit didn't apply: what shows may be wrong until the node sends the whole content again
     private(set) var stale = false
     private(set) var asOf: Date?
     /// why core or the node closed it, as the code came (`gone`, `node_gone`, `idle`…)
@@ -172,7 +185,7 @@ final class PaneSession: Identifiable {
     /// told each time the node's content arrives (the hub keeps it for next time: PaneMemory)
     @ObservationIgnored var onContent: ((PaneSession) -> Void)?
 
-    /// A page's file, as its node sent it (`pane {op: "file"}`, in parts of up to 1 MiB).
+    /// A page's file, as its node sent it (`pane.file`, in parts of up to 1 MiB).
     struct File: Equatable {
         let status: Int
         let type: String
@@ -192,6 +205,7 @@ final class PaneSession: Identifiable {
         format = opened.video != nil ? .video : opened.format ?? opened.snapshot?.format
         title = opened.title ?? opened.snapshot?.title
         content = opened.snapshot.flatMap { $0.blocks ?? $0.board }
+        typed = opened.snapshot?.content
         let asOf = PaneTime.date(opened.snapshot?.asOf)
         self.asOf = asOf
         switch opened.state {
@@ -213,72 +227,64 @@ final class PaneSession: Identifiable {
 
     // MARK: from the node (through core)
 
-    func receive(_ frame: [String: Any]) {
-        guard frame["id"] as? String == id else { return }
-        switch frame["t"] as? String {
-        case "pane": pane(frame)
-        case "pane_ctl": control(frame)
-        default: break
-        }
+    func receive(_ frame: Frame) {
+        if let p = frame.pane, p.id?.value == id { pane(p) }
+        if let c = frame.paneCtl, c.id?.value == id { control(c) }
     }
 
-    private func pane(_ frame: [String: Any]) {
-        guard let seq = TermFrame.seq(frame) else { return }
+    private func pane(_ frame: Components.Schemas.PaneFrame) {
+        guard let seq = StreamFrames.number(frame.seq) else { return }
         if let last = seqIn, seq <= last { return }                 // an old or repeated frame
         seqIn = seq
-        switch frame["op"] as? String {
-        case "set":
-            guard let new = PaneJSON.value(frame["blocks"] ?? frame["board"]) else { return }
-            if format == nil { format = frame["board"] != nil ? .board : .blocks }   // its opened came before the stream did
+        if let set = frame.set {
+            if format == nil { format = set.board != nil ? .board : .blocks }   // its opened came before the stream did
             if phase == .opening { phase = .live }
-            content = new
+            show(set)
             stale = false
             fresh()
-        case "patch":
-            guard let ops = PaneJSON.value(frame["patch"]), let old = content else { return }
-            // patched as core keeps it, {"blocks": …} or {"board": …}, so plain pointers start where its do
-            let key = format == .board ? "board" : "blocks"
-            do {
-                guard case .object(let after) = try PanePatch.apply(ops, to: .object([key: old])), let new = after[key] else {
-                    throw CocoaError(.coderInvalidValue)                // the patch took the content away
-                }
-                content = new
-                fresh()
-            } catch {
+        } else if let edit = frame.edit {
+            // all or none, on the content as the node sent it: one that can't apply is dropped whole
+            guard let base = typed, let after = try? PaneEdits.apply(base, edit.edits) else {
                 stale = true                                         // the node's next set puts it right
                 resend()
+                return
             }
-        case "file":
-            file(frame)
-        case "refused":
-            refusal = (frame["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
+            show(after)
+            fresh()
+        } else if let file = frame.file {
+            self.file(file)
+        } else if let refused = frame.refused {
+            refusal = refused.reason.flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
             revision += 1                                            // what showed early snaps back
-        default:
-            break
         }
     }
 
-    private func control(_ frame: [String: Any]) {
-        switch frame["op"] as? String {
-        case "opened":
-            if let f = (frame["format"] as? String).flatMap(PaneFormat.init) { format = f }
-            if let t = frame["title"] as? String { title = t }
-            if let p = frame["path"] as? String { pagePath = p }
+    /// The node's content, kept as it came and drawn as today's blocks (or the board).
+    private func show(_ c: Components.Schemas.PaneContent) {
+        typed = c
+        content = format == .board ? BoardV1.plain(c.board ?? .init()) : .array((c.blocks ?? []).compactMap { TypedBlocks.dict($0) })
+    }
+
+    private func control(_ frame: Components.Schemas.PaneCtlFrame) {
+        if let opened = frame.opened {
+            if let f = BoardV1.word(opened.format, "PANE_FORMAT_").flatMap(PaneFormat.init) { format = f }
+            if let t = opened.title { title = t }
+            if let p = opened.path { pagePath = p }
             phase = .live
-            video?.opened(frame)
-        case "direct":
-            video?.reachable(frame)                                  // where the node can be reached now
-        case "title":
-            if let t = frame["title"] as? String { title = t }
-        case "controlled":
-            control?.controlled(frame)                               // the grant the node holds now, or none and why
+            video?.opened(opened)
+        } else if let direct = frame.direct {
+            video?.reachable(direct)                                 // where the node can be reached now
+        } else if let t = frame.title {
+            if let t = t.title { title = t }
+        } else if let controlled = frame.controlled {
+            control?.controlled(controlled)                          // the grant the node holds now, or none and why
             if control?.on != true { remotePacer?.drop() }
-        case "closed":
-            let reason = frame["reason"] as? String
+        } else if let closed = frame.closed {
+            let reason = closed.reason
             closedCode = reason
             let keeps = format == .blocks || format == .board
             if reason == "node_gone", keeps, content != nil {
-                if let at = PaneTime.date(TermFrame.field(frame, "as_of")) { asOf = at }
+                if let at = closed.asOf { asOf = at }
                 phase = .away(asOf: asOf ?? Date())
             } else {
                 phase = .closed(Self.reason(reason))
@@ -286,8 +292,6 @@ final class PaneSession: Identifiable {
             dropFiles()
             video?.stop()
             control?.stop()
-        default:
-            break
         }
     }
 
@@ -300,13 +304,12 @@ final class PaneSession: Identifiable {
     }
 
     /// One part of a page's file: kept until the last, then handed to whoever asked.
-    private func file(_ frame: [String: Any]) {
-        let req = (frame["req"] as? Int) ?? (frame["req"] as? Double).flatMap { Int(exactly: $0) }   // 1e20 trapped (iobugs)
-        guard let req, var f = files[req] else { return }
-        if let b64 = frame["data"] as? String, let d = Data(base64Encoded: b64) { f.parts.append(d) }
-        if let status = (frame["status"] as? Int) ?? (frame["status"] as? Double).flatMap({ Int(exactly: $0) }) { f.status = status }
-        if let type = frame["type"] as? String { f.type = type }
-        if frame["last"] as? Bool ?? true {
+    private func file(_ frame: Components.Schemas.PaneFrameFile) {
+        guard let req = StreamFrames.number(frame.req).flatMap({ Int(exactly: $0) }), var f = files[req] else { return }
+        if let b64 = frame.data, let d = Data(base64Encoded: b64) { f.parts.append(d) }
+        if let status = frame.status { f.status = Int(status) }
+        if let type = frame.contentType { f.type = type }
+        if frame.more != true {
             files[req] = nil
             f.done.resume(returning: File(status: f.status, type: f.type, data: f.parts.reduce(Data(), +)))
         } else {
@@ -314,7 +317,7 @@ final class PaneSession: Identifiable {
         }
     }
 
-    /// A page's file under the pane (`pane_ctl {op: "get", path, req}`), from its node through core.
+    /// A page's file under the pane (`pane_ctl.get {path, req}`), from its node through core.
     /// Fails if the pane closes first, or after 30 s with no last part.
     func get(_ path: String) async throws -> File {
         guard phase.takesInput || phase == .opening, let link else { throw URLError(.resourceUnavailable) }
@@ -326,7 +329,7 @@ final class PaneSession: Identifiable {
         }
         return try await withCheckedThrowingContinuation { done in
             files[req] = ([], 200, "application/octet-stream", done)
-            link.send(["t": "pane_ctl", "id": id, "op": "get", "path": path, "req": req])
+            link.send(Frame(paneCtl: .init(get: .init(path: path, req: String(req)), id: .init(id))))
         }
     }
 
@@ -334,9 +337,9 @@ final class PaneSession: Identifiable {
 
     /// An input from the content. Ignored unless the pane is live.
     func send(_ input: PaneInput) {
-        guard phase.takesInput, let link, let event = PaneJSON.any(input.event) else { return }
+        guard phase.takesInput, let link, let typed = input.typed else { return }
         refusal = nil
-        link.send(["t": "pane", "id": id, "seq": seqOut, "op": "input", "event": event])
+        link.send(Frame(pane: .init(id: .init(id), input: typed, seq: StreamFrames.text(seqOut))))
         seqOut += 1
     }
 
@@ -346,10 +349,10 @@ final class PaneSession: Identifiable {
         remotePacer?.take(event)
     }
 
-    /// what the pacer lets go, as `pane.input`'s event
+    /// what the pacer lets go, as a `pane.input`
     private func put(_ event: RemoteEvent) {
-        guard control?.on == true, phase.takesInput, let link else { return }
-        link.send(["t": "pane", "id": id, "seq": seqOut, "op": "input", "event": event.json])
+        guard control?.on == true, phase.takesInput, let link, let typed = event.typed else { return }
+        link.send(Frame(pane: .init(id: .init(id), input: typed, seq: StreamFrames.text(seqOut))))
         seqOut += 1
     }
 
@@ -378,7 +381,7 @@ final class PaneSession: Identifiable {
         }
     }
 
-    /// Ask the node for the whole content again: a patch didn't apply, or frames may have been missed
+    /// Ask the node for the whole content again: an edit didn't apply, or frames may have been missed
     /// while the stream was down.
     /// Every pane of its group's ids, this one's first (an away one has none).
     var everyID: [String] { ([id] + members.map(\.id)).filter { !$0.isEmpty } }
@@ -391,20 +394,20 @@ final class PaneSession: Identifiable {
     func resend() {
         members.forEach { $0.resend() }
         guard phase.takesInput || phase == .opening, format == nil || format == .blocks || format == .board else { return }
-        link?.send(["t": "pane_ctl", "id": id, "op": "resend"])
+        link?.send(Frame(paneCtl: .init(id: .init(id), resend: .init())))
     }
 
     func context(_ c: PaneContext) {
         members.forEach { $0.context(c) }
         guard phase.takesInput else { return }
-        link?.send(["t": "pane_ctl", "id": id, "op": "context", "context": c.json])
+        link?.send(Frame(paneCtl: .init(context: .init(context: c.typed), id: .init(id))))
     }
 
     func close() {
         members.forEach { $0.close() }
         if case .closed = phase { return }
         guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
-        link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
+        link?.send(Frame(paneCtl: .init(close: .init(reason: "closed"), id: .init(id))))
         phase = .closed(TermFrame.reason("closed"))
         dropFiles()
         video?.stop()
