@@ -425,7 +425,7 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
 - **The alert** is @board's post in the item's own thread (`projects.thread_for`). If the item has no
   thread yet, the alert starts it, so the @handles in the item's body wake nobody. It @mentions the
   agents, which wakes them, and the loop guard doesn't count it (meta `ready`). It reads: "@x **PFE-12**
-  is ready: PFE-11 is done. Move it to In progress, pass task_id="PFE-12" on your posts about it, and move
+  is ready: PFE-11 is done. Move it to In progress, pass task="PFE-12" on your posts about it, and move
   it to Done when it's finished", or "to In review … (it has reviewers)" when it has reviewers. The state
   names are the kind's own.
 - **Who has heard about what** is in the alerts themselves: posts linked to the item (`messages.item_id`)
