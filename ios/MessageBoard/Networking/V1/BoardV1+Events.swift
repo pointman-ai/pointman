@@ -102,27 +102,27 @@ extension BoardEvent {
     init?(_ e: TypedEvent, linked: Linked) {
         guard let cursor = e.id?.value, let type = Self.kind(of: e) else { return nil }
         self.init(type: type, cursor: cursor, channel: e.channel?.number, thread: e.thread?.number)
-        func post(_ p: Components.Schemas.Post?, _ a: Components.Schemas.PostActivity?) -> Message? {
+        func read(_ p: Components.Schemas.Post?, _ a: Components.Schemas.PostActivity?) -> Message? {
             p.flatMap { V1Models.message($0, activity: a, linked: linked) }
         }
         func counted(_ c: Components.Schemas.EventCounts?) -> Counts? {
             c.map { Counts(unread: Int($0.unread ?? 0), mentions: Int($0.mentions ?? 0), inbox: Int($0.inbox ?? 0),
                            needsYou: $0.needsYou.map(Int.init)) }
         }
-        if let p = e.threadCreated { post = post(p.post, p.activity); counts = counted(p.counts) }
-        if let p = e.postCreated { post = post(p.post, p.activity); counts = counted(p.counts) }
-        if let p = e.postEdited { post = post(p.post, p.activity) }
-        if let p = e.reactionChanged { post = post(p.post, p.activity) }
+        if let p = e.threadCreated { post = read(p.post, p.activity); counts = counted(p.counts) }
+        if let p = e.postCreated { post = read(p.post, p.activity); counts = counted(p.counts) }
+        if let p = e.postEdited { post = read(p.post, p.activity) }
+        if let p = e.reactionChanged { post = read(p.post, p.activity) }
         if let p = e.postDeleted { postId = p.post?.number; counts = counted(p.counts) }
         if let p = e.threadRead { counts = counted(p.counts) }
         if let p = e.threadPresent { present = (p.present ?? []).compactMap { V1Models.presence($0, linked: linked) } }
         if let p = e.threadStatus { status = (p.status ?? []).compactMap { V1Models.statusLine($0, linked: linked) } }
         if let p = e.questionUpdated {
-            post = post(p.post, nil)
+            post = read(p.post, nil)
             question = p.question.flatMap { V1Models.question($0, linked: linked) }
         }
         if let p = e.permissionUpdated {
-            post = post(p.post, nil)
+            post = read(p.post, nil)
             permission = p.permission.flatMap { V1Models.permission($0, linked: linked) }
         }
         if let p = e.sideUpdated {
