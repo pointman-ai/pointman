@@ -187,7 +187,7 @@ def test_mcp_create_post_with_blocks(env):
     text, err = call(c, scene, "create_post", thread=t["id"], blocks=["x", {"input": {"actions": {}}}])
     assert err and "a post's blocks can't have buttons" in text, text
     text, err = call(c, scene, "create_post", thread=t["id"], blocks=["/pin https://example.com", typed(REPORT[0])])
-    assert err and "not on a /command" in text, text
+    assert err and "a /command runs as its words alone" in text, text          # (typesmovein/switch e0104ae4)
     assert c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"] == before
     # a new thread with them
     text, err = call(c, scene, "create_thread", channel="#general", title="Nightly", blocks=["green", typed(REPORT[0])])
