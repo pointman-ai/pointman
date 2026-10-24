@@ -986,12 +986,14 @@ final class SidebarFoldTests: XCTestCase {
     }
 
     /// The real split view in an off-screen window: wide, all three columns; narrowed, the
-    /// sidebar folds and the thread keeps at least 400 pt.
+    /// sidebar folds and the thread keeps at least 400 pt. The fold without its animation: AppKit runs animations on
+    /// the display, so with the display asleep (as it often is when the suite runs) an animated fold never lands.
     @MainActor func testTheThreadKeepsItsRoom() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
-            .environment(AppModel()).environment(Navigator()))
+            .environment(AppModel()).environment(Navigator())
+            .transaction { $0.animation = nil })
         func settle() {
             for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
         }
