@@ -23,27 +23,59 @@ def app_token(data_dir, handle, name):
     return {"Authorization": f"Bearer {token}"}
 
 
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def general_id(c, who, ws="ws_1") -> str:
+    """The id of a workspace's general channel."""
+    return next(ch["id"]["value"] for ch in ok(c.get(f"/v1/workspaces/{ws}/channels", headers=who))["channels"]
+                if ch.get("name") == "general")
+
+
+def new_thread(c, who, title, *words, channel=None, ws="ws_1", **more) -> dict:
+    """A thread started with CreateThread, its words as text blocks (in general unless `channel`): its thread."""
+    return ok(c.post(f"/v1/workspaces/{ws}/threads", headers=who, json={
+        "channel": {"value": channel or general_id(c, who, ws)}, "title": title,
+        "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["thread"]
+
+
+def new_post(c, who, thr, *words, ws="ws_1", **more) -> dict:
+    """A post in thread `thr` with CreatePost, its words as text blocks: its post."""
+    return ok(c.post(f"/v1/workspaces/{ws}/posts", headers=who, json={
+        "thread": {"value": thr}, "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["post"]
+
+
+def text_of(post) -> str:
+    """A post's words: its text blocks' markdown."""
+    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+
+
 def test_the_spec_is_served_and_names_every_route(env):
     spec = env["client"].get("/v1/openapi.json").json()
-    assert spec["info"]["title"] == "Pointman API"
+    assert spec["info"]["title"] == "Pointman API, from the .proto files"
     paths = set(spec["paths"])
-    for p in ("/me", "/apps", "/apps/{app}", "/workspaces", "/workspaces/{ws}", "/workspaces/{ws}/nodes",
-              "/workspaces/{ws}/channels", "/workspaces/{ws}/channels/{ch}/threads", "/workspaces/{ws}/threads/{thr}",
-              "/workspaces/{ws}/threads/{thr}/posts", "/workspaces/{ws}/search", "/workspaces/{ws}/members",
-              "/workspaces/{ws}/files", "/workspaces/{ws}/files/{file}", "/workspaces/{ws}/files/{file}/versions",
-              "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete",
-              "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
-              "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop", "/workspaces/{ws}/agents",
-              "/workspaces/{ws}/agents/{handle}", "/workspaces/{ws}/dms", "/workspaces/{ws}/threads/{thr}/pins",
-              "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}", "/workspaces/{ws}/secrets",
-              "/workspaces/{ws}/secrets/{name}", "/workspaces/{ws}/secrets/{name}/revoke",
-              "/workspaces/{ws}/secrets/{name}/access/{handle}", "/workspaces/{ws}/jobs", "/workspaces/{ws}/jobs/{job}",
-              "/workspaces/{ws}/jobs/{job}/cancel", "/workspaces/{ws}/machines",
-              "/workspaces/{ws}/machines/{machine}/approve", "/me/devices/{device}/join",
-              "/me/devices/{device}/leave"):
-        assert p in paths, p
+    for p in ("/me", "/me/apps", "/me/apps/{app}", "/workspaces", "/workspaces/{workspace}",
+              "/workspaces/{workspace}/nodes", "/workspaces/{workspace}/channels", "/workspaces/{workspace}/threads",
+              "/workspaces/{workspace}/threads/{thread}", "/workspaces/{workspace}/posts",
+              "/workspaces/{workspace}/threads:search", "/workspaces/{workspace}/posts:search",
+              "/workspaces/{workspace}/members", "/workspaces/{workspace}/files", "/workspaces/{workspace}/files/{file}",
+              "/workspaces/{workspace}/files/{file}/versions", "/workspaces/{workspace}/uploads",
+              "/workspaces/{workspace}/uploads/{upload}:complete", "/workspaces/{workspace}/events",
+              "/workspaces/{workspace}/available", "/workspaces/{workspace}/runs", "/workspaces/{workspace}/runs/{run}",
+              "/workspaces/{workspace}/runs/{run}:stop", "/workspaces/{workspace}/agents",
+              "/workspaces/{workspace}/agents/{agent}", "/workspaces/{workspace}/dms:open",
+              "/workspaces/{workspace}/threads/{thread}/pins", "/workspaces/{workspace}/notes",
+              "/workspaces/{workspace}/notes/{note}", "/workspaces/{workspace}/secrets",
+              "/workspaces/{workspace}/secrets/{secret}", "/workspaces/{workspace}/secrets/{secret}:revoke",
+              "/workspaces/{workspace}/jobs", "/workspaces/{workspace}/jobs/{job}",
+              "/workspaces/{workspace}/jobs/{job}:cancel", "/workspaces/{workspace}/machines",
+              "/workspaces/{workspace}/machines/{machine}:approve", "/me/devices/{device}:join",
+              "/me/devices/{device}:leave"):
+        assert f"/v1{p}" in paths, p
     # each machine's own device approvals (D2) are gone: a device joins once, for every machine
-    assert not [p for p in paths if p.startswith("/workspaces/{ws}/machines/{machine}/devices")]
+    assert not [p for p in paths if p.startswith("/v1/workspaces/{workspace}/machines/{machine}/devices")]
     # two models with one name get their module's path as a name instead
     # ("messageboard__server__v1__models__AppOut"), which renames the type every generated client uses
     clashes = [n for n in spec["components"]["schemas"] if n.startswith("messageboard__")]
@@ -52,18 +84,19 @@ def test_the_spec_is_served_and_names_every_route(env):
 
 def test_me_workspaces_and_errors(env):
     c, james = env["client"], env["james"]
-    me = c.get("/v1/me", headers=james).json()
-    assert me["handle"] == "james" and me["kind"] == "human" and me["id"].startswith("mem_")
-    assert me["workspaces"] == [{"id": "ws_1", "slug": "james", "name": "James's board", "role": "owner"}]
-    assert me["app"]["current"] and me["app"]["id"].startswith("app_")
+    me = c.get("/v1/me", headers=james).json()["me"]
+    assert me["handle"] == "james" and me["kind"] == "KIND_PERSON" and me["id"]["value"].startswith("mem_")
+    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
+                                 "role": "ROLE_OWNER"}]
+    assert me["app"]["current"] and me["app"]["id"]["value"].startswith("app_")
     # errors: always {"error": {"code", "message"}}
     r = c.get("/v1/me")
     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthenticated"
     r = c.get("/v1/workspaces/ws_99", headers=james)
     assert r.status_code == 404 and r.json()["error"] == {"code": "not_found", "message": "no such workspace"}
-    # a malformed id is a not_found, not a 500
-    assert c.get("/v1/workspaces/1", headers=james).json()["error"]["code"] == "not_found"
-    assert c.get("/v1/workspaces/ws_1/threads/post_1", headers=james).json()["error"]["code"] == "not_found"
+    # a malformed id is refused in that shape (an id's pattern, on the way in), not a 500
+    assert c.get("/v1/workspaces/1", headers=james).json()["error"]["code"] == "invalid_request"
+    assert c.get("/v1/workspaces/ws_1/threads/post_1", headers=james).json()["error"]["code"] == "invalid_request"
 
 
 def test_responses_say_cores_own_time(env):
@@ -81,66 +114,67 @@ def test_responses_say_cores_own_time(env):
 def test_apps_signed_in_as_you_and_signing_one_out(env):
     c = env["client"]
     phone = app_token(env["data"], "james", "iPhone")
-    mine = c.get("/v1/apps", headers=phone).json()
+    mine = c.get("/v1/me/apps", headers=phone).json()["apps"]
     names = {a["name"]: a for a in mine}
     assert "iPhone" in names and names["iPhone"]["current"]
-    other = next(a for a in mine if not a["current"])
-    assert c.delete(f"/v1/apps/{other['id']}", headers=phone).status_code == 204
-    assert other["id"] not in {a["id"] for a in c.get("/v1/apps", headers=phone).json()}
+    other = next(a for a in mine if not a.get("current"))
+    assert c.delete(f"/v1/me/apps/{other['id']['value']}", headers=phone).status_code == 200
+    assert other["id"] not in [a["id"] for a in c.get("/v1/me/apps", headers=phone).json()["apps"]]
     # only your own, and only apps: an agent's token isn't yours to sign out
-    assert c.delete("/v1/apps/app_99999", headers=phone).status_code == 404
-    assert c.get("/v1/apps", headers=env["scene"]).json()["error"]["code"] == "forbidden"
+    assert c.delete("/v1/me/apps/app_99999", headers=phone).status_code == 404
+    assert c.get("/v1/me/apps", headers=env["scene"]).json()["error"]["code"] == "forbidden"
 
 
 def test_nodes(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "platform": "macOS-26", "version": "0.1.0",
                                                   "disk_free_gb": 412.5}}, headers=mac)
-    nodes = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()
+    nodes = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
     assert len(nodes) == 1
     n = nodes[0]
-    assert n["id"].startswith("node_") and n["online"] and n["machine"] == "studio" and n["disk_free_gb"] == 412.5
+    assert n["id"]["value"].startswith("node_") and n["online"] and n["machine"] == {"value": "studio"}
+    assert n["diskFreeGb"] == 412.5
     # a node reads as its machine's own member (MB-549), and never posts as anyone
     assert c.get("/v1/workspaces/ws_1/channels", headers=mac).status_code == 200
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
                    if ch["name"] == "general")
-    r = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Hi", "text": "hi"}, headers=mac)
+    r = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "Hi",
+                                                    "blocks": [{"text": {"markdown": "hi"}}]}, headers=mac)
     assert r.status_code == 403 and r.json()["error"] == {"code": "forbidden",
-                                                         "message": "nodes don't read or post; an app or an agent does"}
+                                                         "message": "CreateThread is for people and agents"}
 
 
 def test_threads_posts_paging_and_idempotency(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
-    general = chans["general"]["id"]
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-               headers={**james, "Idempotency-Key": "k1"})
+    general = general_id(c, james)
+    t = c.post("/v1/workspaces/ws_1/threads", json={"channel": {"value": general}, "title": "Loft",
+               "blocks": [{"text": {"markdown": "Too blue?"}}], "requestId": "k1"}, headers=james)
     assert t.status_code == 201
-    thread = t.json()
-    assert thread["title"] == "Loft" and thread["id"].startswith("thr_") and thread["replies"] == 0
-    # the same key again: the same thread, not a second one
-    again = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-                   headers={**james, "Idempotency-Key": "k1"}).json()
+    thread = t.json()["thread"]
+    assert thread["title"] == "Loft" and thread["id"]["value"].startswith("thr_") and "replies" not in thread
+    tid = thread["id"]["value"]
+    # the same request id again: the same thread, not a second one
+    again = ok(c.post("/v1/workspaces/ws_1/threads", json={"channel": {"value": general}, "title": "Loft",
+               "blocks": [{"text": {"markdown": "Too blue?"}}], "requestId": "k1"}, headers=james), 201)["thread"]
     assert again == thread
-    listed = c.get(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james).json()
-    assert [x["id"] for x in listed["items"]].count(thread["id"]) == 1
+    listed = ok(c.get("/v1/workspaces/ws_1/threads", params={"channel": general}, headers=james))
+    assert [x["id"] for x in listed["threads"]].count(thread["id"]) == 1
     for i in range(5):
-        r = c.post(f"/v1/workspaces/ws_1/threads/{thread['id']}/posts", json={"text": f"reply {i} @james"},
-                   headers=scene)
-        assert r.status_code == 201
-    post = r.json()
-    assert post["author"]["handle"] == "scene" and post["thread"] == thread["id"] and post["text"] == "reply 4 @james"
+        post = new_post(c, scene, tid, f"reply {i} @james")
+    assert post["author"] == ok(c.get("/v1/me", headers=scene))["me"]["id"] and post["thread"] == thread["id"]
+    assert text_of(post) == "reply 4 @james"
     # paging: 2 at a time, oldest first, the root post first
-    page = c.get(f"/v1/workspaces/ws_1/threads/{thread['id']}/posts?limit=2", headers=james).json()
-    texts = [p["text"] for p in page["items"]]
-    while page["next"]:
-        page = c.get(f"/v1/workspaces/ws_1/threads/{thread['id']}/posts?limit=2&after={page['next']}",
-                     headers=james).json()
-        texts += [p["text"] for p in page["items"]]
+    page = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid, "limit": 2}, headers=james))
+    texts = [text_of(p) for p in page["posts"]]
+    while page.get("page", {}).get("next"):
+        page = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid, "limit": 2, "after": page["page"]["next"]},
+                        headers=james))
+        texts += [text_of(p) for p in page["posts"]]
     assert texts == ["Too blue?"] + [f"reply {i} @james" for i in range(5)]
-    assert c.get(f"/v1/workspaces/ws_1/threads/{thread['id']}", headers=james).json()["replies"] == 5
+    assert ok(c.get(f"/v1/workspaces/ws_1/threads/{tid}", headers=james))["thread"]["replies"] == 5
     # an empty post is refused in the error shape
-    r = c.post(f"/v1/workspaces/ws_1/threads/{thread['id']}/posts", json={"text": ""}, headers=james)
+    r = c.post("/v1/workspaces/ws_1/posts", json={"thread": {"value": tid}, "blocks": [{"text": {"markdown": ""}}]},
+               headers=james)
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
 
 
@@ -149,8 +183,8 @@ def test_search_and_the_workspace_wall(env):
     general = channel_id(c, james, "general")
     c.post(f"/api/channels/{general}/threads", json={"title": "Router", "body": "GLiNER deployed in shadow"},
            headers=james)
-    found = c.get("/v1/workspaces/ws_1/search", params={"q": "deploys"}, headers=james).json()
-    assert found["posts"][0]["text"] == "GLiNER deployed in shadow" and found["threads"][0]["title"] == "Router"
+    found = ok(c.post("/v1/workspaces/ws_1/posts:search", json={"query": "deploys"}, headers=james))
+    assert text_of(found["posts"][0]) == "GLiNER deployed in shadow" and found["threads"][0]["title"] == "Router"
     # a second workspace: its member can't see the first, and the first's members can't see it
     conn = db.connect(env["data"] / "board.db")
     conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
@@ -160,96 +194,104 @@ def test_search_and_the_workspace_wall(env):
     secret = conn.execute("INSERT INTO channels (name, kind, created_at, workspace_id) VALUES ('acme-plans', "
                           "'channel', 0, 2) RETURNING id").fetchone()[0]
     olive = make_token(env["data"], "olive", "member", "human")
-    assert [w["id"] for w in c.get("/v1/me", headers=olive).json()["workspaces"]] == ["ws_2"]
+    assert [w["id"]["value"] for w in ok(c.get("/v1/me", headers=olive))["me"]["workspaces"]] == ["ws_2"]
     assert c.get("/v1/workspaces/ws_1/channels", headers=olive).json()["error"]["code"] == "not_found"
-    assert c.get("/v1/workspaces/ws_1/search", params={"q": "GLiNER"}, headers=olive).status_code == 404
-    names = {ch["name"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
+    assert c.post("/v1/workspaces/ws_1/posts:search", json={"query": "GLiNER"}, headers=olive).status_code == 404
+    names = {ch.get("name") for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=james))["channels"]}
     assert "acme-plans" not in names
-    assert c.get(f"/v1/workspaces/ws_1/channels/ch_{secret}/threads", headers=james).status_code == 404
+    assert c.get("/v1/workspaces/ws_1/threads", params={"channel": f"ch_{secret}"}, headers=james).status_code == 404
 
 
 def test_editing_deleting_reactions_and_dms(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "T", "text": "first"},
-               headers=james).json()
-    post = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "hello @scene"}, headers=james).json()
-    assert post["mentions"] == ["scene"]
-    edited = c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "hello @editor"}, headers=james).json()
-    assert edited["text"] == "hello @editor" and edited["mentions"] == ["editor"] and edited["edited_at"]
+    who = {m: ok(c.get("/v1/me", headers=env[m]))["me"]["id"] for m in ("james", "scene")}
+    t = new_thread(c, james, "T", "first")
+    tid = t["id"]["value"]
+
+    def mentioned(pid):
+        posts = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))
+        (a,) = [a for a in posts["activity"] if a["post"]["value"] == pid]
+        handles = {m["id"]["value"]: m["handle"] for m in posts["linked"]["members"]}
+        return [handles[r["object"]["member"]["value"]] for r in a.get("refs", []) if "member" in r["object"]]
+
+    post = new_post(c, james, tid, "hello @scene")
+    pid = post["id"]["value"]
+    assert mentioned(pid) == ["scene"]
+    edited = ok(c.patch(f"/v1/workspaces/ws_1/posts/{pid}", json={"blocks": [{"text": {"markdown": "hello @editor"}}]},
+                        headers=james))["post"]
+    assert text_of(edited) == "hello @editor" and mentioned(pid) == ["editor"] and edited["editedAt"]
     # someone else's post: not yours to edit
-    assert c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "x"}, headers=scene).status_code == 400
+    r = c.patch(f"/v1/workspaces/ws_1/posts/{pid}", json={"blocks": [{"text": {"markdown": "x"}}]}, headers=scene)
+    assert r.status_code == 403
     for _ in range(2):          # twice is the same as once
-        assert c.put(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene).status_code == 204
-    posts = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
-    assert posts[-1]["reactions"] == [{"emoji": "👍", "count": 1, "by": ["scene"], "mine": False}]
-    c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene)
-    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["reactions"] == []
-    assert c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}", headers=james).status_code == 204
-    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["text"] == "first"
+        assert c.post(f"/v1/workspaces/ws_1/posts/{pid}/reactions", json={"emoji": "👍"},
+                      headers=scene).status_code == 201
+    activity = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["activity"]
+    assert activity[-1]["reactions"] == [{"emoji": "👍", "by": [who["scene"]]}]
+    c.delete(f"/v1/workspaces/ws_1/posts/{pid}/reactions/👍", headers=scene)
+    activity = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["activity"]
+    assert "reactions" not in activity[-1]
+    assert ok(c.delete(f"/v1/workspaces/ws_1/posts/{pid}", headers=james)) == {}
+    posts = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["posts"]
+    assert text_of(posts[-1]) == "first"
     # a DM says who it's with
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
-    assert [m["handle"] for m in dm["members"]] == ["scene"]
+    dm = next(ch for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=james))["channels"]
+              if ch["kind"] == "KIND_DM")
+    assert dm["members"] == [who["scene"]]
 
 
 def test_decisions_inbox_needs_you_and_read(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Relight", "text": "go"},
-               headers=james).json()
-    asked = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "@james which model?"},
-                   headers=scene).json()
+    t = new_thread(c, james, "Relight", "go")
+    asked = new_post(c, scene, t["id"]["value"], "@james which model?")
+    pid = asked["id"]["value"]
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
-    decisions.attach(conn, int(asked["id"].split("_")[1]), ["SDXL", "FLUX"], 2)
-    needs = c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()
-    assert [(n["kind"], n["post"]["id"]) for n in needs] == [("decision", asked["id"])]
-    d = needs[0]["post"]["decision"]
-    me = c.get("/v1/me", headers=james).json()["id"]
-    assert d["options"] == ["SDXL", "FLUX"] and d["pick"] == 2 and d["status"] == "open" and d["for"] == [me]
-    inbox = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()
+    decisions.attach(conn, int(pid.split("_")[1]), ["SDXL", "FLUX"], 2)
+    needs = ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james))["items"]
+    assert [(n["kind"], n["post"]["id"]) for n in needs] == [("KIND_DECISION", asked["id"])]
+    d = next(b["ask"] for b in needs[0]["post"]["blocks"] if "ask" in b)
+    me = ok(c.get("/v1/me", headers=james))["me"]["id"]
+    assert d["choice"] == {"options": ["SDXL", "FLUX"], "pick": 2} and d["state"] == "STATE_OPEN"
+    assert d["decides"] == [me]
+    inbox = ok(c.get("/v1/workspaces/ws_1/inbox", headers=james))
     # a decision put to him (and @mentioning him): why says it needs him (replies.md: needs before mention)
-    assert inbox["items"][0]["post"]["id"] == asked["id"] and inbox["items"][0]["why"] == "needs"
-    r = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 2}, headers=james)
-    assert r.status_code == 200
-    out = r.json()
-    assert out["reply"]["text"] == "@scene Option 2: FLUX" and out["decision"]["status"] == "answered"
-    assert out["decision"]["answer"]["by"] == "james" and out["decision"]["answer"]["choice"] == 2
-    assert c.get("/v1/workspaces/ws_1/needs-you", headers=james).json() == []
+    assert inbox["items"][0]["post"]["id"] == asked["id"] and inbox["items"][0]["why"] == "WHY_NEEDS"
+    out = ok(c.post(f"/v1/workspaces/ws_1/decisions/{pid}:answer", json={"choice": 2}, headers=james))
+    assert text_of(out["reply"]) == "@scene Option 2: FLUX" and out["ask"]["state"] == "STATE_ANSWERED"
+    assert out["ask"]["answer"]["by"] == me and out["ask"]["answer"]["choice"] == 2
+    assert ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []) == []
     # twice: refused, saying who answered
-    again = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 1}, headers=james)
+    again = c.post(f"/v1/workspaces/ws_1/decisions/{pid}:answer", json={"choice": 1}, headers=james)
     assert again.status_code == 400 and "already answered" in again.json()["error"]["message"]
-    assert c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james).status_code == 204
+    assert ok(c.patch(f"/v1/workspaces/ws_1/threads/{t['id']['value']}/readState", json={}, headers=james)) == {}
 
 
 def test_needs_you_done_keeps_why(env):
     """MB-616: a post taken off Needs you is complete (dealt with) or dismissed (taken off without acting)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
     asks = {}
     for name in ("default", "complete", "dismissed"):
-        t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": name, "text": "go"},
-                   headers=james).json()
-        asks[name] = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"@james {name}, ok?"},
-                            headers=scene).json()["id"]
+        t = new_thread(c, james, name, "go")
+        asks[name] = new_post(c, scene, t["id"]["value"], f"@james {name}, ok?")["id"]["value"]
 
     def waiting():
-        return {n["post"]["id"] for n in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()}
+        return {n["post"]["id"]["value"]
+                for n in ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])}
+
+    def done(post, **reason):
+        return c.post("/v1/workspaces/ws_1/needsYou:clear", json={"post": {"value": post}, **reason}, headers=james)
 
     assert waiting() == set(asks.values())
-    done = "/v1/workspaces/ws_1/needs-you/{}/done"
-    # any other reason is refused, and the post stays
-    for bad in ({"reason": "later"}, {"reason": None}, {"reason": 3}, {"reason": ["dismissed"]}):
-        r = c.post(done.format(asks["dismissed"]), json=bad, headers=james)
-        assert r.status_code == 400 and "complete or dismissed" in r.json()["error"]["message"], (bad, r.text)
+    # any other reason is refused, and the post stays (an unset one, JSON's null too, is complete: the enum's default)
+    for bad in ({"reason": "later"}, {"reason": 3}, {"reason": ["REASON_DISMISSED"]}):
+        r = done(asks["dismissed"], **bad)
+        assert r.status_code in (400, 422) and r.json()["error"]["code"] == "invalid_request", (bad, r.text)
     assert waiting() == set(asks.values())
-    assert c.post(done.format(asks["default"]), headers=james).status_code == 204
-    assert c.post(done.format(asks["complete"]), json={"reason": "complete"}, headers=james).status_code == 204
-    assert c.post(done.format(asks["dismissed"]), json={"reason": "dismissed"}, headers=james).status_code == 204
+    assert ok(done(asks["default"])) == {}
+    assert ok(done(asks["complete"], reason="REASON_COMPLETE")) == {}
+    assert ok(done(asks["dismissed"], reason="REASON_DISMISSED")) == {}
     assert waiting() == set()
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -265,20 +307,18 @@ def test_the_inbox_pages_newest_first_and_counts_unread(env):
     """MB-253: the inbox reads one page at a time (newest first, `next` going back) and counts unread
     in the database, so every post is counted, not only those it read."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Paging", "text": "go"},
-               headers=james).json()
-    ids = [c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts",            # each a reply to james's first post
-                  json={"text": f"reply {i}", "reply_to": t["id"].replace("thr", "post")}, headers=scene).json()["id"]
+    t = new_thread(c, james, "Paging", "go")
+    tid = t["id"]["value"]
+    ids = [new_post(c, scene, tid, f"reply {i}",            # each a reply to james's first post
+                    replyTo={"value": tid.replace("thr", "post")})["id"]["value"]
            for i in range(5)]
     got, after = [], None
     while True:
-        page = c.get("/v1/workspaces/ws_1/inbox", params={"limit": 2, **({"after": after} if after else {})},
-                     headers=james).json()
+        page = ok(c.get("/v1/workspaces/ws_1/inbox", params={"limit": 2, **({"after": after} if after else {})},
+                        headers=james))
         assert page["unread"] == 5 and len(page["items"]) <= 2
-        got += [i["post"]["id"] for i in page["items"]]
-        after = page["next"]
+        got += [i["post"]["id"]["value"] for i in page["items"]]
+        after = page.get("page", {}).get("next")
         if not after:
             break
     assert got == ids[::-1]
@@ -286,24 +326,24 @@ def test_the_inbox_pages_newest_first_and_counts_unread(env):
 
 def test_the_audit_keeps_what_was_edited_and_deleted(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "T", "text": "first"},
-               headers=james).json()
-    post = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "the plan is A"}, headers=scene).json()
-    c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "the plan was always B"}, headers=scene)
-    c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}", headers=james)          # the owner may delete any post
+    t = new_thread(c, james, "T", "first")
+    pid = new_post(c, scene, t["id"]["value"], "the plan is A")["id"]["value"]
+    c.patch(f"/v1/workspaces/ws_1/posts/{pid}", json={"blocks": [{"text": {"markdown": "the plan was always B"}}]},
+            headers=scene)
+    c.delete(f"/v1/workspaces/ws_1/posts/{pid}", headers=james)          # the owner may delete any post
     phone = app_token(env["data"], "james", "old phone")
-    old = next(a for a in c.get("/v1/apps", headers=phone).json() if a["name"] == "old phone")
-    c.delete(f"/v1/apps/{old['id']}", headers=james)
-    log = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-    actions = [(e["action"], e["by"]) for e in log]
+    old = next(a for a in ok(c.get("/v1/me/apps", headers=phone))["apps"] if a["name"] == "old phone")
+    c.delete(f"/v1/me/apps/{old['id']['value']}", headers=james)
+    audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))
+    log = audit["auditEvents"]
+    handles = {m["id"]["value"]: m["handle"] for m in audit["linked"]["members"]}
+    actions = [(e["action"], handles[e["by"]["value"]]) for e in log]
     assert actions[:3] == [("app.sign_out", "james"), ("post.delete", "james"), ("post.edit", "scene")]
     assert log[1]["detail"]["was"] == "the plan was always B" and log[2]["detail"]["was"] == "the plan is A"
-    assert log[0]["by_kind"] == "app" and log[0]["detail"] == {"name": "old phone"}
+    assert log[0]["byKind"] == "TOKEN_KIND_APP" and log[0]["detail"] == {"name": "old phone"}
     # only owners and admins read it
     olive = make_token(env["data"], "olive", "member", "human")
-    r = c.get("/v1/workspaces/ws_1/audit", headers=olive)
+    r = c.get("/v1/workspaces/ws_1/auditEvents", headers=olive)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
 
 
