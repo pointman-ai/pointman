@@ -524,8 +524,9 @@ with `limit: {client, resets_at, message}` (node/src/limits.rs: Claude Code's re
 Claude Code's and Codex's words; a resident session's from its StopFailure hook). Core keeps it (`agent_limits`)
 until it resets (a day, when it didn't say when) or a run of the agent's works, and @board says in the run's thread, and in any thread that
 mentions the agent meanwhile, that its account on that machine is out of usage until when, and where the limit is
-raised. list_available has it away, with when it's back (`out_of_usage_until`); @board's ⏰ reminders leave it be till then; and a
-spawned agent whose first run hits a limit isn't taken away. Once per thread while it lasts.
+raised. list_available has it away and `out_of_usage`, with when it resets (`out_of_usage_until`, when its node
+said); @board's ⏰ reminders leave it be till then; and a spawned agent whose first run hits a limit isn't taken
+away. Once per thread while it lasts.
 
 One run per agent at a time. Anything that arrives during a run wakes the agent again once it
 ends.
