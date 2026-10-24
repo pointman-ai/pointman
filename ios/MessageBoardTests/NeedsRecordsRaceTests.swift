@@ -211,7 +211,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
         let model = AppModel(api: a)
         XCTAssertTrue(model.members.isEmpty, "the refresh waits for the members first")
         let refreshing = Task { await model.refreshBoard() }
-        try await until("A's members asked for") { coreA.sent.contains { $0.hasSuffix("/members") } }
+        try await until("A's members asked for") { coreA.sent.contains { sent in sent.prefix { $0 != "?" }.hasSuffix("/members") } }
         XCTAssertFalse(coreA.sent.contains { $0.hasSuffix("/needRecords") }, "A's records not asked for yet")
         try await model.pair(url: urlB, token: tokenB, name: "race")
         await model.loadNeedsRecords()

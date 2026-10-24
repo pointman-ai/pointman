@@ -96,10 +96,15 @@ final class RefPostsTests: XCTestCase {
                                          "linked": Typed.linked()]))
             }
             if path.contains("/inbox") {
-                let items: [[String: Any]] = [(200, 200), (130, 100), (125, 100), (110, 100)].map { id, thread in
+                let posts = [(200, 200), (130, 100), (125, 100), (110, 100)]
+                let items: [[String: Any]] = posts.map { id, thread in
                     ["why": "WHY_MENTION", "post": Typed.post(id, thread: thread, text: "@james look", at: "2026-10-23T03:00:00Z")]
                 }
-                return (200, Typed.json(["items": items, "linked": Typed.linked(
+                // who each mentions: the refs core found in its words, beside it
+                let activity: [[String: Any]] = posts.map { id, _ in
+                    ["post": Typed.id("post", id), "refs": [["start": 0, "end": 6, "object": ["member": Typed.id("mem", 1)]]]]
+                }
+                return (200, Typed.json(["items": items, "activity": activity, "linked": Typed.linked(
                     threads: [Typed.threadSummary(100, title: "Relay"), Typed.threadSummary(200, title: "Ship")])]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
