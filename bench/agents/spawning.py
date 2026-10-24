@@ -237,8 +237,8 @@ def measure(ctx, top: int, stdout: str, t0: float) -> dict:
                 continue
             name = c["name"].replace("mcp__message-board__", "mb:")
             tools.append(name)
-            text = (c.get("input") or {}).get("text") or ""
-            if name == "mb:post_message" and text.lstrip().startswith("/spawn"):
+            text = harness.post_words(c.get("input") or {})
+            if name in harness.POSTING and text.startswith("/spawn"):
                 spawn_attempts += 1
             if not spawn_attempts:
                 before_spawn.append(name)
