@@ -28,14 +28,15 @@ def test_pins_through_the_typed_routes(env):  # noqa: F811
     assert ok(c.get(f"{NEXT}/posts/{first}", headers=james))["activity"]["pinned"] == "PINNED_SIDE"
     assert "pinned" not in ok(c.get(f"{NEXT}/posts/{first}", headers=editor))["activity"]
     # a deleted post's pin stays, marked missing
-    assert c.delete(f"/v1/workspaces/ws_1/posts/{second}", headers=james).status_code == 204
+    assert ok(c.delete(f"{NEXT}/posts/{second}", headers=james)) == {}
     gone = ok(c.get(f"{NEXT}/pins", headers=james))["postPins"]
     assert [(p["post"]["value"], p.get("missing", False), p["excerpt"] if "excerpt" in p else "") for p in gone] == \
         [(second, True, ""), (first, False, "Worth keeping")]
     assert ok(c.post(f"{NEXT}/posts/{first}:unpin", headers=james)) == {}
     assert c.post(f"{NEXT}/posts/{first}:unpin", headers=james).status_code == 404
-    # refusals: a post you can't see, a page too big, a node
+    # refusals: a post you can't see, a page too big, a node's pin
     assert c.post(f"{NEXT}/posts/post_999999:pin", headers=james, json={}).status_code == 404
     assert c.get(f"{NEXT}/pins", headers=james, params={"limit": 0}).status_code == 422
     assert c.post(f"{NEXT}/posts/{first}:pin", headers=env["mac"], json={}).status_code == 403
-    assert c.get(f"{NEXT}/pins", headers=env["mac"]).status_code == 403
+    # a node reads what an agent reads (MB-549; ListPostPins names nodes since 294a09cb): its own pins, none of james's
+    assert "postPins" not in ok(c.get(f"{NEXT}/pins", headers=env["mac"]))

@@ -117,6 +117,10 @@ class Events:
             body.post.CopyFrom(post)
             if "activity" in body.DESCRIPTOR.fields_by_name:
                 body.activity.CopyFrom(activity)
+        elif kind in WITH_POST and o.post_id:   # deleted since: which post it was, and nothing of it (as /v1's post_id)
+            body.post.id.value = o.post_id
+            if o.thread:
+                body.post.thread.value = o.thread
         if "counts" in body.DESCRIPTOR.fields_by_name and o.counts is not None:
             body.counts.CopyFrom(counts_pb(o.counts))
         getattr(self, kind, lambda o, body, subject: None)(o, body, subject)

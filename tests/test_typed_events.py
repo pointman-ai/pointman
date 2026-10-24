@@ -292,12 +292,12 @@ def test_following_on_skipping_and_waiting(env):  # noqa: F811
     timer.join()
     assert of(live, "postCreated")[0]["postCreated"]["post"]["blocks"][0]["text"]["markdown"] == "live"
     assert time.monotonic() - began < 5
-    # what it refuses: a bad cursor, a wait past 55 seconds, a limit past 500
+    # what it refuses: a bad cursor, a wait past 55 seconds, a limit past 500. A node follows events as an agent
+    # does, as MB-549 gave it on /v1 (test_node_reads checks what it sees)
     assert c.get(f"{NEXT}/events", params={"after": "post_1"}, headers=james).status_code == 422
     assert c.get(f"{NEXT}/events", params={"wait": "56s"}, headers=james).status_code == 422
     assert c.get(f"{NEXT}/events", params={"limit": 501}, headers=james).status_code == 422
-    # a node reads what an agent reads (MB-549): the workspace's events too
-    assert ok(c.get(f"{NEXT}/events", headers=env["mac"]))["next"]["value"].startswith("evt_")
+    assert c.get(f"{NEXT}/events", headers=env["mac"]).status_code == 200
     # far behind, or past what the log keeps: a gap, so the app reloads, then follows on from `next`
     conn = db.connect(env["data"] / "board.db")
     try:
