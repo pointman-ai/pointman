@@ -330,7 +330,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertTrue(quiet.warm)
         let working = StatusLine(handle: "gantt", name: "Gantt", state: "working", doing: "running UI tests", since: now - 60,
                                  lastActiveAt: now - 5, run: 7)
-        XCTAssertEqual(working.words(now: now), "running UI tests · just now")
+        XCTAssertEqual(working.words(now: now), "running UI tests · just\u{00A0}now")   // Fmt.ago keeps its words together (82b3a77b)
         let overdue = StatusLine(handle: "cairn", name: "Cairn", state: "overdue", since: now, expectBy: now - 65 * 60)
         XCTAssertTrue(overdue.words(now: now).hasPrefix("1 h 5 min late: said it'd report by "), overdue.words(now: now))
         XCTAssertEqual(StatusLine(handle: "x", name: "X", state: "offline", since: today).words(now: now),
