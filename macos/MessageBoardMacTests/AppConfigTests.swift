@@ -98,8 +98,8 @@ final class AppConfigTests: XCTestCase {
         _ = try await api.saveConfig([AppConfig.onExitKey: .null, AppConfig.agentsKey: .null, AppConfig.blockedKey: .null],
                                      version: one.version + 1)
         let page = try await v1.events(in: ws, after: before.next, wait: 5)
-        let event = try XCTUnwrap(page.items.first { $0._type == "config.updated" })
-        let sent = try XCTUnwrap(event.config.flatMap(AppConfig.init(core:)))
+        let event = try XCTUnwrap(page.items.first { $0.type == "config.updated" })
+        let sent = try XCTUnwrap(event.config)
         XCTAssertEqual(sent.version, one.version + 2)
         XCTAssertNil(sent.values[AppConfig.onExitKey], "null: unset, and core fills in no default")
         XCTAssertEqual(sent.terminalOnExit, .close, "the app's default")
