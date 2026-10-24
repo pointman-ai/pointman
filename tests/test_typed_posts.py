@@ -109,6 +109,12 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert set(req["required"]) == {"thread", "blocks"} and "replyTo" in req["properties"]
     assert schemas["PostId"]["properties"]["value"] == {"type": "string"}
     assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
+    # a query parameter is its field's type, an Any is protobuf's JSON of one, a Date one schema (typesapps, [20006])
+    query = {q["name"]: q["schema"] for q in d["paths"]["/v1/workspaces/{workspace}/posts"]["get"]["parameters"]}
+    assert query["limit"]["type"] == "integer" and query["elsewhere"] == {"type": "boolean"}
+    assert query["thread"] == {"type": "string"} and "$ref" in query["order"]
+    assert schemas["Custom"]["properties"]["value"]["required"] == ["@type"]
+    assert schemas["Date"]["properties"].keys() == {"year", "month", "day"}
 
 
 def test_what_next_leaves_out_it_says(env):  # noqa: F811

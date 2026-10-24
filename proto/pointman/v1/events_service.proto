@@ -1,0 +1,47 @@
+// Following a workspace live (v1/events.py): what happened since a cursor, oldest first, as a long poll. Apps on the
+// stream get the same Events pushed (stream.proto's `event` frame).
+//
+//   ListEvents   GET   /v1/workspaces/{workspace}/events
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/events.proto";
+import "pointman/v1/ids.proto";
+
+service EventService {
+  // What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what
+  // you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are
+  // `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+}
+
+message ListEventsRequest {
+  WorkspaceId workspace = 1 [(buf.validate.field).required = true];
+  // The `next` you were given (or an event's id): what came after it.
+  optional EventId after = 2;
+  // How long to wait for something new: at most 55 seconds.
+  optional google.protobuf.Duration wait = 3 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 55}}];
+  // How many at most: 1 to 500, 100 unless given.
+  optional int32 limit = 4 [(buf.validate.field).int32 = {gte: 1, lte: 500}];
+  // Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A
+  // name core doesn't know is passed over.
+  repeated string skip = 5 [(buf.validate.field).repeated = {max_items: 32, items: {string: {max_len: 64}}}];
+  // Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they
+  // gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
+  repeated string batch = 6 [(buf.validate.field).repeated = {max_items: 32, items: {string: {max_len: 64}}}];
+  // How long `batch` kinds gather: at most 30 seconds, 5 unless given.
+  optional google.protobuf.Duration batch_wait = 7 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 30}}];
+}
+
+message ListEventsResponse {
+  repeated Event events = 1;
+  // The cursor to follow on from: pass it back as `after`.
+  EventId next = 2;
+  // Too far behind to replay (or the log was pruned): reload what you show, then follow on from `next`.
+  bool gap = 3;
+  Linked linked = 4;
+}
