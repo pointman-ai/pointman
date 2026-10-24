@@ -15,6 +15,7 @@ from messageboard.typed import stream as T
 from pointman.v1 import stream_pb2 as S
 from tests.test_server import make_token
 from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
+from tests.test_v1 import general_id, new_thread
 
 FIXTURES = pathlib.Path(__file__).parent.parent / "proto" / "fixtures" / "stream"
 KINDS = {"hello", "welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event",
@@ -153,15 +154,13 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
         assert ws.receive_json() == {"t": "cancel", "id": rid}
         ws.send_text('{"t": "update", "kinds": [], "n": 1e400}')        # out of bounds: an error frame says so
         assert ws.receive_json()["t"] == "error"
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
+    general = general_id(c, james)
     with connect(c, james, APP) as (ws, welcome):
         assert welcome["app"] == "iPhone"
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-               headers=scene)
+        new_thread(c, scene, "Loft", "Too blue?", channel=general)
         assert events(ws, 1)[0]["type"] == "thread.created"
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[2]["body"]["handle"] == "james"
+        assert replies(ws, 1)[2]["body"]["me"]["handle"] == "james"
         ws.send_json({"t": "panes_held", "ids": []})
     lines = noted(k["typed"])
     sent = {(n["t"], n["op"]) for n in lines if n["way"] == "sent"}
