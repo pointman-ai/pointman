@@ -217,9 +217,9 @@ carry version 2's display blocks under its text, `stack`, `heading`, `text`, `st
 decision: an Ask block with a choice). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
 in the post, a chart's spec as `charts.validate_spec` takes it, an image an `asset_<id>` of the post's workspace or an https link, at most
 64 KB as JSON) and refuses the post saying where and why (`blocks[1].value: must be text or a number`). They're kept
-as the post's `blocks` with `blocks_version: 2`; extensions' answers stay at 1. The text stays required: it's what
-notifications, search, previews, older apps and agents read. get_thread and get_post show a text block as
-its words, any other as its family and compact JSON (typed/text.py).
+as the post's block rows after its words (types.md, TYPES-13). The text stays required: it's what
+notifications, search, previews and agents read. get_thread and get_post show a text block as its words, any
+other as its family and compact JSON (typed/text.py).
 
 | Block | Fields | Drawn as |
 |---|---|---|

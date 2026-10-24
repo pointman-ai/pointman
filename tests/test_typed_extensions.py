@@ -75,6 +75,9 @@ def test_installed_on_nodes_and_taken_out(catalogue):
     assert r.status_code == 404 and "studio" in r.text                  # no node there
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=james, json={"want": "soon"})
     assert r.status_code == 400 and "version range" in r.text
+    # "" is any version, the newest (@latest), as /v1's: not refused as empty (switchext, typesswitch, 20439 [20477])
+    r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"want": ""})
+    assert r.status_code == 200, r.text
     assert c.post(f"{NEXT}/extensions/nothere:install", headers=james, json={}).status_code == 404
     r = c.post(f"{NEXT}/extensions/sheep:uninstall", headers=scene, json={})
     assert r.status_code == 200 and r.json() == {"extension": {"value": "sheep"}, "scope": {}}, r.text

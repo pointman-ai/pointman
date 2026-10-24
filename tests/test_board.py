@@ -157,6 +157,15 @@ def test_files_are_only_posted_where_someone_asks(env):
     assert thread["thread"]["sync"]["path"] == "scene/work" and thread["thread"]["title"] == "Work in progress"
     synced = [m for m in thread["posts"] if m["attachments"]]
     assert len(synced) == 1 and synced[0]["attachment_count"] == 2 and synced[0]["kind"] == "sync"
+    from messageboard.server import db
+    from messageboard.typed import blockrows
+    conn = db.connect(env["data"] / "board.db")      # its rows follow the burst: its words now, and both files
+    try:
+        [words, files] = blockrows.read(conn, [synced[0]["id"]])[synced[0]["id"]]
+    finally:
+        conn.close()
+    assert words.text.markdown == synced[0]["body"] == "↻ 2 files updated in `scene/work`"
+    assert len(files.files.files) == 2
     # an unchanged file isn't posted again
     again = publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": a, "name": "b.png"}],
                     post={"sync_id": sync["id"]})

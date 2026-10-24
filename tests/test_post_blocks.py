@@ -1,12 +1,14 @@
 """Blocks in posts (James, thread 649 [16405]; post_blocks.py): an agent's post carries display blocks v2 under its
-text, checked whole and refused saying where and why; PostOut, events and get_thread carry them; and a reply to one
-post goes in that post's side thread when it says side, from an agent (create_post) as from people."""
+text, checked whole and refused saying where and why, kept as its block rows (TYPES-12); /next's posts and events and
+get_thread carry them; and a reply to one post goes in that post's side thread when it says side, from an agent
+(create_post) as from people."""
 
 import json
 
 from google.protobuf import json_format
 
-from messageboard.server import db, post_blocks, wake_prompts
+from messageboard.server import db, wake_prompts
+from messageboard.typed import blockrows
 from messageboard.typed.blocks import block_pb
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_replies import W, first, general, n, say, start
@@ -43,6 +45,24 @@ EVERY = REPORT + [
 ]
 
 
+def shown(env, post: str) -> list[dict]:
+    """A post's display blocks, as its rows keep them, in today's shape (blockrows.shown_today)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        r = conn.execute("SELECT id, body FROM messages WHERE id = ?", (int(post.split("_")[1]),)).fetchone()
+        return blockrows.shown_today(conn, [r])[r["id"]]
+    finally:
+        conn.close()
+
+
+def meta_of(env, mid: int) -> dict:
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return db.loads(conn.execute("SELECT meta FROM messages WHERE id = ?", (mid,)).fetchone()[0], {}) or {}
+    finally:
+        conn.close()
+
+
 def post(c, h, thr, text="Release 18 is out", **kw):
     return c.post(f"{W}/threads/{thr}/posts", json={"text": text, **kw}, headers=h)
 
@@ -60,35 +80,34 @@ def test_a_post_carries_every_display_block(env):
     r = post(c, scene, t["id"], blocks=EVERY)
     assert r.status_code == 201, r.text
     p = r.json()
-    assert p["blocks_version"] == post_blocks.VERSION == 2 and p["text"] == "Release 18 is out"
-    assert [b["id"] for b in p["blocks"]] == [b["id"] for b in EVERY]
-    assert p["blocks"][1]["children"][0] == EVERY[1]["children"][0] and p["blocks"][2] == EVERY[2]
-    chart = p["blocks"][3]["spec"]
-    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as board.post_chart's
-    assert p["kind"] == "message" and p["chart"] is None                                # older apps draw the text
-    # the thread's posts and the post itself say the same
-    got = c.get(f"{W}/posts/{p['id']}", headers=james).json()["post"]
-    assert got["blocks"] == p["blocks"] and got["blocks_version"] == 2
+    assert p["text"] == "Release 18 is out" and p["kind"] == "message" and "blocks" not in p   # /v1 has its words
+    drawn = shown(env, p["id"])                                    # its rows have the rest, each under its own id
+    assert [b["id"] for b in drawn] == [b["id"] for b in EVERY]
+    assert drawn[1]["children"][0] == EVERY[1]["children"][0] and drawn[2] == EVERY[2]
+    chart = drawn[3]["spec"]
+    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as post_chart's
+    assert not set(meta_of(env, n(p["id"]))) & {"blocks", "blocks_version", "chart"}   # none of it in meta
     # a thread can start with them too
     ch = general(c, james)
     r = c.post(f"{W}/channels/{ch}/threads", json={"title": "Nightly", "text": "All green", "blocks": REPORT[:2]},
                headers=scene)
     assert r.status_code == 201, r.text
-    root = c.get(f"{W}/posts/{first(r.json())}", headers=scene).json()["post"]
-    assert root["blocks_version"] == 2 and len(root["blocks"]) == 2
-    # a post without them is as before
+    assert [b["id"] for b in shown(env, first(r.json()))] == ["h", "row"]
+    # a post without them is its words alone
     plain = say(c, scene, t["id"], "no blocks")
-    assert plain["blocks"] is None and plain["blocks_version"] is None
+    assert shown(env, plain["id"]) == []
 
 
 def test_events_carry_them(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    begin = c.get(f"{W}/events", headers=james).json()["next"]
+    begin = c.get("/next/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
     p = post(c, scene, t["id"], blocks=REPORT).json()
-    items = c.get(f"{W}/events", params={"after": begin}, headers=james).json()["items"]
-    created = next(e for e in items if e["type"] == "post.created" and e["post"]["id"] == p["id"])
-    assert created["post"]["blocks"] == p["blocks"] and created["post"]["blocks_version"] == 2
+    events = c.get("/next/v1/workspaces/ws_1/events", params={"after": begin}, headers=james).json()["events"]
+    created = next(e["postCreated"]["post"] for e in events
+                   if "postCreated" in e and e["postCreated"]["post"]["id"]["value"] == p["id"])
+    assert [b.get("name") for b in created["blocks"]] == [None, "h", "row", "checks", "c"]   # words, then blocks
+    assert created["blocks"][1]["text"]["heading"]["level"] == 2
 
 
 def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
@@ -202,10 +221,8 @@ def test_pointman_post_sends_blocks_through_the_nodes_route(env):
     ch = channel_id(c, mac, "general")
     r = c.post(f"/v1/node/channels/{ch}/messages", json={"body": "Backups OK", "blocks": REPORT[:2]}, headers=mac)
     assert r.status_code == 200, r.text
-    conn = db.connect(env["data"] / "board.db")
-    meta = db.loads(conn.execute("SELECT meta FROM messages WHERE id = ?", (r.json()["id"],)).fetchone()[0], {})
-    conn.close()
-    assert meta["blocks_version"] == 2 and [b["id"] for b in meta["blocks"]] == ["h", "row"]
+    assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
+    assert not set(meta_of(env, r.json()["id"])) & {"blocks", "blocks_version"}
     r = c.post(f"/v1/node/channels/{ch}/messages", json={"body": "x", "blocks": [{"type": "nope", "id": "n"}]},
                headers=mac)
     assert r.status_code == 400 and r.json()["error"]["message"].startswith("blocks[0].type: no 'nope' block"), r.text

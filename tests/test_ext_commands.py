@@ -142,6 +142,18 @@ def claim_and_finish(env, kind, **patch):
     return job
 
 
+def answer(env, post: str) -> list[dict]:
+    """An extension's answer as its post's block rows keep it, in today's shape: not its words or how it's going."""
+    from messageboard.typed import blockrows
+
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        r = conn.execute("SELECT id, body FROM messages WHERE id = ?", (int(post.split("_")[1]),)).fetchone()
+        return blockrows.shown_today(conn, [r])[r["id"]]
+    finally:
+        conn.close()
+
+
 def test_the_menu_lists_it_where_its_installed(tally):
     c, james = tally["client"], tally["iphone"]
 
@@ -180,7 +192,7 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     r = post("/tally bump 3")
     assert r.status_code == 201, r.text
     p = r.json()
-    assert p["author"]["handle"] == "mac" and p["blocks_version"] == 1 and p["blocks"] is None
+    assert p["author"]["handle"] == "mac" and answer(tally, p["id"]) == []
     assert p["extension"]["status"] == "running" and p["extension"]["asked_by"] == "james"
     assert p["extension"]["machine"] == "studio" and p["extension"]["command"] == "tally.bump"
     assert p["mentions"] == []
@@ -202,11 +214,12 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     assert job["params"] == {"by": 3}
     got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
     assert got["text"] == "Counted 3. @james" and got["mentions"] == []           # updated, never a mention
-    assert [b["type"] for b in got["blocks"]] == ["text", "chart", "actions"]
-    assert got["blocks"][1]["spec"]["title"] == "Loss by step"
-    assert [b["title"] for b in got["blocks"][2]["buttons"]] == ["Again", "Reset"]
+    blocks = answer(tally, p["id"])                      # the post's block rows, after its words
+    assert [b["type"] for b in blocks] == ["text", "chart", "actions"]
+    assert blocks[1]["spec"]["title"] == "Loss by step"
+    assert [b["title"] for b in blocks[2]["buttons"]] == ["Again", "Reset"]
     assert got["extension"]["status"] == "done" and len(got["extension"]["problems"]) == 3
-    assert got["kind"] == "chart" and got["chart"]["title"] == "Loss by step"     # drawn as a chart before blocks
+    assert got["kind"] == "chart"                                                 # an answer with a chart
 
     # a tap runs its button's command as the person, on the same machine
     r = c.post(f"/v1/workspaces/ws_1/posts/{p['id']}/actions/1", headers=james)
@@ -217,7 +230,7 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     assert job["params"] == {}
     got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
     assert got["extension"]["status"] == "failed" and got["extension"]["error"] == "the counter is locked"
-    assert [b["type"] for b in got["blocks"]] == ["text", "chart", "actions"]       # what was there stays
+    assert [b["type"] for b in answer(tally, p["id"])] == ["text", "chart", "actions"]   # what was there stays
     assert c.post(f"/v1/workspaces/ws_1/posts/{p['id']}/actions/9", headers=james).status_code == 400
 
 

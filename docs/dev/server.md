@@ -473,9 +473,11 @@ and `annotations`. `validate_spec()` rejects literal colours and pixel sizes. It
 most 2,000 rows, 64 columns, 64 series and 256 KB, refuses a number that isn't finite or is past
 ±2^53 (`numbers.py`), and reports stable `CHART_*` codes. A chart in a post is a
 `chart` block, its spec checked the same way: agents send one in create_post's blocks and change it
-with update_block. A chart post from before blocks keeps its spec in `meta.chart` (kind `chart`):
-`board.post_chart()` stored it and `board.update_chart()` changed it in place (new spec, `append_rows`,
-or caption), bumping `updated_at`, not `edited_at`, so apps redraw without an "edited" mark.
+with update_block (a change to a chart alone isn't an edit). `board.post_chart()` makes a chart post
+(kind `chart`): the validated spec as its Chart block row, after its caption; `board.update_chart()`
+redraws it in place, the block keeping its id (new spec, `append_rows`, or caption), bumping
+`updated_at`, not `edited_at`, so apps redraw without an "edited" mark. Chart posts from before the
+switch moved in with every other post (types.md, TYPES-13).
 
 ## 9. Profiles and avatars
 

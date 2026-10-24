@@ -161,7 +161,7 @@ def CreateThread(req: cs.CreateThreadRequest, x: Call) -> cs.CreateThreadRespons
                    item=item_key(req.task) if req.HasField("task") else None)
     thread, linked = thread_out(x, v1_conv.post_thread(
         req.channel.value, body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p, x.c,
-        x.ctx, attachments=attachments, then=extras(x, req)))
+        x.ctx, attachments=attachments, rows=list(req.blocks), then=extras(x, req)))
     return cs.CreateThreadResponse(thread=thread, linked=linked)
 
 
@@ -335,7 +335,7 @@ def DeleteGithubWatch(req: cs.DeleteGithubWatchRequest, x: Call) -> cs.DeleteGit
 
 def UpdatePost(req: ps.UpdatePostRequest, x: Call) -> ps.UpdatePostResponse:
     """Its blocks replaced whole (blockrows.change): a block given with its id keeps it."""
-    blockrows.change(x, req.post.value, lambda _blocks, _placeholders: list(req.blocks))
+    blockrows.change(x, req.post.value, lambda _blocks: list(req.blocks))
     [post], _ = posts_pb(x.c, [v1_conv.get_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx).post])
     return ps.UpdatePostResponse(post=post, linked=convert.linked(x, post))
 

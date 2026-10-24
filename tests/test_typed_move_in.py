@@ -1,13 +1,18 @@
-"""Every /v1 post moves into block rows at the switch (TYPES-13, docs/dev/types.md; blockrows.move_in, move_all): a post
-of each kind made through /v1, moved in and read back through /next, keeps its words, files and blocks, and block_dict
-of each block is what /v1 had. A decision, question, permission request, secret request or /spawn card is drawn from
-its record when read, its id its row's through a change of state; it's core's, so a change may move it, never make,
-change or delete one (shipwright, 5918 [19928])."""
+"""Every post made before the switch moves into block rows at it (TYPES-12, TYPES-13, docs/dev/types.md;
+typed/movein.py): a post of each kind, put back as core kept it before the switch (no rows, its display blocks in
+messages.meta), moves in to the very blocks a post made now has, read back through /next, and its meta's display blocks
+go. A decision, question, permission request, secret request, /spawn card or extension answer is drawn from its record
+when read, its id its row's through a change of state; it's core's, so a change may move it, never make, change or
+delete one (shipwright, 5918 [19928]). The move-in is a deploy step that refuses to run while core is up."""
 
+import time
+
+from fastapi.testclient import TestClient
 from google.protobuf import json_format
 
 from messageboard.server import board, db, decisions, spawning
-from messageboard.typed import blockrows
+from messageboard.server.app import create_app
+from messageboard.typed import blockrows, movein
 from messageboard.typed.blocks import block_dict
 from pointman.v1 import blocks_pb2
 from tests.test_board import call, channel_id, env  # noqa: F401  (env: a fixture)
@@ -18,6 +23,7 @@ from tests.test_terminals import OPTIONS, core  # noqa: F401  (core: a fixture)
 from tests.test_terminals import ask as question
 from tests.test_typed_conversations import ok
 from tests.test_typed_permissions import ask as permission
+from tests.test_server import make_token
 from tests.test_v1 import png, upload
 
 NEXT = "/next/v1/workspaces/ws_1"
@@ -33,9 +39,75 @@ def move(data, *posts, dry_run=False):
     conn = connect(data)
     try:
         with db.transaction(conn):
-            return [blockrows.move_in(conn, int(p.split("_")[1]), dry_run) for p in posts]
+            return [movein.move_in(conn, int(p.split("_")[1]), dry_run) for p in posts]
     finally:
         conn.close()
+
+
+def before_the_switch(data, *posts) -> None:
+    """Posts as core kept them before the switch: no block rows, and their display blocks in meta (blocks with
+    blocks_version 2; an extension's answer's as version 1, its first chart as `chart` too; a chart post's `chart`)."""
+    conn = connect(data)
+    try:
+        with db.transaction(conn):
+            for post in posts:
+                mid = int(post.split("_")[1])
+                r = conn.execute("SELECT id, kind, body, meta FROM messages WHERE id = ?", (mid,)).fetchone()
+                shown = blockrows.shown_today(conn, [r])[mid]
+                meta = db.loads(r["meta"], {}) or {}
+                chart = next((d["spec"] for d in shown if d.get("type") == "chart"), None)
+                if meta.get("extension"):
+                    meta |= {"blocks": shown, "blocks_version": 1, **({"chart": chart} if chart else {})}
+                elif r["kind"] == "chart":
+                    meta["chart"] = chart
+                elif shown:
+                    meta |= {"blocks": shown, "blocks_version": 2}
+                conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+                conn.execute("DELETE FROM post_blocks WHERE message_id = ?", (mid,))
+    finally:
+        conn.close()
+
+
+def displayed(data, post) -> set[str]:
+    """Which of meta's display keys a post has."""
+    conn = connect(data)
+    try:
+        meta = conn.execute("SELECT meta FROM messages WHERE id = ?", (int(post.split("_")[1]),)).fetchone()[0]
+        return set(db.loads(meta, {}) or {}) & set(movein.DISPLAY)
+    finally:
+        conn.close()
+
+
+def unnamed(blocks) -> list[dict]:
+    """Blocks without their ids (a moved-in post's rows are new), as the API has them."""
+    def strip(b):
+        b = {k: v for k, v in b.items() if k != "id"}
+        if "layout" in b and "stack" in b["layout"]:
+            b["layout"] = {"stack": {**b["layout"]["stack"],
+                                     "children": [strip(k) for k in b["layout"]["stack"].get("children", [])]}}
+        return b
+    return [strip(b) for b in blocks]
+
+
+def made_then_moved(c, who, data, *posts) -> dict:
+    """Each post's blocks now, then as it was before the switch, then moved in: what moved, by post, after checking
+    the move gave back the same blocks, each a row, and dropped meta's display blocks."""
+    now = {p: got(c, who, p) for p in posts}
+    before_the_switch(data, *posts)
+    return made_then_moved_again(c, who, data, now, *posts)
+
+
+def made_then_moved_again(c, who, data, now: dict, *posts) -> dict:
+    """made_then_moved's move and checks, for posts already put back as before the switch, `now` their blocks."""
+    assert all(rows(data, p) == [] for p in posts)
+    moved = dict(zip(posts, move(data, *posts)))
+    assert move(data, *posts) == [None] * len(posts)          # a post that has rows is skipped
+    for p in posts:
+        after = got(c, who, p)
+        assert unnamed(after["blocks"]) == unnamed(now[p]["blocks"]), p
+        assert sorted(int(i.split("_")[1]) for i in ids(after)) == rows(data, p)   # each block a row, with its id
+        assert displayed(data, p) == set()
+    return moved
 
 
 def rows(data, post) -> list[int]:
@@ -120,52 +192,34 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
         return ok(c.post(f"{V1}/threads/{thr}/posts", headers=who, json=body), 201)["id"]
 
     words = post({"text": "Plain words for @scene, about MB-1."})
-    both = post({"text": "Two files", "files": [f["id"], g["id"]]})
-    conn = connect(data)   # one of them pinned to its version, as a shared file's is
-    conn.execute("UPDATE message_attachments SET version_id = ? WHERE message_id = ? AND position = 1",
-                 (int(g["latest"]["id"].split("_")[1]), int(both.split("_")[1])))
-    conn.close()
+    both = ok(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [   # one pinned
+        {"text": {"markdown": "Two files"}},
+        {"files": {"files": [{"file": {"value": f["id"]}},
+                             {"file": {"value": g["id"]}, "version": {"value": g["latest"]["id"]}}]}}]}),
+              201)["post"]["id"]["value"]
     alone = post({"files": [f["id"]]})
     blocks = post({"text": "Release 52 is live.", "blocks": display("asset_" + f["id"].split("_")[1])})
-    conn = connect(data)   # a chart post as core made one before the switch: kind chart, its spec in meta
+    conn = connect(data)   # a chart post as core makes one: kind chart, its chart a block row
     with db.transaction(conn):
         board.post_chart(conn, general, _member(data, "scene"), loss_spec(), text="Loss so far",
                          thread_id=int(thr.split("_")[1]))
     conn.close()
     chart = ok(c.get(f"{V1}/threads/{thr}/posts", headers=james))["items"][-1]["id"]
     posts = [words, both, alone, blocks, chart]
-    before = {p: v1(c, james, p) for p in posts}
-    assert before[chart]["kind"] == "chart"
+    assert v1(c, james, chart)["kind"] == "chart"
+    now = {p: got(c, james, p) for p in posts}
 
-    # a dry run writes nothing; the move does, once
+    # a dry run writes nothing; the move does, once, and gives back what a post made now has
+    before_the_switch(data, *posts)
+    assert displayed(data, blocks) == {"blocks", "blocks_version"} and displayed(data, chart) == {"chart"}
     assert [m.shape for m in move(data, *posts, dry_run=True)] == [
         "words", "words + files", "files", "words + display blocks", "words + chart"]
-    assert all(rows(data, p) == [] for p in posts)
-    moved = dict(zip(posts, move(data, *posts)))
-    assert move(data, *posts) == [None] * len(posts)          # a post that has rows is skipped
+    assert all(rows(data, p) == [] for p in posts) and displayed(data, chart) == {"chart"}
+    moved = made_then_moved_again(c, james, data, now, *posts)
     assert moved[blocks].kept_whole == [("blocks[9]", "image", "an image by its link")]
     assert [m.words_differ for m in moved.values()] == [False, False, False, True, False]   # its text block's words
-
-    for p in posts:
-        old, new = before[p], got(c, james, p)
-        assert sorted(int(i.split("_")[1]) for i in ids(new)) == rows(data, p)   # each block a row, with its id
-        assert got(c, james, p) == new                                          # the same on every read
-        assert v1(c, james, p) == old                                           # /v1 reads it as before
-        shown, files = ((new["blocks"][:-1], [new["blocks"][-1]["files"]["files"]]) if old["files"] else
-                        (new["blocks"], []))
-        today = as_today(data, {"blocks": shown})
-        # its words first, then its blocks, then its files
-        if old["text"]:
-            assert today[0] == {"type": "text", "markdown": old["text"]}
-            today = today[1:]
-        if old["kind"] == "chart":
-            assert today == [{"type": "chart", "spec": old["chart"]}]
-        else:
-            assert today == (old["blocks"] or [])
-        assert files == ([[{"file": {"value": x["id"]}, **({"version": {"value": x["version"]}} if p == both and
-                                                             x["id"] == g["id"] else {})} for x in old["files"]]]
-                         if old["files"] else [])
-    assert [x["version"] for x in before[both]["files"]][1] == g["latest"]["id"]
+    pinned = got(c, james, both)["blocks"][1]["files"]["files"]
+    assert pinned == [{"file": {"value": f["id"]}}, {"file": {"value": g["id"]}, "version": {"value": g["latest"]["id"]}}]
     custom = got(c, james, blocks)["blocks"][10]["custom"]
     assert custom["type"] == "image" and custom["value"]["value"]["file"] == "https://example.com/loft.png"
     # what its words name is found in its text block, which the move kept
@@ -178,7 +232,7 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Which way", "body": "@scene pick a way"}, headers=james).json()["id"]
-    # a decision as core kept one before the switch: the post's words, its record in meta (no rows)
+    # a decision as core makes one: the post's words, its record in meta, its Ask a row (decisions.attach)
     asked = ok(c.post(f"{V1}/threads/thr_{root}/posts", headers=scene, json={"text": "@james which way?"}), 201)["id"]
     conn = connect(data)
     with db.transaction(conn):
@@ -188,7 +242,8 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
     assert not err, text
     decision, secret = (p["id"] for p in ok(c.get(f"{V1}/threads/thr_{root}/posts", headers=james))["items"][-2:])
     before = {p: v1(c, james, p) for p in (decision, secret)}
-    assert [m.shape for m in move(data, decision, secret)] == ["words + decision", "words + secret request"]
+    moved = made_then_moved(c, james, data, decision, secret)
+    assert [m.shape for m in moved.values()] == ["words + decision", "words + secret request"]
 
     post = got(c, james, decision)
     assert len(rows(data, decision)) == 2 and [b.get("text", {}).get("markdown") for b in post["blocks"]] == [
@@ -262,23 +317,27 @@ def test_an_extensions_answer_moves_in_as_its_families(tally):  # noqa: F811
     claim_and_finish(tally, "tally.bump", status="done", result={"blocks": [{"type": "text", "markdown": "Just this"}]})
     before = {p: v1(c, james, p) for p in (answer, running, plain)}
     assert before[running]["extension"]["status"] == "running" and before[plain]["text"] == "Just this"
-    moved = dict(zip((answer, running, plain), move(data, answer, running, plain)))
-    assert [m.shape for m in moved.values()] == ["words + extension answer", "words + extension answer",
-                                                 "extension answer"]
+    moved = made_then_moved(c, james, data, answer, running, plain)
+    # (plain's answer was its words alone, so before the switch it's kept as those)
+    assert [m.shape for m in moved.values()] == ["words + extension answer"] * 3
     assert moved[answer].kept_whole == [("blocks[2]", "actions", "an extension's buttons run its commands, which "
                                                                   "no family holds (Input's buttons are a panel's)")]
     # its words (what agents read) first where its text blocks don't say them, then each block as /v1 had it, then
     # how its command is going, drawn from its record
     shown = got(c, james, answer)["blocks"]
-    assert as_today(data, {"blocks": shown[:-1]}) == [{"type": "text", "markdown": "Counted 3."},
-                                                      *before[answer]["blocks"]]
+    today = as_today(data, {"blocks": shown[:-1]})
+    assert [d["type"] for d in today] == ["text", "text", "chart", "actions"]
+    assert today[:2] == [{"type": "text", "markdown": "Counted 3."}, {"type": "text", "markdown": "**3** counted"}]
+    assert today[2]["spec"]["title"] == "Loss by step"
+    assert today[3] == {"type": "actions", "buttons": [{"title": "Again", "command": "tally.bump", "params": {"by": 1}}]}
     assert [b.WhichOneof("family") for b in blockrows.as_blocks(shown)] == [
         "text", "text", "chart", "custom", "extension_answer"]
     assert shown[-1]["extensionAnswer"]["state"] == "STATE_DONE" and shown[-1]["extensionAnswer"]["name"] == "Tally"
     assert as_today(data, {"blocks": got(c, james, running)["blocks"][:-1]}) == [
         {"type": "text", "markdown": before[running]["text"]}]
     assert got(c, james, running)["blocks"][-1]["extensionAnswer"]["state"] == "STATE_RUNNING"
-    assert as_today(data, {"blocks": got(c, james, plain)["blocks"][:-1]}) == before[plain]["blocks"]   # its words
+    assert as_today(data, {"blocks": got(c, james, plain)["blocks"][:-1]}) == [
+        {"type": "text", "markdown": "Just this"}]
     # a tap runs it again: the answer follows its job, keeping its id
     ok(c.post(f"{V1}/posts/{answer}/actions/0", headers=james))
     tapped = got(c, james, answer)["blocks"][-1]
@@ -301,7 +360,8 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
                 if p["permission"] and p["permission"]["id"] == asked["id"]["value"])
     before = {p: v1(c, james, p) for p in (made["post"], perm, spawn)}
     assert before[spawn]["kind"] == "spawn" and before[spawn]["spawn"]["status"] == "spawning"
-    assert [m.shape for m in move(data, made["post"], perm, spawn)] == ["question", "permission", "spawn"]
+    moved = made_then_moved(c, james, data, made["post"], perm, spawn)
+    assert [m.shape for m in moved.values()] == ["question", "permission", "spawn"]
     scene = f"mem_{_member(data, 'scene')}"
 
     q = got(c, james, made["post"])
@@ -354,24 +414,33 @@ def test_move_all_counts_then_moves_every_post_in_batches(env):  # noqa: F811
         {"text": {"markdown": "Made here"}}]}), 201)["post"]["id"]["value"]
     conn = connect(data)
     try:
+        old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 AND id <> ?",
+                                                     (int(made.split("_")[1]),))]
         total = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-        dry = blockrows.move_all(conn, batch=2)
+    finally:
+        conn.close()
+    before_the_switch(data, *old)            # every post but one made through /next, as core kept them before
+    conn = connect(data)
+    try:
+        dry = movein.move_all(conn, batch=2)
         assert conn.execute("SELECT COUNT(*) FROM post_blocks WHERE message_id <> ?",
                             (int(made.split("_")[1]),)).fetchone()[0] == 0     # a dry run writes nothing
         assert dry["posts"] == total and dry["skipped"] == {"deleted": 1, "has rows": 1} and dry["failed"] == []
         assert dry["moved"] == total - 2 and dry["shapes"]["words + display blocks"] == 1
         assert dry["kept_whole"] == [{"post": f"post_{_last_with(conn, 'Third')}", "where": "blocks[0]",
                                       "type": "image", "why": "an image by its link"}]
-        assert dry["families"]["custom"] == 1 and dry["kinds"]["message"] == dry["moved"] - dry["kinds"]["spawn"] \
-            - sum(n for k, n in dry["kinds"].items() if k not in ("message", "spawn"))
-        done = blockrows.move_all(conn, dry_run=False, batch=2)
+        assert dry["families"]["custom"] == 1 and dry["meta_dropped"] == 1
+        assert sum(dry["kinds"].values()) == dry["moved"]
+        done = movein.move_all(conn, dry_run=False, batch=2)
         assert {k: v for k, v in done.items()} == dry
-        again = blockrows.move_all(conn, dry_run=False, batch=2)
-        assert again["moved"] == 0 and again["skipped"] == {"deleted": 1, "has rows": total - 1}
+        again = movein.move_all(conn, dry_run=False, batch=2)
+        assert again["moved"] == again["meta_dropped"] == 0
+        assert again["skipped"] == {"deleted": 1, "has rows": total - 1}
     finally:
         conn.close()
     third = ok(c.get(f"{V1}/threads/{thr}/posts", headers=james))["items"][2]
-    assert as_today(data, got(c, james, third["id"])) == [{"type": "text", "markdown": "Third"}, *third["blocks"]]
+    assert as_today(data, got(c, james, third["id"])) == [{"type": "text", "markdown": "Third"}, web]
+    assert displayed(data, third["id"]) == set()
 
 
 def _last_with(conn, body) -> int:
@@ -393,3 +462,44 @@ def test_a_spawn_waiting_on_setup_and_a_tool_asking_to_run():
                                blocks_pb2.Ask().asker, {"james": 2})
     assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id.value == "q_4"
     assert (q.answer.choice, q.answer.text, q.answer.by.value) == (3, "No", "mem_2")
+
+
+def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypatch, capsys):
+    """The deploy step (python -m messageboard.typed.movein): refused while core is up, as its change feed's LISTEN
+    says it is; with core stopped, a dry run that counts and writes nothing, the move, and a rerun that moves none."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    url = db.postgres_url(tmp_path / "board.db")
+    table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
+    with TestClient(create_app(tmp_path)) as c:
+        james = make_token(tmp_path, "james", "member", "human")
+        general = channel_id(c, james, "general")
+        thr = ok(c.post(f"{V1}/channels/ch_{general}/threads", headers=james,
+                        json={"title": "Old", "text": "Old words"}), 201)["id"]
+        ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Counts", "blocks": [table]}), 201)
+        assert movein.main(["--db", url, "--dry-run"]) == 1
+        assert "core is up (it's listening to the change feed" in capsys.readouterr().err
+    conn = connect(tmp_path)
+    try:
+        old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 ORDER BY id")]
+        for _ in range(50):                  # core's feed connection closes as it stops
+            if not movein.listening(conn):
+                break
+            time.sleep(0.1)
+        assert movein.listening(conn) == []
+    finally:
+        conn.close()
+    before_the_switch(tmp_path, *old)
+    n = len(old)
+    assert movein.main(["--db", url, "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"Would move {n} of {n} posts; 0 failed; 1 posts' meta display blocks to drop."), out
+    assert all(rows(tmp_path, p) == [] for p in old) and displayed(tmp_path, old[-1]) == {"blocks", "blocks_version"}
+    report = tmp_path / "report.json"
+    assert movein.main(["--db", url, "--json", str(report)]) == 0
+    assert capsys.readouterr().out.startswith(f"Moved {n} of {n} posts; 0 failed; 1 posts' meta display blocks dropped.")
+    assert '"meta_dropped": 1' in report.read_text()
+    assert all(rows(tmp_path, p) for p in old) and displayed(tmp_path, old[-1]) == set()
+    assert movein.main(["--db", url]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"Moved 0 of {n} posts; 0 failed; 0 posts' meta display blocks dropped.") and \
+        f"skipped, has rows: {n}" in out
