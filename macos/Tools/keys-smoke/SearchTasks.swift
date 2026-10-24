@@ -12,7 +12,6 @@ import SwiftUI
 @MainActor func answerSearchTasks(_ api: API, sent: Locked<[String]>, older: Locked<Bool>) {
     let bodies = Locked<[String]>([])
     let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-    let task = #"{"id": "item_16", "ref": "AGC-16", "level": "task", "kind": "task", "title": "Node: one ClientSpec per client", "state": "In progress", "category": "active", "project": "AGC", "rank": "a", "ready": true, "revision": 2, "created_at": "2026-10-20T14:00:00Z", "updated_at": "2026-10-21T03:13:00Z", "post_count": 1}"#
     // SearchPosts and GetThread as the typed calls answer them (TYPES-11)
     let post = TypedJSON.post(1601, thread: 160, by: 9, "AGC-16 is in release 18, with AGC-21.", at: "2026-10-21T03:13:00Z")
     let linked: [String: Any] = [
@@ -23,10 +22,14 @@ import SwiftUI
                                  "createdAt": "2026-10-21T03:00:00Z", "replies": 1]
     let head = TypedJSON.data(["thread": thread, "linked": linked,
                                "posts": [TypedJSON.post(1600, thread: 160, by: 9, "Release 18 is out.", at: "2026-10-21T03:00:00Z"), post]])
-    let project = #"{"id": "item_1", "ref": "AGC", "level": "project", "kind": "project", "title": "Agent clients", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-20T14:00:00Z", "updated_at": "2026-10-20T14:00:00Z"}"#
+    // AGC-16's card and AGC, as GetTask and ListProjects answer them
+    let typedTask = TypedJSON.task(16, "Node: one ClientSpec per client", "In progress", "active", key: "AGC", kind: "task", revision: 2,
+                                   work: ["postCount": 1, "ready": true])
+    let card = TypedJSON.data(["task": typedTask, "linked": TypedJSON.linked(projects: [TypedJSON.projectSummary(1, key: "AGC", title: "Agent clients")])])
+    let projects = TypedJSON.data(["projects": [TypedJSON.project(1, key: "AGC", title: "Agent clients")]])
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/posts:search") {           // as core answers "AGC-16": that task alone
             var found: [String: Any] = ["posts": [post], "threads": [thread], "linked": linked]
@@ -34,13 +37,12 @@ import SwiftUI
             return (200, TypedJSON.data(found))
         }
         if method == "GET", path.contains("/threads/thr_160") { return (200, head) }
-        if method == "GET", path.contains("/items/item_16/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-        if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.contains("/items/AGC-16") || path.contains("/items/item_16") { return (200, Data(task.utf8)) }
-        if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
-        if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(task)]}"#.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
-        if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+        let bare = path.split(separator: "?").first.map(String.init) ?? path
+        if method == "GET", bare == TypedJSON.path("/tasks/AGC-16") || bare == TypedJSON.path("/tasks/task_16") { return (200, card) }
+        if method == "GET", bare == TypedJSON.path("/projects") { return (200, projects) }
+        if method == "GET", bare == TypedJSON.path("/tasks") { return (200, TypedJSON.data(["tasks": [typedTask]])) }
+        if method == "GET", path.contains("/follows") || ["/posts", "/moves", "/epics", "/sprints", "/milestones"].contains(where: {
+            bare == TypedJSON.path($0) }) { return (200, Data("{}".utf8)) }
         if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         if method == "POST" { return (204, Data()) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -91,9 +93,9 @@ import SwiftUI
     for _ in 0..<24 where !card() { await settle(0.25) }
     check("AGC-16 typed into search and Return opens that task's card over the thread once core answers, the keys in the results",
           nav.search == "AGC-16" && searched() && card() && nav.keysIn == .list, said())
-    for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: { $0.contains("/items/AGC-16") }) { await settle(0.25) }
-    check("the card is the task's, asked of core by its ref as a tapped ref asks", sent.withLock { $0 }.contains { $0.contains("/items/AGC-16") },
-          "asked \(sent.withLock { $0 }.filter { $0.contains("/items") })")
+    for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: { $0.contains("/tasks/AGC-16") }) { await settle(0.25) }
+    check("the card is the task's, asked of core by its ref as a tapped ref asks", sent.withLock { $0 }.contains { $0.contains("/tasks/AGC-16") },
+          "asked \(sent.withLock { $0 }.filter { $0.contains("/tasks") })")
     // Return again in the field, the same answer shown: the keys go to the results again, and the card on top isn't put
     // there twice
     await press("cmd+f", window: window)

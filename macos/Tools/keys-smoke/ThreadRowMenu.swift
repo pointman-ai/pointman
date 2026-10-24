@@ -25,7 +25,7 @@ enum ThreadMenuCore {
 
     static func answer(_ method: String, _ path: String, _ body: String) -> (Int, String) {
         if path.hasSuffix("/me") {
-            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+            return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if (method == "PATCH" && path.hasSuffix("/readState")) || path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:dismiss") {
             acts.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) }

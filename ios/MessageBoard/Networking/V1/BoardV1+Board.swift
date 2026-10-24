@@ -7,15 +7,6 @@ import OpenAPIRuntime
 // The conversation's calls are typed (TYPES-11): protobuf's JSON through `client`, given back as the apps' own models.
 
 extension BoardV1 {
-    typealias Thread = OldComponents.Schemas.ThreadOut
-    typealias Run = OldComponents.Schemas.RunOut
-    typealias Job = OldComponents.Schemas.JobOut
-    typealias Secret = OldComponents.Schemas.SecretOut
-    typealias MachineKey = OldComponents.Schemas.MachineKeyOut
-    typealias File = OldComponents.Schemas.FileOut
-    typealias Available = OldComponents.Schemas.AvailableOut
-    typealias PostInThread = OldComponents.Schemas.PostInThread
-    typealias Command = OldComponents.Schemas.CommandOut
 
     // MARK: channels and threads (typed: TYPES-11)
 
@@ -323,7 +314,8 @@ extension BoardV1 {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
-            return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
+            let around = V1Models.activities(got.activity)
+            return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked, activity: around) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -379,128 +371,158 @@ extension BoardV1 {
     }
 
     /// Who'd answer a mention now, those most recently in this thread or channel first.
-    func available(in ws: String, thread: String? = nil, channel: String? = nil) async throws -> [Available] {
-        switch try await old.listAvailable(path: .init(ws: ws), query: .init(thread: thread, channel: channel)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a thread or a channel.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    func available(in ws: String, thread: String? = nil, channel: String? = nil) async throws -> [MentionCandidate] {
+        try await Self.everyPage { after in
+            switch try await client.listAvailable(path: .init(workspace: ws),
+                                                  query: .init(thread: thread, channel: channel, after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.available ?? []).compactMap { V1Models.candidate($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     // MARK: agents' runs and machines' jobs
 
-    func runs(in ws: String, active: Bool? = nil, channel: String? = nil, limit: Int = 30) async throws -> [Run] {
-        switch try await old.listRuns(path: .init(ws: ws), query: .init(active: active, channel: channel, limit: limit)) {
-        case .ok(let ok): return try ok.body.json.items
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read that.")
+    /// The newest runs (`limit` of them), only those going on (`active`), or a channel's.
+    func runs(in ws: String, active: Bool? = nil, channel: String? = nil, limit: Int = 30) async throws -> [AgentRun] {
+        let query = Operations.ListRuns.Input.Query(active: active, channel: channel, limit: Int32(limit))
+        switch try await client.listRuns(path: .init(workspace: ws), query: query) {
+        case .ok(let ok):
+            let got = try ok.body.json, linked = Linked(got.linked)
+            return (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func stop(_ run: String, in ws: String) async throws -> Run {
-        switch try await old.stopRun(path: .init(run: run, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a run's id.")
+    func stop(_ run: String, in ws: String) async throws -> AgentRun {
+        switch try await client.stopRun(path: .init(workspace: ws, run: run), body: .json(.init(run: .init(run)))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.run.flatMap { V1Models.run($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// What a run has been doing, oldest first: each change in its activity, with when.
-    func runActivity(_ run: String, in ws: String) async throws -> [OldComponents.Schemas.RunActivityOut] {
-        switch try await old.runActivity(path: .init(run: run, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a run's id.")
+    func runActivity(_ run: String, in ws: String) async throws -> [RunStep] {
+        try await Self.everyPage { after in
+            switch try await client.listRunActivity(path: .init(workspace: ws, run: run), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json
+                let steps = (got.activity ?? []).compactMap { a -> RunStep? in
+                    guard let at = BoardV1.seconds(a.at) else { return nil }
+                    return RunStep(at: at, activity: a.activity ?? "", steps: a.steps.map(Int.init))
+                }
+                return (steps, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        }
+    }
+
+    /// The newest jobs, `status`'s only (`queued`, `running`…; `open` is queued or running).
+    func jobs(in ws: String, status: String? = nil, limit: Int = 100) async throws -> [ReviewRequest] {
+        let query = Operations.ListJobs.Input.Query(open: status == "open" ? true : nil,
+                                                    state: status.flatMap { $0 == "open" ? nil : BoardV1.enumValue($0, "STATE_") },
+                                                    limit: Int32(limit))
+        switch try await client.listJobs(path: .init(workspace: ws), query: query) {
+        case .ok(let ok):
+            let got = try ok.body.json, linked = Linked(got.linked)
+            return (got.jobs ?? []).compactMap { V1Models.job($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func jobs(in ws: String, status: String? = nil, limit: Int = 100) async throws -> [Job] {
-        switch try await old.listJobs(path: .init(ws: ws), query: .init(status: status, limit: limit)) {
-        case .ok(let ok): return try ok.body.json.items
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read that.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Asks a machine for work (a render, a still, an extension's command).
+    /// Asks a machine for work (a render, a still, an extension's command). `key` makes a retry the same job.
     func newJob(_ kind: String, params: [String: JSONValue], machine: String? = nil, in ws: String,
-                key: String = UUID().uuidString) async throws -> Job {
+                key: String = UUID().uuidString) async throws -> ReviewRequest {
         // the params' keys go as /api sent them: snake case ("channel_id")
         let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: API.encoder.encode(params))
-        let body = OldComponents.Schemas.NewJob(kind: kind, machine: machine,
-                                             params: params.isEmpty ? nil : .init(additionalProperties: container))
-        switch try await old.newJob(path: .init(ws: ws), headers: .init(idempotencyKey: key), body: .json(body)) {
-        case .created(let created): return try created.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that job.")
+        let job = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: container)
+        switch try await client.createJob(path: .init(workspace: ws), body: .json(.init(job: job, requestId: key))) {
+        case .created(let created):
+            let got = try created.body.json
+            return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func cancel(_ job: String, in ws: String) async throws -> Job {
-        switch try await old.cancelJob(path: .init(job: job, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a job's id.")
+    func cancel(_ job: String, in ws: String) async throws -> ReviewRequest {
+        switch try await client.cancelJob(path: .init(workspace: ws, job: job), body: .json(.init(job: .init(job)))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     // MARK: secrets and machines' keys
 
-    func secrets(in ws: String) async throws -> [Secret] {
-        switch try await old.listSecrets(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    func secrets(in ws: String) async throws -> [VaultItem] {
+        try await Self.everyPage { after in
+            switch try await client.listSecrets(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.secrets ?? []).compactMap { V1Models.secret($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// One secret with its versions and every use (never its value).
-    func secret(_ name: String, in ws: String) async throws -> Secret {
-        switch try await old.getSecret(path: .init(name: name, ws: ws), query: .init(log: 200)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a secret's name.")
+    func secret(_ name: String, in ws: String) async throws -> VaultItem {
+        switch try await client.getSecret(path: .init(workspace: ws, secret: name), query: .init(logLimit: 200)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.secret.flatMap { V1Models.secret($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Revokes a secret everywhere; gives the machines it was saved on.
     func revoke(_ name: String, in ws: String) async throws -> [String] {
-        switch try await old.revokeSecret(path: .init(name: name, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a secret's name.")
+        switch try await client.revokeSecret(path: .init(workspace: ws, secret: name), body: .json(.init(secret: name))) {
+        case .ok(let ok): return try ok.body.json.saved ?? []
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func removeAccess(to name: String, from handle: String, in ws: String) async throws -> Secret {
-        switch try await old.removeAccess(path: .init(name: name, handle: handle, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't find that.")
+    func removeAccess(to name: String, from handle: String, in ws: String) async throws -> VaultItem {
+        let body = Components.Schemas.UpdateSecretRequest(accessRemove: [.init(handle: handle)], secret: name)
+        switch try await client.updateSecret(path: .init(workspace: ws, secret: name), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.secret.flatMap { V1Models.secret($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func machineKeys(in ws: String) async throws -> [MachineKey] {
-        switch try await old.listMachines(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await Self.everyPage { after in
+            switch try await client.listMachines(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.machines ?? []).compactMap { V1Models.machineKey($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// Approves a machine's key, by the fingerprint the person compared.
     func approve(_ machine: String, fingerprint: String, in ws: String) async throws -> MachineKey {
-        switch try await old.approveMachine(path: .init(machine: machine, ws: ws), body: .json(.init(fingerprint: fingerprint))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that fingerprint.")
+        let body = Components.Schemas.ApproveMachineRequest(fingerprint: fingerprint, machine: .init(machine))
+        switch try await client.approveMachine(path: .init(workspace: ws, machine: machine), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.machine.flatMap { V1Models.machineKey($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func reject(_ machine: String, in ws: String) async throws {
-        switch try await old.rejectMachine(path: .init(machine: machine, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a machine.")
+        switch try await client.rejectMachine(path: .init(workspace: ws, machine: machine), body: .json(.init(machine: .init(machine)))) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -575,13 +597,25 @@ extension BoardV1 {
         }
     }
 
-    /// The posts a file is on that you can see, newest first, each with its thread.
-    // TYPES-11: on /v1: ListFilePosts answers each post without `linked`, so its author and files would be missing
-    func filePosts(_ file: String, in ws: String) async throws -> [PostInThread] {
-        switch try await old.filePosts(path: .init(file: file, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a file's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    /// The posts a file is on that you can see, newest first, each a thread's first titled by it and with its channel's
+    /// name.
+    func filePosts(_ file: String, in ws: String) async throws -> [Message] {
+        try await Self.everyPage { after in
+            switch try await client.listFilePosts(path: .init(workspace: ws, file: file), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let page = try ok.body.json, found = page.filePosts ?? []
+                // each post's thread as the page gives it, beside what it links
+                let linked = Linked(merging: [page.linked ?? .init(), .init(threads: found.compactMap(\.thread))])
+                let posts = found.compactMap { f -> Message? in
+                    guard var m = f.post.flatMap({ V1Models.message($0, activity: nil, linked: linked, title: f.thread?.title) }) else {
+                        return nil
+                    }
+                    m.channelTitle = Directory.shared.channel(m.channelId)?.title
+                    return m
+                }
+                return (posts, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
@@ -643,18 +677,19 @@ extension BoardV1 {
     // MARK: people, posts, reading
 
     /// People and agents in the workspace, people first: role, picture, description, here now or not.
-    func members(in ws: String) async throws -> [Components.Schemas.Member] {
-        var out: [Components.Schemas.Member] = [], after: String?
+    func members(in ws: String) async throws -> (members: [Components.Schemas.Member], linked: Linked) {
+        var out: [Components.Schemas.Member] = [], linked: [Components.Schemas.Linked] = [], after: String?
         repeat {
             switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.members ?? []
+                if let l = page.linked { linked.append(l) }
                 after = page.page?.next
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         } while after != nil && out.count < 5000
-        return out
+        return (out, Linked(merging: linked))
     }
 
     /// Someone's profile and their posts you can see, newest first, a page at a time.
@@ -696,18 +731,20 @@ extension BoardV1 {
 
     /// The workspace's agents (not their sessions) and their settings: whether a node wakes each.
     func agents(in ws: String) async throws -> [Agent] {
-        switch try await old.listAgents(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await Self.everyPage { after in
+            switch try await client.listAgents(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.agents ?? []).compactMap { Agent($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// What typing "/" in a composer offers: each command and its arguments' choices now.
-    func commands(in ws: String) async throws -> [Command] {
-        switch try await old.listCommands(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+    func commands(in ws: String) async throws -> [BoardCommand] {
+        switch try await client.listCommands(path: .init(workspace: ws)) {
+        case .ok(let ok): return (try ok.body.json.commands ?? []).compactMap(V1Models.command)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -716,32 +753,58 @@ extension BoardV1 {
     /// its answer, in markdown, for you only (it can hold a new token or a pairing link). `thread`: the one it's
     /// typed in, where one that acts in a thread (/secrets allow) posts its note.
     func runCommand(_ text: String, thread: Int? = nil, in ws: String) async throws -> String {
-        let body = OldComponents.Schemas.CommandRun(text: text, thread: thread.map { .init(value2: "thr_\($0)") })
-        switch try await old.runCommand(path: .init(ws: ws), body: .json(body)) {
-        case .ok(let ok): return try ok.body.json.reply
-        case .unprocessableContent: throw Failure.invalid("That isn't a command.")
+        let (command, args) = Self.command(text)
+        let body = Components.Schemas.RunCommandRequest(args: args.isEmpty ? nil : args, command: command,
+                                                        thread: thread.map { .init($0) })
+        switch try await client.runCommand(path: .init(workspace: ws, command: command), body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.reply ?? ""
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// "/secrets allow GH_TOKEN @scene" as its command and the rest: ("secrets", "allow GH_TOKEN @scene").
+    static func command(_ text: String) -> (command: String, args: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = (t.hasPrefix("/") ? t.dropFirst() : t[...]).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        return (words.first.map(String.init) ?? "", words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : "")
     }
 
     // MARK: core and integrations
 
     /// Core's version, where it keeps files and its database, and this workspace's counts.
-    func status(in ws: String) async throws -> OldComponents.Schemas.StatusOut {
-        switch try await old.status(path: .init(ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+    func status(in ws: String) async throws -> Components.Schemas.WorkspaceStatus {
+        switch try await client.getWorkspaceStatus(path: .init(workspace: ws)) {
+        case .ok(let ok): return try ok.body.json.workspaceStatus.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node
-    /// it's on (thread 10562 [10785]): core seals the token to each, and to a node that joins later. Core waits
-    /// up to 20 s for the link, so call it on `BoardV1.following(_:)`.
-    func signIn(_ ext: String, in ws: String) async throws -> OldComponents.Schemas.ExtensionSignInOut {
-        switch try await old.startSignIn(path: .init(ext: ext, ws: ws), body: .json(.init(nodes: .init(value1: .all)))) {
-        case .created(let made): return try made.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that machine.")
+    /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node it's
+    /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
+    /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on
+    /// `BoardV1.following(_:)`.
+    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
+                in ws: String) async throws -> ExtensionSignIn.State {
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
+        switch try await client.createSignIn(path: .init(workspace: ws), body: .json(body)) {
+        case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A sign-in as it is now.
+    func signInState(_ id: String, in ws: String) async throws -> ExtensionSignIn.State {
+        switch try await client.getSignIn(path: .init(workspace: ws, signIn: id)) {
+        case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The code the sign-in's page showed, for the node to finish with.
+    func answerSignIn(_ id: String, code: String, in ws: String) async throws -> ExtensionSignIn.State {
+        let body = Components.Schemas.AnswerSignInRequest(code: code, signIn: .init(id))
+        switch try await client.answerSignIn(path: .init(workspace: ws, signIn: id), body: .json(body)) {
+        case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

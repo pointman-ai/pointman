@@ -26,7 +26,7 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     say = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
     if meth == "initialize":
-        say({"protocol": 1})
+        say({"protocol": "PROTOCOL_TYPED"})
     elif meth == "command.start":
         say({})
         sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "done",
@@ -187,7 +187,7 @@ async fn serve(
 }
 
 fn python() -> &'static str {
-    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")

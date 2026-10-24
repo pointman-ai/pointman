@@ -164,12 +164,13 @@ final class WireTests: XCTestCase {
         XCTAssertFalse(Wire.repeatable(req("PATCH")))
         XCTAssertTrue(Wire.repeatable(req("POST", key: true)), "core answers a key's repeat with its first answer")
         XCTAssertTrue(Wire.repeatable(req("POST"), safe: true))
-        for op in ["answerDecision", "settleDecision", "approve", "deny", "approvePermission", "declinePermission",
-                   "readThread", "readChannel", "inboxSeen", "followDone", "doneNeedsYou"] {
+        for op in ["answerDecision", "settleDecision", "approveApproval", "denyApproval", "approvePermission", "declinePermission",
+                   "updateThreadReadState", "updateChannelReadState", "updateInboxReadState", "acknowledgeNeedRecord",
+                   "dismissNeedRecord", "completeFollow", "clearNeedsYou"] {
             XCTAssertTrue(BoardV1.repeatable.contains(op), op)
         }
-        for op in ["reply", "newThread", "newJob", "newFile", "newChannel", "runCommand", "tapAction", "openPane", "openTerminal",
-                   "addFollow", "editPost", "makeSecret", "pair"] {
+        for op in ["createPost", "createThread", "createJob", "createFile", "createChannel", "runCommand", "tapAction", "createTerminal",
+                   "createFollow", "updatePost", "createSecretVersion", "createPairing"] {
             XCTAssertFalse(BoardV1.repeatable.contains(op), op)
         }
     }

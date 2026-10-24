@@ -116,16 +116,10 @@ final class RenderTests: XCTestCase {
     /// A machine with what its agents use under it (resources.md §1; thread 6216 [8553]).
     func testRenderMachineUsage() throws {
         let json = """
-        [{"id": "n1", "name": "mac-m4", "machine": "mac-m4", "online": true, "via": "stream", "version": "c6a038e", "usage": [
-           {"who": "loupe", "agent": true, "ram_mb": 2150.4, "procs": 14,
-            "top": [["node", 820.0], ["xcodebuild", 310.2], ["claude", 290.0]], "scratch_mb": 4300.0, "scratch_partial": true},
-           {"who": "shipwright", "agent": true, "ram_mb": 1210.0, "procs": 9, "top": [["cargo", 600.0], ["claude", 310.0]], "scratch_mb": 820.0},
-           {"who": "spark-voice", "agent": true, "ram_mb": 640.0, "procs": 6, "top": [["claude", 300.0], ["node", 210.0]]},
-           {"who": "fix the flaky tests", "agent": false, "ram_mb": 120.0, "procs": 1, "top": [["claude", 120.0]]},
-           {"who": "todaycore", "agent": true, "ram_mb": 95.0, "procs": 2, "top": [["claude", 90.0]]},
-           {"who": "nodemove", "agent": true, "ram_mb": 60.0, "procs": 1, "top": [["claude", 60.0]]}]}]
+        {"nodes": [
+          {"id": {"value": "n1"}, "name": "mac-m4", "machine": {"value": "mac-m4"}, "version": "c6a038e", "online": true, "via": "VIA_STREAM", "usage": [{"who": "loupe", "agent": true, "ramMb": 2150.4, "procs": 14, "top": [{"name": "node", "mb": 820.0}, {"name": "xcodebuild", "mb": 310.2}, {"name": "claude", "mb": 290.0}], "scratchMb": 4300.0, "scratchPartial": true}, {"who": "shipwright", "agent": true, "ramMb": 1210.0, "procs": 9, "top": [{"name": "cargo", "mb": 600.0}, {"name": "claude", "mb": 310.0}], "scratchMb": 820.0}, {"who": "spark-voice", "agent": true, "ramMb": 640.0, "procs": 6, "top": [{"name": "claude", "mb": 300.0}, {"name": "node", "mb": 210.0}]}, {"who": "fix the flaky tests", "ramMb": 120.0, "procs": 1, "top": [{"name": "claude", "mb": 120.0}]}, {"who": "todaycore", "agent": true, "ramMb": 95.0, "procs": 2, "top": [{"name": "claude", "mb": 90.0}]}, {"who": "nodemove", "agent": true, "ramMb": 60.0, "procs": 1, "top": [{"name": "claude", "mb": 60.0}]}]}]}
         """
-        let listed = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let listed = (try BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let machine = try XCTUnwrap(Nodes.machines(status: nil, nodes: listed).first)
         try render("machine-usage", VStack(alignment: .leading, spacing: 8) {
             MachineNodesRow(machine: machine)

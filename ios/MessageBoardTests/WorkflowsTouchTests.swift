@@ -149,7 +149,7 @@ final class WorkflowsRenderTests: XCTestCase {
     nonisolated private static func answer(_ method: String, _ path: String, schema: String) -> (Int, Data) {
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
         if path.hasSuffix("/me") {
-            return ok(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+            return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if path.hasSuffix("/workflows") {
             return ok(#"{"workflows": ["# + [row("canary", "Canary token used", "canary", ago: 6 * 3600),

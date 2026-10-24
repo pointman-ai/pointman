@@ -52,6 +52,7 @@ use tracing::{debug, info, warn};
 use crate::claude;
 use crate::clientspec::McpVia;
 use crate::config;
+use crate::extensions::wire::{self, AgentSessionOnMachine, AgentsJoinResponse};
 use crate::jobs::{self, Outcome};
 use crate::proto::Command;
 use crate::sessions::{self, Sessions, State};
@@ -1376,7 +1377,7 @@ impl Waker {
     /// `$CLAUDE_CODE_SESSION_ID`), its latest run's thread and the folder that run started in (EXT-23). Client, thread
     /// and folder are null for one not woken since the node began keeping them. Which of them an extension acts
     /// for is its own setting, never the node's (patchbay, thread 6914 [15598]).
-    pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<Value> {
+    pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<AgentSessionOnMachine> {
         let mut here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
         // a resident whose token is the project's own (~/.claude.json), with no file here: shipwright on mac-m4, which
         // Spacesheep never listened for (EXT-72; talkext, thread 6914 [19482])
@@ -1389,13 +1390,14 @@ impl Waker {
             .filter_map(|handle| {
                 let session_id = known.get(handle)?;
                 let last = latest.get(handle);
-                Some(json!({
-                    "handle": handle,
-                    "client": last.map(|l| l.client.as_str()),
-                    "session_id": session_id,
-                    "thread_id": last.map(|l| l.thread).filter(|t| *t != 0),
-                    "folder": last.map(|l| l.folder.as_str()).filter(|f| !f.is_empty()),
-                }))
+                Some(AgentSessionOnMachine {
+                    handle: wire::member(handle).into(),
+                    client: last.map(|l| l.client.clone()),
+                    session_id: session_id.clone(),
+                    thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
+                    folder: last.map(|l| l.folder.clone()).filter(|f| !f.is_empty()),
+                    ..Default::default()
+                })
             })
             .collect()
     }
@@ -1540,7 +1542,7 @@ impl Waker {
     /// /v1/node/agents/{handle}/live`, which checks the pane is an open call here, that its person can see the
     /// thread, and that no run is going), answering what a wake carries, and its session starts as a run's: its
     /// own session resumed, given no first message, its words streaming to `out`. `{live, voice, voice_speed}`.
-    pub async fn join_live(&self, j: LiveJoin, out: crate::runs::LiveOut) -> Result<Value, String> {
+    pub async fn join_live(&self, j: LiveJoin, out: crate::runs::LiveOut) -> Result<AgentsJoinResponse, String> {
         let handle = j.agent.trim_start_matches('@').to_lowercase();
         if !sessions::valid_handle(&handle) {
             return Err(format!("{:?} isn't an agent's handle", j.agent));
@@ -1555,11 +1557,12 @@ impl Waker {
             return Err(format!("@{handle} has run {run} going: it can join once that ends"));
         }
         let answer = self.live_run(&handle, &j.pane, j.thread).await?;
-        let (voice, voice_speed) = (answer["voice"].clone(), answer["voice_speed"].clone());
+        let voice = answer["voice"].as_str().filter(|v| !v.is_empty()).map(str::to_string);
+        let voice_speed = answer["voice_speed"].as_f64();
         let wake = parse_live(&answer)?;
         let run_id = wake.run_id;
         match self.start_live(wake, &j, out).await {
-            Ok(()) => Ok(json!({"live": run_id, "voice": voice, "voice_speed": voice_speed})),
+            Ok(()) => Ok(AgentsJoinResponse { live: wire::run_id(run_id).into(), voice, voice_speed, ..Default::default() }),
             Err(why) => {
                 self.finish_run(run_id, "failed", Some(why.clone()));
                 Err(why)
@@ -2868,7 +2871,11 @@ impl Waker {
 
 /// The voice extension's live sessions, through the waker (VOICE-6).
 impl crate::extensions::LiveCalls for Waker {
-    fn join(&self, j: LiveJoin, out: crate::runs::LiveOut) -> crate::extensions::BoxFuture<'_, Result<Value, String>> {
+    fn join(
+        &self,
+        j: LiveJoin,
+        out: crate::runs::LiveOut,
+    ) -> crate::extensions::BoxFuture<'_, Result<AgentsJoinResponse, String>> {
         Box::pin(self.join_live(j, out))
     }
 

@@ -123,12 +123,14 @@ class ListFilePostsRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListFilePostsResponse(_message.Message):
-    __slots__ = ("file_posts", "page")
+    __slots__ = ("file_posts", "page", "linked")
     FILE_POSTS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
     file_posts: _containers.RepeatedCompositeFieldContainer[_files_pb2.FilePost]
     page: _common_pb2.PageInfo
-    def __init__(self, file_posts: _Optional[_Iterable[_Union[_files_pb2.FilePost, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+    linked: _common_pb2.Linked
+    def __init__(self, file_posts: _Optional[_Iterable[_Union[_files_pb2.FilePost, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class CreateUploadRequest(_message.Message):
     __slots__ = ("workspace", "sha256", "size", "mime")

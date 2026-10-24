@@ -46,7 +46,7 @@ import SwiftUI
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/channels/ch_3/mentions") {           // core's list of them (MB-611)
             return (200, json(["unreadMentions": [["post": ["value": "post_1601"], "thread": ["value": "thr_160"]],

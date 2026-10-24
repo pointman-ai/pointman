@@ -97,7 +97,7 @@ struct McpServerListRow: View {
     private func remove() async {
         guard let api = model.api else { return }
         do {
-            try await api.removeExtension(server.name)
+            try await api.removeMcpServer(server.name)
             problem = nil
             model.notice = "Removed \(server.name): its agents drop it once they're idle"
         } catch {
@@ -708,15 +708,15 @@ struct McpServerForm: View {
         problem = nil
         defer { saving = false }
         do {
-            let saved = try await api.putMcpServer(draft.name, draft.body)
+            let saved = try await api.saveMcpServer(draft, adding: adding)
             let grants = draft.grants(from: original)
-            for handle in grants.add { try await api.grant(saved.id, to: handle) }
-            for handle in grants.remove { try await api.revoke(saved.id, from: handle) }
+            for handle in grants.add { try await api.grant(saved.name, to: handle) }
+            for handle in grants.remove { try await api.revoke(saved.name, from: handle) }
             await model.refreshExtensions()
-            let server = model.mcpServers.first { $0.name == saved.id } ?? McpServer(saved)
+            let server = model.mcpServers.first { $0.name == saved.name } ?? saved
             model.notice = adding
-                ? "Added \(saved.id)" + (draft.auth == .oauth ? ": sign in to it from the list" : "")
-                : "Saved \(saved.id): its agents pick it up once they're idle"
+                ? "Added \(saved.name)" + (draft.auth == .oauth ? ": sign in to it from the list" : "")
+                : "Saved \(saved.name): its agents pick it up once they're idle"
             close(server)
         } catch {
             problem = LoadFailure(error).message
@@ -734,7 +734,7 @@ struct McpServerForm: View {
     private func remove() async {
         guard let original, let api = model.api else { return }
         do {
-            try await api.removeExtension(original.name)
+            try await api.removeMcpServer(original.name)
             model.notice = "Removed \(original.name): its agents drop it once they're idle"
             await model.refreshExtensions()
             close(nil)

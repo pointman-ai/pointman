@@ -41,6 +41,7 @@ use tokio_tungstenite::tungstenite::Bytes;
 use tracing::{debug, info, warn};
 
 use crate::direct::{self, Conn, Heard, Latest, Ordered, Proto, Wire};
+use crate::extensions::wire::{self, pane_audio_request, PaneAudioRequest, PaneFrameRequest, PaneInput, PaneMicRequest};
 use crate::terminals::{nonce, TO_APP};
 
 /// The most a frame may be on the wire, nonce and tag included (the extension's bigger ones are dropped).
@@ -107,13 +108,13 @@ pub enum Event {
     Viewers(usize),
     /// The app's view changed (`{kind: "hint", max_fps, max_width}`), or whether any path wants sound did
     /// (`{kind: "hint", audio}`), for the extension's `pane.input`.
-    Hint(Value),
+    Hint(PaneInput),
     /// Where the node can be reached now (iroh came up, or its relay changed), for `pane_ctl direct`.
     Reach(Value),
-    /// A call's mic, the next packet in order: `{seq, captured_ms, opus}`, for the extension's `pane.mic`.
-    Mic(Value),
+    /// A call's mic, the next packet in order, for the extension's `pane.mic`.
+    Mic(PaneMicRequest),
     /// A call's control from its app (`{kind: "mute" | "hand", …}`), under the app's seq, for `pane.input`.
-    Control(u64, Value),
+    Control(u64, PaneInput),
 }
 
 /// A pane the node's direct paths reach (a video pane, a call pane): told where the node can be reached once
@@ -176,9 +177,9 @@ pub struct Video {
     events: mpsc::UnboundedSender<Event>,
     closed: watch::Sender<bool>,
     /// The extension's frames: the newest not yet sent.
-    pub frames: Arc<Latest<Value>>,
+    pub frames: Arc<Latest<PaneFrameRequest>>,
     /// The extension's sound, in order, not yet sealed.
-    pub sound: Arc<Ordered<Value>>,
+    pub sound: Arc<Ordered<PaneAudioRequest>>,
     /// Its `video` has `audio`: only then is sound taken.
     has_sound: std::sync::atomic::AtomicBool,
 }
@@ -232,8 +233,8 @@ impl Video {
 
     /// Sound from the extension, held in order until the pane's task seals it ([`Video::send_sound`]): the
     /// oldest goes past a couple of seconds of it.
-    pub fn take_sound(&self, p: Value) {
-        let at = p["captured_ms"].as_u64().unwrap_or(0);
+    pub fn take_sound(&self, p: PaneAudioRequest) {
+        let at = u64::try_from(p.captured_ms).unwrap_or(0);
         self.sound.push(at, p, SOUND_IN_KEPT_MS, SOUND_IN_MOST);
     }
 
@@ -242,25 +243,23 @@ impl Video {
         self.paths.lock().unwrap().sound_dropped
     }
 
-    /// The extension's `pane.audio {captured_ms, aac}` (`aac` base64, whole ADTS frames, at most [`MAX_AAC`]),
-    /// sealed as the next sound seq and queued, in order, on every path that wants sound. Its seq, or None when
-    /// no path wants it (it goes nowhere, and spends no seq).
-    pub fn send_sound(&self, p: &Value) -> Result<Option<u64>, Dropped> {
+    /// The extension's `pane.audio {captured_ms, aac}` (whole ADTS frames, at most [`MAX_AAC`]), sealed as the next
+    /// sound seq and queued, in order, on every path that wants sound. Its seq, or None when no path wants it (it
+    /// goes nowhere, and spends no seq).
+    pub fn send_sound(&self, p: &PaneAudioRequest) -> Result<Option<u64>, Dropped> {
         if !self.has_sound.load(Ordering::Relaxed) {
             return Err(Dropped::Bad("its pane.open answer gave the video no audio".into()));
         }
-        let b64 = p["aac"].as_str().ok_or_else(|| Dropped::Bad("it has no aac".into()))?;
-        if b64.len() / 4 * 3 > MAX_AAC + 3 {
+        let Some(pane_audio_request::Sound::Aac(aac)) = &p.sound else {
+            return Err(Dropped::Bad("it has no aac".into()));
+        };
+        if aac.len() > MAX_AAC {
             return Err(Dropped::Bad(format!("its aac is over {} KiB", MAX_AAC >> 10)));
         }
         let captured =
-            p["captured_ms"].as_u64().ok_or_else(|| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
+            u64::try_from(p.captured_ms).map_err(|_| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
         if !self.paths.lock().unwrap().list.iter().any(|v| v.wants_sound) {
             return Ok(None);
-        }
-        let aac = B64.decode(b64).map_err(|_| Dropped::Bad("its aac isn't base64".into()))?;
-        if aac.len() > MAX_AAC {
-            return Err(Dropped::Bad(format!("its aac is over {} KiB", MAX_AAC >> 10)));
         }
         // ADTS: each frame starts with the 12-bit sync word
         if aac.len() < 7 || aac[0] != 0xff || aac[1] & 0xf0 != 0xf0 {
@@ -272,7 +271,7 @@ impl Video {
         }
         let seq = paths.next_sound;
         paths.next_sound += 1;
-        let sealed = Bytes::from(seal_sound(&self.cipher, seq, captured, &aac));
+        let sealed = Bytes::from(seal_sound(&self.cipher, seq, captured, aac));
         let mut gone = 0;
         for path in paths.list.iter().filter(|v| v.wants_sound) {
             gone += path.sound.push(captured, sealed.clone(), SOUND_KEPT.as_millis() as u64, SOUND_MOST);
@@ -290,35 +289,29 @@ impl Video {
         let quiet = !p.list.iter().any(|v| v.wants_sound);
         if quiet != p.quiet_told {
             p.quiet_told = quiet;
-            let _ = self.events.send(Event::Hint(json!({"kind": "hint", "audio": !quiet})));
+            let _ = self.events.send(Event::Hint(wire::input_of(&json!({"kind": "hint", "audio": !quiet}))));
         }
     }
 
-    /// The extension's frame `{captured_ms, width, height, jpeg}` (`jpeg` base64), sealed as the next seq and put
+    /// The extension's frame `{captured_ms, width, height, jpeg}`, sealed as the next seq and put
     /// on every path attached, in place of one still waiting there. Its seq, or None when no path is attached
     /// (it goes nowhere, and spends no seq).
-    pub fn send(&self, p: &Value) -> Result<Option<u64>, Dropped> {
-        let b64 = p["jpeg"].as_str().ok_or_else(|| Dropped::Bad("it has no jpeg".into()))?;
-        // its size from its base64, before decoding megabytes for nothing
-        let about = OVERHEAD + b64.len() / 4 * 3;
-        if about > MAX_FRAME + 3 {
-            return Err(Dropped::TooBig(about));
+    pub fn send(&self, p: &PaneFrameRequest) -> Result<Option<u64>, Dropped> {
+        let jpeg = &p.jpeg;
+        if OVERHEAD + jpeg.len() > MAX_FRAME {
+            return Err(Dropped::TooBig(OVERHEAD + jpeg.len()));
         }
         let captured =
-            p["captured_ms"].as_u64().ok_or_else(|| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
-        let dim = |k: &str| p[k].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0);
-        let (Some(width), Some(height)) = (dim("width"), dim("height")) else {
+            u64::try_from(p.captured_ms).map_err(|_| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
+        let dim = |n: i32| u16::try_from(n).ok().filter(|n| *n > 0);
+        let (Some(width), Some(height)) = (dim(p.width), dim(p.height)) else {
             return Err(Dropped::Bad("its width and height aren't 1–65535".into()));
         };
         if self.attached() == 0 {
             return Ok(None);
         }
-        let jpeg = B64.decode(b64).map_err(|_| Dropped::Bad("its jpeg isn't base64".into()))?;
         if jpeg.is_empty() {
             return Err(Dropped::Bad("its jpeg is empty".into()));
-        }
-        if OVERHEAD + jpeg.len() > MAX_FRAME {
-            return Err(Dropped::TooBig(OVERHEAD + jpeg.len()));
         }
         let mut paths = self.paths.lock().unwrap();
         if paths.list.is_empty() {
@@ -326,7 +319,7 @@ impl Video {
         }
         let seq = paths.next;
         paths.next += 1;
-        let frame = Bytes::from(seal(&self.cipher, seq, captured, width, height, &jpeg));
+        let frame = Bytes::from(seal(&self.cipher, seq, captured, width, height, jpeg));
         for path in &paths.list {
             path.frames.put(frame.clone());
         }
@@ -387,7 +380,7 @@ impl Video {
             let width = f["max_width"].as_u64().filter(|w| *w <= u64::from(u16::MAX));
             match (fps, width) {
                 (Some(_), Some(_)) => {
-                    let hint = json!({"kind": "hint", "max_fps": f["max_fps"], "max_width": f["max_width"]});
+                    let hint = wire::input_of(&json!({"kind": "hint", "max_fps": f["max_fps"], "max_width": f["max_width"]}));
                     let _ = self.events.send(Event::Hint(hint));
                 }
                 _ => debug!("video {}: a hint without max_fps (0–{MAX_FPS}) and max_width (0–65535)", self.id),
@@ -548,8 +541,8 @@ mod tests {
         assert_ne!(direct::attach_key_for(Proto::Video, &key), direct::attach_key(&key), "a terminal's is another");
     }
 
-    fn frame(jpeg: &[u8]) -> Value {
-        json!({"pane": "pane_1", "captured_ms": 5, "width": 2, "height": 3, "jpeg": B64.encode(jpeg)})
+    fn frame(jpeg: &[u8]) -> PaneFrameRequest {
+        PaneFrameRequest { captured_ms: 5, width: 2, height: 3, jpeg: jpeg.to_vec(), ..Default::default() }
     }
 
     #[test]
@@ -586,10 +579,7 @@ mod tests {
         let huge = vec![0u8; 3 * MAX_FRAME];
         assert!(matches!(video.send(&frame(&huge)), Err(Dropped::TooBig(_))));
         let mut bad = frame(b"x");
-        bad["width"] = json!(70000);
-        assert!(matches!(video.send(&bad), Err(Dropped::Bad(_))));
-        bad["width"] = json!(2);
-        bad["jpeg"] = json!("not base64!");
+        bad.width = 70000;
         assert!(matches!(video.send(&bad), Err(Dropped::Bad(_))));
         assert!(matches!(video.send(&frame(b"")), Err(Dropped::Bad(_))));
         assert_eq!(video.send(&frame(b"y")), Ok(Some(1)), "a dropped one spends no seq");
@@ -614,7 +604,7 @@ mod tests {
     fn hints_are_checked() {
         let (video, mut events) = Video::new("pane_1", &[4; 32]);
         video.control(1, &json!({"t": "video_ctl", "id": "pane_1", "op": "hint", "max_fps": 0, "max_width": 640}));
-        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "max_fps": 0, "max_width": 640})));
+        assert_eq!(events.try_recv().unwrap(), Event::Hint(wire::input_of(&json!({"kind": "hint", "max_fps": 0, "max_width": 640}))));
         for bad in [
             json!({"op": "hint", "max_fps": -1, "max_width": 640}),
             json!({"op": "hint", "max_fps": 15}),
@@ -641,8 +631,12 @@ mod tests {
         );
     }
 
-    fn sound(at: u64) -> Value {
-        json!({"pane": "pane_1", "captured_ms": at, "aac": B64.encode([0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc])})
+    fn sound_of(at: i64, aac: Vec<u8>) -> PaneAudioRequest {
+        PaneAudioRequest { captured_ms: at, sound: Some(pane_audio_request::Sound::Aac(aac)), ..Default::default() }
+    }
+
+    fn sound(at: u64) -> PaneAudioRequest {
+        sound_of(at as i64, vec![0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc])
     }
 
     #[test]
@@ -672,22 +666,21 @@ mod tests {
         assert!(a.pop().is_none() && b.pop().is_some());
         // the other too: the extension hears no path wants it, and nothing is sealed (no seq spent)
         video.control(nb, &json!({"op": "hint", "audio": false, "max_fps": 15, "max_width": 1280}));
-        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "max_fps": 15, "max_width": 1280})));
-        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "audio": false})));
+        let hint = |v: Value| Event::Hint(wire::input_of(&v));
+        assert_eq!(events.try_recv().unwrap(), hint(json!({"kind": "hint", "max_fps": 15, "max_width": 1280})));
+        assert_eq!(events.try_recv().unwrap(), hint(json!({"kind": "hint", "audio": false})));
         assert_eq!(video.send_sound(&sound(2020)), Ok(None));
         // a new path wants it again by default
         video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap();
         assert_eq!(events.try_recv().unwrap(), Event::Viewers(3));
-        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "audio": true})));
+        assert_eq!(events.try_recv().unwrap(), hint(json!({"kind": "hint", "audio": true})));
         assert_eq!(video.send_sound(&sound(2040)), Ok(Some(31)));
         // not ADTS, too big, no time
-        let mut bad = sound(1);
-        bad["aac"] = json!(B64.encode([1, 2, 3, 4, 5, 6, 7]));
+        let bad = sound_of(1, vec![1, 2, 3, 4, 5, 6, 7]);
         assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
-        bad["aac"] = json!(B64.encode(vec![0xffu8; MAX_AAC + 1]));
+        let bad = sound_of(1, vec![0xffu8; MAX_AAC + 1]);
         assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
-        let mut bad = sound(1);
-        bad["captured_ms"] = json!("now");
+        let bad = sound_of(-1, vec![0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc]);
         assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
     }
 }

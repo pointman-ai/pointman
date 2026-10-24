@@ -8,15 +8,6 @@ import XCTest
 final class RepliesTests: XCTestCase {
     private func json(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
 
-    /// A post as /v1's events still carry it (until TYPES-6 types them).
-    private func post(_ id: Int, thread: Int = 900, text: String = "words", extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": "post_\(id)", "thread": "thr_\(thread)", "channel": "ch_3", "text": text,
-                                "created_at": "2026-10-18T04:38:00Z",
-                                "author": ["id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"]]
-        p.merge(extra) { _, new in new }
-        return p
-    }
-
     /// A typed post as core's /next sends it, with what's around it and what it links, as the apps draw it.
     private func decoded(_ p: [String: Any], activity: [String: Any]? = nil,
                          linked: [String: Any] = Typed.linked()) throws -> Message {
@@ -91,10 +82,9 @@ final class RepliesTests: XCTestCase {
 
     /// A post drawn from its event alone (LivePosts) knows its side thread too, so it goes there, not in the stream.
     func testALivePostKnowsItsSideThread() throws {
-        let e = try JSONDecoder().decode(BoardV1.Event.self, from: json([
-            "type": "post.created", "cursor": "ev_2", "at": "2026-10-18T04:38:00Z", "workspace": "ws_1", "channel": "ch_3",
-            "thread": "thr_900", "post": post(905, extra: ["side_of": "post_901", "reply_to": "post_903"])]))
-        let live = try XCTUnwrap(LivePosts.message(e, members: []))
+        let e = try Typed.boardEvent(Typed.event("ev_2", "post.created", ["post": Typed.post(905, extra: [
+            "sideOf": Typed.id("post", 901), "replyTo": Typed.id("post", 903)])], channel: 3, thread: 900))
+        let live = try XCTUnwrap(LivePosts.message(e))
         XCTAssertEqual(live.message.sideOf, 901)
         XCTAssertEqual(live.message.replyTo, 903)
     }
@@ -192,54 +182,55 @@ final class RepliesTests: XCTestCase {
         AppModel(api: API(baseURL: URL(string: "https://replies-\(UUID().uuidString).example")!, token: "mb_test"))
     }
 
-    private func event(_ fields: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-18T04:38:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(fields) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: json(all))
+    /// A post's event in thread 900, as ListEvents sends it.
+    private func posted(_ cursor: String, _ post: [String: Any]) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, "post.created", ["post": post], channel: 3, thread: 900))
     }
 
     /// A post in a side thread reloads that side thread, not the thread; one put in the stream too reloads both.
     func testASideThreadsPostMovesOnlyItsSideThread() throws {
         let model = model()
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_900", "cursor": "ev_2",
-                                "post": post(905, extra: ["side_of": "post_901"])])])
+        model.apply([try posted("ev_2", Typed.post(905, extra: ["sideOf": Typed.id("post", 901)]))])
         XCTAssertNil(model.threadRevs[900], "the thread's stream didn't change")
         XCTAssertEqual(model.sideRevs[901], "ev_2")
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_900", "cursor": "ev_3",
-                                "post": post(906, extra: ["side_of": "post_901", "also_in_thread": true])])])
+        model.apply([try posted("ev_3", Typed.post(906, extra: ["sideOf": Typed.id("post", 901), "alsoInThread": true]))])
         XCTAssertEqual(model.threadRevs[900], "ev_3")
         XCTAssertEqual(model.sideRevs[901], "ev_3")
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_900", "cursor": "ev_4", "post": post(907)])])
+        model.apply([try posted("ev_4", Typed.post(907))])
         XCTAssertEqual(model.threadRevs[900], "ev_4")
     }
 
     func testSideUpdatedKeepsTheRootsLine() throws {
         let model = model()
-        model.apply([try event(["type": "side.updated", "channel": "ch_3", "thread": "thr_900", "root": "post_901", "cursor": "ev_2",
-                                "side": ["count": 4, "last_at": "2026-10-18T04:38:00Z", "last_id": "post_910", "people": ["james"],
-                                         "unread": 2]])])
+        model.apply([try Typed.boardEvent(Typed.event("ev_2", "side.updated", [
+            "root": Typed.id("post", 901),
+            "side": ["count": 4, "lastAt": "2026-10-18T04:38:00Z", "last": Typed.id("post", 910), "people": [Typed.id("mem", 1)],
+                     "unread": 2]], channel: 3, thread: 900))])
         XCTAssertEqual(model.sides[901]?.count, 4)
         XCTAssertEqual(model.sides[901]?.lastId, 910)
         XCTAssertEqual(model.sides[901]?.unread, 2)
+        XCTAssertEqual(model.sides[901]?.people, ["james"])
     }
 
     /// follow.updated keeps the Followed list once it's been asked for, unread first; one with no follow is gone.
     func testFollowUpdatedKeepsTheFollowedList() throws {
         let model = model()
-        let thread: [String: Any] = ["id": "thr_900", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-18T04:00:00Z",
-                                     "replies": 12]
-        func follow(_ root: Int, unread: Int) -> [String: Any] {
-            ["root": post(root), "thread": thread, "unread": unread, "done": false, "reason": "started",
-             "followed_at": "2026-10-18T04:40:00Z"]
+        func follow(_ cursor: String, _ root: Int, unread: Int?) throws -> BoardEvent {
+            var payload: [String: Any] = ["root": Typed.id("post", root)]
+            if let unread {
+                payload["follow"] = ["post": Typed.id("post", root), "thread": Typed.id("thr", 900), "unread": unread,
+                                     "reason": "REASON_STARTED", "followedAt": "2026-10-18T04:40:00Z"]
+            }
+            return try Typed.boardEvent(Typed.event(cursor, "follow.updated", payload),
+                                        linked: Typed.linked(posts: [Typed.postSummary(901), Typed.postSummary(902)]))
         }
-        model.apply([try event(["type": "follow.updated", "root": "post_901", "follow": follow(901, unread: 1), "cursor": "ev_2"])])
+        model.apply([try follow("ev_2", 901, unread: 1)])
         XCTAssertNil(model.follows, "not asked for yet: the list comes whole when it is")
         model.follows = []
-        model.apply([try event(["type": "follow.updated", "root": "post_901", "follow": follow(901, unread: 0), "cursor": "ev_3"]),
-                     try event(["type": "follow.updated", "root": "post_902", "follow": follow(902, unread: 3), "cursor": "ev_4"])])
+        model.apply([try follow("ev_3", 901, unread: 0), try follow("ev_4", 902, unread: 3)])
         XCTAssertEqual(model.follows?.map(\.id), [902, 901], "unread first")
         XCTAssertEqual(model.following(901), true)
-        model.apply([try event(["type": "follow.updated", "root": "post_901", "cursor": "ev_5"])])
+        model.apply([try follow("ev_5", 901, unread: nil)])
         XCTAssertEqual(model.follows?.map(\.id), [902])
         XCTAssertEqual(model.following(901), false)
     }

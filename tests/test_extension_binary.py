@@ -56,7 +56,7 @@ int main(void) {
         long n = strtol(id + 5, NULL, 10);
         if (strstr(line, "\"method\":\"initialize\"")) {
             printf("{\"jsonrpc\":\"2.0\",\"id\":%ld,"
-                   "\"result\":{\"protocol\":1,\"version\":\"0.1.0\",\"status\":{}}}\n", n);
+                   "\"result\":{\"protocol\":\"PROTOCOL_TYPED\",\"id\":\"tick\",\"version\":\"0.1.0\"}}\n", n);
         } else if (strstr(line, "\"method\":\"shutdown\"")) {
             printf("{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{}}\n", n);
             return 0;

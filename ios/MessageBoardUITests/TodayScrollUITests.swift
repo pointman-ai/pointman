@@ -180,16 +180,16 @@ final class TodayScrollUITests: XCTestCase {
         }
         let have = Set(open(server, token: token).map(\.text))
         for n in 1...16 where !have.contains(String(format: "Scroll todo %02d", n)) {
-            _ = call(server, token, "POST", "/v1/me/todos", ["text": String(format: "Scroll todo %02d", n)])
+            _ = call(server, token, "POST", "/next/v1/me/todos", ["todo": ["text": String(format: "Scroll todo %02d", n)]])
         }
         return open(server, token: token).filter { $0.text.hasPrefix("Scroll todo ") }
     }
 
-    /// Your open todos, as core lists them.
+    /// Your open todos, as core lists them (ListTodos: each id its own message, `{"value": "todo_12"}`).
     private func open(_ server: String, token: String) -> [Todo] {
-        let day = call(server, token, "GET", "/v1/me/todos?tz=\(TimeZone.current.identifier)") as? [String: Any]
+        let day = call(server, token, "GET", "/next/v1/me/todos?tz=\(TimeZone.current.identifier)") as? [String: Any]
         return (day?["open"] as? [[String: Any]] ?? []).compactMap { t in
-            guard let id = t["id"] as? String, let text = t["text"] as? String else { return nil }
+            guard let id = (t["id"] as? [String: Any])?["value"] as? String, let text = t["text"] as? String else { return nil }
             return Todo(id: id, text: text)
         }
     }

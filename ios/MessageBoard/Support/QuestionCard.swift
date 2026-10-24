@@ -168,7 +168,7 @@ struct QuestionCard: View {
                 signed = try TerminalSigning.sign(try TerminalSigning.answerPayload(question: q.id, pane: pane, key: option.key,
                                                                                      machine: machine, ws: ws))
             }
-            answered = V1Models.question(try await v1.answerQuestion(q.id, key: option.key, signed: signed, in: ws))
+            answered = try await v1.answerQuestion(q.id, key: option.key, signed: signed, in: ws)
             late = nil
         } catch is CancellationError {
             return

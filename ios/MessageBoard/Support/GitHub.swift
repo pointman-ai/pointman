@@ -98,9 +98,9 @@ enum GitHub {
 
     /// For its row in Settings › Extensions: "Connected to pointman-ai · 2 repos followed".
     static func place(_ i: BoardV1.Extension) -> String? {
-        guard i.id == "github", let detail = i.detail?.additionalProperties.value else { return nil }
-        let accounts = (detail["installations"] as? [[String: Any]] ?? []).compactMap { $0["account"] as? String }
-        let followed = Set((detail["follows"] as? [[String: Any]] ?? []).compactMap { $0["repo"] as? String }).count
+        guard i.id == "github", let github = i.github else { return nil }
+        let accounts = github.accounts
+        let followed = Set(github.follows).count
         guard !accounts.isEmpty || followed > 0 else { return nil }
         var out = accounts.isEmpty ? "Connected" : "Connected to " + accounts.joined(separator: ", ")
         if followed > 0 { out += " · \(followed) repo\(followed == 1 ? "" : "s") followed" }

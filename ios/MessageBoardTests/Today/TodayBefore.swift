@@ -72,7 +72,7 @@ struct TodayStateBefore: Equatable, Codable {
     }
 
     static func closedAt(_ item: BoardV1.Item) -> Double {
-        item.closedAt.flatMap(ProjectItemView.date)?.timeIntervalSince1970 ?? 0
+        item.closedAt?.timeIntervalSince1970 ?? 0
     }
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }

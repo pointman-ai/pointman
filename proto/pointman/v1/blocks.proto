@@ -11,6 +11,8 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
 
 // A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its
 // post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
@@ -33,6 +35,7 @@ message Block {
     View view = 19;    // panels only
     Custom custom = 21;
     Empty empty = 20;
+    ExtensionAnswer extension_answer = 22;
   }
 }
 
@@ -267,8 +270,8 @@ message Code {
       string path = 1;
       optional string previous_path = 2;
       string status = 3;
-      int32 additions = 4;
-      int32 deletions = 5;
+      optional int32 additions = 4;  // (optional: a 0 comes back as 0, typesmovein [20069])
+      optional int32 deletions = 5;
       string patch = 6;
     }
   }
@@ -326,6 +329,15 @@ message Ask {
     optional string text = 3;
     google.protobuf.Timestamp at = 4;
     optional PostId post = 5;
+    How how = 6;  // a decision's: how it was decided
+    enum How {
+      HOW_UNSPECIFIED = 0;
+      HOW_ANSWER = 1;       // a tap, or their own words
+      HOW_ASKER = 2;        // the agent that asked settled it
+      HOW_REPLY = 3;        // a reply named an option
+      HOW_ASKED_AGAIN = 4;  // a newer question replaced it
+      HOW_MARKED = 5;       // someone it's for marked it decided
+    }
   }
   // Options for people to pick from (today's decision).
   message Choice {
@@ -339,6 +351,9 @@ message Ask {
     MachineId machine = 3;
     string why = 4;
     optional string result = 5;  // what the node said: added, or why it couldn't
+    PermissionId id = 6;         // the request ApprovePermission and DeclinePermission name
+    string file = 7;             // whose settings file: ~/.claude/settings.json
+    optional string device = 8;  // the device that signed its approval (its fingerprint)
   }
   // A secret an agent needs; it never passes through the post.
   message Secret {
@@ -349,9 +364,18 @@ message Ask {
   message Question {
     string text = 1;
     repeated Option options = 2;
+    QuestionId id = 3;               // the question AnswerQuestion names
+    Kind kind = 4;
+    optional MachineId machine = 5;  // where the session is: a signed answer names it
+    optional string pane = 6;        // the session's pane, like w1:p2: a signed answer names it
     message Option {
       string key = 1;
       string label = 2;
+    }
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      KIND_PERMISSION = 1;  // a tool asking to run
+      KIND_QUESTION = 2;
     }
   }
 }
@@ -366,12 +390,14 @@ message Spawn {
   State state = 5;
   optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   optional string note = 7;
+  optional string label = 8;  // what its client reads as: Codex CLI, Claude Code
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_SPAWNING = 1;
     STATE_READY = 2;
     STATE_FAILED = 3;
     STATE_DESPAWNED = 4;
+    STATE_SETUP = 5;  // waiting for its setup to be approved first (its note says by whom)
   }
 }
 
@@ -433,14 +459,14 @@ message Input {
   }
 }
 
-// ---- View (panels only): a pane's own view. Each is typed in its own file in step 6.
+// ---- View (panels only): a pane's own view, each typed in its own file (TYPES-9). A review is still free-form.
 
 message View {
   option (pointman.v1.place) = BLOCK_PLACE_PANEL_ONLY;
   oneof kind {
     google.protobuf.Struct review = 1;     // review.md, EXT-15
-    google.protobuf.Struct waterfall = 2;  // EXT-54
-    google.protobuf.Struct traces = 3;     // EXT-70
+    WaterfallView waterfall = 2;           // EXT-54, waterfall.proto
+    TracesView traces = 3;                 // EXT-70, traces.proto
   }
 }
 
@@ -452,6 +478,48 @@ message Custom {
   string type = 1;                // the extension's message, e.g. "resolve.timeline"
   google.protobuf.Any value = 2;
   repeated Block fallback = 3;    // standard blocks
+}
+
+// ---- ExtensionAnswer: an extension command's run (MB-276), as Spawn is an agent's: who asked, where it runs and
+// how it's going. What it answered follows in the post's other blocks. Only core makes one.
+
+message ExtensionAnswer {
+  ExtensionId extension = 1;
+  // The extension's name, as people know it.
+  string name = 2;
+  // The command, by its kind (resolve.render).
+  string command = 3;
+  // The machine it runs on.
+  MachineId machine = 4;
+  // Who asked for it.
+  optional MemberId asked_by = 5;
+  State state = 6;
+  // Failed: why.
+  optional string error = 7;
+  // Done, with what its answer couldn't hold, or a pane it couldn't open.
+  repeated string problems = 8;
+  // The job that runs it, on its machine's node.
+  optional JobId job = 9;
+  // The button tapped to run it again, by its title, and who tapped it.
+  optional string tapped = 10;
+  optional MemberId tapped_by = 11;
+  // The device a pane its answer opens goes to: the asking app's.
+  optional DeviceId asked_on = 12;
+  // The pane its answer opened.
+  optional Pane pane = 13;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_DONE = 2;
+    STATE_FAILED = 3;
+  }
+  message Pane {
+    // What it opened, as the extension names its pane.
+    string open = 1;
+    // Where: its address on that device.
+    string at = 2;
+  }
 }
 
 // ---- Empty: nothing yet, or what went wrong.

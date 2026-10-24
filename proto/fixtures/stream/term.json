@@ -1,0 +1,42 @@
+{
+ "kind": "term",
+ "frames": [
+  {
+   "name": "app to node",
+   "from": "app",
+   "today": {
+    "t": "term",
+    "id": "term_7",
+    "seq": 0,
+    "data": "q83vASNFZ4mrze8BI0VniQ=="
+   },
+   "typed": {
+    "term": {
+     "id": {
+      "value": "term_7"
+     },
+     "data": "q83vASNFZ4mrze8BI0VniQ=="
+    }
+   }
+  },
+  {
+   "name": "node to app",
+   "from": "node",
+   "today": {
+    "t": "term",
+    "id": "term_7",
+    "seq": 41,
+    "data": "q83vASNFZ4mrze8BI0VniQ=="
+   },
+   "typed": {
+    "term": {
+     "id": {
+      "value": "term_7"
+     },
+     "seq": "41",
+     "data": "q83vASNFZ4mrze8BI0VniQ=="
+    }
+   }
+  }
+ ]
+}

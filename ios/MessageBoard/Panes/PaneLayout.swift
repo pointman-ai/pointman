@@ -67,12 +67,6 @@ struct PaneLayout: Codable, Hashable {
         }
     }
 
-    /// The layout on a `layout.updated` event and in launch's answer, /v1's until those are typed (TYPES-11).
-    init?(core: OldComponents.Schemas.LayoutOut) {
-        guard let data = try? JSONEncoder().encode(core), let l = try? JSONDecoder().decode(PaneLayout.self, from: data) else { return nil }
-        self = l
-    }
-
     /// the front window's tab in front: what the Mac's tiles and the iPad's panes show
     var front: Tab {
         get { windows[0].tabs[min(max(windows[0].tab, 0), windows[0].tabs.count - 1)] }

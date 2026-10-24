@@ -146,20 +146,11 @@ final class GitHubTests: XCTestCase {
 
     func testTheExtensionsRowSaysWhatsConnected() throws {
         let json = #"""
-        [{"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
-          "adds": ["links"], "state": "ready", "sign_in": {"per": "workspace", "signed_in": true},
-          "detail": {"connected": true, "hook_url": "https://core/v1/hooks/github",
-                     "installations": [{"id": "ghi_77", "account": "pointman-ai", "repos": "selected", "suspended": false},
-                                       {"id": "ghi_78", "account": "jamescalam", "repos": "all", "suspended": false}],
-                     "follows": [{"repo": "jamescalam/message-board", "channel": "ch_2"},
-                                 {"repo": "jamescalam/message-board", "channel": "ch_3"},
-                                 {"repo": "pointman-ai/loft", "channel": "ch_3"}],
-                     "app": {"slug": "message-board", "owner": "pointman-ai"}}},
-         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
-          "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false},
-          "detail": {"connected": false, "follows": [], "installations": [], "app": null}}]
+        {"extensions": [
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_WORKSPACE", "signedIn": true}, "github": {"connected": true, "hookUrl": "https://core/v1/hooks/github", "follows": [{"repo": "jamescalam/message-board", "channel": {"value": "ch_2"}}, {"repo": "jamescalam/message-board", "channel": {"value": "ch_3"}}, {"repo": "pointman-ai/loft", "channel": {"value": "ch_3"}}], "installations": [{"id": {"value": "ghi_77"}, "account": "pointman-ai", "repos": "REPOS_SELECTED"}, {"id": {"value": "ghi_78"}, "account": "jamescalam", "repos": "REPOS_ALL"}], "app": {"slug": "message-board", "owner": "pointman-ai"}}},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN", "signIn": {"per": "PER_WORKSPACE"}, "github": {}}]}
         """#
-        let rows = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let rows = try AgentProfilesTests.extensions(json)
         XCTAssertEqual(ExtensionList.place(rows[0]), "Connected to pointman-ai, jamescalam · 2 repos followed")
         XCTAssertNil(GitHub.place(rows[1]))
         XCTAssertEqual(ExtensionList.problem(rows[1]), "Not connected")

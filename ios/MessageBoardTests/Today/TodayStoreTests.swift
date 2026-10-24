@@ -198,16 +198,15 @@ final class TodayStoreTests: XCTestCase {
         XCTAssertEqual(core.reads.last, ["todos"])
     }
 
-    /// The launch's `today` (core's TodayOut) is the page as GET …/today has it.
+    /// The launch's `today` is GetToday's answer, read as GET …/today's is.
     func testTheLaunchsTodayIsThePage() throws {
-        let json = #"""
-        {"day": "2026-10-12", "version": 7, "sections": [
-          {"id": "rings", "title": null, "pane": null, "blocks": [{"id": "rings", "type": "stack", "axis": "h", "children": []}]},
-          {"id": "ext:rota/accounts", "title": "Claude accounts", "blocks": null,
-           "pane": {"extension": "rota", "pane": "accounts", "target": {}}}]}
-        """#
-        let core = try JSONDecoder().decode(OldComponents.Schemas.TodayOut.self, from: Data(json.utf8))
-        let page = try JSONDecoder().decode(TodayPage.self, from: JSONEncoder().encode(core))
+        let r = try BoardV1.decode(Components.Schemas.GetTodayResponse.self, from: Data(#"""
+        {"today": {"day": {"year": 2026, "month": 10, "day": 12}, "version": {"value": "evt_7"}, "sections": [
+          {"id": "rings", "blocks": [{"id": {"value": "block_1"}, "text": {"markdown": "rings"}}]},
+          {"id": "ext:rota/accounts", "title": "Claude accounts",
+           "pane": {"extension": {"value": "rota"}, "pane": "accounts", "target": {}}}]}}
+        """#.utf8))
+        let page = TodayPage(r)
         XCTAssertEqual(page.day, "2026-10-12")
         XCTAssertEqual(page.version, 7)
         XCTAssertEqual(page.sections.map(\.id), ["rings", "ext:rota/accounts"])

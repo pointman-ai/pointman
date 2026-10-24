@@ -186,18 +186,26 @@ class Rendition(_message.Message):
     def __init__(self, role: _Optional[str] = ..., mime: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., url: _Optional[str] = ..., width: _Optional[int] = ..., height: _Optional[int] = ..., name: _Optional[str] = ..., duration: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., stream_url: _Optional[str] = ...) -> None: ...
 
 class FileSummary(_message.Message):
-    __slots__ = ("id", "name", "kind", "thumb_url", "version")
+    __slots__ = ("id", "name", "kind", "thumb_url", "version", "number", "main", "renditions", "page_url")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     THUMB_URL_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    MAIN_FIELD_NUMBER: _ClassVar[int]
+    RENDITIONS_FIELD_NUMBER: _ClassVar[int]
+    PAGE_URL_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.FileId
     name: str
     kind: str
     thumb_url: str
     version: _ids_pb2.FileVersionId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., name: _Optional[str] = ..., kind: _Optional[str] = ..., thumb_url: _Optional[str] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ...) -> None: ...
+    number: int
+    main: Rendition
+    renditions: _containers.RepeatedCompositeFieldContainer[Rendition]
+    page_url: str
+    def __init__(self, id: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., name: _Optional[str] = ..., kind: _Optional[str] = ..., thumb_url: _Optional[str] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., main: _Optional[_Union[Rendition, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., page_url: _Optional[str] = ...) -> None: ...
 
 class NewRendition(_message.Message):
     __slots__ = ("sha256", "name", "role", "mime", "width", "height", "duration")

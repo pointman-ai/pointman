@@ -1,0 +1,910 @@
+// What a node and its extensions say to each other (TYPES-9; docs/dev/extensions.md, "Running an extension"): JSON-RPC
+// 2.0 over the extension's stdin and stdout, one object a line, each method's params and result its messages here in
+// protobuf's standard JSON. These aren't web calls, so they're a package of their own: the doors (routes, MCP tools,
+// CLI commands) serve pointman.v1's services only (shipwright, 5918 [19936]).
+//
+// - **A method's name** comes from its rpc's: the first word, a dot, then the rest in snake case. PaneOpen is
+//   `pane.open`, CredentialsSignIn `credentials.sign_in`, Initialize `initialize`.
+// - **A notification** is an rpc that returns google.protobuf.Empty: sent with no id, never answered. Every other rpc
+//   is a request, answered with its Response or a JSON-RPC error whose message says why.
+// - **Free-form on purpose:** an extension's own data (its settings, a command's params and result, its events, its
+//   checkpoints, an MCP server's tools and their results, a board's items) is google.protobuf.Struct or Value: each
+//   extension defines it in its manifest, not here.
+// - **Open lists:** an unknown method, field or enum value is skipped, never refused, so a newer node and an older
+//   extension, or the other way round, still talk.
+syntax = "proto3";
+
+package pointman.extension.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/nodes.proto";
+import "pointman/v1/panes.proto";
+import "pointman/v1/people.proto";
+
+// What an extension answers: the node's requests and notifications to it. Every extension answers Initialize,
+// Shutdown and the command methods; the rest only one whose manifest has what they're for ([[panes]], [sessions],
+// [mcp], a form with sign_in), or that takes them as its own methods.
+service ExtensionProcessService {
+  // The first thing the node says, once the process has started. It answers with the protocol it speaks; another
+  // than the node's and the node stops it.
+  rpc Initialize(InitializeRequest) returns (InitializeResponse);
+  // Finish up and exit: the node closes its stdin after the answer, and stops it 5 s later if it's still running.
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+
+  // Run a command, answered at once; it reports with Progress, Output, Checkpoint, then Done or Failed. The same id
+  // again is the same command.
+  rpc CommandStart(CommandStartRequest) returns (CommandStartResponse);
+  // Stop a command: it ends with Failed, cancelled.
+  rpc CommandCancel(CommandCancelRequest) returns (CommandCancelResponse);
+
+  // Open one of its [[panes]] for someone: the pane's first content, then PaneSet and PaneEdit keep it current.
+  rpc PaneOpen(PaneOpenRequest) returns (PaneOpenResponse);
+  // Someone did something in the pane: a tap, a form sent, a board's item moved. An error turns it down, and the
+  // apps show its message.
+  rpc PaneInput(PaneInputRequest) returns (PaneInputResponse);
+  // Someone's device may now control what the pane shows, until a time (docs/dev/panes.md, Remote control), or no
+  // longer. An error refuses it, saying why (macOS hasn't allowed Accessibility).
+  rpc PaneControl(PaneControlRequest) returns (PaneControlResponse);
+  // What the person is looking at changed.
+  rpc PaneContext(PaneContextRequest) returns (google.protobuf.Empty);
+  // The pane closed in the apps, or the node closed it.
+  rpc PaneClose(PaneCloseRequest) returns (google.protobuf.Empty);
+  // How many of the apps watch a video or call pane now.
+  rpc PaneViewers(PaneViewersRequest) returns (google.protobuf.Empty);
+  // A call pane's microphone: one packet, in order.
+  rpc PaneMic(PaneMicRequest) returns (google.protobuf.Empty);
+
+  // An agent's run is starting with a client its [sessions] names: what to add to its environment, within 10 s. One
+  // that fails or is slow changes nothing.
+  rpc SessionPrepare(SessionPrepareRequest) returns (SessionPrepareResponse);
+  // That run ended.
+  rpc SessionEnded(SessionEndedRequest) returns (SessionEndedResponse);
+
+  // What it knows of its own parts, for the node's health (docs/dev/extensions.md, Node health).
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+  // Fix one of its parts, as someone asked.
+  rpc HealthFix(HealthFixRequest) returns (HealthFixResponse);
+
+  // Start a sign-in for one of its forms: the link to sign in at.
+  rpc CredentialsSignIn(CredentialsSignInRequest) returns (CredentialsSignInResponse);
+  // The code the person pasted back: what goes in the vault.
+  rpc CredentialsCode(CredentialsCodeRequest) returns (CredentialsCodeResponse);
+  // A sign-in that finishes by itself (a device flow): answered once the page has said yes, with what goes in the
+  // vault.
+  rpc CredentialsWait(CredentialsWaitRequest) returns (CredentialsWaitResponse);
+
+  // An [mcp] extension's server: its name and instructions.
+  rpc McpInfo(McpInfoRequest) returns (McpInfoResponse);
+  // Its tools, as a person's sign-in sees them.
+  rpc McpListTools(McpListToolsRequest) returns (McpListToolsResponse);
+  // Call one of its tools as a person.
+  rpc McpCallTool(McpCallToolRequest) returns (McpCallToolResponse);
+  // Whether a person is signed in.
+  rpc McpStatus(McpStatusRequest) returns (McpStatusResponse);
+  // Start a person's OAuth sign-in: the link to open.
+  rpc OauthStart(OauthStartRequest) returns (OauthStartResponse);
+  // The sign-in's redirect came back: exchange the code and keep the tokens (OauthSave).
+  rpc OauthCallback(OauthCallbackRequest) returns (OauthCallbackResponse);
+
+  // A live session it joined (AgentsJoin): the agent's words as they stream, never its thinking.
+  rpc AgentsText(AgentsTextRequest) returns (google.protobuf.Empty);
+  // A tool call began, or its result came back.
+  rpc AgentsTool(AgentsToolRequest) returns (google.protobuf.Empty);
+  // A turn ended, with what it said.
+  rpc AgentsTurn(AgentsTurnRequest) returns (google.protobuf.Empty);
+  // The session is gone: always its last.
+  rpc AgentsLeft(AgentsLeftRequest) returns (google.protobuf.Empty);
+}
+
+// What the node answers: an extension's requests and notifications to its node. The node checks each against the
+// extension's manifest (its permissions, its own panes and events) before it does anything.
+service ExtensionHostService {
+  // How far a command has got; the node passes on at most one a second.
+  rpc Progress(ProgressRequest) returns (google.protobuf.Empty);
+  // A file a command made, in its work folder.
+  rpc Output(OutputRequest) returns (google.protobuf.Empty);
+  // A command finished.
+  rpc Done(DoneRequest) returns (google.protobuf.Empty);
+  // A command failed, or was cancelled.
+  rpc Failed(FailedRequest) returns (google.protobuf.Empty);
+  // Where a command has got to: kept by the node, and given back if it starts again.
+  rpc Checkpoint(CheckpointRequest) returns (google.protobuf.Empty);
+  // Something its manifest's [[events]] names changed. Sent when it changes, not on a timer.
+  rpc Event(EventRequest) returns (google.protobuf.Empty);
+
+  // A pane's whole content.
+  rpc PaneSet(PaneSetRequest) returns (google.protobuf.Empty);
+  // Changes to a pane's content, each a block or a board's item: only what changed.
+  rpc PaneEdit(PaneEditRequest) returns (google.protobuf.Empty);
+  // A pane's title.
+  rpc PaneTitle(PaneTitleRequest) returns (google.protobuf.Empty);
+  // It closed one of its panes.
+  rpc PaneClosed(PaneClosedRequest) returns (google.protobuf.Empty);
+  // A video pane's picture: only the newest is kept until it's sent.
+  rpc PaneFrame(PaneFrameRequest) returns (google.protobuf.Empty);
+  // A video or call pane's sound, in order.
+  rpc PaneAudio(PaneAudioRequest) returns (google.protobuf.Empty);
+  // A call pane's barge-in: the sound not yet played is dropped.
+  rpc PaneFlush(PaneFlushRequest) returns (google.protobuf.Empty);
+  // Something for a call pane's app to show, sealed to it.
+  rpc PaneEvent(PaneEventRequest) returns (google.protobuf.Empty);
+
+  // A secret its permissions.secrets name, opened with the machine's key.
+  rpc SecretGet(SecretGetRequest) returns (SecretGetResponse);
+  // The names of the vault's items under a prefix its permissions cover.
+  rpc SecretList(SecretListRequest) returns (SecretListResponse);
+  // Publish files from its folders, as /v1/node/publish does.
+  rpc FilesPublish(FilesPublishRequest) returns (FilesPublishResponse);
+  // A new version of one of its own files, kept in the workspace (EXT-62).
+  rpc FilesPut(FilesPutRequest) returns (FilesPutResponse);
+  // Its own files under a prefix.
+  rpc FilesList(FilesListRequest) returns (FilesListResponse);
+  // One of its own files.
+  rpc FilesGet(FilesGetRequest) returns (FilesGetResponse);
+  // The agents this machine wakes, with their latest session (permissions.agents).
+  rpc AgentsSessions(AgentsSessionsRequest) returns (AgentsSessionsResponse);
+  // Post in a thread as the machine (permissions.post).
+  rpc BoardPost(BoardPostRequest) returns (BoardPostResponse);
+  // One of the few core routes an extension may call through its node.
+  rpc CoreCall(CoreCallRequest) returns (CoreCallResponse);
+  // An [mcp] extension's: a person's tokens, from the vault.
+  rpc OauthLoad(OauthLoadRequest) returns (OauthLoadResponse);
+  // A person's tokens, sealed into the vault as a new version.
+  rpc OauthSave(OauthSaveRequest) returns (OauthSaveResponse);
+  // Whose tokens this machine refreshes.
+  rpc OauthPeople(OauthPeopleRequest) returns (OauthPeopleResponse);
+  // Bring an agent into one of its call panes as a live session (permissions.agents; docs/dev/call.md).
+  rpc AgentsJoin(AgentsJoinRequest) returns (AgentsJoinResponse);
+  // Words for the live session, as the person said them.
+  rpc AgentsSay(AgentsSayRequest) returns (AgentsSayResponse);
+  // Stop its turn now (a barge-in); the session goes on.
+  rpc AgentsInterrupt(AgentsInterruptRequest) returns (AgentsInterruptResponse);
+  // End the live session.
+  rpc AgentsLeave(AgentsLeaveRequest) returns (AgentsLeaveResponse);
+}
+
+// The protocol this node and SDK speak. 1 was today's JSON before the switch (TYPES-12).
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_TYPED = 2;  // these messages, in protobuf's standard JSON
+}
+
+// A command's id: the node's own, also its work folder's name (req-412 for core's job, local-… for the node
+// socket's ext.call).
+message CommandId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"];
+}
+
+// ---- Starting and stopping
+
+message InitializeRequest {
+  Protocol protocol = 1;
+  // The node's name.
+  string node = 2;
+  pointman.v1.MachineId machine = 3;
+  // What its config.toml sets (vault names, never secrets).
+  google.protobuf.Struct settings = 4;
+  // Its work folder: each command's is a folder in it.
+  string work_dir = 5;
+  // Its own state folder, kept across versions.
+  string state_dir = 6;
+  // Its settings folder (~/.config/pointman/extensions/<id>): config.toml, and any files of its own beside it.
+  string config_dir = 7;
+  // The folders it may read and write besides its own.
+  repeated string roots = 8;
+}
+
+message InitializeResponse {
+  Protocol protocol = 1;
+  // Its id and version, for the node's log.
+  string id = 2;
+  string version = 3;
+}
+
+message ShutdownRequest {}
+
+message ShutdownResponse {}
+
+// ---- Commands
+
+message CommandStartRequest {
+  CommandId id = 1;
+  // One of its manifest's [[commands]].
+  string kind = 2 [(buf.validate.field).string.min_len = 1];
+  // What the command was given, as its manifest's params say.
+  google.protobuf.Struct params = 3;
+  // Its work folder.
+  string work = 4;
+  // Where it had got to, when it's starting again (its last Checkpoint).
+  optional google.protobuf.Value checkpoint = 5;
+}
+
+message CommandStartResponse {
+  // It had this command already.
+  bool already = 1;
+}
+
+message CommandCancelRequest {
+  CommandId id = 1;
+}
+
+message CommandCancelResponse {
+  // It was running it.
+  bool found = 1;
+}
+
+message ProgressRequest {
+  CommandId id = 1;
+  // From 0 to 1; unset when it can't tell.
+  optional double fraction = 2 [(buf.validate.field).double = {gte: 0, lte: 1}];
+  // What it's doing, in a few words.
+  optional string stage = 3 [(buf.validate.field).string.max_len = 200];
+  // More, free-form: frames_total, frames_done, seconds_per_frame and eta_seconds are shown.
+  google.protobuf.Struct detail = 4;
+}
+
+message OutputRequest {
+  CommandId id = 1;
+  // In its work folder.
+  string path = 2 [(buf.validate.field).string.min_len = 1];
+  // What it is: sequence, image, video, page, model.
+  string kind = 3;
+  Role role = 4;
+  // About it, free-form: first_file, file, title.
+  google.protobuf.Struct meta = 5;
+
+  enum Role {
+    ROLE_UNSPECIFIED = 0;  // main
+    ROLE_MAIN = 1;  // the one the node publishes
+    ROLE_PROXY = 2;
+    ROLE_POSTER = 3;
+    ROLE_THUMB = 4;
+    ROLE_CONTACT_SHEET = 5;
+  }
+}
+
+message DoneRequest {
+  CommandId id = 1;
+  // What it answers, as its manifest says.
+  google.protobuf.Value result = 2;
+}
+
+message FailedRequest {
+  CommandId id = 1;
+  // Why, for a person.
+  string error = 2 [(buf.validate.field).string.max_len = 2000];
+  // Worth trying again later.
+  bool retry = 3;
+  // It was cancelled.
+  bool cancelled = 4;
+  // A short word a caller can branch on (stale, not_found; docs/dev/review.md, Errors).
+  optional string code = 5 [(buf.validate.field).string.pattern = "^[a-z0-9_]{1,32}$"];
+}
+
+message CheckpointRequest {
+  CommandId id = 1;
+  // Small; unset forgets it.
+  optional google.protobuf.Value state = 2;
+}
+
+message EventRequest {
+  // <its id>.<name>, one of its manifest's [[events]].
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+  // A keyed event's key is a field of it (a string or a number), kept per key on the node alone.
+  google.protobuf.Struct data = 2;
+}
+
+// ---- Panes (docs/dev/panes.md)
+
+message PaneOpenRequest {
+  pointman.v1.PaneId pane = 1;
+  // Which of its [[panes]].
+  string open = 2 [(buf.validate.field).string.min_len = 1];
+  // What it opens on: a link's, an item's or a command's fields, its own.
+  google.protobuf.Struct target = 3;
+  pointman.v1.PaneContext context = 4;
+  // Who it's for.
+  PaneViewer viewer = 5;
+}
+
+// Who a pane is open for.
+message PaneViewer {
+  pointman.v1.MemberRef person = 1;
+}
+
+message PaneOpenResponse {
+  // Its manifest's, said again; unset: the manifest's.
+  pointman.v1.PaneFormat format = 1;
+  // Unset: an earlier PaneTitle, else the manifest's.
+  optional string title = 2 [(buf.validate.field).string.max_len = 200];
+  oneof first {
+    // A blocks or board pane's content.
+    pointman.v1.PaneContent content = 3;
+    Page page = 4;
+    Video video = 5;
+    Call call = 6;
+  }
+
+  // A page pane: its files, served to the app's web view by the node.
+  message Page {
+    // The first file, under `folder`.
+    string path = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}$"];
+    // In its package, its state folder or a folder its permissions list; unset: its package.
+    optional string folder = 2;
+  }
+
+  // A video pane: frames as PaneFrame, sound as PaneAudio.
+  message Video {
+    Codec codec = 1;
+    int32 width = 2 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
+    int32 height = 3 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
+    double fps = 4 [(buf.validate.field).double = {gt: 0, lte: 240}];
+    // Its sound, if it has any.
+    optional Audio audio = 5;
+
+    enum Codec {
+      CODEC_UNSPECIFIED = 0;
+      CODEC_MJPEG = 1;
+    }
+    message Audio {
+      Codec codec = 1;
+      int32 rate = 2 [(buf.validate.field).int32 = {gte: 8000, lte: 96000}];
+      int32 channels = 3 [(buf.validate.field).int32 = {gte: 1, lte: 2}];
+
+      enum Codec {
+        CODEC_UNSPECIFIED = 0;
+        CODEC_AAC = 1;
+      }
+    }
+  }
+
+  // A call pane (docs/dev/call.md): its sound each way.
+  message Call {
+    Sound down = 1;
+    Sound up = 2;
+
+    message Sound {
+      Codec codec = 1;
+      int32 rate = 2 [(buf.validate.field).int32 = {in: [8000, 12000, 16000, 24000, 48000]}];
+      int32 channels = 3 [(buf.validate.field).int32 = {gte: 1, lte: 2}];
+
+      enum Codec {
+        CODEC_UNSPECIFIED = 0;
+        CODEC_OPUS = 1;
+      }
+    }
+  }
+}
+
+message PaneInputRequest {
+  pointman.v1.PaneId pane = 1;
+  // The apps' count of the pane's inputs, which a refusal names.
+  int64 seq = 2;
+  pointman.v1.PaneInput event = 3;
+}
+
+message PaneInputResponse {}
+
+message PaneControlRequest {
+  pointman.v1.PaneId pane = 1;
+  // Until when; unset: nobody controls it now.
+  optional google.protobuf.Timestamp until = 2;
+  // Who: the person, and their device's name.
+  optional pointman.v1.MemberRef by = 3;
+  optional string device = 4 [(buf.validate.field).string.max_len = 200];
+}
+
+message PaneControlResponse {}
+
+message PaneContextRequest {
+  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneContext context = 2;
+}
+
+message PaneCloseRequest {
+  pointman.v1.PaneId pane = 1;
+  string reason = 2 [(buf.validate.field).string.max_len = 200];
+}
+
+message PaneViewersRequest {
+  pointman.v1.PaneId pane = 1;
+  // How many of the apps are attached now.
+  int32 attached = 2 [(buf.validate.field).int32.gte = 0];
+}
+
+message PaneMicRequest {
+  pointman.v1.PaneId pane = 1;
+  // In order, from 0.
+  int64 seq = 2;
+  // When it was captured, as the app's clock says, in milliseconds.
+  int64 captured_ms = 3;
+  // One Opus packet.
+  bytes opus = 4 [(buf.validate.field).bytes = {min_len: 1, max_len: 4000}];
+}
+
+message PaneSetRequest {
+  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneContent content = 2;
+}
+
+message PaneEditRequest {
+  pointman.v1.PaneId pane = 1;
+  repeated pointman.v1.PaneEdit edits = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
+}
+
+message PaneTitleRequest {
+  pointman.v1.PaneId pane = 1;
+  string title = 2 [(buf.validate.field).string.max_len = 200];
+}
+
+message PaneClosedRequest {
+  pointman.v1.PaneId pane = 1;
+  // Unset: closed.
+  string reason = 2 [(buf.validate.field).string.max_len = 200];
+}
+
+message PaneFrameRequest {
+  pointman.v1.PaneId pane = 1;
+  int64 captured_ms = 2;
+  int32 width = 3 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
+  int32 height = 4 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
+  // One JPEG picture.
+  bytes jpeg = 5 [(buf.validate.field).bytes.min_len = 1];
+}
+
+message PaneAudioRequest {
+  pointman.v1.PaneId pane = 1;
+  int64 captured_ms = 2;
+  oneof sound {
+    // A video pane's: whole ADTS frames, at most 64 KiB.
+    bytes aac = 3 [(buf.validate.field).bytes = {min_len: 1, max_len: 65536}];
+    // A call pane's: one packet.
+    bytes opus = 4 [(buf.validate.field).bytes = {min_len: 1, max_len: 4000}];
+  }
+}
+
+message PaneFlushRequest {
+  pointman.v1.PaneId pane = 1;
+}
+
+message PaneEventRequest {
+  pointman.v1.PaneId pane = 1;
+  // At most 64 KiB as JSON, with a `kind` (not flush): the call's app reads it.
+  google.protobuf.Struct event = 2;
+}
+
+// ---- Agents' runs ([sessions])
+
+message SessionPrepareRequest {
+  pointman.v1.RunId run = 1;
+  // The agent.
+  pointman.v1.MemberRef handle = 2;
+  // Its client: claude, codex, gemini…
+  string client = 3;
+  // The folder it runs in.
+  string folder = 4;
+  optional string model = 5;
+  // The connectors its run has.
+  repeated string connectors = 6;
+}
+
+message SessionPrepareResponse {
+  // What to add to the run's environment: only the names its manifest's sessions.env lists.
+  map<string, string> env = 1;
+  // The account it chose, for the run's log.
+  optional string account = 2 [(buf.validate.field).string.max_len = 64];
+}
+
+message SessionEndedRequest {
+  pointman.v1.RunId run = 1;
+  pointman.v1.MemberRef handle = 2;
+  string client = 3;
+  // The account SessionPrepare chose.
+  optional string account = 4;
+  Status status = 5;
+  optional string error = 6 [(buf.validate.field).string.max_len = 1000];
+  // The account's last rate-limit report from a Claude Code run (unifiedWindows: five_hour and seven_day, each
+  // utilization and resetsAt), as Claude Code gives it.
+  optional google.protobuf.Struct limits = 7;
+
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_DONE = 1;
+    STATUS_FAILED = 2;
+    STATUS_CANCELLED = 3;
+    // It hit its account's limit partway (MB-42): the node asks SessionPrepare again for the same run.
+    STATUS_LIMITED = 4;
+  }
+}
+
+message SessionEndedResponse {}
+
+// ---- Health
+
+message HealthCheckRequest {
+  // An [mcp] extension's: whose sign-ins this machine has used.
+  repeated pointman.v1.MemberRef people = 1;
+}
+
+message HealthCheckResponse {
+  // At most 50. A part's id is its own: the node puts it under extension/<id>/.
+  repeated pointman.v1.Health.Part parts = 1 [(buf.validate.field).repeated.max_items = 50];
+}
+
+message HealthFixRequest {
+  // One of its parts, by its own id.
+  string part = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_.@+-]{1,64}$"];
+  pointman.v1.Health.Action action = 2;
+  // Do it even if it looks fine.
+  bool force = 3;
+  // Who asked.
+  optional pointman.v1.MemberRef person = 4;
+}
+
+message HealthFixResponse {
+  // What it did, in a line.
+  string message = 1 [(buf.validate.field).string.max_len = 300];
+  // A link for the person: a sign-in.
+  optional string url = 2 [(buf.validate.field).string.prefix = "https://"];
+}
+
+// ---- Sign-ins for its credential forms
+
+message CredentialsSignInRequest {
+  // The form, by its id in the manifest.
+  string form = 1 [(buf.validate.field).string.min_len = 1];
+  // The account's label, for a form whose item has {label}.
+  string label = 2 [(buf.validate.field).string.pattern = "^([a-z0-9._-]{1,32})?$"];
+  // Who's signing in.
+  optional pointman.v1.MemberRef person = 3;
+  pointman.v1.SignInId session = 4;
+}
+
+message CredentialsSignInResponse {
+  string url = 1 [(buf.validate.field).string.prefix = "https://"];
+  // What to tell the person; unset: "Sign in, then paste the code the page shows."
+  optional string prompt = 2 [(buf.validate.field).string.max_len = 200];
+  // It finishes by itself (CredentialsWait), and `code` is what the person enters on the page.
+  bool waits = 3;
+  optional string code = 4 [(buf.validate.field).string.max_len = 64];
+}
+
+message CredentialsCodeRequest {
+  string form = 1 [(buf.validate.field).string.min_len = 1];
+  pointman.v1.SignInId session = 2;
+  // What the person pasted.
+  string code = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+message CredentialsCodeResponse {
+  // What goes in the vault: never shown or logged.
+  string value = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message CredentialsWaitRequest {
+  string form = 1 [(buf.validate.field).string.min_len = 1];
+  pointman.v1.SignInId session = 2;
+}
+
+message CredentialsWaitResponse {
+  // What goes in the vault: never shown or logged.
+  string value = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// ---- An [mcp] extension's server (docs/dev/extensions.md, MCP servers through the node)
+
+message McpInfoRequest {}
+
+message McpInfoResponse {
+  string name = 1;
+  optional string instructions = 2;
+}
+
+message McpListToolsRequest {
+  // Whose sign-in.
+  pointman.v1.MemberRef person = 1;
+  // Ask the server again rather than its last answer (kept 5 minutes).
+  bool fresh = 2;
+}
+
+message McpListToolsResponse {
+  bool signed_in = 1;
+  // MCP's own Tool objects, as the server gives them.
+  repeated google.protobuf.Struct tools = 2;
+}
+
+message McpCallToolRequest {
+  pointman.v1.MemberRef person = 1;
+  // The tool.
+  string name = 2 [(buf.validate.field).string.min_len = 1];
+  google.protobuf.Struct arguments = 3;
+}
+
+message McpCallToolResponse {
+  // MCP's own CallToolResult (content, structuredContent, isError), as the server gives it.
+  google.protobuf.Struct result = 1;
+}
+
+message McpStatusRequest {
+  pointman.v1.MemberRef person = 1;
+}
+
+message McpStatusResponse {
+  bool signed_in = 1;
+  // The server.
+  string url = 2;
+}
+
+message OauthStartRequest {
+  pointman.v1.MemberRef person = 1;
+  string redirect_uri = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message OauthStartResponse {
+  // Signed in already: no link.
+  bool signed_in = 1;
+  optional string url = 2 [(buf.validate.field).string.prefix = "https://"];
+  // The sign-in's state, which the redirect brings back.
+  optional string state = 3;
+  optional int32 expires_in = 4;
+}
+
+message OauthCallbackRequest {
+  string state = 1 [(buf.validate.field).string.min_len = 1];
+  string code = 2 [(buf.validate.field).string.min_len = 1];
+  optional string iss = 3;
+}
+
+message OauthCallbackResponse {
+  bool signed_in = 1;
+  pointman.v1.MemberRef person = 2;
+  // How many tools the person now has.
+  int32 tools = 3;
+}
+
+message OauthLoadRequest {
+  pointman.v1.MemberRef person = 1;
+}
+
+message OauthLoadResponse {
+  // The person's tokens, unsealed from the vault; unset: not signed in.
+  optional google.protobuf.Struct data = 1;
+  // This machine refreshes them.
+  bool refresh = 2;
+}
+
+message OauthSaveRequest {
+  pointman.v1.MemberRef person = 1;
+  google.protobuf.Struct data = 2;
+  // The sign-in's, when it's a new one.
+  optional string state = 3;
+}
+
+message OauthSaveResponse {}
+
+message OauthPeopleRequest {}
+
+message OauthPeopleResponse {
+  repeated pointman.v1.MemberRef people = 1;
+}
+
+// ---- Live sessions in a call pane (docs/dev/call.md)
+
+message AgentsJoinRequest {
+  pointman.v1.MemberRef agent = 1;
+  // One of its own call panes, whose context names a thread.
+  pointman.v1.PaneId pane = 2;
+  optional string instructions = 3 [(buf.validate.field).string.max_len = 16384];
+  optional Effort effort = 4;
+
+  enum Effort {
+    EFFORT_UNSPECIFIED = 0;
+    EFFORT_LOW = 1;
+    EFFORT_MEDIUM = 2;
+    EFFORT_HIGH = 3;
+    EFFORT_XHIGH = 4;
+    EFFORT_MAX = 5;
+  }
+}
+
+message AgentsJoinResponse {
+  // The live session: its run.
+  pointman.v1.RunId live = 1;
+  // The agent's voice, and how fast it speaks.
+  optional string voice = 2;
+  optional double voice_speed = 3 [(buf.validate.field).double = {gte: 0.5, lte: 2}];
+}
+
+message AgentsSayRequest {
+  pointman.v1.RunId live = 1;
+  string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 16384}];
+}
+
+message AgentsSayResponse {}
+
+message AgentsInterruptRequest {
+  pointman.v1.RunId live = 1;
+}
+
+message AgentsInterruptResponse {}
+
+message AgentsLeaveRequest {
+  pointman.v1.RunId live = 1;
+}
+
+message AgentsLeaveResponse {}
+
+message AgentsTextRequest {
+  pointman.v1.RunId live = 1;
+  // One count for each live session's notifications, from 0.
+  int64 seq = 2;
+  string text = 3;
+}
+
+message AgentsToolRequest {
+  pointman.v1.RunId live = 1;
+  int64 seq = 2;
+  // The tool.
+  string name = 3;
+  State state = 4;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_START = 1;
+    STATE_END = 2;
+  }
+}
+
+message AgentsTurnRequest {
+  pointman.v1.RunId live = 1;
+  int64 seq = 2;
+  // What it said.
+  string text = 3;
+  // The node's interrupt (or a leave's) stopped it.
+  bool interrupted = 4;
+}
+
+message AgentsLeftRequest {
+  pointman.v1.RunId live = 1;
+  int64 seq = 2;
+  Reason reason = 3;
+  optional string error = 4;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_LEFT = 1;     // AgentsLeave
+    REASON_STOPPED = 2;  // Stop in the apps
+    REASON_LIMIT = 3;    // its account's limit
+    REASON_ERROR = 4;
+    REASON_ENDED = 5;    // its run ended
+  }
+}
+
+// ---- What an extension asks of its node
+
+message SecretGetRequest {
+  // A vault item its permissions.secrets name or cover.
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message SecretGetResponse {
+  // Never shown or logged.
+  string value = 1;
+}
+
+message SecretListRequest {
+  // Its own (<id>.), or one a prefix.* of its permissions covers.
+  string prefix = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message SecretListResponse {
+  // The items under the prefix this machine holds a seal for, sorted.
+  repeated string names = 1;
+}
+
+message FilesPublishRequest {
+  // /v1/node/publish's body, with each file's `file` (a path in its folders) in place of its sha256.
+  google.protobuf.Struct body = 1;
+}
+
+message FilesPublishResponse {
+  pointman.v1.FileId file = 1;
+  pointman.v1.FileVersionId version = 2;
+  // The post it made, when it posted.
+  optional pointman.v1.PostId post = 3;
+}
+
+message FilesPutRequest {
+  // Relative: a-z 0-9 . _ - /, with no .. or empty part.
+  string path = 1 [(buf.validate.field).string.pattern = "^[a-z0-9._-]+(/[a-z0-9._-]+)*$", (buf.validate.field).string.max_len = 200];
+  // At most 256 KiB as UTF-8.
+  string text = 2 [(buf.validate.field).string.max_bytes = 262144];
+}
+
+message FilesPutResponse {
+  string path = 1;
+  // Its new version; the same text as the newest is no new version.
+  int32 version = 2;
+}
+
+message FilesListRequest {
+  // May be empty: all of them.
+  string prefix = 1 [(buf.validate.field).string.max_len = 200];
+}
+
+message FilesListResponse {
+  repeated OwnFile files = 1;
+}
+
+// One of an extension's own files, at a version.
+message OwnFile {
+  string path = 1;
+  int32 version = 2;
+  google.protobuf.Timestamp updated_at = 3;
+  // The machine that wrote it.
+  pointman.v1.MachineId by = 4;
+  // FilesGet's only.
+  optional string text = 5;
+}
+
+message FilesGetRequest {
+  string path = 1 [(buf.validate.field).string.min_len = 1];
+  // Unset: the newest.
+  optional int32 version = 2 [(buf.validate.field).int32.gte = 1];
+}
+
+message FilesGetResponse {
+  OwnFile file = 1;
+}
+
+message AgentsSessionsRequest {}
+
+message AgentsSessionsResponse {
+  repeated AgentSessionOnMachine agents = 1;
+}
+
+// An agent this machine wakes, and its latest session here.
+message AgentSessionOnMachine {
+  pointman.v1.MemberRef handle = 1;
+  // Unset: not woken since the node began keeping them.
+  optional string client = 2;
+  // What the node resumes it with.
+  string session_id = 3;
+  // The thread of its latest wake.
+  optional pointman.v1.ThreadId thread = 4;
+  // The folder that wake started it in.
+  optional string folder = 5;
+}
+
+message BoardPostRequest {
+  pointman.v1.ThreadId thread = 1;
+  // Not a slash command.
+  string text = 2 [(buf.validate.field).string.min_len = 1];
+  // Drawn under the text.
+  repeated pointman.v1.Block blocks = 3;
+}
+
+message BoardPostResponse {
+  pointman.v1.PostId post = 1;
+}
+
+message CoreCallRequest {
+  // GET unless it says.
+  string method = 1;
+  // One of the node routes an extension may call (docs/dev/extensions.md, core.call); may carry its query.
+  string path = 2 [(buf.validate.field).string.min_len = 1];
+  google.protobuf.Struct query = 3;
+  optional google.protobuf.Value body = 4;
+  // Send the body gzipped.
+  bool gzip = 5;
+}
+
+message CoreCallResponse {
+  int32 status = 1;
+  google.protobuf.Value body = 2;
+}

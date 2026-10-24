@@ -745,24 +745,46 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 
 ### The client is generated from core's spec
 
+Since TYPES-11 the client is generated from the .proto files (docs/dev/types.md): core's typed spec, the OpenAPI that
+`/next/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls())`). The wire is
+protobuf's standard JSON: camelCase keys, each id its own message (`{"value": "post_1803"}`), kinds as prefixed enums
+(`CATEGORY_REVIEW`), times as RFC 3339, empty fields left out, and every answer its resource with `linked`, the summaries
+of what it names. The calls live at `BoardV1.typed` under the board's address: `next` until the switch (TYPES-12), when
+they take /v1's place and it becomes `""`.
+
 | Piece | Where |
 |---|---|
 | The spec, as the generator reads it | `ios/Tools/v1/openapi.json` (committed) |
 | The generated client and types | `ios/MessageBoard/Networking/V1/Generated/` (committed) |
+| Each id type with its prefix (ids.proto) | `ios/MessageBoard/Networking/V1/TypedIds.swift` (made by `ios/Tools/v1/ids.py`) |
+| What every call shares | `Networking/V1/Typed.swift`: `TypedId` (`PostId(1803)`, `.number`), `BoardV1.word` (`CATEGORY_REVIEW` → `review`) and `enumValue`, `BoardV1.seconds(Date?)`, `BoardV1.decode` (protobuf JSON outside the client), `Linked` (an answer's summaries by id) |
+| A post's or a pane's blocks as today's block dicts | `Networking/V1/TypedBlocks.swift` (core's typed/blocks.py `block_dict` in Swift) |
+| Typed answers as the apps' own models | `Networking/V1/V1Models.swift`, beside each area's `BoardV1+*.swift` |
+| Events | `Networking/V1/BoardV1+Events.swift`: `BoardEvent`, each payload read through the calls' converters |
 | The one way screens use it | `ios/MessageBoard/Networking/V1/BoardV1.swift` |
 | Regenerate | `ios/Tools/generate-v1-client.sh [path/to/swift-openapi-generator]` |
 | Generator settings | `ios/Tools/v1/openapi-generator-config.yaml` (types and client, internal, idiomatic names) |
 | Runtime | Swift packages `OpenAPIRuntime` and `OpenAPIURLSession` (both apps' `project.yml`) |
 
-- **Regenerate whenever core's `/v1` changes:** the script takes the spec straight from core's code
-  (`messageboard.server.v1.build(None).openapi()`), so no server is needed, and writes both committed
-  pieces. Building the apps needs neither core nor the generator.
+- **Regenerate whenever core's .proto changes:** the script writes the spec, the client and TypedIds.swift; no server
+  is needed, and building the apps needs neither core nor the generator.
 - **The generator** is Apple's `swift-openapi-generator`, release 1.13.1. Build it once:
   `git clone --branch 1.13.1 https://github.com/apple/swift-openapi-generator`, then
   `swift build -c release --product swift-openapi-generator`.
-- **Optional fields:** Pydantic writes them as `anyOf: [<type>, null]`, which the generator skips.
-  `ios/Tools/v1/normalize.py` turns each into its type and drops it from `required`, so the Swift
-  field is an optional that reads both a null and a missing value.
+- **Open lists** (types.md's rule 3): `ios/Tools/v1/normalize.py` makes every enum a plain string, so a kind a newer core
+  adds reads as its word instead of failing the answer; a payload or block family this app doesn't know is skipped.
+- **Protobuf's empty fields:** a false, a zero or an empty list is left out of the JSON, so a missing list is empty
+  (Needs you's lists on `needs_you.changed`) and a missing flag false.
+- **Tests' stand-ins** answer the typed JSON: `Typed` in MessageBoardTests/TypedFixtures.swift (posts, threads, Linked,
+  events), `TypedJSON` in keys-smoke.
+- **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
+- **Not through the client:** upload pieces (`PUT …/uploads/{id}?offset=`) and `/media` links are bytes, so they stay
+  plain requests at their own paths. `/v1/stream` keeps its path too; only its frames change.
+- **The stream's frames** (types.md, "The stream's frames"): each frame becomes one `Frame` of stream.proto, its kind the
+  one key that's set (`{"termCtl": {"resize": {…}}}`). They plug in at Terminals.swift (hello, welcome, error, `term` and
+  `term_ctl`), PaneSession.swift (`pane` and `pane_ctl`), PaneHub.swift (`panes_held`, routing by id) and the stream's
+  `event` and `gap` (read as `BoardEvent`). Their Codable types come from the same generator once core's spec carries
+  stream.proto's messages in `components`.
 
 ### BoardV1: the rules every call follows
 
@@ -782,8 +804,8 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
   in `TryingAgain.watch` shows "Trying again…" if that takes over 400 ms.
 - **The workspace** comes from `GET /v1/me` once, and `AppModel.workspaceID(_:)` keeps it, with
   your role in it (`canEditAgents` for owners and admins).
-- **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds
-  since 1970 that the rest of the apps keep, for `Fmt.ago`.
+- **Times** are protobuf Timestamps, read as `Date` (`ProtoDates`, any number of fraction digits);
+  `BoardV1.seconds(_:)` turns one into the seconds since 1970 that the rest of the apps keep, for `Fmt.ago`.
 - **Dialogs and sheets go on rows, not on a `Section`:** one hung on a List section never
   presents, so Sign Out's confirmation is on its row and the agent editor is pushed.
 - **Tests without a server:** `StubTransport` answers from a closure (`BoardV1Tests` on the Mac).

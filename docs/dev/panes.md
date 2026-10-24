@@ -623,7 +623,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its patch follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
-| `pane.set` / `pane.patch` / `pane.title` | extension (notification) | `{pane, blocks \| board}` / `{pane, patch}` / `{pane, title}` | — |
+| `pane.set` / `pane.edit` / `pane.title` | extension (notification) | `{pane, content: PaneContent}` / `{pane, edits: [PaneEdit]}` / `{pane, title}` | — |
 | `pane.closed` | extension (notification) | `{pane, reason}` | — |
 
 - The node checks every `set` and `patch` against blocks v2 (or the board's shape) and the size limits before it sends it, so
@@ -722,3 +722,15 @@ answers `pane.control`.
   for that.
 - **Terminals:** libghostty is the engine to move to, and each person picks the built-in pane or their
   own terminal ([Terminals](#terminals-built-in-or-your-own)).
+
+## Extensions' edits (TYPES-9)
+
+From the typed protocol an extension never sends a JSON Patch. `pane.set` carries a `PaneContent` (`blocks`, or a
+board's Struct) and `pane.edit` a list of `PaneEdit`s (panes.proto): a block by its `name` (insert, replace, remove,
+move) or a block's items by their ids (a list's items, a table's rows, a waterfall's spans, a traces block's rows, a
+board's items). The node applies them in order, all or none (node/src/extensions/pane_edits.rs, the same rules as
+core's messageboard/typed/pane_edits.py; both read `proto/fixtures/panes/edits.json`), checks the result as it checks a
+`set` (node/src/extensions/content.rs: names unique, depth, size, each block's limits), and sends the apps the stream's
+`edit` op (`{"op": "edit", "edits": [...]}`) in place of `patch`, which core still reads until the switch. A list that
+can't apply is dropped whole and logged: `demo's edit dropped: edit 2: no block "x"`. Where this file's earlier
+sections say patch, read edit; the `/b/<id>/…` paths are block names now.

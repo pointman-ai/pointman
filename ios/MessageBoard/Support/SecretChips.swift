@@ -219,15 +219,20 @@ enum SecretReveal {
         let asked = try payload(name: name, to: key.publicKey.rawRepresentation.base64EncodedString(), ws: ws, nonce: nonce)
         let signed: SignedRequest
         do { signed = try sign(asked) } catch { throw Failure.cantSign(LoadFailure(error).message) }
-        let body: [String: Any] = ["signed": ["device": signed.device, "payload": signed.payload, "signature": signed.signature]]
-        let answer: Answer
+        let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
+        let body = Components.Schemas.RevealSecretRequest(secret: name, signed: BoardV1.signed(signed))
+        let sealed: String
         do {
-            answer = try await VaultWrite.send("POST", "v1/workspaces/\(ws)/secrets/\(name)/reveal", body, api: api,
-                                               missing: "This board can't reveal secrets yet.", wire: wire)
+            sealed = try await VaultWrite.said(missing: "This board can't reveal secrets yet.") {
+                switch try await v1.client.revealSecret(path: .init(workspace: ws, secret: name), body: .json(body)) {
+                case .ok(let ok): return try ok.body.json.sealed ?? ""
+                case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+                }
+            }
         } catch let p as VaultWrite.Problem where p.status == 409 {
             throw Failure.offline
         }
-        return try value(of: try open(answer.sealed, with: key, name: name, nonce: nonce), name: name)
+        return try value(of: try open(sealed, with: key, name: name, nonce: nonce), name: name)
     }
 }
 

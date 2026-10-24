@@ -56,6 +56,22 @@ struct ConnectedProject: Hashable, Identifiable {
         archivedAt = BoardV1.seconds(o["archived_at"]?.string).map(Date.init(timeIntervalSince1970:))
     }
 
+    /// A project as the typed API answers it: its key and title, where its board comes from, and when it was archived.
+    /// Standard JSON leaves an unset time out, so `archives` is whether it has one: in the archived list, one without is
+    /// a core that listed the live ones instead.
+    init?(_ p: Components.Schemas.Project) {
+        guard let key = p.key else { return nil }
+        self.key = key
+        name = p.work?.title ?? key
+        if let s = p.source, let ext = s._extension {
+            source = .ext(name: ext, open: s.open ?? "board", target: s.target.flatMap { V1Models.json($0) } ?? .object([:]))
+        } else {
+            source = .native
+        }
+        archivedAt = p.archivedAt
+        archives = p.archivedAt != nil
+    }
+
     /// the extension that serves it; nil for core's own
     var ext: String? {
         if case .ext(let name, _, _) = source { return name }
@@ -136,8 +152,8 @@ final class ConnectedProjects {
     /// Whether the menus offer Archive and Restore: not for a while after core said it can't (ProjectArchive.retry).
     var canArchive: Bool { archiveMissing.map { Date().timeIntervalSince($0) > ProjectArchive.retry } ?? true }
 
-    /// The archived boards. An older core leaves `archived=true` out and lists the live ones, which have no
-    /// `archived_at`: then there's nothing archived, and nothing to archive with.
+    /// The archived boards. A core that lists the live ones instead (none of them archived) has nothing archived, and
+    /// nothing to archive with.
     func loadArchived(_ api: API) async {
         do {
             let got = try await api.archivedProjects(wire: wire)
@@ -180,8 +196,7 @@ final class ConnectedProjects {
 }
 
 /// Archiving a board (MB-537): it leaves the project lists, task search and auto mode, and stays readable by its key,
-/// with Restore, until it's restored. Core's routes: `POST …/projects/{key}/archive` and `…/restore`, and
-/// `GET …/projects?archived=true`.
+/// with Restore, until it's restored. Core's calls: ArchiveProject and RestoreProject, and ListProjects' `archived`.
 enum ProjectArchive {
     /// how long the menus leave Archive out after core said it can't
     static let retry: TimeInterval = 3600
@@ -190,6 +205,9 @@ enum ProjectArchive {
     /// Whether a failure says core hasn't the routes: an older core answers an unknown route 404 "Not Found" (or, past a
     /// proxy, with no words). Core's own 404s for these say which project ("no project ZZ …").
     static func missing(_ error: Error) -> Bool {
+        if let f = error as? BoardV1.Failure {
+            return f.status == 405 || (f.status == 404 && (f.code == "http_404" || f.message == "Not Found"))
+        }
         guard case APIError.http(let status, let said) = error else { return false }
         return status == 405 || (status == 404 && (said.isEmpty || said == "Not Found"))
     }
@@ -335,27 +353,15 @@ struct ProjectOffer: Hashable, Identifiable {
     var id: String { ext + "/" + pane }
 
     /// Every board pane with `targets`, of the extensions a node runs now (GET …/extensions).
-    static func offers(in extensions: JSONValue) -> [ProjectOffer] {
-        guard case .array(let list) = extensions else { return [] }
-        return list.flatMap { e -> [ProjectOffer] in
-            guard let o = e.object, let id = o["id"]?.string else { return [] }
-            let machines: [String] = Self.array(o["nodes"]).compactMap { n in
-                guard let n = n.object, n["state"]?.string == "running" else { return nil }
-                return n["machine"]?.string ?? n["node"]?.string
-            }
+    static func offers(in extensions: [BoardV1.Extension]) -> [ProjectOffer] {
+        extensions.flatMap { e -> [ProjectOffer] in
+            let machines = (e.nodes ?? []).filter { $0.state == "running" }.map { $0.machine ?? $0.node }
             guard !machines.isEmpty else { return [] }
-            return Self.array(o["panes"]).compactMap { p in
-                guard let p = p.object, p["format"]?.string == "board", let pane = p["id"]?.string,
-                      let command = p["targets"]?.string, !command.isEmpty else { return nil }
-                return ProjectOffer(ext: id, title: o["name"]?.string ?? id.capitalized, pane: pane, command: command,
-                                    machines: machines)
+            return (e.panes ?? []).compactMap { p in
+                guard p.format == "board", let command = p.targets, !command.isEmpty else { return nil }
+                return ProjectOffer(ext: e.id, title: e.name, pane: p.id, command: command, machines: machines)
             }
         }
-    }
-
-    private static func array(_ v: JSONValue?) -> [JSONValue] {
-        if case .array(let a)? = v { return a }
-        return []
     }
 }
 
@@ -769,7 +775,7 @@ struct AddProjectSheet: View {
     private func ask() async {
         guard let api = model.api else { return }
         if !connected.loaded { await connected.load(api) }
-        let found = ProjectOffer.offers(in: (try? await api.extensionsListed()) ?? .null)
+        let found = ProjectOffer.offers(in: (try? await api.extensionsListed()) ?? [])
         offers = found
         await withTaskGroup(of: (String, Listed).self) { group in
             for offer in found {

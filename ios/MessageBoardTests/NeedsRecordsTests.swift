@@ -8,29 +8,8 @@ import XCTest
 /// that was shown.
 @MainActor
 final class NeedsRecordsTests: XCTestCase {
-    /// GET …/needs-you/records as core answers it: a program blocked in a terminal, an agent's session waiting on a
-    /// question, a failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
-    static let core = """
-    [
-     {"id": "mac-m4/terminals/term_42/id/build", "state": "blocked", "kind": "permission", "app": "terraform",
-      "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40,
-      "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": 7,
-      "updated_at": "2026-10-13T09:00:00.250000Z"},
-     {"id": "mac-m4/sessions/scene/question", "state": "blocked", "kind": "question", "app": "claude-code",
-      "title": "Bash", "msg": "rm -rf build?", "progress": null, "action": null, "version": 6,
-      "updated_at": "2026-10-13T08:59:00Z"},
-     {"id": "nixos/terminals/term_9/root", "state": "error", "kind": null, "app": "cargo", "title": "cargo test",
-      "msg": "3 tests failed", "action": {"label": "Run it again", "command": "rerun", "machine": "nixos", "params": {"n": 1}},
-      "version": 5, "updated_at": "2026-10-13T08:58:00Z"},
-     {"id": "agents/shipwright/deploy", "state": "done", "title": "Deploy", "msg": "core is on 09d26b1a",
-      "action": {"label": "See it", "open": "https://board.example.com/healthz"}, "version": 4,
-      "updated_at": "2026-10-13T08:57:00Z"},
-     {"id": "mac-m4/terminals/term_1/root", "state": "working", "version": 3, "updated_at": "2026-10-13T08:56:00Z"}
-    ]
-    """
-
-    /// The same records as the typed ListNeedRecords answers them (TYPES-11): what the GET answers. Events keep /v1's
-    /// shape (`core`) until TYPES-6.
+    /// ListNeedRecords as core answers it: a program blocked in a terminal, an agent's session waiting on a question, a
+    /// failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
     static let typed = """
     {"needRecords": [
      {"id": {"value": "mac-m4/terminals/term_42/id/build"}, "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40, "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": "7", "updatedAt": "2026-10-13T09:00:00.250000Z"},
@@ -41,22 +20,26 @@ final class NeedsRecordsTests: XCTestCase {
     ]}
     """
 
-    private func records(_ json: String = core) throws -> [NeedRecord] {
-        try JSONDecoder().decode([OldComponents.Schemas.NeedRecordOut].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
+    private func records(_ json: String = typed) throws -> [NeedRecord] {
+        let got = try BoardV1.decode(Components.Schemas.ListNeedRecordsResponse.self, from: Data(json.utf8))
+        return (got.needRecords ?? []).compactMap { V1Models.needRecord($0, linked: Linked(got.linked)) }
     }
 
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-13T09:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    /// needs_you.changed as ListEvents sends it: these records (and no posts waiting).
+    private func changed(_ cursor: String, _ records: [Any]) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, "needs_you.changed", records.isEmpty ? [:] : ["records": records]))
     }
 
-    private var coreList: [Any] { (try? JSONSerialization.jsonObject(with: Data(Self.core.utf8))) as? [Any] ?? [] }
+    /// the records as the typed calls carry them (`typed`'s list)
+    private var coreList: [Any] {
+        ((try? JSONSerialization.jsonObject(with: Data(Self.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
+    }
+    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
 
     /// core's records without the one with this id, as JSON
     private func coreJSON(without id: String) -> String {
-        let rest = coreList.filter { ($0 as? [String: Any])?["id"] as? String != id }
-        return String(data: try! JSONSerialization.data(withJSONObject: rest), encoding: .utf8)!
+        let rest = coreList.filter { self.id($0) != id }
+        return String(data: try! JSONSerialization.data(withJSONObject: ["needRecords": rest]), encoding: .utf8)!
     }
 
     private func board() -> API {
@@ -118,7 +101,7 @@ final class NeedsRecordsTests: XCTestCase {
 
     func testBlockedKindsInWords() throws {
         let words = try ["permission", "question", "auth", "setup", "decision", "other"].map { kind in
-            try records(#"[{"id": "core/x", "state": "blocked", "kind": "\#(kind)", "version": 1, "updated_at": "2026-10-13T09:00:00Z"}]"#)[0].kindWords
+            try records(#"{"needRecords": [{"id": {"value": "core/x"}, "state": "STATE_BLOCKED", "kind": "KIND_\#(kind.uppercased())", "version": "1", "updatedAt": "2026-10-13T09:00:00Z"}]}"#)[0].kindWords
         }
         XCTAssertEqual(words, ["waiting for permission", "a question", "sign in", "setup", "a decision", nil])
     }
@@ -150,23 +133,21 @@ final class NeedsRecordsTests: XCTestCase {
 
     // MARK: events
 
-    /// needs_you.changed brings the records beside the posts: the list is core's each time, the badge counts both,
-    /// and an event without records (a core before them) leaves them as they were.
+    /// needs_you.changed brings the records beside the posts: both lists are core's each time (one left out is empty,
+    /// as protobuf's JSON leaves an empty list out), and the badge counts both.
     func testEventsBringTheRecordsAndTheBadgeCountsThem() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
         model.keepNeedsYou([try post(1, at: 100)])
         XCTAssertEqual(model.needsYou, 1)
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        model.apply([try changed("ev_2", coreList)])
         XCTAssertEqual(model.needsRecords.count, 4)
-        XCTAssertEqual(model.needsYou, 5, "the post and four records: core's count is posts only")
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": Array(coreList.prefix(1))])])
+        XCTAssertEqual(model.needsYou, 4, "four records, and no posts waiting now: the event's list is core's")
+        model.apply([try changed("ev_3", Array(coreList.prefix(1)))])
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
-        XCTAssertEqual(model.needsYou, 2)
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_4"])])
-        XCTAssertEqual(model.needsRecords.count, 1, "no records in the event: kept")
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_5", "needs_records": [] as [Any]])])
-        XCTAssertTrue(model.needsRecords.isEmpty)
         XCTAssertEqual(model.needsYou, 1)
+        model.apply([try changed("ev_4", [])])
+        XCTAssertTrue(model.needsRecords.isEmpty)
+        XCTAssertEqual(model.needsYou, 0)
     }
 
     // MARK: seen
@@ -192,13 +173,13 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(model.needsYou, 3)
         XCTAssertNil(model.notice)
 
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        model.apply([try changed("ev_2", coreList)])
         XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "an event from before the seen doesn't bring it back")
         var again = coreList
         var ranAgain = try XCTUnwrap(again[3] as? [String: Any])
-        ranAgain["version"] = 8
+        ranAgain["version"] = "8"
         again[3] = ranAgain
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": again])])
+        model.apply([try changed("ev_3", again)])
         XCTAssertEqual(model.needsRecords.first { $0.id == done.id }?.version, 8, "it ran again: shown again")
     }
 
@@ -229,8 +210,8 @@ final class NeedsRecordsTests: XCTestCase {
         let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
         let seeing = Task { await model.markSeen(done) }
         try await Task.sleep(for: .milliseconds(100))
-        let gone = coreList.filter { ($0 as? [String: Any])?["id"] as? String != done.id }
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": gone])])
+        let gone = coreList.filter { self.id($0) != done.id }
+        model.apply([try changed("ev_2", gone)])
         core.getStatus = 500                                               // nothing more from core after the seen fails
         await seeing.value
         XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "the event took it")
@@ -293,7 +274,7 @@ final class NeedsRecordsTests: XCTestCase {
         let model = AppModel(api: api)
         let asking = Task { await model.loadNeedsRecords() }
         try await Task.sleep(for: .milliseconds(150))
-        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": Array(coreList.prefix(1))])])
+        model.apply([try changed("ev_2", Array(coreList.prefix(1)))])
         await asking.value
         XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
         await model.loadNeedsRecords()
@@ -432,7 +413,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
         if wait > 0, path.hasSuffix("/needRecords") { try await Task.sleep(for: .seconds(wait)) }
         if seenWait > 0, path.hasSuffix(":acknowledge") { try await Task.sleep(for: .seconds(seenWait)) }
         let (status, answer): (Int, String) = switch path {
-        case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        case Typed.mePath: (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/needRecords"):
             getStatus == 200 ? (200, records) : (getStatus, #"{"error": {"code": "unavailable", "message": "core is down"}}"#)
         case let p where p.hasSuffix(":acknowledge"):

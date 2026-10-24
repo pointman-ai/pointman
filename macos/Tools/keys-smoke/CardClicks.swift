@@ -531,7 +531,13 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     @Sendable func thread(_ id: Int) -> String {
         #"{"id": "thr_\#(id)", "channel": "ch_3", "title": "Thread \#(id - 100)", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
     }
-    let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "state": "In progress", "category": "active", "owner": "configurate", "project": "PFE", "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 2}"#
+    // PFE-12 and PFE as GetTask, ListTasks and ListProjects answer them (TYPES-11)
+    let typedCard = TypedJSON.task(12, "Ship the Singapore relay", "In progress", "active", revision: 4,
+                                   work: ["owner": TypedJSON.id("mem", 5), "postCount": 2, "ready": true])
+    let pfe = TypedJSON.linked(projects: [TypedJSON.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
+    let card = TypedJSON.data(["task": typedCard, "linked": pfe])
+    let board = TypedJSON.data(["tasks": [typedCard], "linked": pfe])
+    let projects = TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]])
     // SearchPosts as the typed call answers it (TYPES-11): the posts and their threads, the task PFE-12 in Linked
     let found = TypedJSON.data([
         "posts": (100..<104).map { TypedJSON.post($0 * 10, thread: $0, by: 9, "The relay for thread \($0 - 100) is up.",
@@ -543,19 +549,17 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
                    "threads": (100..<104).map { TypedJSON.threadSummary($0, title: "Thread \($0 - 100)") },
                    "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the Singapore relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]])
-    let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/posts:search") { return (200, found) }
-        if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-        if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
-        if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
-        if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(card)]}"#.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
-        if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+        let bare = path.split(separator: "?").first.map(String.init) ?? path
+        if method == "GET", bare == TypedJSON.path("/tasks/PFE-12") || bare == TypedJSON.path("/tasks/task_12") { return (200, card) }
+        if method == "GET", bare == TypedJSON.path("/projects") { return (200, projects) }
+        if method == "GET", bare == TypedJSON.path("/tasks") { return (200, board) }
+        if method == "GET", path.contains("/follows") || ["/posts", "/moves", "/epics", "/sprints", "/milestones"].contains(where: {
+            bare == TypedJSON.path($0) }) { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
 }

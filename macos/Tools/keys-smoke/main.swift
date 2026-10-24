@@ -434,7 +434,7 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 }
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
-/// asks core. You (`/v1/me`), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
+/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
 /// JSON), and a channel renamed, deleted and brought back (chanedit's routes); anything else is a 404. Each request is
 /// noted as "METHOD /path", and each settings update's body kept. With a `device`, the settings say it's this device's
 /// (This Mac's checks).
@@ -525,13 +525,10 @@ final class SidebarCore: @unchecked Sendable {
             let channel = path.split(separator: "/").first { $0.hasPrefix("ch_") }
                 .flatMap { Int($0.dropFirst(3).prefix { $0.isNumber }) }
             switch (method, path) {
-            case ("GET", "/v1/me"):
-                return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
-                              "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
-            case ("GET", "/v1/workspaces/ws_1/items"):
-                return (200, ["items": [["id": "item_1", "ref": "MB", "level": "project", "kind": "project", "title": "Message Board",
-                                         "state": "Started", "category": "active", "rank": "a", "ready": true, "revision": 1,
-                                         "created_at": "2026-10-15T00:00:00Z", "updated_at": "2026-10-15T00:00:00Z"]]])
+            case ("GET", "/next/v1/me"):
+                return (200, TypedJSON.me)
+            case ("GET", TypedJSON.path("/projects")):          // ListProjects (TYPES-11)
+                return (200, ["projects": [TypedJSON.project(1, key: "MB", title: "Message Board")]])
             case ("GET", "/next/v1/me/config"):
                 return (200, config())
             case ("PATCH", "/next/v1/me/config"):
@@ -1946,24 +1943,24 @@ final class MarketSmoke: URLProtocol {
     BoardV1.answer(api, with: SmokeBodyStub(bodies: bodies) { method, path in
         sent.withLock { $0.append("\(method) \(path)") }
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {
-            guard pomodoroOn.withLock({ $0 }) else { return (200, Data("[]".utf8)) }
-            return (200, Data(#"[{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}, "kind": "extension", "state": "ready", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.3.0"}]}]"#.utf8))
+        if method == "GET", path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
+            guard pomodoroOn.withLock({ $0 }) else { return (200, Data("{}".utf8)) }
+            return (200, Data(#"{"extensions": [{"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "kind": "KIND_EXTENSION", "state": "STATE_READY", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/extensions/pomodoro/install") {
+        if method == "POST", path.hasSuffix("/extensions/pomodoro:install") {
             pomodoroOn.withLock { $0 = true }
-            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_2"}]}"#.utf8))
+            return (200, Data(#"{"extension": {"value": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_2"}}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/extensions/pomodoro/uninstall") {
-            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_3"}]}"#.utf8))
+        if method == "POST", path.hasSuffix("/extensions/pomodoro:uninstall") {
+            return (200, Data(#"{"extension": {"value": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_3"}}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {
-            return (201, Data(#"{"id": "cam", "name": "Camera", "version": "0.1.1", "settings": {}}"#.utf8))
+        if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {            // CreateExtension
+            return (201, Data(#"{"extension": {"id": {"value": "cam"}, "name": "Camera", "version": "0.1.1"}}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/install") {
-            return (202, Data(#"{"extension": "cam", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_1"}]}"#.utf8))
+        if method == "POST", path.hasSuffix(":install") {
+            return (200, Data(#"{"extension": {"value": "cam"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_1"}}]}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
@@ -1990,9 +1987,9 @@ final class MarketSmoke: URLProtocol {
 
     await settle(0.8)                                                           // its page loads
     await press("i", window: window)
-    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/cam/install") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/cam:install") { await settle(0.25) }
     check("I on its page installs it: its repo into the catalogue, then onto every machine",
-          posts() == ["POST /v1/workspaces/ws_1/extensions", "POST /v1/workspaces/ws_1/extensions/cam/install"],
+          posts() == ["POST /next/v1/workspaces/ws_1/extensions", "POST /next/v1/workspaces/ws_1/extensions/cam:install"],
           "posts \(posts()), first responder \(String(describing: window.firstResponder))")
 
     await press("h", window: window)
@@ -2042,7 +2039,7 @@ final class MarketSmoke: URLProtocol {
     for _ in 0..<20 where posts().count < postsBefore + 2 { await settle(0.25) }
     let added = bodies.withLock { Array($0.dropFirst(bodiesBefore)) }
     check("I on a community extension's page asks first (unverified publisher): Esc installs nothing, Return installs it with allow_unverified",
-          warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allow_unverified":true"#) == true
+          warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allowUnverified":true"#) == true
           && posts().count == postsBefore + 2,
           "asked \(warned != nil), left alone \(leftAlone), asked again \(warnedAgain != nil), sent \(added), posts \(posts())")
 
@@ -2053,14 +2050,14 @@ final class MarketSmoke: URLProtocol {
     await settle(1.0)
     let removeAsked = window.attachedSheet
     if let removeAsked { await press("enter", window: removeAsked, gap: 1.0) }
-    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall") { await settle(0.25) }
     check("⌫ on an installed one's page asks, and Return removes it from every machine", removeAsked != nil
-          && posts().last == "POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall" && window.attachedSheet == nil,
+          && posts().last == "POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall" && window.attachedSheet == nil,
           "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
 
     // the app back in front (James, thread 9921 [14478]: resolve 0.3.0 in the panel with 0.4.1 out): the panel reads the
     // marketplace's list, its page and the workspace's extensions again
-    func coreReads() -> Int { sent.withLock { $0.filter { $0.hasPrefix("GET") && $0.hasSuffix("/workspaces/ws_1/extensions") }.count } }
+    func coreReads() -> Int { sent.withLock { $0.filter { $0.hasPrefix("GET") && $0.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") }.count } }
     func indexReads(_ path: String) -> Int { MarketSmoke.lock.withLock { MarketSmoke.asked.filter { URL(string: $0)?.path == path }.count } }
     let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/jdoe/pomodoro"
     await settle(1.0)
@@ -2196,42 +2193,52 @@ final class MarketSmoke: URLProtocol {
 }
 
 /// The stand-in core's answers for a project's panel (James, thread 2141 [15646]): you, the project PFE and its cards
-/// (held back while `hold` says so), a card's own, ERR's board failing, and nothing else.
+/// (held back while `hold` says so), a card's own, ERR's board failing, and nothing else; as the typed calls answer.
 func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -> (Int, Data) {
-    // days around today, so the Roadmap has bars to draw
-    let day = { (offset: Int) -> String in
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
+    // days around today, so the Roadmap has bars to draw (google.type.Date)
+    let day = { (offset: Int) -> [String: Any] in
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
+        return ["year": c.year ?? 0, "month": c.month ?? 0, "day": c.day ?? 0]
     }
     func card(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String, level: String = "task", parent: Int? = nil,
-              from: Int, to: Int) -> String {
-        let under = parent.map { #""parent": "item_\#($0)", "# } ?? ""
-        return #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "\#(level)", "kind": "feature", "project": "PFE", \#(under)"start": "\#(day(from))", "target": "\#(day(to))", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "owner": "configurate", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+              from: Int, to: Int) -> [String: Any] {
+        let work: [String: Any] = ["start": day(from), "target": day(to), "owner": TypedJSON.id("mem", 5), "ready": true]
+        if level == "epic" { return TypedJSON.epic(n, title, state, category, rank: rank, work: work) }
+        return TypedJSON.task(n, title, state, category, rank: rank, work: work, extra: parent.map { ["epic": TypedJSON.id("epic", $0)] } ?? [:])
     }
-    let cards = [card(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
+    let tasks = [card(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
                  card(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b", parent: 21, from: 4, to: 18),
                  card(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c", parent: 22, from: 12, to: 30),
                  card(15, "Relay registry picks by latency", "In review", "review", rank: "d", parent: 21, from: -6, to: 2),
-                 card(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9),
-                 card(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
+                 card(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9)]
+    let epics = [card(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
                  card(22, "Costs we can see", "Todo", "todo", rank: "g", level: "epic", from: -24, to: 40)]
-    let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
+    let linked = TypedJSON.linked(epics: [TypedJSON.epicSummary(21, "Relays near every editor", "In progress", "active"),
+                                          TypedJSON.epicSummary(22, "Costs we can see", "Todo", "todo")],
+                                  projects: [TypedJSON.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
+    let bare = path.split(separator: "?").first.map(String.init) ?? path
     if path.hasSuffix("/me") {
-        return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
     }
-    if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
-    if method == "GET", path.contains("/items"), path.contains("project=PFE") {
+    if method == "GET", bare == TypedJSON.path("/projects") {
+        return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")], "linked": linked]))
+    }
+    for (list, items) in [("tasks", tasks), ("epics", epics)] where method == "GET" && bare == TypedJSON.path("/" + list) {
+        if path.contains("project=ERR") {
+            return (500, Data(#"{"error": {"code": "internal", "message": "The board couldn't be read."}}"#.utf8))
+        }
+        guard path.contains("project=PFE") else { return (200, Data("{}".utf8)) }
         while hold.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(100)) }
-        return (200, Data(#"{"items": [\#(cards.joined(separator: ", "))]}"#.utf8))
+        return (200, TypedJSON.data([list: items, "linked": linked]))
     }
-    if method == "GET", path.contains("/items"), path.contains("project=ERR") {
-        return (500, Data(#"{"error": {"code": "internal", "message": "The board couldn't be read."}}"#.utf8))
+    if method == "GET", ["/posts", "/moves", "/sprints", "/milestones"].contains(where: { bare == TypedJSON.path($0) }) {
+        return (200, Data("{}".utf8))
     }
-    if method == "GET", path.contains("/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-    if method == "GET", path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
-    if method == "GET", let n = [11, 12, 13, 14, 15, 21, 22].first(where: { path.hasSuffix("/items/item_\($0)") || path.hasSuffix("/items/PFE-\($0)") }) {
-        return (200, Data(cards[[12, 13, 14, 15, 11, 21, 22].firstIndex(of: n) ?? 0].utf8))
+    for (level, items) in [("task", tasks), ("epic", epics)] where method == "GET" && bare.hasPrefix(TypedJSON.path("/\(level)s/")) {
+        let name = String(bare.dropFirst(TypedJSON.path("/\(level)s/").count))
+        if let item = items.first(where: { ($0["id"] as? [String: Any])?["value"] as? String == name || $0["ref"] as? String == name }) {
+            return (200, TypedJSON.data([level: item, "linked": linked]))
+        }
     }
     return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
 }
@@ -2299,12 +2306,12 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
     await press("down", window: window, gap: 0.4)
     await press("enter", window: window, gap: 0.4)
     @MainActor func cardAsked() -> Bool {
-        sent.withLock { $0 }.contains { r in r.hasPrefix("GET") && (11...15).contains { r.hasSuffix("/items/item_\($0)") } }
+        sent.withLock { $0 }.contains { r in r.hasPrefix("GET") && (11...15).contains { r.hasSuffix(TypedJSON.path("/tasks/task_\($0)")) } }
     }
     for _ in 0..<12 where !cardAsked() { await settle(0.25) }
     await settle(0.8)
     check("the board's cards have the keys once drawn: ↓ and Return open a card beside the board", !asked && cardAsked(),
-          "ask left \(asked), card asked \(cardAsked()), \(said()), sent \(sent.withLock { $0 }.filter { $0.contains("/items/") })")
+          "ask left \(asked), card asked \(cardAsked()), \(said()), sent \(sent.withLock { $0 }.filter { $0.contains("/tasks/") })")
     if shots { await projectShoot("project-flow-card", window) }
     await press("escape", window: window, gap: 0.4)
 
@@ -2481,7 +2488,7 @@ struct SmokeBodyStub: ClientTransport {
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         let path = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
             ? request.path ?? "" : baseURL.path + (request.path ?? "")
-        if operationID == "addToCatalogue", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
+        if operationID == "createExtension", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
            let value = try? JSONSerialization.jsonObject(with: data),
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
@@ -2783,9 +2790,9 @@ struct ReplySmokeStub: ClientTransport {
                .init(name: "profile", hint: "the agent profile it's made from", choices: ["loupe"], optional: true, rest: nil,
                      prefixes: nil, choicesBy: nil, flag: "--profile")])]
     model.commandMenuAt = Date()
-    let profile = #"[{"id": "loupe", "name": "Loupe", "version": "0.3.0", "settings": {}, "kind": "profile", "adds": ["agent"], "#
-        + #""detail": {"agent": {"description": "Designer.", "clients": ["claude", "codex"], "client": "claude"}}}]"#
-    model.extensions = try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(profile.utf8))
+    let profile = #"{"extensions": [{"id": {"value": "loupe"}, "name": "Loupe", "version": "0.3.0", "kind": "KIND_PROFILE", "adds": ["ADDS_AGENT"], "#
+        + #""profile": {"description": "Designer.", "clients": [{"value": "claude"}, {"value": "codex"}], "client": {"value": "claude"}}}]}"#
+    model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(profile.utf8))).map(BoardV1.Extension.listed)
     nav.replyFocus = true
     await settle(0.6)
     let before = textView(window)?.string ?? ""
@@ -2970,19 +2977,6 @@ struct TaskSmokeStub: ClientTransport {
     guard let api = model.api else { check("tasks: an API", false); return }
     model.adoptConfig(AppConfig(version: 950, values: [AppConfig.vimKey: .bool(false)]))
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
-    let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-    let agent = #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
-    let pfe12 = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the Singapore relay", "state": "In progress", "category": "active"}"#
-    let pfe13 = #"{"id": "item_13", "ref": "PFE-13", "title": "Relay costs on the dashboard", "state": "Todo", "category": "todo"}"#
-    @Sendable func postOut(_ id: Int, thread: Int, _ text: String, by: String, task: String? = nil) -> String {
-        let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_400_000 + Double(id % 1000) * 60))
-        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)"\#(task.map { #", "item": \#($0)"# } ?? "")}"#
-    }
-    let posts120 = [postOut(1200, thread: 120, "Relays for the editors' Macs: where are we?", by: james),
-                    postOut(1201, thread: 120, "The Singapore relay is up on the staging cell, 38 ms from Bali.", by: agent, task: pfe12),
-                    postOut(1202, thread: 120, "Next: the cost guard, so a stuck stream can't run up the bill.", by: agent, task: pfe13),
-                    postOut(1203, thread: 120, "Good. Ship it once the guard's in.", by: james)]
-    let post1301 = postOut(1301, thread: 130, "Terminals over the Singapore relay feel local from Bali.", by: agent, task: pfe12)
     // the threads as the typed GetThread answers them (TYPES-11): each post's task in `about`, its summary in Linked
     @Sendable func typedPost(_ id: Int, thread: Int, _ text: String, by: Int, task: Int? = nil) -> [String: Any] {
         var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_\(thread)"], "author": ["value": "mem_\(by)"],
@@ -3014,29 +3008,35 @@ struct TaskSmokeStub: ClientTransport {
                   typedPost(1301, thread: 130, "Terminals over the Singapore relay feel local from Bali.", by: 5, task: 12)],
         "linked": typedLinked]
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
-    let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "state": "In progress", "category": "active", "owner": "configurate", "project": "PFE", "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 2}"#
-    let thread120 = #"{"id": "thr_120", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:00:00Z", "replies": 3}"#
-    let thread130 = #"{"id": "thr_130", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
-    let linked = #"{"items": [{"post": \#(post1301), "thread": \#(thread130)}, {"post": \#(posts120[1]), "thread": \#(thread120)}]}"#
-    let older = Locked(false)                                                   // a core without MB-528: no `auto`
-    @Sendable func project(auto: Bool) -> String {
-        let said = older.withLock { $0 } ? "" : #", "auto": \#(auto)"#
-        return #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(said)}"#
+    // PFE-12's card, its posts elsewhere (newest first: 1301 in thread 130, 1201 in 120) and PFE, as the typed calls answer
+    let card = json(["task": TypedJSON.task(12, "Ship the Singapore relay", "In progress", "active", revision: 4,
+                                            work: ["owner": TypedJSON.id("mem", 5), "postCount": 2, "ready": true]),
+                     "linked": typedLinked])
+    let elsewhere = json(["posts": [typedPost(1301, thread: 130, "Terminals over the Singapore relay feel local from Bali.", by: 5, task: 12),
+                                    typedPost(1201, thread: 120, "The Singapore relay is up on the staging cell, 38 ms from Bali.", by: 5, task: 12)],
+                          "linked": typedLinked])
+    let board = json(["tasks": [TypedJSON.task(12, "Ship the Singapore relay", "In progress", "active", revision: 4,
+                                               work: ["owner": TypedJSON.id("mem", 5), "postCount": 2, "ready": true])],
+                      "linked": typedLinked])
+    @Sendable func project(auto: Bool) -> Data {
+        json(["project": TypedJSON.project(1, key: "PFE", title: "Pointman for Editors", extra: auto ? ["auto": true] : [:])])
     }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/threads/thr_120") { return (200, json(head120)) }
         if method == "GET", path.contains("/threads/thr_130") { return (200, json(head130)) }
-        if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(linked.utf8)) }
-        if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
-        if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project(auto: false))]}"#.utf8)) }
-        if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(card)]}"#.utf8)) }
-        if method == "PATCH", path.hasSuffix("/items/item_1") { return (200, Data(project(auto: true).utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
-        if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+        let bare = path.split(separator: "?").first.map(String.init) ?? path
+        if method == "GET", bare == TypedJSON.path("/posts"), path.contains("task=task_12") { return (200, elsewhere) }
+        if method == "GET", bare == TypedJSON.path("/tasks/PFE-12") || bare == TypedJSON.path("/tasks/task_12") { return (200, card) }
+        if method == "GET", bare == TypedJSON.path("/projects") {
+            return (200, json(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
+        }
+        if method == "GET", bare == TypedJSON.path("/tasks"), path.contains("project=PFE") { return (200, board) }
+        if method == "PATCH", bare == TypedJSON.path("/projects/project_1") { return (200, project(auto: true)) }
+        if method == "GET", path.contains("/follows") || bare == TypedJSON.path("/epics") || bare == TypedJSON.path("/moves")
+            || bare == TypedJSON.path("/sprints") || bare == TypedJSON.path("/milestones") { return (200, Data("{}".utf8)) }
         if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
@@ -3081,11 +3081,14 @@ struct TaskSmokeStub: ClientTransport {
     await press("t", window: window)
     @MainActor func cardOpen() -> Bool { nav.detailPath.last == .item("PFE-12") }
     for _ in 0..<20 where !cardOpen() { await settle(0.25) }
-    let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("/items/item_12/posts") && $0.contains("elsewhere=true") }
-    for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: { $0.contains("/items/item_12/posts") }) { await settle(0.25) }
+    @Sendable func postsAsked(_ r: String) -> Bool {
+        r.hasPrefix("GET \(TypedJSON.path("/posts"))?") && r.contains("task=task_12") && r.contains("elsewhere=true")
+    }
+    let asked = sent.withLock { $0 }.contains(where: postsAsked)
+    for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: postsAsked) { await settle(0.25) }
     check("T on a post about a task opens its card over the thread, which asks core for its posts elsewhere",
-          cardOpen() && (asked || sent.withLock { $0 }.contains { $0.contains("/items/item_12/posts") && $0.contains("elsewhere=true") }),
-          "path \(nav.detailPath), asked \(sent.withLock { $0 }.filter { $0.contains("/items/") })")
+          cardOpen() && (asked || sent.withLock { $0 }.contains(where: postsAsked)),
+          "path \(nav.detailPath), asked \(sent.withLock { $0 }.filter { $0.contains("/tasks/") || $0.contains("/posts?") })")
     await settle(1.2)
     await shoot("task-card", window)
     await press("enter", window: window)
@@ -3118,35 +3121,21 @@ struct TaskSmokeStub: ClientTransport {
         await settle(0.6)
         await shoot("project-settings", sheet)
         await press("space", window: sheet)
-        for _ in 0..<20 where bodies.withLock({ $0.isEmpty }) { await settle(0.25) }
-        let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix("/items/item_1") }
+        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next)
+        @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":"#) } }
+        for _ in 0..<20 where changed().isEmpty { await settle(0.25) }
+        let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix(TypedJSON.path("/projects/project_1")) }
         await settle(0.5)
         check("Space there turns Auto mode on: `auto` sent to the project, and the switch shows core's answer",
-              patched && bodies.withLock { $0 } == [#"{"auto":true}"#] && model.projects.projects.first { $0.ref == "PFE" }?.auto == true,
-              "patched \(patched), bodies \(bodies.withLock { $0 }), auto \(String(describing: model.projects.projects.first?.auto))")
+              patched && changed() == [#"{"changes":{"auto":true},"project":{"id":{"value":"project_1"}},"updateMask":"auto"}"#]
+              && model.projects.projects.first { $0.ref == "PFE" }?.auto == true,
+              "patched \(patched), bodies \(changed()), auto \(String(describing: model.projects.projects.first?.auto))")
         await press("escape", window: sheet)
         for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
         check("Esc closes the project's settings", window.attachedSheet == nil)
     }
-    // a core without auto mode (loupe, 14876 [15015]): the switch is off and disabled, and Space sends nothing
-    older.withLock { $0 = true }
-    await model.projects.loadProjects(api, ws: "ws_1")
-    await settle(0.4)
-    await press("cmd+i", window: window)
-    for _ in 0..<20 where window.attachedSheet == nil { await settle(0.25) }
-    if let sheet = window.attachedSheet {
-        let patches = bodies.withLock { $0.count }
-        await press("space", window: sheet)
-        await settle(1.0)
-        check("on a core without auto mode, the switch is disabled: Space sends nothing",
-              bodies.withLock { $0.count } == patches && model.projects.projects.first { $0.ref == "PFE" }?.auto == nil,
-              "bodies \(bodies.withLock { $0 }), auto \(String(describing: model.projects.projects.first?.auto))")
-        await shoot("project-settings-older-core", sheet)
-        await press("escape", window: sheet)
-        for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
-    } else {
-        check("on a core without auto mode, ⌘I still opens the project's settings", false)
-    }
+    // (a core without auto mode, loupe 14876 [15015], isn't one with the typed API: its projects' false is left out of the
+    // JSON as every core's is, so the apps can't tell them apart, and every core with /next has auto mode. TYPES-11.)
     nav.sidebar = sidebarBefore
     nav.show(thread: 120)                                             // the board's panel a thread's again
     await settle(0.6)
@@ -3187,7 +3176,7 @@ struct TaskSmokeStub: ClientTransport {
     guard let api = model.api else { check("replies: an API", false); return }
     BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_107"), path.contains("side_of=post_1070") {
             let posts = [typedPost(1070, "Should the inbox show every post?", by: 5),
@@ -3320,7 +3309,7 @@ struct TaskSmokeStub: ClientTransport {
         let query = Dictionary((URLComponents(string: "http://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                                uniquingKeysWith: { a, _ in a })
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), query["thread"] == "thr_5000" {
             if query["side_of"] == "post_5255" { return (200, json(["posts": [typedPost(5255), typedPost(5400)], "linked": linked()])) }
@@ -4222,15 +4211,11 @@ Task { @MainActor in
     @MainActor func focusChecks() async {
         // 7. James's keys (thread 1018 [7106]): ⌥H ⌥L set with `pointman config set`, so they come as a config.updated;
         // they move the focus from a panel, from the reply box and from a terminal, where ⌃W stays the shell's
-        let sent = [
-            "type": "config.updated", "workspace": "ws_1", "cursor": "999", "at": "2026-10-10T08:53:00Z",
-            "config": ["version": 120, "set": ["app.keys.panels.focus_left", "app.keys.panels.focus_right"],
-                       "updated_at": "2026-10-10T08:53:00Z", "updated_by": "james",
-                       "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]],
-        ] as [String: Any]
-        let event: BoardV1.Event
-        do { event = try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: sent)) }
-        catch { stop("a config.updated doesn't decode: \(error)") }
+        let config: [String: Any] = ["version": 120, "updatedBy": TypedJSON.id("mem", 9),
+                                     "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]]
+        guard let event = TypedJSON.event("999", "config.updated", ["config": config], linked: ["members": [TypedJSON.james]]) else {
+            stop("a config.updated doesn't decode")
+        }
         model.apply([event])
         await settle(0.3)
         check("a config.updated gives ⌥H and ⌥L", Keys.shared.keys("panels.focus_left").map(\.description) == ["opt+h"]
@@ -4957,17 +4942,17 @@ Task { @MainActor in
         // stub: GitHub and two servers.
         let mcpAPI = API(baseURL: URL(string: "http://127.0.0.1:9")!, token: "keys-smoke-mcp")
         let mcpLoaded = Locked(0)
-        let mcpList = (try? JSONSerialization.data(withJSONObject: [
-            ["id": "github", "name": "GitHub", "version": "1", "settings": [:], "kind": "extension", "runs_in": "core"],
-            ["id": "linear", "name": "linear", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.linear.app/mcp", "scope": "all"],
-            ["id": "notion", "name": "notion", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.notion.com/mcp",
-             "oauth": true, "scope": ["mac-m4"], "signed_in": ["mac-m4"]],
-        ])) ?? Data()
+        let mcpList = Data("""
+            {"extensions": [
+              {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
+              {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "nodes": [{"value": "mac-m4"}], "signedIn": [{"value": "mac-m4"}]}}]}
+            """.utf8)                                                    // as ListExtensions answers it
         BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.hasSuffix("/workspaces/ws_1/extensions") {
+            if path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {
                 mcpLoaded.withLock { $0 += 1 }
                 return (200, mcpList)
             }
@@ -5452,21 +5437,15 @@ Task { @MainActor in
                             expiresAt: a.expiresAt)
         }
         let grant = approval("apr_1", "pm grant linear loupe", age: 10), revoke = approval("apr_2", "pm revoke linear cairn", age: 20)
-        @Sendable func out(_ a: Approval, _ state: String) -> Data {   // the stub transport's, off the main actor
-            let json: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy, "command": a.command,
-                                       "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
-                                       "limit": a.limit, "request_sha256": a.requestSHA256, "state": state, "created_at": a.createdAt,
-                                       "expires_at": a.expiresAt, "calls": [Any]()]
-            return (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
-        }
+        @Sendable func out(_ a: Approval, _ state: String) -> Data { typedApproval(a, state, times: false) }   // the stub transport's, off the main actor
         guard let smokeAPI = model.api else { stop("no API") }
         BoardV1.answer(smokeAPI, with: StubTransport { method, path, _ in
             approvalsSent.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.hasSuffix("/apr_1/approve") { return (200, out(grant, "approved")) }
-            if path.hasSuffix("/apr_2/deny") { return (200, out(revoke, "denied")) }
+            if path.hasSuffix("/apr_1:approve") { return (200, out(grant, "approved")) }
+            if path.hasSuffix("/apr_2:deny") { return (200, out(revoke, "denied")) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         _ = try? await model.workspaceID(BoardV1(smokeAPI))                 // an owner's: approvals are theirs
@@ -5478,7 +5457,7 @@ Task { @MainActor in
         await press("enter", window: window)
         for _ in 0..<20 where model.approvals.first(where: { $0.id == "apr_1" })?.state != "approved" { await settle(0.25) }
         let approvedByKey = model.approvals.first { $0.id == "apr_1" }?.state == "approved"
-        let posted = approvalsSent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.hasSuffix("/approvals/apr_1/approve") }
+        let posted = approvalsSent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.hasSuffix("/approvals/apr_1:approve") }
         check("↩ on an approval asks the owner's check, then signs and sends Approve",
               approvedByKey && posted && checksAsked == ["let mac-m4 run pm grant linear loupe as you"],
               "approved \(approvedByKey), posted \(posted), checks \(checksAsked), keys in \(String(describing: nav.keysIn))")

@@ -161,7 +161,7 @@ def router(impls: dict[str, Callable]) -> APIRouter:
     """The routes of every method in `impls` ({"PostService.CreatePost": fn(request, Call) -> response})."""
     r = APIRouter()
     methods = {f"{s['service']}.{m['method']}": (s, m) for s in doors(descriptors())["services"] for m in s["methods"]}
-    services = {svc.name: svc for f in descriptors().file for svc in f.service}
+    services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
     for name, fn in impls.items():
         s, m = methods[name]
         desc = next(x for x in services[s["service"]].method if x.name == m["method"])

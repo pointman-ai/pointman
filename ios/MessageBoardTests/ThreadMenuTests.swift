@@ -298,7 +298,7 @@ final class ReadCore: ClientTransport, @unchecked Sendable {
         let path = baseURL.path + (request.path ?? "")
         lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
         let (code, answer): (Int, String) = switch path {
-        case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        case Typed.mePath: (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/readState") && status == 204: (200, "{}")
         case let p where p.hasSuffix("/readState"): (status, #"{"error": {"code": "internal", "message": "the database is busy"}}"#)
         case let p where Self.acts.contains(where: { p.hasSuffix($0) }): (200, "{}")

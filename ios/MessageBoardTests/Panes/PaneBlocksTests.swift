@@ -227,16 +227,6 @@ final class PaneBlocksTests: XCTestCase {
 enum PostFixture {
     static let at = "2026-10-21T02:40:00Z"
 
-    static func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
-        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
-    }
-
-    /// A post in thread 649, its blocks (a JSON list) at `version`.
-    static func post(_ id: Int, by: String, _ text: String, minute: Int, blocks: String? = nil, version: Int? = PostComponents.version) -> String {
-        let extra = blocks.map { #", "blocks": \#($0)"# + (version.map { #", "blocks_version": \#($0)"# } ?? "") } ?? ""
-        return #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-21T02:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
-    }
-
     static let thread = #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T02:00:00Z", "replies": 2, "last_post_at": "\#(at)"}"#
 
     /// a chart/v1 spec as core keeps a checked one: p50 post latency by hour
@@ -347,11 +337,6 @@ enum PostFixture {
 /// A post's components (James, thread 649 [16405]): every display block read from a stand-in core and drawn under the
 /// post's text, which stays its summary; taps only follow links; other versions are left alone; kept in the cache.
 final class PostComponentsTests: XCTestCase {
-    /// A post as /v1's events still carry it (until TYPES-6).
-    private func decoded(_ post: String) throws -> Message {
-        try XCTUnwrap(V1Models.message(try JSONDecoder().decode(BoardV1.Post.self, from: Data(post.utf8))))
-    }
-
     /// A typed post as /next sends it, with what it links.
     private func typed(_ post: [String: Any], by handle: String, _ name: String) throws -> Message {
         try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(post)), activity: nil,
@@ -369,7 +354,7 @@ final class PostComponentsTests: XCTestCase {
 
     func testEveryDisplayBlockFromAStandInCore() async throws {
         let api = API(baseURL: URL(string: "https://components-\(UUID().uuidString).example")!, token: "mb_test")
-        let me = #"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let post = try PostFixture.typedPost(901, by: "blockpost", "Every component, under its summary.", minute: 40,
                                              blocks: PostFixture.typedEvery)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
@@ -434,23 +419,12 @@ final class PostComponentsTests: XCTestCase {
         XCTAssertEqual(m.body, "Plain")
     }
 
-    /// (/v1's posts, which events carry until TYPES-6) Version 1 is an extension's answer, drawn in place of its text
-    /// as before; a version this app doesn't know, or none, draws the text alone.
-    func testOnlyVersionTwoIsComponents() throws {
-        let by = PostFixture.author("rota", "Rota")
-        let v1 = try decoded(PostFixture.post(903, by: by, "Usage", minute: 42, blocks: #"[{"type": "text", "markdown": "**3** of 5"}]"#, version: 1))
-        XCTAssertEqual(v1.blocks, [.text("**3** of 5")])
-        XCTAssertNil(v1.components)
-        XCTAssertNil(try decoded(PostFixture.post(904, by: by, "Later", minute: 43, blocks: PostFixture.report, version: 3)).components)
-        XCTAssertNil(try decoded(PostFixture.post(905, by: by, "No version", minute: 44, blocks: PostFixture.report, version: nil)).components)
-        XCTAssertNil(try decoded(PostFixture.post(906, by: by, "None", minute: 45, blocks: "[]")).components)
-        XCTAssertNil(try decoded(PostFixture.post(907, by: by, "Plain", minute: 46)).components)
-    }
-
     /// A post arriving in an event is drawn whole, its components with it.
     func testALivePostCarriesThem() throws {
-        let event = try JSONDecoder().decode(BoardV1.Event.self, from: Data(#"{"cursor": "7", "type": "post.created", "at": "\#(PostFixture.at)", "workspace": "ws_1", "post": \#(PostFixture.post(908, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 47, blocks: PostFixture.report))}"#.utf8))
-        let live = try XCTUnwrap(LivePosts.message(event, members: []))
+        let post = try PostFixture.typedPost(908, by: "shipwright", PostFixture.reportText, minute: 47, blocks: PostFixture.typedReport)
+        let event = try Typed.boardEvent(Typed.event("7", "post.created", ["post": post], channel: 3, thread: 649),
+                                         linked: PostFixture.typedLinked("shipwright", "Shipwright"))
+        let live = try XCTUnwrap(LivePosts.message(event))
         XCTAssertEqual(live.message.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
         XCTAssertEqual(live.message.body, PostFixture.reportText)
     }

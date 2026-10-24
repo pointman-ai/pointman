@@ -187,6 +187,61 @@ def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(soon, 
     assert other.status_code == 409
 
 
+TYPED = [{"name": "h", "text": {"markdown": "PR 42", "heading": {"level": 2}}},   # blocks.proto's, as a node on the
+         {"name": "t", "list": {"items": [{"id": "1", "title": "a.py"}]}}]           # typed protocol sends them
+
+
+def test_a_typed_panes_edits_are_passed_on_and_kept_all_or_none(soon, core):
+    """A node on the typed protocol (TYPES-9) sends blocks.proto's blocks and panes.proto's edits: core passes them on
+    as they are, and keeps the snapshot with the edits applied as the node and the apps apply them
+    (typed/pane_edits.py); a list that doesn't apply leaves no snapshot until the next set."""
+    c, james = core["c"], core["james"]
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+            pid = r.json()["id"]
+            assert next_of(node, "command")["params"]["pane"] == pid
+            node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
+            next_of(app, "pane_ctl")
+            node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": TYPED})
+            assert next_of(app, "pane")["blocks"] == TYPED
+            edits = [{"replace": {"block": {"name": "h", "text": {"markdown": "PR 42 · merged"}}}},
+                     {"insert": {"block": {"name": "note", "text": {"markdown": "Shipped."}}, "after": "h"}}]
+            node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "edit", "edits": edits})
+            got = next_of(app, "pane")
+            assert got["op"] == "edit" and got["edits"] == edits and got["seq"] == 1
+            for bad in (["not one"], [{"remove": 7}], [], "remove h"):  # not edits: dropped, never passed on
+                node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "edit", "edits": bad})
+            node.send_json({"t": "pane", "id": pid, "seq": 3, "op": "set",       # nor blocks that aren't blocks.proto's
+                            "blocks": [{"name": "x", "text": {"markdown": 5}}]})
+            node.send_json({"t": "pane", "id": pid, "seq": 4, "op": "edit", "edits": [{"remove": "note"}]})
+            assert next_of(app, "pane")["seq"] == 4                 # the bad ones never came; this one did
+        next_of(app, "pane_ctl")                                    # its node left: closed, its snapshot kept
+
+    def kept():
+        r = rows(core, "SELECT content FROM pane_snapshots")
+        return r and json.loads(r[0]["content"])
+    eventually(lambda: kept() and len(kept()["blocks"]) == 2)
+    assert kept()["blocks"][0] == {"name": "h", "text": {"markdown": "PR 42 · merged"}}
+    assert [b["name"] for b in kept()["blocks"]] == ["h", "t"]
+    away = c.post("/next/v1/workspaces/ws_1/panes", headers=james,
+                  json={"extension": "github", "open": "view", "target": PR})
+    assert away.status_code in (200, 201), away.text
+    snap = away.json()["pane"]["snapshot"]
+    assert [b["name"] for b in snap["blocks"]] == ["h", "t"] and snap["blocks"][1]["list"]["items"][0]["title"] == "a.py"
+
+
+def test_edits_that_dont_apply_to_core_s_snapshot_leave_none(core):
+    p = panes.Live(id=1, member_id=1, machine="studio", request_id=1, key="k", opened=0, seen=0)
+    relay = panes.Relay(None, None)
+    p.content = {"blocks": [{"name": "a", "text": {"markdown": "A"}}]}
+    assert relay._keep(p, {"op": "edit", "edits": [{"remove": "a"}, {"remove": "a"}]}) is True    # passed on
+    assert p.content is None                                         # all or none: nothing kept till the next set
+    assert relay._keep(p, {"op": "edit", "edits": [{"remove": "a"}]}) is False                    # none to edit
+    p.content = {"blocks": [{"name": "a", "text": {"markdown": "A"}}]}
+    assert relay._keep(p, {"op": "edit", "edits": [{"later": {}}]}) is True and p.content is None  # a kind it can't
+
+
 def test_a_page_says_which_file_to_load(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:

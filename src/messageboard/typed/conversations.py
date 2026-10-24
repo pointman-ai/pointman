@@ -346,30 +346,9 @@ def DeleteReaction(req: ps.DeleteReactionRequest, x: Call) -> ps.DeleteReactionR
     return ps.DeleteReactionResponse()
 
 
-ASK = {"open": blocks_pb2.Ask.STATE_OPEN, "answered": blocks_pb2.Ask.STATE_ANSWERED,
-       "settled": blocks_pb2.Ask.STATE_SETTLED}
-
-
 def ask_pb(c, d) -> blocks_pb2.Ask:
-    """/v1's DecisionOut as an Ask block's: its options, state, who asked and decides, and the answer."""
-    by_handle = convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])])
-    out = blocks_pb2.Ask(state=ASK.get(d.status, blocks_pb2.Ask.STATE_UNSPECIFIED),
-                         decides=[ids_pb2.MemberId(value=m) for m in d.for_],
-                         choice=blocks_pb2.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
-    if d.asker.lstrip("@").lower() in by_handle:
-        out.asker.CopyFrom(convert.member(by_handle[d.asker.lstrip("@").lower()]))
-    if d.answer:
-        a = out.answer
-        a.text = d.answer.text
-        if d.answer.at:
-            a.at.CopyFrom(stamp(d.answer.at))
-        if d.answer.by.lower() in by_handle:
-            a.by.CopyFrom(convert.member(by_handle[d.answer.by.lower()]))
-        if d.answer.choice is not None:
-            a.choice = d.answer.choice
-        if d.answer.post:
-            a.post.value = d.answer.post
-    return out
+    """/v1's DecisionOut as an Ask block's (blockrows.decision_ask, as a post's drawn decision reads)."""
+    return blockrows.decision_ask(d, convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])]))
 
 
 def AnswerDecision(req: ps.AnswerDecisionRequest, x: Call) -> ps.AnswerDecisionResponse:
