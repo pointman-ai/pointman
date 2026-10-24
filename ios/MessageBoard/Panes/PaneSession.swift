@@ -400,7 +400,7 @@ final class PaneSession: Identifiable {
     func context(_ c: PaneContext) {
         members.forEach { $0.context(c) }
         guard phase.takesInput else { return }
-        link?.send(Frame(paneCtl: .init(context: .init(context: c.typed), id: .init(id))))
+        link?.send(Frame(paneCtl: .init(context: .init(context: c == PaneContext() ? nil : c.typed), id: .init(id))))
     }
 
     func close() {
@@ -409,6 +409,16 @@ final class PaneSession: Identifiable {
         guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
         link?.send(Frame(paneCtl: .init(close: .init(reason: "closed"), id: .init(id))))
         phase = .closed(TermFrame.reason("closed"))
+        dropFiles()
+        video?.stop()
+        control?.stop()
+    }
+
+    /// Core turned this app's stream down (PaneHub.refused): closed, saying why, and not opened again.
+    func refuse(_ why: String) {
+        members.forEach { $0.refuse(why) }
+        closedCode = nil
+        phase = .closed(why)
         dropFiles()
         video?.stop()
         control?.stop()

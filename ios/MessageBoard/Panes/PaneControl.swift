@@ -26,30 +26,34 @@ enum RemoteEvent: Equatable {
     /// a paste, or the iPhone's field: typed as it is
     case text(String)
 
-    var json: [String: Any] {
+    /// as `pane.input`'s event: its kind and its fields
+    var event: JSONValue {
         switch self {
         case .pointer(let x, let y, let phase, let button, let clicks, let mods):
-            var e: [String: Any] = ["kind": "pointer", "x": Self.wire(x), "y": Self.wire(y), "phase": phase.rawValue]
+            var e: [String: JSONValue] = ["kind": .string("pointer"), "x": Self.wire(x), "y": Self.wire(y), "phase": .string(phase.rawValue)]
             if phase != .move {
-                e["button"] = button.rawValue
-                e["clicks"] = max(1, clicks)
+                e["button"] = .string(button.rawValue)
+                e["clicks"] = .number(Double(max(1, clicks)))
             }
-            if !mods.isEmpty { e["mods"] = mods }
-            return e
+            if !mods.isEmpty { e["mods"] = .array(mods.map(JSONValue.string)) }
+            return .object(e)
         case .scroll(let dx, let dy, let x, let y):
-            return ["kind": "scroll", "dx": Self.wire(dx, 1), "dy": Self.wire(dy, 1), "x": Self.wire(x), "y": Self.wire(y)]
+            return .object(["kind": .string("scroll"), "dx": Self.wire(dx, 1), "dy": Self.wire(dy, 1), "x": Self.wire(x), "y": Self.wire(y)])
         case .key(let code, let chars, let mods, let down):
-            return ["kind": "key", "code": code, "chars": chars, "mods": mods, "phase": down ? "down" : "up"]
+            return .object(["kind": .string("key"), "code": .number(Double(code)), "chars": .string(chars),
+                            "mods": .array(mods.map(JSONValue.string)), "phase": .string(down ? "down" : "up")])
         case .text(let text):
-            return ["kind": "text", "text": text]
+            return .object(["kind": .string("text"), "text": .string(text)])
         }
     }
 
-    /// 4 places for a position (a 1/10000 of the picture), 1 for a scroll's pixels, written as just those digits
-    /// (JSONSerialization writes a Double's binary value: 0.9877 went as 0.98770000000000002)
-    static func wire(_ v: Double, _ places: Int = 4) -> NSDecimalNumber {
-        let n = NSDecimalNumber(string: String(format: "%.\(places)f", v.isFinite ? v : 0))
-        return n == NSDecimalNumber.notANumber ? .zero : n
+    /// As stream.proto's PaneInput.
+    var typed: Components.Schemas.PaneInput? { .init(event: event) }
+
+    /// 4 places for a position (a 1/10000 of the picture), 1 for a scroll's pixels: the nearest Double to those digits,
+    /// which the JSON encoder writes as just them (0.9877, never 0.98770000000000002)
+    static func wire(_ v: Double, _ places: Int = 4) -> JSONValue {
+        .number(Double(String(format: "%.\(places)f", v.isFinite ? v : 0)) ?? 0)
     }
 
     var isMove: Bool {
@@ -310,19 +314,17 @@ final class PaneControl {
         problem = nil
     }
 
-    /// `pane_ctl {op: "controlled", id, until, by: {person, device}, reason}`: what the node holds now.
-    func controlled(_ frame: [String: Any], now: Date = Date()) {
+    /// `pane_ctl.controlled {until, by: {person, device}, reason}`: what the node holds now.
+    func controlled(_ said: Components.Schemas.PaneCtlFrameControlled, now: Date = Date()) {
         waiting?.cancel()
         asking = false
         ending?.cancel()
-        let until = (frame["until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
-        guard let until, until > now else {
+        guard let until = said.until, until > now else {
             grant = nil
-            problem = (frame["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            problem = said.reason.flatMap { $0.isEmpty ? nil : $0 }
             return
         }
-        let by = frame["by"] as? [String: Any]
-        grant = Grant(until: until, person: by?["person"] as? String, device: by?["device"] as? String)
+        grant = Grant(until: until, person: said.by?.person?.handle, device: said.by?.device)
         problem = nil
         let left = until.timeIntervalSince(now)
         ending = Task { [weak self] in                        // the node ends it then too; this side doesn't wait
