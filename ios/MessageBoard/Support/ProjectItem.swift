@@ -580,7 +580,8 @@ struct ProjectItemView: View {
             if let level = item?.level {                // its level known: both at once
                 async let got = v1.item(id, level: level, in: ws)
                 async let log = v1.moves(of: id, level: level, in: ws)
-                (it, fresh) = (try await got, try await log)
+                it = try await got
+                fresh = try await log
             } else {                                    // a link's ref: found first, at whichever level it is
                 it = try await v1.item(id, in: ws)
                 fresh = try await v1.moves(of: it.id, level: it.level, in: ws)
