@@ -178,27 +178,36 @@ def test_files_blocks_attach_as_v1_does(env):  # noqa: F811
     assert ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]["files"] == []
 
 
-def test_a_v1_post_moves_in_on_its_first_change(env):  # noqa: F811
+def test_every_post_is_its_rows_from_the_start(env):  # noqa: F811
+    """From the switch (TYPES-12) no post waits to move in: one made through /v1 or by core is its rows as it's made,
+    its words, display blocks and files each a row with core's id, changed through its blocks at once."""
     c, james = env["client"], env["james"]
     thr = thread(c, james)
     up = upload(c, james, png())
     f = ok(c.post(f"{V1}/files", headers=james, json={
         "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201)
     q = ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Look", "files": [f["id"]]}), 201)
-    n = blockrows.PLACEHOLDERS + int(q["id"].split("_")[1]) * 100   # placeholders, above every row's id: no rows yet
     seen = ok(c.get(f"{NEXT}/posts/{q['id']}", headers=james))["post"]
-    assert ids(seen) == [f"block_{n + 1}", f"block_{n + 2}"]
+    assert sorted(int(i.split("_")[1]) for i in ids(seen)) == rows(env, seen) and len(ids(seen)) == 2
+    assert seen["blocks"][0]["text"] == {"markdown": "Look"}
     assert seen["blocks"][1]["files"]["files"] == [{"file": {"value": f["id"]}}]
-    # its words' block changed by the id GetPost showed: it moves in, its files with it
-    got = ok(c.patch(f"{NEXT}/posts/{q['id']}/blocks/block_{n + 1}", headers=james,
-                     json={"block": {"id": {"value": f"block_{n + 1}"}, **words("Look again")}}))["post"]
-    assert sorted(int(i.split("_")[1]) for i in ids(got)) == rows(env, got) and len(rows(env, got)) == 2
-    assert got["blocks"][0]["text"]["markdown"] == "Look again" and got["blocks"][1]["files"] == seen["blocks"][1]["files"]
-    # one with more than words and files is changed through /v1 until the switch
+    first = seen["blocks"][0]["id"]["value"]
+    got = ok(c.patch(f"{NEXT}/posts/{q['id']}/blocks/{first}", headers=james,
+                     json={"block": {"id": {"value": first}, **words("Look again")}}))["post"]
+    assert ids(got) == ids(seen) and got["blocks"][0]["text"]["markdown"] == "Look again"
+    assert got["blocks"][1]["files"] == seen["blocks"][1]["files"]
+    # display blocks too, and none of it in the post's meta
     q = ok(c.post(f"{V1}/threads/{thr}/posts", headers=james, json={"text": "Counts", "blocks": [
         {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}]}), 201)
-    r = c.post(f"{NEXT}/posts/{q['id']}/blocks", headers=james, json={"block": words("More")})
-    assert r.status_code == 409 and "through /v1" in r.text
+    got = ok(c.post(f"{NEXT}/posts/{q['id']}/blocks", headers=james, json={"block": words("More")}), 201)["post"]
+    families = [next(k for k in b if k not in ("id", "name")) for b in got["blocks"]]
+    assert families == ["text", "text", "chart"] and got["blocks"][2]["name"] == "t"   # a new block goes first
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        meta = conn.execute("SELECT meta FROM messages WHERE id = ?", (int(q["id"].split("_")[1]),)).fetchone()[0]
+    finally:
+        conn.close()
+    assert not any(k in (db.loads(meta, {}) or {}) for k in ("blocks", "blocks_version", "chart"))
 
 
 def test_what_words_name_is_placed_in_its_block():

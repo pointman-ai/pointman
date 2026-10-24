@@ -568,14 +568,18 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
          meta: dict | None = None, title: str | None = None, machine: str | None = None,
          reply_to: int | None = None, side_of: int | None = None, side: bool | None = None,
-         also_in_thread: bool = False, item_id: int | None = None, blocks: list | None = None) -> int:
+         also_in_thread: bool = False, item_id: int | None = None, blocks: list | None = None,
+         rows: list | None = None, shown: list | None = None) -> int:
     """A post: a reply in thread_id, or (without one) the first post of a new thread,
     titled `title` (or from its first line). machine: the computer it came from (default: the
     author's, if it's an agent session on one). In a thread it can answer a post there (reply_to) and go in a
     main-stream post's side thread (side_of, or `side`: reply_to's), shown in the thread too with also_in_thread
     (replies.place says where, or raises replies.Misplaced). item_id: the project item it's about (post_message's
     task_id, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item.
-    blocks: what the apps draw under its text (post_blocks.py), checked, or the post is refused saying why."""
+    blocks: what the apps draw under its text (post_blocks.py), checked, or the post is refused saying why. Every
+    post is its block rows (TYPES-12), made here in its transaction (blockrows.made): `rows`, a typed post's own
+    blocks (checked by blockrows.check), or its words, `blocks`, `shown` (display blocks already checked, as typed
+    Blocks: a chart post's chart), its card and its files."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments and not (thread_id is None and (title or "").strip()):
@@ -591,8 +595,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     if blocks:
         from . import post_blocks   # (it imports panes, which imports this module)
         try:
-            meta = {**(meta or {}), "blocks": post_blocks.check(conn, blocks, ch["workspace_id"]),
-                    "blocks_version": post_blocks.VERSION}
+            blocks = post_blocks.check(conn, blocks, ch["workspace_id"])
         except post_blocks.Refused as e:
             raise BoardError(str(e)) from None
     if thread_id is not None:
@@ -646,6 +649,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
+    from ..typed import blockrows   # (it imports this module)
+    blockrows.made(conn, mid, [*(shown or []), *blockrows.displayed(conn, blocks or [])], given=rows)
     mentioned = set()
     for handle in mentioned_handles(body):
         m = member_by_handle(conn, handle)
@@ -716,15 +721,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             title = mention.sub(f"@{new}", r["title"]) if r["title"] else r["title"]
             if body != (r["body"] or "") or title != r["title"]:
                 conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
-        # a post that keeps its blocks as rows (TYPES-13) has its words in its text blocks too
-        for r in conn.execute(f"SELECT id, body FROM post_blocks WHERE family = 'text' AND {db.contains('body')}",
-                              (like,)).fetchall():
-            block = db.loads(r["body"], {})
-            text = block.get("text") or {}
-            words = mention.sub(f"@{new}", text.get("markdown") or "")
-            if words != (text.get("markdown") or ""):
-                text["markdown"] = words
-                conn.execute("UPDATE post_blocks SET body = ? WHERE id = ?", (db.dumps(block), r["id"]))
+        from ..typed import blockrows   # (it imports this module) a post's words are in its text blocks too
+        blockrows.renamed(conn, mention, new, like)
         conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
         conn.execute("UPDATE agent_sessions SET handle = ? WHERE handle = ?", (new, old))   # its one session
         if woken_on:
@@ -859,16 +857,21 @@ def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str |
     """A chart post: kind 'chart' with the spec in meta['chart']. Its body is the caption, or the
     chart's title when there's none, so search, notifications and agents reading it make sense.
     A new thread is titled after the chart unless given a title."""
+    from ..typed import blockrows   # (it imports this module)
+
     chart, warnings = _chart(spec)
     mid = post(conn, channel_id, author_id, (text or "").strip() or chart["title"], thread_id=thread_id,
-               kind="chart", meta={"chart": chart}, title=title or chart["title"], machine=machine)
+               kind="chart", title=title or chart["title"], machine=machine,
+               shown=blockrows.displayed(conn, [{"type": "chart", "spec": chart}]))
     return mid, warnings
 
 
 def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
                  append_rows: list[list] | None = None, text: str | None = None) -> tuple[dict, list[str]]:
-    """Redraw a chart in place: a new spec, rows added to its data, or a new caption. It isn't an
-    edit (no "edited", no new mentions): updated_at moves the channel's rev, so open apps reload."""
+    """Redraw a chart in place: a new spec, rows added to its data, or a new caption, its block keeping its id. It
+    isn't an edit (no "edited", no new mentions): updated_at moves the channel's rev, so open apps reload."""
+    from ..typed import blockrows   # (it imports this module)
+
     m = message(conn, message_id)
     if m["kind"] != "chart" or m["deleted"]:
         raise BoardError(f"message {message_id} isn't a chart")
@@ -876,8 +879,10 @@ def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = N
         raise BoardError("you can only update your own charts")
     if spec is None and not append_rows and text is None:
         raise BoardError("nothing to update: pass spec, append_rows or text")
-    meta = db.loads(m["meta"], {}) or {}
-    old = meta["chart"]
+    shown = blockrows.shown_of(conn, message_id)
+    at, old = blockrows.chart_of(shown)
+    if old is None:
+        raise BoardError(f"message {message_id} has no chart to redraw")
     base = spec if spec is not None else old
     if append_rows:
         base = {**base, "data": {**base["data"], "rows": list(base["data"]["rows"]) + list(append_rows)}}
@@ -886,8 +891,11 @@ def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = N
         body = text.strip() or chart["title"]
     else:   # a caption that was only the title follows the title
         body = chart["title"] if m["body"] == old["title"] else m["body"]
-    conn.execute("UPDATE messages SET meta = ?, body = ?, updated_at = ? WHERE id = ?",
-                 (db.dumps({**meta, "chart": chart}), body, db.now(), message_id))
+    [drawn] = blockrows.displayed(conn, [{"type": "chart", "spec": chart}])
+    drawn.id.CopyFrom(shown[at].id)
+    shown[at] = drawn
+    conn.execute("UPDATE messages SET body = ?, updated_at = ? WHERE id = ?", (body, db.now(), message_id))
+    blockrows.rewrite(conn, message_id, shown)
     return chart, warnings
 
 
@@ -1617,8 +1625,11 @@ def sync_post(conn, sync_id: int, asset_id: int, version_id: int, author_id: int
             conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) "
                          "VALUES (?, ?, ?, ?)", (last["id"], pos, asset_id, version_id))
         n = conn.execute("SELECT COUNT(*) FROM message_attachments WHERE message_id = ?", (last["id"],)).fetchone()[0]
+        from ..typed import blockrows   # (it imports this module)
+        shown = blockrows.shown_of(conn, last["id"])
         conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?",
                      (f"↻ {n} files updated in `{s['path']}`", t, last["id"]))
+        blockrows.rewrite(conn, last["id"], shown)   # its words and files, as they are now
         conn.execute("UPDATE messages SET last_reply_at = ? WHERE id = ?", (t, s["thread_id"]))
         conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (t, s["channel_id"]))
         return last["id"]
