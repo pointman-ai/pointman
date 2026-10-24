@@ -4,6 +4,7 @@ beside them are only the 13 written by hand (mcp_tools.HAND_WRITTEN: what runs o
 person's panes). A tool's answer is its response as text (typed/text.py)."""
 
 import re
+from pathlib import Path
 
 from pointman.v1 import options_pb2
 
@@ -89,15 +90,25 @@ def test_only_the_13_are_written_by_hand(env):  # noqa: F811
     listed = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     assert len(HAND_WRITTEN) == 13 and set(HAND_WRITTEN) <= listed and not set(HAND_WRITTEN) & set(calls())
     assert listed - set(calls()) == set(HAND_WRITTEN)
-    assert not {"post_message", "read_thread", "check_inbox", "who_is_available", "run_on_machine"} & listed
+    gone = renamed()
+    assert len(gone) > 40 and {"post_message", "check_inbox"} <= gone and not gone & listed
     r = c.post("/next/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
                headers={**scene, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
     assert r.status_code == 404   # one server, at /mcp
 
 
+def renamed() -> set[str]:
+    """The tools before the switch that have other names now: types.md's table of them, the one place they stay."""
+    text = (Path(__file__).parents[1] / "docs/dev/types.md").read_text()
+    table = text.split("## Today's tool names at the switch", 1)[1].split("\n## ", 1)[0]
+    rows = [r.split("|")[1:3] for r in table.splitlines() if r.startswith("| ") and not r.startswith("| Before")]
+    return {n for before, after in rows if not after.strip().startswith("the same names")
+            for n in re.findall(r"[a-z][a-z_]+", before)}
+
+
 def test_what_a_woken_run_answers_with_comes_with_the_session(env):  # noqa: F811
     """The methods marked always_load (options.proto) are loaded with an agent's session, not behind its client's tool
-    search (MB-203): today's six were check_inbox, wait_for_inbox, read_thread, get_message, post_message and react."""
+    search (MB-203), as the six the board's hand tools loaded were (types.md's table names them)."""
     c, scene = env["client"], env["scene"]
     loaded = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]
               if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}

@@ -743,7 +743,7 @@ extension Notification.Name {
     static let signInDone = Notification.Name("mb.signInDone")
 }
 
-/// An agent asking for a secret (request_secret, MB-67/68): the name and why, and "Add it", which
+/// An agent asking for a secret (ask_secret, MB-67/68): the name and why, and "Add it", which
 /// opens the sheet with the name filled in and stores it as the answer to this request. Core then
 /// gives the agent access and replies to wake it. Once stored, the card says who stored it.
 struct SecretRequestCard: View {

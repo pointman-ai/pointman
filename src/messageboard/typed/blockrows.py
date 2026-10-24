@@ -172,7 +172,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
 
 def commanded(blocks) -> None:
     """A new post whose words are a /command is those words alone: the command runs and its blocks would be lost, so
-    a post with others is refused, as post_message refused it."""
+    a post with others is refused, as it was before the switch."""
     from ..server import ext_commands   # (it imports this module's importers)
 
     text = words(blocks)
@@ -771,8 +771,7 @@ def shown_of(c, mid: int) -> list[blocks_pb2.Block]:
 
 
 def shown_today(c, rows) -> dict[int, list[dict]]:
-    """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body), for the text
-    agents read (mcp_tools' read_thread and get_message)."""
+    """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body)."""
     mids = [r["id"] for r in rows]
     blocks = read(c, mids)
     named = {i.who.value for bs in blocks.values() for b, _ in walk(bs) if b.WhichOneof("family") == "list"

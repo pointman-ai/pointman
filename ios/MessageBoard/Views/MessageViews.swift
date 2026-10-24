@@ -455,7 +455,7 @@ struct MessageRow: View {
 }
 
 /// A chart full screen: bigger, with every row of its data. Reads the live post, so it redraws as
-/// update_chart adds data.
+/// update_block adds data.
 struct ChartSheet: View {
     @Environment(\.dismiss) private var dismiss
     let message: Message

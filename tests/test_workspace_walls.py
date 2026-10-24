@@ -1015,7 +1015,7 @@ def test_b_cant_look_up_as_blob(walls, a_media):
 
 def test_as_media_links_are_capabilities(walls, a_media):
     """Not a wall: a media link is signed for its file alone (app.py:957), works for whoever holds it, and names
-    no workspace. B gets one only through a gap above (the feed, an asset, get_asset); without the signature
+    no workspace. B gets one only through a gap above (the feed, an asset, get_file); without the signature
     there's nothing."""
     url = a_media["url"].split("://", 1)[-1].split("/", 1)[-1]
     bare = "/" + url.split("?", 1)[0]

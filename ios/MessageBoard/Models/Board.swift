@@ -433,7 +433,7 @@ struct Message: Codable, Hashable, Identifiable {
     }
 }
 
-/// An agent's request_secret (MB-67): the vault item it needs and why. Open until a person stores
+/// An agent's ask_secret (MB-67): the vault item it needs and why. Open until a person stores
 /// it from the card; then `storedBy` says who.
 struct SecretRequest: Codable, Hashable {
     let name: String
