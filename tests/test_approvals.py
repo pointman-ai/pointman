@@ -290,9 +290,9 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
     general = channel_id(c, james, "general")
     r = c.post(f"/api/channels/{general}/messages", json={"body": "as James"}, headers=token)
     assert r.status_code == 403 and "only reads" in r.text
-    text, err = mcp_call(c, token, "post_message", thread_id=int(private["id"][4:]), text="as James")
+    text, err = mcp_call(c, token, "create_post", thread=private["id"], blocks=["as James"])
     assert err and "only reads" in text, text
-    text, err = mcp_call(c, token, "check_inbox")
+    text, err = mcp_call(c, token, "take_inbox")
     assert err and "only reads" in text, text
     assert as_written() == before
     # done: refused at once, its token gone

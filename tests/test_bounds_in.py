@@ -73,10 +73,10 @@ def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
                     headers={**james, "Content-Type": "application/json"})
         assert r.status_code == 400, r.text
     assert c.get(f"{BASE}/items/{made.json()['ref']}", headers=james).json()["estimate"] == 1000
-    # the MCP tools go the same way
+    # the MCP tools go the same way (in the .proto's words)
     for bad in (1e19, -1):
-        text, err = call(c, scene, "update_item", ref=made.json()["ref"], changes={"estimate": bad})
-        assert err and "0 to 1000" in text, (bad, text)
+        text, err = call(c, scene, "update_task", task=made.json()["ref"], estimate=bad)
+        assert err and "estimate: must be greater than or equal to 0 and less than or equal to 1000" in text, bad
     # a project file (TOML has inf and nan too): refused whole
     for bad in ("1e19", "inf", "nan", "-3"):
         r = put(c, james, FILE.replace('priority = "high"', f'priority = "high"\nestimate = {bad}'), key="MB")
@@ -142,9 +142,11 @@ def test_a_notes_moment_and_spot(env):  # noqa: F811
     for body in ({"timecode": 604801}, {"timecode": -1}, {"x": 1.5}):
         r = c.post(f"{BASE}/files/{f['id']}/notes", json={"text": "x", **body}, headers=james)
         assert r.status_code == 422 and message(r).startswith(next(iter(body))), (body, r.text)
-    # every way in goes through board.add_note, which says why: the MCP tool, the old /api, and core itself
-    text, err = call(c, scene, "add_asset_note", asset_id=int(f["id"][5:]), text="x", timecode_seconds=1e19)
-    assert err and "timecode: seconds from 0 to 604800" in text, text
+    # every way in says why: the MCP tool (the .proto's bounds), and the old /api and core itself (board.add_note)
+    text, err = call(c, scene, "create_note", file=f["id"], text="x", timecode="10000000000000000000s")
+    assert err and "Duration is not valid" in text, text
+    text, err = call(c, scene, "create_note", file=f["id"], text="x", timecode="168h1s")
+    assert err and "timecode: must be greater than or equal to 0s and less than or equal to 604800s" in text, text
     r = c.post(f"/api/assets/{int(f['id'][5:])}/notes", json={"body": "x", "x": 2, "y": 0.5}, headers=james)
     assert r.status_code == 400 and "x: a fraction" in r.text, r.text
     conn = db.connect(env["data"] / "board.db")

@@ -118,6 +118,14 @@ message Rendition {
   optional google.protobuf.Duration duration = 9;
   // Big media in the bucket: straight from it, for players.
   optional string stream_url = 10;
+  // Where the bytes are while the board hasn't got them (a file delivered machine to machine); `url` answers 404
+  // until then.
+  repeated Held held_on = 11;
+
+  message Held {
+    MachineId machine = 1;
+    string path = 2;
+  }
 }
 
 // What a Files block draws for each file.
