@@ -106,17 +106,17 @@ final class SignInCore: @unchecked Sendable {
     private func answer(_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any?) {
         lock.withLock {
             seen.append("\(method) \(path)")
-            let ws = "/v1/workspaces/ws_1"
+            let ws = TypedJSON.v1("/workspaces/ws_1")
             switch (method, path) {
-            case ("GET", "/next/v1/me"):
+            case ("GET", TypedJSON.v1("/me")):
                 return (200, TypedJSON.me)
-            case ("POST", "/next\(ws)/signIns"):                              // CreateSignIn, a form's on its machine
+            case ("POST", "\(ws)/signIns"):                              // CreateSignIn, a form's on its machine
                 let id = "sgn_\(7 + started)"
                 started += 1
                 if nextWaits { waiting.insert(id) }
                 let label = body?["label"] as? String ?? "work"
                 return (201, ["signIn": ["id": ["value": id], "state": "STATE_STARTING", "secret": "github.\(label)"]])
-            case ("GET", _) where path.hasPrefix("/next\(ws)/signIns/sgn_"):
+            case ("GET", _) where path.hasPrefix("\(ws)/signIns/sgn_"):
                 let id = String(path.split(separator: "/").last ?? "")
                 func signIn(_ fields: [String: Any]) -> (Int, Any?) {
                     (200, ["signIn": fields.merging(["id": ["value": id]]) { $1 }])
@@ -128,13 +128,13 @@ final class SignInCore: @unchecked Sendable {
                 }
                 if sent[id] == nil { return signIn(["state": "STATE_CODE", "url": Self.link, "prompt": Self.prompt]) }
                 return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1])
-            case ("POST", _) where path.hasPrefix("/next\(ws)/signIns/sgn_") && path.hasSuffix(":answer"):
+            case ("POST", _) where path.hasPrefix("\(ws)/signIns/sgn_") && path.hasSuffix(":answer"):
                 let id = String((path.split(separator: "/").last ?? "").dropLast(":answer".count))
                 sent[id, default: []].append(body?["code"] as? String ?? "")
                 return (200, ["signIn": ["id": ["value": id], "state": "STATE_STORING"]])
-            case ("GET", "/next\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
+            case ("GET", "\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
                 return (200, ["posts": [Self.post], "linked": Self.linked])
-            case ("GET", "/next\(ws)/threads/thr_120"):
+            case ("GET", "\(ws)/threads/thr_120"):
                 return (200, ["thread": ["id": TypedJSON.id("thr", 120), "channel": TypedJSON.id("ch", 3), "title": "pointman-tuis",
                                          "createdAt": "2026-10-23T20:40:00Z"],
                               "posts": [Self.post], "linked": Self.linked])
@@ -225,8 +225,8 @@ final class SignInCore: @unchecked Sendable {
     @MainActor func state() -> String {
         let shown = fields().map { "\($0 is NSSecureTextField ? "hidden" : "text") \"\($0 is NSSecureTextField ? String(repeating: "•", count: $0.stringValue.count) : $0.stringValue)\"" }
         return "panels \(nav.panels.tree.leaves.map { $0.content?.kind.rawValue ?? "empty" }), pages \(pages().map { $0.content?.url ?? "-" }), "
-            + "fields [\(shown.joined(separator: ", "))], sign-ins started \(core.hits("POST /next/v1/workspaces/ws_1/signIns")), "
-            + "asked \(core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7")) times, codes \(core.codes()), notice \(model.notice ?? "none")"
+            + "fields [\(shown.joined(separator: ", "))], sign-ins started \(core.hits("POST \(TypedJSON.path("/signIns"))")), "
+            + "asked \(core.hits("GET \(TypedJSON.path("/signIns/sgn_7"))")) times, codes \(core.codes()), notice \(model.notice ?? "none")"
     }
     let threadPanel = nav.panels.focused
 
@@ -247,13 +247,13 @@ final class SignInCore: @unchecked Sendable {
     await press("enter", window: window)
     await until(8) { !pages().isEmpty }
     await settle(1.5)
-    let askedThen = core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7")
+    let askedThen = core.hits("GET \(TypedJSON.path("/signIns/sgn_7"))")
     await settle(2.5)
-    let carriesOn = core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7") > askedThen
+    let carriesOn = core.hits("GET \(TypedJSON.path("/signIns/sgn_7"))") > askedThen
     check("Sign in's page opens in a panel beside the thread, and the form stays: its label, the code field, one sign-in still followed",
           pages().count == 1 && pages().first?.content?.url == SignInCore.link
             && nav.panels.tree.panel(threadPanel)?.content == .thread(120) && label() != nil && codeField() != nil
-            && core.hits("POST /next/v1/workspaces/ws_1/signIns") == 1 && carriesOn, state())
+            && core.hits("POST \(TypedJSON.path("/signIns"))") == 1 && carriesOn, state())
     await shots("signin-after", window)
 
     // Return in the code sends it, once; once the value's stored, the page's panel closes and the form with it
@@ -289,7 +289,7 @@ final class SignInCore: @unchecked Sendable {
 
     // the rest in a function of its own: fewer awaits in one body for the compiler to copy (1018 [11376])
     @MainActor func sideAndWaiting() async {
-        let start = "POST /next/v1/workspaces/ws_1/signIns"
+        let start = "POST \(TypedJSON.path("/signIns"))"
         @MainActor func mid(_ v: NSView) -> CGPoint { let r = v.convert(v.bounds, to: nil); return CGPoint(x: r.midX, y: r.midY) }
         @MainActor func labelField(_ typed: String) -> NSTextField? {
             fields().first { !($0 is NSSecureTextField) && $0.stringValue == typed }

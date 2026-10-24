@@ -8,7 +8,7 @@ import XCTest
 /// request each choice sends core, what the card shows after, core's refusals in its words, and who sees Delete….
 @MainActor
 final class TaskCloseTests: XCTestCase {
-    /// what core was sent: "POST /next/v1/workspaces/ws_1/tasks/task_1:transition {"outcome":"OUTCOME_NOT_PLANNED",…}"
+    /// what core was sent: "POST /v1/workspaces/ws_1/tasks/task_1:transition {"outcome":"OUTCOME_NOT_PLANNED",…}"
     private let sent = Locked<[String]>([])
 
     // MARK: Close as
@@ -16,7 +16,7 @@ final class TaskCloseTests: XCTestCase {
     func testDoneSendsAMoveToDoneCompleted() async throws {
         let model = try await board("done")
         await model.closeTask("item_1", as: .done)
-        XCTAssertEqual(moves(), [#"POST /next/v1/workspaces/ws_1/tasks/task_1:transition {"outcome":"OUTCOME_COMPLETED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.category, "done")
         XCTAssertNil(ProjectsModel.outcome(of: it))                 // done is done: nothing more on its card
@@ -27,7 +27,7 @@ final class TaskCloseTests: XCTestCase {
     func testNotNeededSendsAMoveToDoneNotPlanned() async throws {
         let model = try await board("notneeded")
         await model.closeTask("item_1", as: .notNeeded)
-        XCTAssertEqual(moves(), [#"POST /next/v1/workspaces/ws_1/tasks/task_1:transition {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.state, "Done")
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Not needed")
@@ -37,7 +37,7 @@ final class TaskCloseTests: XCTestCase {
     func testDuplicateSendsItsOriginalAndTheCardLinksIt() async throws {
         let model = try await board("duplicate")
         await model.closeTask("item_1", as: .duplicate(of: "MB-3"))
-        XCTAssertEqual(moves(), [#"POST /next/v1/workspaces/ws_1/tasks/task_1:transition {"duplicateOf":{"ref":"MB-3"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"value":"task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"duplicateOf":{"ref":"MB-3"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.duplicateKeys, ["MB-3"])                     // core's copy, read after the move
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Duplicate of MB-3")
@@ -89,7 +89,7 @@ final class TaskCloseTests: XCTestCase {
         XCTAssertEqual(ask.name, "MB-1")
         XCTAssertEqual(TaskCloseAsks.deleteLine(ask), "“Ship the relay” goes for good, with its moves, evidence and links. This can't be undone.")
         await model.deleteTask("item_1")
-        XCTAssertEqual(sent.withLock { $0.filter { $0.hasPrefix("DELETE") } }, ["DELETE /next/v1/workspaces/ws_1/tasks/task_1 "])
+        XCTAssertEqual(sent.withLock { $0.filter { $0.hasPrefix("DELETE") } }, ["DELETE \(Typed.path("/tasks/task_1")) "])
         XCTAssertNil(model.projects.items["item_1"])
         XCTAssertFalse(model.projects.boards["MB"]?.contains("item_1") ?? true)
         XCTAssertTrue(model.projects.deleted.isSuperset(of: ["item_1", "MB-1"]))  // an open card on it puts itself away

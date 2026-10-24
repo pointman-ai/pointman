@@ -298,7 +298,7 @@ final class McpServersTests: XCTestCase {
         let added = try await api.saveMcpServer(d, adding: true)
         XCTAssertEqual(added.transport, .http)
         XCTAssertEqual(added.headers, ["Authorization": "secret:LINEAR_TOKEN"])
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/mcp-servers")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/mcp-servers"))")
         XCTAssertEqual(core.asked.last?.token, "mb_owner_\(core.port)")
         let made = try XCTUnwrap(core.asked.last?.body as? [String: Any])
         XCTAssertEqual(made["name"] as? String, "linear")
@@ -313,21 +313,21 @@ final class McpServersTests: XCTestCase {
         }
 
         try await api.grant("linear", to: "loupe")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/agents/loupe/extensions:grant")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/agents/loupe/extensions:grant"))")
         XCTAssertEqual((core.asked.last?.body as? [String: Any])?["name"] as? String, "linear")
         try await api.grant("claude.ai Gmail", to: "loupe")
         XCTAssertEqual((core.asked.last?.body as? [String: Any])?["name"] as? String, "claude.ai Gmail", "a connector by its name")
         await model.refreshExtensions()
         XCTAssertEqual(model.mcpServers.first?.agents, ["loupe"])
         try await api.revoke("linear", from: "loupe")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/agents/loupe/extensions:revoke")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/agents/loupe/extensions:revoke"))")
 
         // a change to one that's there sends the whole server, named in the mask, and keeps its grants
         try await api.grant("linear", to: "cairn")
         d.allNodes = false
         d.nodes = ["mac-m4"]
         _ = try await api.saveMcpServer(d, adding: false)
-        XCTAssertEqual(core.asked.last?.line, "PATCH /next/v1/workspaces/ws_7/mcp-servers/linear")
+        XCTAssertEqual(core.asked.last?.line, "PATCH \(Typed.v1("/workspaces/ws_7/mcp-servers/linear"))")
         XCTAssertEqual((core.asked.last?.body as? [String: Any])?["updateMask"] as? String, "transport,url,command,args,oauth,headers,env,nodes")
         await model.refreshExtensions()
         XCTAssertEqual(model.mcpServers.first?.nodes, .some(["mac-m4"]))
@@ -336,7 +336,7 @@ final class McpServersTests: XCTestCase {
         let signIn = try await api.startSignIn("linear")
         XCTAssertEqual(signIn.state, "open")
         XCTAssertEqual(signIn.url, "https://mcp.linear.app/authorize?state=all")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/signIns")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/signIns"))")
         let started = try XCTUnwrap(core.asked.last?.body as? [String: Any])
         XCTAssertEqual(started["extension"] as? [String: String], ["value": "linear"])
         XCTAssertNil(started["nodes"], "once, for every node: no machine")
@@ -345,7 +345,7 @@ final class McpServersTests: XCTestCase {
         let form = ExtensionForm(ext: "rota", machine: "mac-m4", form: CredentialForm(id: "account", title: "Add a Codex account", item: "rota.{label}"))
         let account = try await ExtensionSignIn.start(form, label: "work", api: api, ws: "ws_7")
         XCTAssertEqual(account.id, "sgn_12")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/signIns")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/signIns"))")
         let asked = try XCTUnwrap(core.asked.last?.body as? [String: Any])
         XCTAssertEqual(asked["nodes"] as? [[String: String]], [["value": "mac-m4"]])
         XCTAssertEqual(asked["form"] as? String, "account")
@@ -354,14 +354,14 @@ final class McpServersTests: XCTestCase {
 
         let v1 = BoardV1(api)
         try await v1.install("spacesheep", in: "ws_7")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/extensions/spacesheep:install")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/extensions/spacesheep:install"))")
         XCTAssertNil((core.asked.last?.body as? [String: Any])?["nodes"], "every machine by default")
         try await v1.remove("spacesheep", from: .some(["nixos"]), in: "ws_7")
-        XCTAssertEqual(core.asked.last?.line, "POST /next/v1/workspaces/ws_7/extensions/spacesheep:uninstall")
+        XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/extensions/spacesheep:uninstall"))")
         XCTAssertEqual((core.asked.last?.body as? [String: Any])?["nodes"] as? [[String: String]], [["value": "nixos"]])
 
         try await api.removeMcpServer("linear")
-        XCTAssertEqual(core.asked.last?.line, "DELETE /next/v1/workspaces/ws_7/mcp-servers/linear")
+        XCTAssertEqual(core.asked.last?.line, "DELETE \(Typed.v1("/workspaces/ws_7/mcp-servers/linear"))")
         await model.refreshExtensions()
         XCTAssertEqual(model.mcpServers, [])
 
@@ -695,19 +695,19 @@ final class McpCore: @unchecked Sendable {
             if route == Typed.mePath {
                 return (200, Typed.me(ws: 7))
             }
-            // /next/v1/workspaces/ws_7/<collection>/…, a custom verb after its last segment's colon
-            let parts = route.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
-            guard parts.count >= 5, parts[0] == "next", parts[1] == "v1", parts[2] == "workspaces" else {
+            // /v1/workspaces/ws_7/<collection>/… under BoardV1.typed, a custom verb after its last segment's colon
+            let parts = route.dropFirst(BoardV1.typedPrefix.count).split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+            guard route.hasPrefix(Typed.v1("/workspaces/")), parts.count >= 4 else {
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
             if refusing, method != "GET" { return fail(403, "forbidden", "owners and admins only") }
             let fields = sent as? [String: Any] ?? [:]
-            let rest = Array(parts.dropFirst(5))
+            let rest = Array(parts.dropFirst(4))
             func verb(_ segment: String) -> (String, String?) {
                 guard let colon = segment.lastIndex(of: ":") else { return (segment, nil) }
                 return (String(segment[..<colon]), String(segment[segment.index(after: colon)...]))
             }
-            switch (method, parts[4], rest.count) {
+            switch (method, parts[3], rest.count) {
             case ("GET", "extensions", 0):
                 return (200, listed())
             case ("POST", "extensions", 1):

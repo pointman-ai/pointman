@@ -149,7 +149,7 @@ struct SideReading {
             if let mine = posted.withLock({ $0 }) { posts.append(out(1899, mine, james: true, side: true)) }
             return (200, json(["posts": posts, "linked": linked]))
         }
-        if method == "POST", path.hasSuffix("/next/v1/workspaces/ws_1/posts") {   // its words are its first block's
+        if method == "POST", path.hasSuffix(TypedJSON.path("/posts")) {   // its words are its first block's
             let blocks = body?["blocks"] as? [[String: Any]] ?? []
             let text = (blocks.first?["text"] as? [String: Any])?["markdown"] as? String ?? ""
             posted.withLock { $0 = text }

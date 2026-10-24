@@ -619,8 +619,7 @@ struct API {
         guard ok, let uid = up.id else { return false }
         // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
         // the client's transport waits for a write
-        let typed = BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed
-        var req = request("POST", "\(typed)/v1/workspaces/\(ws)/uploads/\(uid):complete",
+        var req = request("POST", "\(BoardV1.typedPrefix)/v1/workspaces/\(ws)/uploads/\(uid):complete",
                           body: try BoardV1.protoEncoder.encode(Components.Schemas.CompleteUploadRequest(upload: .init(uid))))
         req.timeoutInterval = 600
         let (body, response) = try await API.session.data(for: req)
