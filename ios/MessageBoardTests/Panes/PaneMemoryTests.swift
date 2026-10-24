@@ -9,22 +9,24 @@ import XCTest
 /// (optimisation sprint, thread 6216: the rota pane showed a spinner ~2 s after each launch).
 @MainActor
 final class PaneMemoryTests: XCTestCase {
-    final class Socket: TermSocket {
-        private var waiting: CheckedContinuation<[String: Any], Error>?
-        private var queued: [[String: Any]] = []
-        func send(_ frame: [String: Any]) {}
+    final class Socket: CoreSocket {
+        private var waiting: CheckedContinuation<Frame, Error>?
+        private var queued: [Frame] = []
+        func send(_ frame: Frame) {}
         func close() { waiting?.resume(throwing: CancellationError()); waiting = nil }
-        func push(_ frame: [String: Any]) {
+        func push(_ frame: Frame) {
             if let w = waiting { waiting = nil; w.resume(returning: frame) } else { queued.append(frame) }
         }
-        func receive() async throws -> [String: Any] {
+        func receive() async throws -> Frame {
             if !queued.isEmpty { return queued.removeFirst() }
             return try await withCheckedThrowingContinuation { waiting = $0 }
         }
     }
 
     static let accounts = PaneRequest(ext: "rota", open: "accounts", target: .object([:]), machine: "mac-m4")
-    static let rows: [[String: Any]] = [["type": "text", "text": "acct 1: 42% of the week"]]
+    /// as the node sends them (blocks.proto's), and as they're drawn and kept (today's)
+    static let typedRows: [[String: Any]] = [["name": "a1", "text": ["markdown": "acct 1: 42% of the week"]]]
+    static let rows: [[String: Any]] = [["type": "text", "id": "a1", "markdown": "acct 1: 42% of the week"]]
 
     /// every test's socket, closed after it so its hub ends (else its retry goes on opening rota)
     private var sockets: [Socket] = []
@@ -54,9 +56,9 @@ final class PaneMemoryTests: XCTestCase {
         }, memory: memory)
         XCTAssertNil(hub.preview(Self.accounts), "nothing shown here before")
         let slot = try await hub.open(Self.accounts)
-        socket.push(["t": "pane", "id": "pane_1", "seq": 1, "op": "set", "blocks": Self.rows])
+        socket.push(PaneFrames.set("pane_1", seq: 1, blocks: Self.typedRows))
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertNotNil(hub.session(slot)?.content)
+        XCTAssertEqual(hub.session(slot)?.content, PaneJSON.value(Self.rows), "drawn as today's blocks")
 
         let seen = try XCTUnwrap(hub.preview(Self.accounts))
         XCTAssertEqual(seen.content, hub.session(slot)?.content, "the node's content, as it last came")

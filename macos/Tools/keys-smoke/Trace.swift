@@ -2,31 +2,33 @@ import AppKit
 import SwiftUI
 
 // The waterfall block's keys (EXT-53, keys.toml's trace.*; James 17979 [18056]): the real trace (thread 17856's security
-// work, ios/MessageBoardTests/Panes/trace-17856.json) in a pane as the Mac draws one (PaneView, its blocks, the trace
-// filling the pane), in a window of its own off screen, taking real keyDowns: j/k move, h/l fold and unfold, ↩ opens a
-// span's card and asks its extension for its input and output, Esc closes it, z fits the time to a row, / filters, ⇧H
-// folds back to agents. What it shows is read from TraceProbe. With KEYS_SMOKE_SHOTS set, the trace folded to agents and
+// work, ios/MessageBoardTests/Panes/trace-17856.json, the block as the node sends it) in a pane as the Mac draws one
+// (PaneView, its blocks, the trace filling the pane), in a window of its own off screen, taking real keyDowns: j/k move,
+// h/l fold and unfold, ↩ opens a span's card and asks its extension for its input and output, Esc closes it, z fits the
+// time to a row, / filters, ⇧H folds back to agents. What it shows is read from TraceProbe. With KEYS_SMOKE_SHOTS set, the trace folded to agents and
 // with @pm-cli's second run open and an error's card, by day and by night. `KEYS_SMOKE_ONLY=trace` runs just these.
 
 @MainActor func traceChecks(model: AppModel, main: NSWindow) async {
     final class Sent: PaneLink {
         var events: [[String: Any]] = []
-        var frames: [[String: Any]] = []
-        func send(_ frame: [String: Any]) {
+        var frames: [Frame] = []
+        func send(_ frame: Frame) {
             frames.append(frame)
-            if let e = frame["event"] as? [String: Any] { events.append(e) }
+            if let e = paneEvent(frame) { events.append(e) }
         }
     }
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../ios/MessageBoardTests/Panes/trace-17856.json").standardizedFileURL
-    guard let data = try? Data(contentsOf: file), let block = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+    guard let data = try? Data(contentsOf: file), let typed = try? BoardV1.decode(Components.Schemas.Block.self, from: data),
+          let block = TypedBlocks.dict(typed) else {
         check("trace: the fixture", false, file.path)
         return
     }
     TraceProbe.on = true
     let sent = Sent()
     let pane = PaneSession(PaneOpened(id: "pane_trace", extension: "trace", machine: "mac-m4", state: "open", format: .blocks,
-                                      title: "Trace", snapshot: .init(format: .blocks, title: "Trace", blocks: .array([block]))),
+                                      title: "Trace", snapshot: .init(format: .blocks, title: "Trace", blocks: .array([block]),
+                                                                      content: .init(blocks: [typed]))),
                            link: sent)
     let rect = NSRect(x: -9000, y: 100, width: 1280, height: 820)
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -110,25 +112,26 @@ import SwiftUI
     await keys("enter")
     let card = seen()?.card
     let asked = sent.events.last
-    // the extension's answer: the span's input and output, added (made up here: the fixture keeps none of the real runs')
-    var n = -1
-    if case .object(let o) = block, case .array(let spans)? = o["spans"] { n = spans.firstIndex { $0.object?["id"]?.string == error } ?? -1 }
+    // the extension's answer: the span put again with its input and output (made up here: the fixture keeps none of the
+    // real runs')
     let input = #"{"command": "grep -c 'AAA Certificate Services' cacert.pem", "description": "Check the bundle"}"#
-    pane.receive(["t": "pane", "id": "pane_trace", "seq": 1, "op": "patch", "patch": [
-        ["op": "add", "path": "/b/tr/spans/\(n)/input", "value": input],
-        ["op": "add", "path": "/b/tr/spans/\(n)/output", "value": "0\n(grep exits 1 when it finds nothing)"]]])
+    var span = typed.view?.waterfall?.spans?.first { $0.id == error } ?? .init()
+    span.input = input
+    span.output = "0\n(grep exits 1 when it finds nothing)"
+    pane.receive(Frame(pane: .init(edit: .init(edits: [.init(putItems: .init(block: "tr", items: [.init(span: span)]))]),
+                                   id: .init("pane_trace"), seq: "1")))
     await settle(0.5)
-    var patched: String?
+    var filled: String?
     if case .array(let blocks)? = pane.content, case .waterfall(let t)? = PaneBlocks.decode(.array(blocks)).blocks.first?.kind {
-        patched = t.spans.first { $0.id == error }?.input
+        filled = t.spans.first { $0.id == error }?.input
     }
     await shots("agent-open-card")
-    check("trace: ↩ on a span opens its card and sends open {block, span}; the extension's patch fills it in",
+    check("trace: ↩ on a span opens its card and sends open {block, span}; the extension's edit fills it in",
           group?.hasPrefix("g:") == true && onError == error && card == error && asked?["kind"] as? String == "open"
-            && asked?["block"] as? String == "tr" && asked?["span"] as? String == error && patched == input
+            && asked?["block"] as? String == "tr" && asked?["span"] as? String == error && filled == input
             && seen()?.card == error && !pane.stale,
           "group \(group ?? "none"), on \(onError ?? "none"), card \(card ?? "none"), sent \(asked ?? [:]), "
-            + "input after the patch \(patched == input ? "in" : "missing"), stale \(pane.stale)")
+            + "input after the edit \(filled == input ? "in" : "missing"), stale \(pane.stale)")
     await keys("k")
     let follows = seen()?.card
     await keys("escape")
@@ -203,15 +206,24 @@ import SwiftUI
         await press("enter", window: window)
         await settle(0.3)
         let asked = groupSent.frames.last
-        let event = asked?["event"] as? [String: Any]
+        let event = asked.flatMap(paneEvent)
         check("trace: ↩ on the second machine's span asks that machine's pane, with its own ids",
-              onRun?.hasPrefix("nixos/r:") == true && asked?["id"] as? String == "pane_nix" && event?["kind"] as? String == "open"
+              onRun?.hasPrefix("nixos/r:") == true && asked?.pane?.id?.value == "pane_nix" && event?["kind"] as? String == "open"
                 && event?["block"] as? String == "tr" && (event?["span"] as? String).map { "nixos/" + $0 } == onRun,
-              "on \(onRun ?? "none"), sent to \(asked?["id"] ?? "nothing"): \(event ?? [:])")
+              "on \(onRun ?? "none"), sent to \(asked?.pane?.id?.value ?? "nothing"): \(event ?? [:])")
     }
 
     window.orderOut(nil)
     TraceProbe.on = false
     main.makeKey()
     await settle(0.3)
+}
+
+/// A pane input's event as the node reads it (its fields, and its kind); nil for any other frame.
+func paneEvent(_ frame: Frame) -> [String: Any]? {
+    guard let input = frame.pane?.input else { return nil }
+    var event = input.fields.flatMap { try? BoardV1.protoEncoder.encode($0) }
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    event["kind"] = input.kind
+    return event
 }

@@ -30,7 +30,9 @@ struct ExtensionPane: View {
 
     var body: some View {
         Group {
-            if showsPane, let pane {
+            if let words = hub?.refused {
+                Self.line(words)                        // core turned this app's stream down: it needs an update
+            } else if showsPane, let pane {
                 PaneView(pane: pane, connected: hub?.connected ?? false)
             } else if refused {
                 Self.line("The \(request.ext) extension can't show this.")
@@ -47,7 +49,7 @@ struct ExtensionPane: View {
             while !Task.isCancelled {
                 await model.untilBack()
                 await open()
-                if refused || (pane.map { !$0.unopened } ?? false) { return }
+                if refused || hub?.refused != nil || (pane.map { !$0.unopened } ?? false) { return }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -89,6 +91,8 @@ struct ExtensionPane: View {
             failed = false
         } catch is CancellationError {
             return
+        } catch is StreamRefused {
+            return                                                          // the hub's words show instead
         } catch {
             hub.markUnavailable(request.ext)                                  // no node runs it here (yet)
             failed = true

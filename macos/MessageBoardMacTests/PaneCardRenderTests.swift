@@ -25,10 +25,12 @@ final class PaneCardRenderTests: XCTestCase {
         let model = AppModel(api: API(baseURL: URL(string: "https://card-\(UUID().uuidString).example")!, token: "mb_test"))
         let link = PaneBoardTests.Sent()
         let (pane, source) = PaneBoardTests().live(link, board: PaneCardTests.board())
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 1, "op": "patch", "patch": [
-            ["op": "add", "path": "/i/lin_2/body", "value": "Imports **every** issue from the old tracker, with its comments.\n\nThen retires the old one."],
-            ["op": "add", "path": "/i/lin_2/comments", "value": [["author": "ana", "body": "On it: the first half is in.", "at": "2026-10-09T10:00:00Z"]]],
-        ]])
+        // the node's answer to the card's open: lin_2 put again with its body and comments
+        var item = try XCTUnwrap((PaneCardTests.board()["items"] as? [[String: Any]])?.first { $0["id"] as? String == "lin_2" })
+        item["body"] = "Imports **every** issue from the old tracker, with its comments.\n\nThen retires the old one."
+        item["comments"] = [["author": "ana", "body": "On it: the first half is in.", "at": "2026-10-09T10:00:00Z"]]
+        pane.receive(PaneFrames.edit("pane_14", seq: 1, [["putItems": ["items": [["board": item]]]]]))
+        XCTAssertFalse(pane.stale)
         source.comment("lin_2", "Great, ship it today")
         try await render("card-detail", PaneCardView(source: source, id: "lin_2") {}, model: model, size: CGSize(width: 440, height: 760))
         try await render("card-board", PaneBoardView(pane: pane), model: model, size: CGSize(width: 1100, height: 520))
