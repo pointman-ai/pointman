@@ -3,6 +3,7 @@ node sets it up (its folder and token: tests/fake_waker.py does what the Rust no
 thread wakes it."""
 
 import json
+import re
 import time
 
 import pytest
@@ -105,10 +106,17 @@ def test_a_spawn_names_its_model(world):
     assert (p["handle"], p["client"], p["model"]) == ("scout", "codex", "o4-mini")
 
 
+def spawn_card(text: str, handle: str, label: str) -> bool:
+    """A /spawn post as an agent reads it: its spawn card, for that agent's folder, spawning on studio."""
+    card = json.loads(next(x for x in text.splitlines() if "] spawn: " in x).split("] spawn: ", 1)[1])
+    return (card["folder"], card["label"], card["machine"], card["state"]) == \
+        (f"~/agents/{handle}", label, {"value": "studio"}, "STATE_SPAWNING")
+
+
 def test_spawn_over_mcp(world):
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn cx codex-cli"])
-    assert not err and "⏳ Spawning **cx**: Codex CLI on studio" in text, text
+    assert not err and spawn_card(text, "cx", "Codex CLI"), text
     node.take("spawn")
     p = node.take("agent.wake")["params"]
     assert (p["handle"], p["client"]) == ("cx", "codex")
@@ -164,7 +172,7 @@ def test_agents_spawn_help_and_despawn_it(world):
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     scene = make_token(world["data"], "scene", "member", "agent")
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn helper codex studio"])
-    assert not err and "⏳ Spawning **helper**: Codex CLI on studio" in text, text
+    assert not err and spawn_card(text, "helper", "Codex CLI"), text
     assert "/despawn each" in instructions(c, scene)          # (how it's done with: the server's instructions)
     mid = post_id(text)
     post = _post(c, james, tid, mid)
@@ -175,7 +183,7 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["meta"]["spawn"]["status"] == "ready"
     # done with it: /despawn, as the agent that spawned it
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert not err and "🛑 Despawned **helper**" in text, text
+    assert not err and re.search(r'\] spawn: \{"agent":\{"value":"mem_\d+"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
     card = _post(c, james, tid, post_id(text))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
@@ -311,7 +319,7 @@ def test_a_spawn_with_a_task_starts_on_it_and_reports_to_its_spawner(world):
     text, err = call(c, scene, "create_post", thread=tid,
                      blocks=["/spawn docs-server claude\nWrite docs/dev/server.md: the schema and long polls.\n"
                              "Reply with the commit."])
-    assert not err and "⏳ Spawning **docs-server**: Claude Code on studio" in text, text
+    assert not err and spawn_card(text, "docs-server", "Claude Code"), text
     told = instructions(c, scene)                            # a task below the /spawn, then wait for its mention
     assert "and its task below" in told and "take_inbox(wait=...)" in told, told
     card = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
