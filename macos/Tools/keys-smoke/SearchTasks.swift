@@ -39,7 +39,7 @@ import SwiftUI
         if method == "GET", path.contains("/threads/thr_160") { return (200, head) }
         let bare = path.split(separator: "?").first.map(String.init) ?? path
         if method == "GET", bare == TypedJSON.path("/tasks/AGC-16") || bare == TypedJSON.path("/tasks/task_16") { return (200, card) }
-        if method == "GET", bare == TypedJSON.path("/projects") { return (200, projects) }
+        if method == "GET", bare == TypedJSON.path("/projects") { return (200, path.contains("archived=true") ? Data("{}".utf8) : projects) }
         if method == "GET", bare == TypedJSON.path("/tasks") { return (200, TypedJSON.data(["tasks": [typedTask]])) }
         if method == "GET", path.contains("/follows") || ["/posts", "/moves", "/epics", "/sprints", "/milestones"].contains(where: {
             bare == TypedJSON.path($0) }) { return (200, Data("{}".utf8)) }

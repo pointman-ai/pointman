@@ -556,7 +556,7 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
         if method == "POST", path.hasSuffix("/posts:search") { return (200, found) }
         let bare = path.split(separator: "?").first.map(String.init) ?? path
         if method == "GET", bare == TypedJSON.path("/tasks/PFE-12") || bare == TypedJSON.path("/tasks/task_12") { return (200, card) }
-        if method == "GET", bare == TypedJSON.path("/projects") { return (200, projects) }
+        if method == "GET", bare == TypedJSON.path("/projects") { return (200, path.contains("archived=true") ? Data("{}".utf8) : projects) }
         if method == "GET", bare == TypedJSON.path("/tasks") { return (200, board) }
         if method == "GET", path.contains("/follows") || ["/posts", "/moves", "/epics", "/sprints", "/milestones"].contains(where: {
             bare == TypedJSON.path($0) }) { return (200, Data("{}".utf8)) }

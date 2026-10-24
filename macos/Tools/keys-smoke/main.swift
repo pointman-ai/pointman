@@ -2221,6 +2221,7 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
         return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
     }
     if method == "GET", bare == TypedJSON.path("/projects") {
+        if path.contains("archived=true") { return (200, Data("{}".utf8)) }          // none archived (ListProjects' query)
         return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")], "linked": linked]))
     }
     for (list, items) in [("tasks", tasks), ("epics", epics)] where method == "GET" && bare == TypedJSON.path("/" + list) {
@@ -3031,6 +3032,7 @@ struct TaskSmokeStub: ClientTransport {
         if method == "GET", bare == TypedJSON.path("/posts"), path.contains("task=task_12") { return (200, elsewhere) }
         if method == "GET", bare == TypedJSON.path("/tasks/PFE-12") || bare == TypedJSON.path("/tasks/task_12") { return (200, card) }
         if method == "GET", bare == TypedJSON.path("/projects") {
+            if path.contains("archived=true") { return (200, Data("{}".utf8)) }      // none archived (ListProjects' query)
             return (200, json(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
         }
         if method == "GET", bare == TypedJSON.path("/tasks"), path.contains("project=PFE") { return (200, board) }

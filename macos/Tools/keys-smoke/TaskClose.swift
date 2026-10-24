@@ -56,6 +56,8 @@ final class TaskCloseCore: @unchecked Sendable {
             return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         switch (method, verb) {
+        case ("GET", nil) where bare == TypedJSON.path("/projects") && path.contains("archived=true"):
+            return (200, Data("{}".utf8))                    // none archived: ListProjects takes the archived ones by its query
         case ("GET", nil) where bare == TypedJSON.path("/projects"):
             return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
         case ("GET", nil) where bare == TypedJSON.path("/tasks"):

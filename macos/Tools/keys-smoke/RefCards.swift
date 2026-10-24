@@ -54,6 +54,7 @@ enum RefCardsCore {
         }
         guard method == "GET" else { return notFound }
         if bare == TypedJSON.path("/projects") {
+            if path.contains("archived=true") { return (200, Data("{}".utf8)) }      // none archived (ListProjects' query)
             return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
         }
         for level in ["task", "epic"] {
