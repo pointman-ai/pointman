@@ -64,6 +64,19 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
 
 
+def machines_running(conn, ext_id: str) -> list[str]:
+    """Machines whose node reported this extension running in the last two minutes (its heartbeat): where
+    run_on_machine and a split render send it."""
+    out = []
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
+                      for e in info.get("extensions") or [])
+        if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
+            out.append(info.get("hostname") or "?")
+    return out
+
+
 def first_online(conn, machines: list[str]) -> str:
     """The first of these machines (by name) whose node is there now, as needs.online_machines says; the first of
     them when none is. The first by name is often a laptop asleep (shipwright, thread 17979 [18836])."""

@@ -82,3 +82,39 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     r = c.post(f"{NEXT}/jobs", headers=james,
                json={"job": {"kind": "node_ping"}, "thread": {"value": f"thr_{root['id']}"}})
     assert r.status_code == 422 and "own params say where it posts" in r.text
+
+
+def test_a_render_split_across_machines(env):  # noqa: F811
+    from tests.test_board import channel_id
+    from tests.test_server import make_token
+    c, james, scene = env["client"], env["james"], env["scene"]
+    nixos = make_token(env["data"], "nixos", "daemon", "agent")
+    for headers, host in ((env["mac"], "studio"), (nixos, "nixos")):
+        hb = {"hostname": host, "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
+        assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=headers).status_code == 200
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Loft"},
+                  headers=james).json()
+
+    def split(who=scene, **more):
+        job = {"kind": "blender.render", "params": {"extension": {"file": "messageboard://asset/5", "frames": "1-50"}},
+               **more.pop("job", {})}
+        return c.post(f"{NEXT}/jobs", headers=who, json={"job": job, "thread": {"value": f"thr_{root['id']}"},
+                                                         "split": True, **more})
+
+    r = split(requestId="loft-1")
+    assert r.status_code == 201, r.text
+    render = r.json()["job"]
+    assert render["state"] == "STATE_RUNNING" and render["message"] == "split into 10 parts for nixos, studio"
+    assert render["params"]["extension"]["split"] == {"parts": 10, "frames": 50}
+    rid = int(render["id"]["value"].removeprefix("job_"))
+    first = c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "nixos"}, headers=nixos).json()
+    assert first["params"] == {"file": "messageboard://asset/5", "frames": "1-5",       # as run_on_machine's split
+                               "part": {"of": rid, "index": 1, "count": 10}}
+    assert split(requestId="loft-1").json()["job"]["id"] == render["id"]           # a retry makes it once
+
+    for more, status, why in (({"job": {"machine": {"value": "nixos"}}}, 422, "leave out job.machine"),
+                              ({"job": {"params": {"extension": {"file": "/loft.blend", "frames": "1-5"}}}}, 422,
+                               "share_file(as_is=True)"),
+                              ({"job": {"kind": "resolve_render"}}, 422, "can be split")):
+        r = split(**more)
+        assert r.status_code == status and why in r.text, r.text

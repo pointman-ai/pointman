@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
+from ..server import ext_commands, splits
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.common import ApiError
-from ..server.v1.conversations import thread_row
+from ..server.v1.conversations import once, thread_row
 from ..server.v1.models import JobOut, NewJob
 from . import jobparams
 from .agents import body, enum, member_id, paged, put, word
@@ -66,11 +67,41 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
         if jobparams.built_in(req.job.kind):
             raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
         params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.value)["id"]
+    if req.split:
+        j = job_pb(x.c, split(req, params, x))
+        return svc.CreateJobResponse(job=j, linked=linked(x, j))
     b = body(NewJob, kind=req.job.kind, params=params,
              machine=req.job.machine.value if req.job.HasField("machine") else None)
     j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
                                     w=x.w, p=x.p, c=x.c))
     return svc.CreateJobResponse(job=j, linked=linked(x, j))
+
+
+def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
+    """A render shared by every machine running its extension, as run_on_machine's split (splits.py): the render,
+    its parts queued."""
+    if req.job.HasField("machine"):
+        raise ApiError(422, "invalid_request", "split: a split render goes to every machine running it; leave out "
+                                               "job.machine")
+    if x.w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't ask machines for work")
+    if req.job.kind not in splits.SPLITTABLE:
+        raise ApiError(422, "invalid_request", f"split: only {', '.join(sorted(splits.SPLITTABLE))} can be split "
+                                               "across machines")
+    ext = next((m.extension.id for m in ext_commands.manifests(x.ctx.registry, x.c, x.w.id).values()
+                if any(c.kind == req.job.kind for c in m.commands)), None)
+    if ext is None:
+        raise ApiError(400, "invalid_request", f"unknown kind {req.job.kind!r}: see GET /v1/extensions")
+    where = sorted(ext_commands.machines_running(x.c, ext))
+
+    def make():
+        try:
+            rid, _ = splits.create(x.c, kind=req.job.kind, params=params, by=x.p.handle, member_id=x.p.member_id,
+                                   machines=where, workspace_id=x.w.id)
+        except splits.SplitError as e:
+            raise ApiError(422, "invalid_request", f"split: {e}") from None
+        return v1_jobs.job_out(x.c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()).model_dump()
+    return once(x.c, x.p, req.request_id if req.HasField("request_id") else None, make)
 
 
 def CancelJob(req: svc.CancelJobRequest, x: Call) -> svc.CancelJobResponse:

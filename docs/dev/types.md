@@ -397,8 +397,8 @@ Each built-in job kind's params, and its result where it gives one, is its own m
   a list (request_permission's rule for the agent's own session).
 - **Today's tools and their twins:** 9 keep their names, 33 take their call's (whoami → get_me, post_message →
   create_post…; the names are James's to agree, through shipwright), 10 got new calls above, 13 stay hand-written
-  (below). Where a twin differs: run_on_machine's `split` has no call (it needs a core function for a split job
-  first); update_chart's `append_rows` is update_block with the whole block; read_thread is get_thread, then
+  (below). Where a twin differs: run_on_machine's `split` is CreateJob's `split` (the machines running the
+  extension from ext_commands.machines_running, both); update_chart's `append_rows` is update_block with the whole block; read_thread is get_thread, then
   update_thread_read_state; react's toggle is create_reaction and delete_reaction.
 - **Hand-written tools that stay until a plan for them** (shipwright's TYPES task): the 5 pane tools (open_pane,
   move_pane, close_pane, update_pane, read_layout: PaneService is a person's own panes; an agent acts on the panes

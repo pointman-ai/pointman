@@ -2384,17 +2384,6 @@ def build(ctx) -> MCPServer:
 
     # ------------------------------------------------------------ extensions (docs/dev/extensions.md)
 
-    def machines_with(conn, ext_id: str) -> list[str]:
-        """Machines whose node reported this extension running in the last two minutes."""
-        out = []
-        for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
-            info = db.loads(r["info"], {}) or {}
-            running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
-                          for e in info.get("extensions") or [])
-            if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
-                out.append(info.get("hostname") or "?")
-        return out
-
     def command_lines(found: dict) -> str:
         lines = []
         for kind, (m, c) in found.items():
@@ -2434,7 +2423,7 @@ def build(ctx) -> MCPServer:
             problem = next(Draft202012Validator(c.params).iter_errors(params), None)
             if problem is not None:
                 raise ToolError(f"{command}: {problem.message}")
-            where = machines_with(conn, m.extension.id)
+            where = ext_commands.machines_running(conn, m.extension.id)
             if machine and machine not in where:
                 raise ToolError(f"{machine} isn't running {m.extension.name} right now. "
                                 f"Machines that are: {', '.join(where) or 'none'}")
@@ -2445,7 +2434,8 @@ def build(ctx) -> MCPServer:
                 try:
                     with db.transaction(conn):
                         rid, parts = splits.create(conn, kind=command, params=params, by=p.handle,
-                                                   member_id=p.member_id, machines=where)
+                                                   member_id=p.member_id, machines=where,
+                                                   workspace_id=workspace_of(conn, p).id)
                 except splits.SplitError as e:
                     raise ToolError(str(e)) from None
                 on = f"{', '.join(where)} (and any other that starts running {m.extension.name})" if where else \
