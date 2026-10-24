@@ -4,8 +4,7 @@ A post can answer another in its thread (`reply_to`, drawn as a one-line quote),
 of a main-stream post (`side_of`: one level deep), shown in the main stream too with `also_in_thread`. A root
 keeps its side thread's count and newest reply (side_count, side_last_at, side_last_id). Members follow a side
 thread when they start it, reply in it or are @mentioned in it (side_follows), and the inbox shows posts in the
-ones they follow. Agents woken by a post in a side thread, or by a reply to their post, answer there by default
-(answer_to).
+ones they follow.
 """
 
 from __future__ import annotations
@@ -199,36 +198,3 @@ def follows(conn, member_id: int, workspace_id: int | None = None, *, unread_onl
                             LIMIT :limit""",
                         {"me": member_id, "ws": workspace_id, "root": root_id, "limit": limit}).fetchall()
     return [dict(r) for r in rows]
-
-
-def answer_default(conn, member_id: int, thread_id: int) -> tuple[int | None, int | None]:
-    """(reply_to, side_of) an agent's answer in this thread goes to unless it says otherwise: the post that last woke
-    it here, when that was in a side thread or a reply to its post (docs/dev/replies.md, "Waking agents")."""
-    row = conn.execute("SELECT reply_to, side_of FROM answer_to WHERE member_id = ? AND thread_id = ?",
-                       (member_id, thread_id)).fetchone()
-    return (row["reply_to"], row["side_of"]) if row else (None, None)
-
-
-def handed(conn, member_id: int, post_ids) -> None:
-    """These posts were handed to the agent (a wake, a prompt, its channel or take_inbox): for each thread, the
-    newest of them there decides where its answer goes by default. One in a side thread: that side thread, replying
-    to it; one replying to the agent's post: a reply to it; anything else: the main stream, replying to nothing."""
-    ids = sorted(set(post_ids))
-    if not ids:
-        return
-    newest: dict[int, dict] = {}
-    for r in conn.execute(f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS root, m.side_of,
-                                     (q.author_id = ?) AS to_me
-                              FROM messages m LEFT JOIN messages q ON q.id = m.reply_to
-                              WHERE m.id IN ({','.join('?' * len(ids))}) ORDER BY m.id""", (member_id, *ids)):
-        newest[r["root"]] = dict(r)
-    t = db.now()
-    for root, r in newest.items():
-        if r["side_of"] is not None or r["to_me"]:
-            conn.execute("""INSERT INTO answer_to (member_id, thread_id, post_id, reply_to, side_of, at)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            ON CONFLICT (member_id, thread_id) DO UPDATE SET post_id = excluded.post_id,
-                                reply_to = excluded.reply_to, side_of = excluded.side_of, at = excluded.at""",
-                         (member_id, root, r["id"], r["id"], r["side_of"], t))
-        else:
-            conn.execute("DELETE FROM answer_to WHERE member_id = ? AND thread_id = ?", (member_id, root))

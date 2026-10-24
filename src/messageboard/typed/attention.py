@@ -12,7 +12,7 @@ import anyio
 from pointman.v1 import attention_pb2, ids_pb2
 from pointman.v1 import attention_service_pb2 as svc
 
-from ..server import alerts, board, decisions, needs, replies, terminals
+from ..server import alerts, board, decisions, needs, terminals
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import engage as v1_engage
@@ -72,7 +72,7 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
 
 async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse:
     """What's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
-    then the place moved past it and where your answers go noted (replies.handed). With `wait` and nothing new,
+    then the place moved past it. With `wait` and nothing new,
     a wait first: woken by core's change feed, the database polled without one."""
     limit = req.limit if req.HasField("limit") else 20
     wakes = x.p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
@@ -93,7 +93,6 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
     if items:
         with core_db.transaction(x.c):
             board.advance_inbox(x.c, x.p.member_id, items[-1][0]["id"])
-            replies.handed(x.c, x.p.member_id, [r["id"] for r, _ in items])
     posts, _ = posts_pb(x.c, v1_conv.posts_out(x.c, x.ctx, x.p.member_id, [r for r, _ in items]))
     out = svc.TakeInboxResponse(unread=board.unread_inbox(x.c, x.p.member_id, wakes=wakes))
     for (_, why), post in zip(items, posts):

@@ -476,7 +476,7 @@ def test_bs_node_cant_list_as_jobs(walls, a_job):
 #
 # B's agent (@bob) with its own token. Each tool is a /v1 call in the caller's own workspace (typed/mcp.py), so
 # A's things are refused ("no such …") or not there; A's own agent (@axel) gets each of them by the same call.
-# A channel given by its #name or a DM by @handle is resolved before the call, core-wide (board.resolve_channel).
+# A channel given by its #name or a DM by @handle is resolved in the caller's workspace (typed/mcp.py channel_named).
 
 
 def b_thread(w) -> dict:
@@ -494,7 +494,7 @@ def mcp_leaks(text: str) -> bool:
 
 MCP_READS = [
     ("list_channels", {}), ("get_me", {}),
-    ("list_threads", {"channel": "#alpha-plans"}),   # by its core-wide name
+    ("list_threads", {"channel": "#alpha-plans"}),   # by its name, which is A's
     ("list_threads", {"channel": "ch_{channel}"}),
     ("get_thread", {"thread": "{n}", "include_posts": True}), ("get_post", {"post": "{post_n}"}),
     ("search_posts", {"query": "zebracorp"}), ("search_threads", {"query": "zebracorp"}),
@@ -506,6 +506,11 @@ MCP_READS = [
 def test_bs_agent_cant_read_as_through_mcp(walls, a_thread, a_machine, tool, args):
     args = {k: v.format(**a_thread) if isinstance(v, str) else v for k, v in args.items()}
     text, _ = call(walls["c"], walls["bob"], tool, **args)
+    if str(args.get("channel", "")).startswith("#"):
+        # B's own words said back are no leak: the answer is the one for a name no workspace has
+        nowhere, _ = call(walls["c"], walls["bob"], tool, **{**args, "channel": "#nowhere-at-all"})
+        assert text.replace(args["channel"], "#nowhere-at-all") == nowhere, text[:300]
+        return
     assert not mcp_leaks(text), text[:300]
 
 
@@ -612,10 +617,8 @@ def test_bs_agent_cant_dm_as_agent(walls, a_machine):
     assert not pending(walls["data"]).get("axel")
 
 
-@gap("writes", "MCP create_thread(channel='@axel') makes a DM of B's agent and A's agent in A's workspace before /v1 "
-     "refuses the thread (the DM stays, empty)", "typed/mcp.py:279, board.resolve_channel (board.py:382) makes DMs "
-     "with any handle", "resolve a #name and an @handle within the caller's workspace, as /v1 does ids")
 def test_bs_agent_cant_make_a_dm_with_as_agent(walls):
+    """A DM by @handle is opened in the caller's workspace, with its members only (typed/mcp.py channel_named)."""
     text, failed = call(walls["c"], walls["bob"], "create_thread", channel="@axel", title="Hi", blocks=["hello"])
     assert failed, text
     assert not sql(walls, """SELECT 1 FROM channel_members b JOIN channel_members a ON a.channel_id = b.channel_id
