@@ -5,6 +5,7 @@ are pointman-vault's (crates/pointman-vault), tested there."""
 
 import base64
 import json
+import re
 import threading
 
 import pytest
@@ -17,6 +18,7 @@ from tests.fake_vault_node import Node, Pump
 from tests.fake_waker import open_run
 from tests.test_board import call, channel_id
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 KEY = "sk-live-0123456789abcdef"
 ENV = f"OPENAI_API_KEY={KEY}\n"
@@ -299,9 +301,12 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
     text, err = call(c, s["thumbs"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b/x")
     assert err and "isn't shared with you" in text
     listed, _ = call(c, s["editor"], "list_secrets")
-    assert ("**OPENAI_API_KEY** v1: OPENAI_API_KEY; access @scene, @editor; last saved to ~/b on laptop (v1); "
-            "last saved by @editor on laptop") in listed
-    assert "Nothing in the vault" in call(c, s["thumbs"], "list_secrets")[0]
+    assert (line(listed, "name"), line(listed, "version"), line(listed, "keys")) == ("OPENAI_API_KEY", "1",
+                                                                                      "OPENAI_API_KEY"), listed
+    assert re.fullmatch(r"@scene \(mem_\d+\), @editor \(mem_\d+\)", line(listed, "access")), listed
+    assert re.search(r"- action: saved\n +version: 1\n +by: @editor \(mem_\d+\)\n +machine: laptop\n +detail: ~/b\n",
+                     listed), listed                                       # the last save: where, and by whom
+    assert call(c, s["thumbs"], "list_secrets")[0] == "None."
 
     # rotating it: a new version, and where the old one went
     studio.files["~/a/.env"] = f"OPENAI_API_KEY={KEY2}\n"
@@ -331,10 +336,10 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
     assert KEY not in stored and KEY2 not in stored and ticket not in stored
 
     # revoking: only whoever stored it (or a person); then nothing works, and it says where it was saved
-    text, err = call(c, s["editor"], "revoke_secret", name="OPENAI_API_KEY")
-    assert err and "Only @scene" in text
-    text, err = call(c, s["scene"], "revoke_secret", name="OPENAI_API_KEY")
-    assert not err and "~/b on laptop" in text
+    text, err = call(c, s["editor"], "revoke_secret", secret="OPENAI_API_KEY")
+    assert err and "only @scene" in text, text
+    text, err = call(c, s["scene"], "revoke_secret", secret="OPENAI_API_KEY")
+    assert not err and line(text, "saved") == "~/b on laptop (v1)", text
     text, err = call(c, s["editor"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b/y")
     assert err and "was revoked" in text
     assert not db.connect(b["data"] / "board.db").execute("SELECT * FROM secret_seals "
@@ -359,7 +364,7 @@ def test_granting_a_vault_item_and_whole_files(two_machines):
     assert laptop.redeem(ticket) == whole('{"private_key": "PEM"}', "sa.json")
     assert c.get("/api/vault/gcp-sa", headers=b["james"]).json()["version"] == 1
     # someone can give up their own access; a person revokes it all from the app
-    assert not call(c, s["editor"], "revoke_secret", name="gcp-sa", handle="@editor")[1]
+    assert not call(c, s["editor"], "revoke_secret", secret="gcp-sa", member="@editor")[1]
     assert c.post("/api/vault/gcp-sa/revoke", headers=b["t"]["scene"]).status_code == 403   # not a person
     assert c.post("/api/vault/gcp-sa/revoke", headers=b["james"]).json()["ok"]
     assert c.get("/api/vault", headers=b["james"]).json()["items"] == []

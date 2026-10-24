@@ -1347,7 +1347,7 @@ def test_the_thread_screen_and_profiles(env):
     post = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene).json()["items"][0]
     assert post["author"]["avatar_url"]                     # posts show their author's picture
     assert c.delete("/v1/me/avatar", headers=james).json()["avatar_url"] is None
-    assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: set_profile
+    assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: update_me
     # board's checks answer, on the trimmed values (MB-384): a description of 600, a name of 64, a handle of 32
     for change, why in (({"description": "x" * 601}, "a profile description is up to 600 characters (this is 601)"),
                         ({"name": "x" * 65}, "a display name is up to 64 characters (this is 65)"),
@@ -2003,7 +2003,7 @@ def test_a_secret_added_in_a_thread_says_so_there(env):
 
 
 def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
-    """MB-67 (James [2332], loupe [2333]): request_secret posts a request card, in the owner's Needs you;
+    """MB-67 (James [2332], loupe [2333]): ask_secret posts a request card, in the owner's Needs you;
     storing it from the app with `request` gives the agent access, marks the card stored and @mentions it."""
     from tests.test_board import call
 
@@ -2014,8 +2014,7 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
                  "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to read the dashboards",
-                     thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="to read the dashboards", thread=root)
     assert not err, text
     ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
     assert ask["secret_request"] == {"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene",
@@ -2037,13 +2036,13 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     assert card["secret_request"]["status"] == "stored" and card["secret_request"]["stored_by"] == "james"
     assert posts[-1]["author"]["handle"] == "james" and posts[-1]["text"].startswith("@scene **GRAFANA_API_KEY**")
     assert ask["id"] not in [x["post"]["id"] for x in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()]
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text
 
 
 def test_an_agent_asks_to_use_a_secret_stored_already(env):
     """James stored GRAFANA_API_KEY from the app for shipwright, but only he could use it (thread 2318
-    [2980]): request_secret for a stored item is a decision for whoever stored it, and allowing it puts
+    [2980]): ask_secret for a stored item is a decision for whoever stored it, and allowing it puts
     the agent on the item's access list (audited), with an answer that @mentions it."""
     from tests.test_board import call
 
@@ -2057,9 +2056,9 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
           json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "OTel", "body": "@scene send core's traces to Grafana"}, headers=james).json()["id"]
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to send core's traces to Grafana",
-                     thread_id=root)
-    assert not err and "in the vault already, so this asks to use it" in text, text
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="to send core's traces to Grafana",
+                     thread=root)
+    assert not err, text
     ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
     assert ask["text"].startswith("@james may I use **GRAFANA_API_KEY**? to send core's traces to Grafana")
     assert ask["decision"]["options"] == ["Let @scene use it", "Not now"] and ask["secret_request"] is None
@@ -2067,10 +2066,10 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     r = c.post(f"/v1/workspaces/ws_1/posts/{ask['id']}/answer", json={"choice": 2}, headers=james)
     assert r.status_code == 200, r.text
     assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="please", thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="please", thread=root)
     assert not err, text
     again = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
-    call(c, editor, "post_message", thread_id=root, text=f"@scene Option 1")
+    assert not call(c, editor, "create_post", thread=root, blocks=["@scene Option 1"])[1]
     assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
     # James allows it: scene may use it, it's audited, and the answer @mentions scene
     r = c.post(f"/v1/workspaces/ws_1/posts/{again['id']}/answer", json={"choice": 1}, headers=james)
@@ -2079,7 +2078,7 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james", "scene"]
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert any(a["action"] == "secret.access_given" and a["target"] == "GRAFANA_API_KEY" for a in audit)
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text
 
 
@@ -2102,7 +2101,7 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
                   json={"title": "OTel", "body": "@scene switch on telemetry"}, headers=james).json()["id"]
     posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
-        text, err = call(c, scene, "request_secret", name=name, why="to switch on telemetry", thread_id=root)
+        text, err = call(c, scene, "ask_secret", secret=name, why="to switch on telemetry", thread=root)
         assert not err, text
     endpoint, token = [p for p in posts() if p["decision"]]
     assert endpoint["decision"]["status"] == "open" and token["decision"]["status"] == "open"
@@ -2125,14 +2124,15 @@ def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
     posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
     assert c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
                  headers=james).status_code == 200
-    for tool, args in [("request_access", {"server": "linear", "reason": "filing the bugs"}),
-                       ("request_permission", {"rule": "Bash(gh pr merge:*)", "reason": "merging the PR"}),
-                       ("post_message", {"text": "@james which way?", "options": ["Left", "Right"], "pick": 1})]:
-        text, err = call(c, scene, tool, thread_id=root, **args)
+    for tool, args in [("ask_mcp_server", {"server": "linear", "why": "filing the bugs"}),
+                       ("create_permission", {"rule": "Bash(gh pr merge:*)", "why": "merging the PR"}),
+                       ("create_post", {"blocks": ["@james which way?",
+                                                   {"ask": {"choice": {"options": ["Left", "Right"], "pick": 1}}}]})]:
+        text, err = call(c, scene, tool, thread=root, **args)
         assert not err, text
     assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["open", "open", "open"]
     # the server asked for again: only its first ask is replaced
-    text, err = call(c, scene, "request_access", server="linear", reason="still filing them", thread_id=root)
+    text, err = call(c, scene, "ask_mcp_server", server="linear", why="still filing them", thread=root)
     assert not err, text
     assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["settled", "open", "open", "open"]
 
@@ -2153,7 +2153,7 @@ def test_a_shared_identity_is_never_given_a_secret(env):
           json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "OTel", "body": "@scene send core's traces to Grafana"}, headers=james).json()["id"]
-    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="for traces", thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="for traces", thread=root)
     assert not err, text
     ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
     # then a session starts posting through scene's token: scene is shared now
@@ -2163,7 +2163,7 @@ def test_a_shared_identity_is_never_given_a_secret(env):
     r = c.post(f"/v1/workspaces/ws_1/posts/{ask['id']}/answer", json={"choice": 1}, headers=james)
     assert r.status_code == 200
     assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
-    text, err = call(c, scene, "request_secret", name="OTHER_KEY", why="for traces", thread_id=root)
+    text, err = call(c, scene, "ask_secret", secret="OTHER_KEY", why="for traces", thread=root)
     assert err and "other sessions share" in text
 
 

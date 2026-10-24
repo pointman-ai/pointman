@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from messageboard.server import app as core_app
 from messageboard.server import db, github_app
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -355,11 +356,11 @@ def test_codes_and_states_never_reach_the_access_log():
         assert "secret" not in rec.getMessage() and unquote(rec.args[2]) == path.split("?")[0]
 
 
-def test_agents_ask_through_connect_github(env, fake):  # noqa: F811
+def test_agents_ask_through_the_github_tools(env, fake):  # noqa: F811
     c, scene = env["client"], env["scene"]
     # no App yet: the owner gets the link, the agent never sees it
-    text, err = call(c, scene, "connect_github")
-    assert not err and "the owner has a one-time link" in text and "state=" not in text
+    text, err = call(c, scene, "offer_github_app")
+    assert not err and line(text, "sent_to").startswith("@james") and "state=" not in text, text
     dm = latest_dm_text(env["data"])
     assert "/v1/github/app/new?state=" in dm
     # no org named: the App goes on the owner's own account, never a particular organisation
@@ -367,13 +368,14 @@ def test_agents_ask_through_connect_github(env, fake):  # noqa: F811
     link = re.search(r"\(http://testserver(/v1/github/app/new\?state=[^)]+)\)", dm)[1]
     action = re.search(r'action="([^"]+)"', c.get(link).text)[1].replace("&amp;", "&")
     assert action.startswith("https://github.com/settings/apps/new?state=")
-    text, err = call(c, scene, "connect_github")
-    assert err and "already" in text
+    text, err = call(c, scene, "offer_github_app")
+    assert err and "already" in text, text
 
     # once it's made, an install link to post to a person
     github_app.save(CONVERSION)
-    text, err = call(c, scene, "connect_github")
-    assert not err and "https://github.com/apps/message-board/installations/new?state=" in text
+    text, err = call(c, scene, "connect_github_installations")
+    assert not err and line(text, "install_url").startswith(
+        "https://github.com/apps/message-board/installations/new?state="), text
 
 
 def test_the_pill_is_what_githubs_toml_says(made, tmp_path):

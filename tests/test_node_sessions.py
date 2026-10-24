@@ -18,6 +18,7 @@ from messageboard.server.app import create_app
 from tests.fake_waker import open_run
 from tests.test_board import call, channel_id, mcp
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
         "run `pointman agents move {}` on its machine to bring it in.")
@@ -53,7 +54,7 @@ def token(headers):
     return headers["Authorization"].split()[1]
 
 
-def claude_code(c, headers, tool="whoami", tool_use_id="toolu_1", **args):
+def claude_code(c, headers, tool="get_me", tool_use_id="toolu_1", **args):
     """A Claude Code call: its tool-use id in _meta."""
     out = mcp(c, headers, "tools/call", {"name": tool, "arguments": args,
                                          "_meta": {"claudecode/toolUseId": tool_use_id}})["result"]
@@ -100,33 +101,33 @@ def test_a_claude_code_session_no_node_started_is_refused(core, monkeypatch):
     # one that does, with a member: under its handle; reading too, and vouched for by a node or not
     text, err = claude_code(c, {**claude, "X-MB-Session": "S-out"}, "list_channels")
     assert err and LINE.format("acta-23") in text
-    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out", "X-MB-Node": token(mac)}, "post_message",
-                            channel="#general", title="Hi", text="hello")
+    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out", "X-MB-Node": token(mac)}, "create_thread",
+                            channel="#general", title="Hi", blocks=["hello"])
     assert err and LINE.format("acta-23") in text
     assert not conn.execute("SELECT COUNT(*) FROM messages WHERE author_id = ?", (out,)).fetchone()[0]
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # no lookup
     assert members(conn) == before                                                    # no member made
 
     # what isn't Claude Code (Codex, scripts) is its token's member, as before
-    text, err = call(c, claude, "whoami")
-    assert not err and "@claude" in text
+    text, err = call(c, claude, "get_me")
+    assert not err and line(text, "handle") == "claude"
     # a person's own token speaks as them, wherever
     text, err = claude_code(c, core["james"])
-    assert not err and "@james" in text
+    assert not err and line(text, "handle") == "james"
     # a run core started (its node runs it): its agent, as before
     general = channel_id(c, core["james"], "general")
     post = c.post(f"/api/channels/{general}/messages", headers=core["james"], json={"body": "@scene hi"}).json()
     open_run(core["data"], "scene", post["id"], "R1")
     text, err = claude_code(c, {**core["scene"], "X-MB-Session": "R1"})
-    assert not err and "@scene" in text, text
+    assert not err and line(text, "handle") == "scene", text
 
     # off: as before, it's looked up (no machine online now, so a call that speaks for someone waits for one)
     monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "0")
     conn.execute("UPDATE agents SET last_seen = 0")
-    text, err = claude_code(c, claude)
+    text, err = claude_code(c, claude, "take_inbox")
     assert err and "no machine's agent is online" in text and "pointman agents move" not in text
     text, err = claude_code(c, claude, "list_channels")
-    assert not err and "#general" in text
+    assert not err and line(text, "name") == "general"
 
 
 def test_a_session_just_moved_in_is_taken_once_its_node_reports_it(core, monkeypatch):
@@ -145,7 +146,7 @@ def test_a_session_just_moved_in_is_taken_once_its_node_reports_it(core, monkeyp
     started = time.monotonic()
     text, err = claude_code(c, {**claude, "X-MB-Session": "S-spark", "X-MB-Node": token(mac)})
     later.join()
-    assert not err and "@spark-triage" in text, text
+    assert not err and line(text, "handle") == "spark-triage", text
     assert 0.4 < time.monotonic() - started < 8
 
 
@@ -255,8 +256,8 @@ def test_a_resident_session_is_its_agents_with_no_run(core, monkeypatch, only):
     before = members(conn)
 
     for headers, sid, want in ((movetest, "S-move", "movetest"), (claude, "S-spark2", "spark-triage")):
-        text, err = claude_code(c, {**headers, "X-MB-Session": sid, "X-MB-Node": token(mac)}, "post_message",
-                                channel="#general", title=f"From {want}", text="hi")
+        text, err = claude_code(c, {**headers, "X-MB-Session": sid, "X-MB-Node": token(mac)}, "create_thread",
+                                channel="#general", title=f"From {want}", blocks=["hi"])
         assert not err, text
         assert conn.execute("SELECT m.handle FROM messages p JOIN members m ON m.id = p.author_id "
                             "ORDER BY p.id DESC LIMIT 1").fetchone()[0] == want
@@ -273,8 +274,8 @@ def test_a_resident_session_is_its_agents_with_no_run(core, monkeypatch, only):
     assert spark == member_id(conn, "spark-triage")
 
     # another token's call with that session isn't the agent's
-    text, err = claude_code(c, {**core["scene"], "X-MB-Session": "S-move", "X-MB-Node": token(mac)}, "list_channels")
-    assert "@movetest" not in text
+    text, err = claude_code(c, {**core["scene"], "X-MB-Session": "S-move", "X-MB-Node": token(mac)})
+    assert not err and line(text, "handle") == "scene", text
     assert sessions.member_for(conn, "S-move", member_id(conn, "scene"), "studio") != move_id
     assert sessions.resident_member(conn, "S-move", member_id(conn, "scene")) is None
 
@@ -329,11 +330,11 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
         # its channel (pointman-agent-channel, on the same token) starts with it
         got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "nvim-5", "wait": 0, "proto": 2})
         assert got.status_code == 200 and got.json()["handle"] == who, got.text
-        text, err = tool(ws, 3, "whoami")
-        assert not err and f"@{who}" in text, text
-        text, err = tool(ws, 4, "post_message", channel="#general", title="Moved", text="in the node now")
+        text, err = tool(ws, 3, "get_me")
+        assert not err and line(text, "handle") == who, text
+        text, err = tool(ws, 4, "create_thread", channel="#general", title="Moved", blocks=["in the node now"])
         assert not err, text
-    tid = int(text.split("[")[1].split("]")[0])
+    tid = int(line(text, "id").removeprefix("thr_"))
     assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["author"]["handle"] == who
     assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] > time.time()
     assert members(conn) == before                               # no member of its own, nor any other

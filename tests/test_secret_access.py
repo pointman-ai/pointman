@@ -9,6 +9,7 @@ import json
 from messageboard.server import db
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
 
 
@@ -52,7 +53,7 @@ def test_update_puts_them_on_the_list_and_takes_them_off(env):
     audit = env["client"].get("/v1/workspaces/ws_1/audit", headers=env["james"]).json()["items"][0]
     assert (audit["action"], audit["target"]) == ("secret.access_given", "DEER_API_KEY")
     text, err = call(env["client"], env["scene"], "list_secrets")        # and scene can use it now
-    assert not err and "DEER_API_KEY" in text, text
+    assert not err and line(text, "name") == "DEER_API_KEY", text
     assert run(env, "/secrets update DEER_API_KEY --access-remove @editor").status_code == 200
     assert access(env) == ["james", "scene"]
     # whoever stored it stays: revoke the item instead
@@ -78,10 +79,10 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
                                                                              "--access-add @scene"}, headers=olive)
     assert r.status_code == 403 and "whoever stored it, or a workspace's owner or admin" in r.json()["error"]["message"]
     assert run(env, "/secrets update DEER_API_KEY --access-add @scene", who="scene").status_code == 403
-    # an agent over MCP is pointed at request_secret, and nothing is posted
-    text, err = call(env["client"], env["scene"], "post_message", thread_id=root,
-                     text="/secrets allow DEER_API_KEY @scene")
-    assert err and "request_secret" in text
+    # an agent over MCP is refused too, and nothing is posted
+    text, err = call(env["client"], env["scene"], "create_post", thread=root,
+                     blocks=["/secrets allow DEER_API_KEY @scene"])
+    assert err and "usage: /secrets add" in text, text
     assert access(env) == ["james"]
     # a member other sessions post through (the fallback @claude) is never given one
     conn = db.connect(env["data"] / "board.db")
@@ -104,8 +105,8 @@ def test_a_posted_secrets_add_is_refused_so_a_value_is_never_posted(env):
     assert "sk-live" not in said                        # never repeated back
     conn = db.connect(env["data"] / "board.db")
     assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
-    text, err = call(env["client"], env["scene"], "post_message", thread_id=root,
-                     text="/secrets add DEER_API_KEY sk-live-not-for-a-post")
+    text, err = call(env["client"], env["scene"], "create_post", thread=root,
+                     blocks=["/secrets add DEER_API_KEY sk-live-not-for-a-post"])
     assert err and not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
 
 
@@ -115,17 +116,17 @@ def test_an_agents_pointer_is_posted_and_anything_else_refused(env):
     app = stored(env)
     root = thread(env)
     text = "/secrets add DEER_API_KEY pointman://secret/DEER_API_KEY"
-    said, err = call(env["client"], env["scene"], "post_message", thread_id=root, text=text)
+    said, err = call(env["client"], env["scene"], "create_post", thread=root, blocks=[text])
     assert err and "that you may use" in said                         # not on its list yet
     assert env["client"].put("/v1/workspaces/ws_1/secrets/DEER_API_KEY/access/scene", headers=app).status_code == 200
-    said, err = call(env["client"], env["scene"], "post_message", thread_id=root, text=text)
-    assert not err and said.startswith("Posted [")
+    said, err = call(env["client"], env["scene"], "create_post", thread=root, blocks=[text])
+    assert not err and line(said, "id").startswith("post_"), said
     conn = db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT m.handle FROM messages x JOIN members m ON m.id = x.author_id WHERE x.body = ?",
                         (text,)).fetchone()["handle"] == "scene"
-    said, err = call(env["client"], env["scene"], "post_message", thread_id=root,
-                     text="/secrets allow DEER_API_KEY @editor")
-    assert err and "/secrets is for people" in said
+    said, err = call(env["client"], env["scene"], "create_post", thread=root,
+                     blocks=["/secrets allow DEER_API_KEY @editor"])
+    assert err and "usage: /secrets add" in said, said
 
 
 def test_put_access_gives_it_with_no_post(env):

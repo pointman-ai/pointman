@@ -1,6 +1,6 @@
-"""An agent's asks, its own profile and its secrets as MCP tools at /next/mcp (TYPES-7): the typed twins of set_name,
-set_profile, generate_avatar, revoke_secret, request_secret, request_access and request_permission, each answering
-as text (typed/text.py) and refusing what the tool it replaces refuses."""
+"""An agent's asks, its own profile and its secrets as MCP tools at /mcp (TYPES-7, TYPES-12): update_me,
+generate_avatar, revoke_secret, ask_secret, ask_mcp_server and create_permission, each answering as text
+(typed/text.py) and refusing what the hand-written tool before it refused."""
 
 from messageboard.server import db
 from tests.test_avatars import openai  # noqa: F401  (a fixture: OpenAI's image API, a stand-in)

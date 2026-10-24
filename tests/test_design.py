@@ -2,6 +2,8 @@
 card, and revisions are versions of one card. Claude Design was dropped for Open Design (649 [2034]),
 so no member is marked as one that can make designs."""
 
+import re
+
 import pytest
 
 from messageboard.server import db, design
@@ -50,8 +52,9 @@ def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
     assert a["versions"][0]["meta"]["link"]["label"] == "Open in Claude"
     v1 = c.get(f"/v1/workspaces/ws_1/files/file_{out['asset_id']}", headers=app_token(env["data"], "james", "x")).json()
     assert v1["latest"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
-    text, _ = call(c, scene, "get_asset", asset_id=out["asset_id"])
-    assert "Open in Claude: https://claude.ai/design/p/0f3c" in text
+    text, _ = call(c, scene, "get_file", file=out["asset_id"])
+    latest = re.search(r"^latest:\n((?:  .*\n)*)", text, re.M)   # the newest version's link and label
+    assert latest and "link:\n    url: https://claude.ai/design/p/0f3c\n    label: Open in Claude\n" in latest[1], text
 
     # a revision at the same path: v2 of the same card, with its own link
     req2 = share("https://claude.ai/design/p/0f3c?rev=2")
@@ -80,5 +83,5 @@ def test_no_one_is_marked_as_making_designs(env):  # noqa: F811
     v1 = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members",
                                         headers=app_token(env["data"], "james", "x")).json()}
     assert "designs" not in v1["editor"]
-    text, _ = call(c, scene, "who_is_available")
-    assert "can make designs" not in text
+    text, _ = call(c, scene, "list_available")
+    assert "member: @editor (mem_" in text and "designs" not in text
