@@ -27,7 +27,7 @@ from google.protobuf import json_format
 
 from pointman.v1 import blocks_pb2, ids_pb2
 
-from ..server import board, decisions, post_blocks
+from ..server import board, charts, decisions, post_blocks
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
@@ -110,6 +110,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         raise ApiError(422, "invalid_request", "blocks: a post is at least one block")
     if new:
         asked(blocks)
+        commanded(blocks)
     shown = [B.Block() for _ in blocks]
     for copy, b in zip(shown, blocks):
         copy.CopyFrom(b)
@@ -144,6 +145,8 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         raise ApiError(422, "invalid_request", f"blocks: a post can't hold this yet: {e}") from None
     except post_blocks.Refused as e:
         raise ApiError(422, "invalid_request", str(e)) from None
+    except charts.ChartError:
+        raise ApiError(422, "invalid_request", chart_wrong(shown)) from None
     text = words(blocks)
     says = any(kind in CARD_WORDS for kind in kept.values())
     if not text and not says and any(b.WhichOneof("family") not in ("files", "text") for b, _ in walk(blocks)):
@@ -165,6 +168,30 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
     if len(attachments) > MAX_FILES:
         raise ApiError(422, "invalid_request", f"blocks: {len(attachments)} files, over the {MAX_FILES} a post may have")
     return text, attachments
+
+
+def commanded(blocks) -> None:
+    """A new post whose words are a /command is those words alone: the command runs and its blocks would be lost, so
+    a post with others is refused, as post_message refused it."""
+    from ..server import ext_commands   # (it imports this module's importers)
+
+    text = words(blocks)
+    if text and ext_commands.parse(text) is not None and (
+            len(blocks) > 1 or blocks[0].WhichOneof("family") != "text"):
+        raise ApiError(422, "invalid_request", "blocks: a /command runs as its words alone, so blocks beside it "
+                                               "would be lost: post the command without them")
+
+
+def chart_wrong(shown) -> str:
+    """Where a post's chart is wrong and why, as post_blocks says it: `blocks[1].spec.encoding.x: CODE: message`."""
+    for b, where in walk(shown):
+        if b.WhichOneof("family") != "chart":
+            continue
+        try:
+            block_dict(b)
+        except charts.ChartError as e:
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
+    return "blocks: a chart doesn't check"
 
 
 def stored(b: blocks_pb2.Block) -> str:
@@ -270,13 +297,27 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
     """A post's blocks, changed, inside change()'s transaction: checked as a new post's are, its words through
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
     rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
-    its card's words as its body."""
+    its card's words as its body. A chart redrawn, and nothing else changed, isn't an edit (no edited mark, mentions
+    or audit), as board.update_chart's isn't: the post's updated time moves, so open apps reload it."""
     kept = keep_drawn(was, blocks)
     text, attachments = check(x, blocks, kept)
-    if text or not any(kind in CARD_WORDS for kind in kept.values()):
+    if redrawn(was, blocks):
+        x.c.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (core_db.now(), mid))
+    elif text or not any(kind in CARD_WORDS for kind in kept.values()):
         board.edit(x.c, mid, x.p.member_id, text, blocks=True)
     board.reattach(x.c, mid, attachments)
     write(x.c, mid, blocks)
+
+
+def redrawn(was, blocks) -> bool:
+    """A change to chart blocks alone: the same blocks in the same places, and the only ones that differ charts."""
+    old = {b.id.value: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
+    new = {b.id.value if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
+           for b, where in walk(blocks)}
+    if set(old) != set(new) or any(old[k][0] != new[k][0] for k in old):
+        return False
+    changed = [k for k in old if old[k][1] != new[k][1]]
+    return bool(changed) and all(old[k][2] == new[k][2] == "chart" for k in changed)
 
 
 def as_dicts(blocks) -> list[dict]:
@@ -631,6 +672,11 @@ def post_row(c, mid: int):
     return r, meta if isinstance(meta, dict) else {}, attached
 
 
+def own_files(b: blocks_pb2.Block) -> bool:
+    """A post's own files block, its attachments: a files block without a name (a display block's image has one)."""
+    return b.WhichOneof("family") == "files" and not b.HasField("name")
+
+
 def made(c, mid: int, shown=(), given=None) -> None:
     """A new post's rows, in the transaction that makes it (board.post): `given`, a typed post's own blocks (checked),
     with a files block for any file its words link and its blocks don't name; else made from the post as it is
@@ -656,9 +702,9 @@ def carded(c, mid: int, kind: str) -> None:
     if any(drawn(b) == kind for b, _ in walk(blocks)):
         return
     if kind in CARD_WORDS:
-        blocks = [marker(kind), *(b for b in blocks if b.WhichOneof("family") == "files")]
+        blocks = [marker(kind), *(b for b in blocks if own_files(b))]
     else:
-        at = next((i for i, b in enumerate(blocks) if b.WhichOneof("family") == "files"), len(blocks))
+        at = next((i for i, b in enumerate(blocks) if own_files(b)), len(blocks))
         blocks.insert(at, marker(kind))
     write(c, mid, blocks)
 
@@ -676,7 +722,7 @@ def rewrite(c, mid: int, shown) -> None:
     used = {b.id.value for b, _ in walk(new) if b.HasField("id")}
 
     def slot(b) -> str | None:
-        return drawn(b) or ("files" if b.WhichOneof("family") == "files" else None)
+        return drawn(b) or ("files" if own_files(b) else None)
 
     spare = {}
     for b in old:
@@ -721,7 +767,7 @@ def shown_of(c, mid: int) -> list[blocks_pb2.Block]:
     if blocks and blocks[0].WhichOneof("family") == "text" and not blocks[0].text.HasField("heading") and \
             blocks[0].text.markdown.strip() == (r["body"] or "").strip():
         blocks = blocks[1:]   # its words
-    return [b for b in blocks if not drawn(b) and b.WhichOneof("family") != "files"]
+    return [b for b in blocks if not drawn(b) and not own_files(b)]
 
 
 def shown_today(c, rows) -> dict[int, list[dict]]:
@@ -742,7 +788,7 @@ def shown_today(c, rows) -> dict[int, list[dict]]:
             bs = bs[1:]
         dicts = []
         for b in bs:
-            if drawn(b) or b.WhichOneof("family") == "files":
+            if drawn(b) or own_files(b):
                 continue
             try:
                 dicts.append(block_dict(b, handles))

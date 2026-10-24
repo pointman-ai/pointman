@@ -11,7 +11,8 @@ from messageboard.typed.posts import placed
 from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, text_pb2
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import general, ok
-from tests.test_v1 import png, upload
+from tests.test_charts import loss_spec
+from tests.test_v1 import app_token, png, upload
 
 NEXT = "/next/v1/workspaces/ws_1"
 V1 = "/v1/workspaces/ws_1"
@@ -259,3 +260,68 @@ def test_a_rename_reaches_a_posts_text_blocks(env):  # noqa: F811
     assert [b["text"]["markdown"] for b in got["blocks"] if "text" in b] == ["Over to @cutter.", "Thanks, @cutter"]
     assert ok(c.get(f"{V1}/posts/{post['id']['value']}", headers=james))["post"]["text"] == \
         "Over to @cutter.\n\nThanks, @cutter"
+
+
+def edited(env, post) -> tuple:
+    """A post's edited and updated times, as core keeps them."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return tuple(conn.execute("SELECT edited_at, updated_at FROM messages WHERE id = ?",
+                                  (int(post["id"]["value"].split("_")[1]),)).fetchone())
+    finally:
+        conn.close()
+
+
+def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):  # noqa: F811
+    """A chart's own check failing is a 422 saying where and why, as post_blocks says it; a change to a chart block
+    alone redraws it without marking the post edited (no notice), as board.update_chart's; any other change is an
+    edit (shipwright, thread 20439 [20641])."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr = thread(c, james)
+    chart = today({"type": "chart", "id": "loss", "spec": loss_spec()})
+    wrong = json_format.MessageToDict(block_pb({"type": "chart", "id": "loss", "spec": loss_spec()}))
+    wrong["chart"]["encoding"]["x"]["field"] = "stp"
+    r = create(c, scene, thr, words("Loss so far"), wrong, status=422)
+    message = r.json()["error"]["message"]
+    assert message.startswith("blocks[1].spec") and "CHART_" in message and "stp" in message, message
+    post = create(c, scene, thr, words("Loss so far"), chart)
+    pid, block = post["id"]["value"], post["blocks"][1]["id"]["value"]
+    was = edited(env, post)
+    more = json_format.MessageToDict(block_pb({"type": "chart", "id": "loss",
+                                               "spec": loss_spec([[0, 2.31, "a"], [100, 1.87, "a"], [200, 1.5, "a"]])}))
+    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{block}", headers=scene,
+                     json={"block": {"id": {"value": block}, **more}}))["post"]
+    assert got["blocks"][1]["chart"]["data"]["rows"][-1] == [200, 1.5, "a"] and "editedAt" not in got
+    assert edited(env, post)[0] is None and edited(env, post)[1] != was[1]    # redrawn: open apps reload it
+    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{got['blocks'][0]['id']['value']}", headers=scene,
+                     json={"block": {"id": got["blocks"][0]["id"], **words("Loss, redrawn")}}))["post"]
+    assert got["editedAt"]                                                   # its words: an edit
+
+
+def test_a_command_with_other_blocks_is_refused(env):  # noqa: F811
+    """A post whose words are a /command runs as those words alone, so blocks beside it would be lost: refused, as
+    post_message refused them (typesmcp, thread 20439 [20640])."""
+    c, james = env["client"], env["james"]
+    thr = thread(c, james)
+    r = create(c, james, thr, words("/pin https://example.com"), TABLE, status=422)
+    assert "a /command runs as its words alone" in r.json()["error"]["message"]
+    r = create(c, james, thr, words("/pin https://example.com"), words("and this"), status=422)
+    assert "a /command runs as its words alone" in r.json()["error"]["message"]
+
+
+def test_a_deleted_file_leaves_the_posts_files_blocks(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    app = app_token(env["data"], "james", "iphone")
+    thr = thread(c, james)
+    made = []
+    for color in ((10, 10, 10), (240, 240, 240)):
+        up = upload(c, james, png(color))
+        made.append(ok(c.post(f"{V1}/files", headers=james, json={
+            "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201))
+    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": {"value": f["id"]}} for f in made]}})
+    assert c.delete(f"{V1}/files/{made[0]['id']}", headers=app).status_code == 204
+    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
+    assert got["blocks"][1]["files"]["files"] == [{"file": {"value": made[1]["id"]}}]   # the other stays
+    assert c.delete(f"{V1}/files/{made[1]['id']}", headers=app).status_code == 204
+    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
+    assert [b["text"]["markdown"] for b in got["blocks"]] == ["Two frames"]           # a files block left with none goes
