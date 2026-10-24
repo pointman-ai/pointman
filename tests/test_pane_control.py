@@ -22,12 +22,17 @@ def grant(core, pid: str, **over) -> dict:
 
 
 def cursor(c, headers) -> str:
-    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]
+    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]["value"]
 
 
 def controls(c, headers, after: str) -> list[dict]:
-    got = c.get("/v1/workspaces/ws_1/events", headers=headers, params={"after": after}).json()["items"]
-    return [e["pane_control"] for e in got if e["type"] == "pane.controlled"]
+    """ListEvents' paneControlled since `after`: who controls a pane now, or why nobody does."""
+    got = c.get("/v1/workspaces/ws_1/events", headers=headers, params={"after": after}).json().get("events", [])
+    return [e["paneControlled"] for e in got if "paneControlled" in e]
+
+
+def member(core, handle: str) -> dict:
+    return {"value": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}"}
 
 
 def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core):
@@ -38,7 +43,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         pointer = {"kind": "pointer", "x": 0.5, "y": 0.25, "phase": "down", "button": "left", "clicks": 1}
 
         signed = grant(core, pid)
-        r = c.post(f"{URL}/{pid}/control", headers=james, json={"signed": signed})
+        r = c.post(f"{URL}/{pid}:control", headers=james, json={"signed": signed})
         assert (r.status_code, r.json()) == (200, {})
         assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "control", "signed": signed}
         app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer})   # not yet: dropped
@@ -51,10 +56,12 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         # a video pane's frames still go direct, but for control's input, which comes this way
         assert next_of(node, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer}
         eventually(lambda: controls(c, james, since)[-1:] == [
-            {"machine": "studio", "extension": "cam", "pane": pid, "by": BY, "until": until, "reason": None}])
+            {"pane": {"value": pid}, "machine": {"value": "studio"}, "extension": {"value": "cam"},
+             "by": member(core, "james"), "device": "iPhone",
+             "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until))}])
 
         # stopped, from any of their apps: the node hears it, and says nobody controls it now
-        r = c.post(f"{URL}/{pid}/control", headers=james, json={"signed": None})
+        r = c.post(f"{URL}/{pid}:control", headers=james, json={"signed": None})
         assert (r.status_code, r.json()) == (200, {})
         assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "control", "signed": None}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "controlled", "until": None, "by": None, "reason": "stopped"})
@@ -63,7 +70,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         app.send_json({"t": "pane", "id": pid, "seq": 3, "op": "input", "event": {**pointer, "phase": "up"}})
         app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
         assert next_of(node, "pane", "pane_ctl")["op"] == "context"            # the input after the stop: dropped
-        eventually(lambda: controls(c, james, since)[-1:][0]["until"] is None)
+        eventually(lambda: [x.get("until") for x in controls(c, james, since)][-1:] == [None])
     [audited] = rows(core, "SELECT target, detail FROM audit WHERE action = 'pane.control'")
     assert audited["target"] == pid and json.loads(audited["detail"])["device"] == core["fp"]
 
@@ -73,7 +80,7 @@ def test_a_grant_is_the_persons_own_signed_for_this_pane_and_an_hour_at_most(cor
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         pid = opened(core, node, app)
         said = lambda headers, body: (lambda r: (r.status_code, r.json()["error"]["message"]))(   # noqa: E731
-            c.post(f"{URL}/{pid}/control", headers=headers, json=body))
+            c.post(f"{URL}/{pid}:control", headers=headers, json=body))
         now = int(time.time())
         assert said(james, {"signed": grant(core, pid, pane="pane_999")}) == (
             403, 'signed.payload: pane isn\'t what\'s asked ("' + pid + '")')
@@ -91,7 +98,7 @@ def test_a_grant_is_the_persons_own_signed_for_this_pane_and_an_hour_at_most(cor
         assert said(plain, {"signed": grant(core, pid)}) == (403, "a pane is controlled only from an app paired as a "
                                                                   "device")
         scene = make_token(data, "scene", "member", "agent")
-        assert c.post(f"{URL}/{pid}/control", headers=scene, json={"signed": None}).status_code in (403, 404)
+        assert c.post(f"{URL}/{pid}:control", headers=scene, json={"signed": None}).status_code in (403, 404)
         # nothing reached the node
         app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
         assert next_of(node, "pane_ctl")["op"] == "context"
@@ -105,10 +112,10 @@ def test_closing_a_controlled_pane_says_nobody_controls_it(core):
         since = cursor(c, james)
         node.send_json({"t": "pane_ctl", "id": pid, "op": "controlled", "until": int(time.time()) + 60, "by": BY})
         next_of(app, "pane_ctl")
-        assert c.delete(f"{URL}/{pid}", headers=james).status_code == 204
-        eventually(lambda: [x["until"] for x in controls(c, james, since)][-1:] == [None])
+        assert c.delete(f"{URL}/{pid}", headers=james).status_code == 200
+        eventually(lambda: [x.get("until") for x in controls(c, james, since)][-1:] == [None])
         assert controls(c, james, since)[-1]["reason"] == "the pane closed"
-        assert c.post(f"{URL}/{pid}/control", headers=james, json={"signed": None}).status_code == 409
+        assert c.post(f"{URL}/{pid}:control", headers=james, json={"signed": None}).status_code == 409
     cx = db.connect(core["data"] / "board.db")
     try:
         assert cx.execute("SELECT control FROM panes").fetchone()[0] is not None
