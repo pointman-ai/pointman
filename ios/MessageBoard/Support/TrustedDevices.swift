@@ -286,7 +286,9 @@ extension BoardV1 {
     func addDevice(name: String, key: String, kind: String) async throws -> MyDevice {
         let device = Components.Schemas.Device(key: key, kind: BoardV1.enumValue(kind, "KIND_"), name: name)
         switch try await client.createDevice(body: .json(.init(device: device))) {
-        case .created(let created): return MyDevice(try created.body.json.device ?? .init())
+        case .created(let created):
+            guard let made = try created.body.json.device else { throw Failure.answer("device") }
+            return MyDevice(made)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -296,7 +298,9 @@ extension BoardV1 {
     func joinDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
         let body = Components.Schemas.JoinDeviceRequest(device: .init(id), signed: .init(signed))
         switch try await client.joinDevice(path: .init(device: id), body: .json(body)) {
-        case .ok(let ok): return MyDevice(try ok.body.json.device ?? .init())
+        case .ok(let ok):
+            guard let device = try ok.body.json.device else { throw Failure.answer("device") }
+            return MyDevice(device)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -306,7 +310,9 @@ extension BoardV1 {
     func leaveDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
         let body = Components.Schemas.LeaveDeviceRequest(device: .init(id), signed: .init(signed))
         switch try await client.leaveDevice(path: .init(device: id), body: .json(body)) {
-        case .ok(let ok): return MyDevice(try ok.body.json.device ?? .init())
+        case .ok(let ok):
+            guard let device = try ok.body.json.device else { throw Failure.answer("device") }
+            return MyDevice(device)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

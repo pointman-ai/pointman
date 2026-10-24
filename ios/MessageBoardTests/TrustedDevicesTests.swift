@@ -227,10 +227,13 @@ final class TrustedDevicesTests: XCTestCase {
     /// Let in and Remove go to the device's own calls (JoinDevice, DeleteDevice), with the signed envelope as core's
     /// `Signed` takes it.
     func testTheRoutes() async throws {
-        CoreRoutes.start()
+        CoreRoutes.start { _, path in   // the joined device back, as JoinDevice answers
+            path.hasSuffix(":join") ? (200, #"{"device": {"id": {"value": "dev_3"}, "name": "iPhone", "key": "k", "state": "STATE_JOINED"}}"#) : (200, "{}")
+        }
         let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
         let signed = SignedRequest(device: "CA7B-1CD5-F5D4-94AD", payload: "{}", signature: "sig")
-        try await v1.joinDevice("dev_3", signed: signed)
+        let joined = try await v1.joinDevice("dev_3", signed: signed)
+        XCTAssertEqual(joined.id, "dev_3")
         try await v1.removeDevice("dev_3")
         let asked = CoreRoutes.asked.withLock { $0 }
         XCTAssertEqual(asked.map(\.method), ["POST", "DELETE"])
@@ -240,6 +243,19 @@ final class TrustedDevicesTests: XCTestCase {
                                                "signed": .object(["device": .string("CA7B-1CD5-F5D4-94AD"), "payload": .string("{}"),
                                                                   "signature": .string("sig")])]))
         XCTAssertNil(asked[1].body)
+    }
+
+    /// An answer without its device fails in core's words for it, rather than as a device with no id whose next call
+    /// would be a puzzling 404.
+    func testAnAnswerWithoutItsDeviceFails() async throws {
+        CoreRoutes.start { _, _ in (201, "{}") }     // CreateDevice's 201, with nothing in it
+        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
+        do {
+            _ = try await v1.addDevice(name: "iPhone", key: "k", kind: "mobile")
+            XCTFail("a device with no id")
+        } catch let failure as BoardV1.Failure {
+            XCTAssertEqual(failure.message, "Core's answer had no device.")
+        }
     }
 
     /// A leave takes out everything a device let in, all the way down: Remove says which, this device too.

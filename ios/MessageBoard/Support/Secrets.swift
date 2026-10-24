@@ -142,7 +142,8 @@ enum VaultWrite {
             switch try await v1.client.createSecretVersion(path: .init(workspace: ws, secret: draft.name), body: .json(ask)) {
             case .created(let made):
                 let got = try made.body.json
-                return Made(id: got.secretVersion?.id?.value ?? "", item: got.secretVersion?.secret,
+                guard let id = got.secretVersion?.id?.value else { throw BoardV1.Failure.answer("secret version") }
+                return Made(id: id, item: got.secretVersion?.secret,
                             version: got.secretVersion?.version.map(Int.init),
                             sealTo: (got.sealTo ?? []).compactMap { t in
                                 guard let machine = t.machine?.value, let key = t.key else { return nil }
