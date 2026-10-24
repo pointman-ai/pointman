@@ -2,15 +2,17 @@
 protobuf's standard JSON, checked by protovalidate on the way in. A memory is its member's alone."""
 
 from tests.test_board import call, env  # noqa: F401  (a fixture)
+from tests.test_replies import general
+from tests.test_typed_mcp import line
 
 NEXT = "/next/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:
-    text, _ = call(c, who, "post_message", channel="#general", title="Memory", text="Qdrant on core")
-    number = int(text.split("[")[1].split("]")[0])
-    post = c.get(f"/v1/workspaces/ws_1/posts/post_{number}", headers=who).json()["post"]
-    return post["id"], post["thread"]
+    text, err = call(c, who, "create_thread", channel=general(c, who), title="Memory", blocks=["Qdrant on core"])
+    assert not err, text
+    thread = line(text, "id")
+    return thread.replace("thr_", "post_"), thread       # (its first post)
 
 
 def test_memories_through_the_typed_routes(env):  # noqa: F811
