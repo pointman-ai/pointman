@@ -28,7 +28,6 @@ import sqlite3
 import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
-from ...typed import slash
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
                 github_watch, secret_access, spawning, terminals, themes as core_themes)
 from . import extensions, health as v1_health, people, themes as v1_themes
@@ -70,6 +69,8 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
     /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
     token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
     answers its setup card in `setup` (approvals.py)."""
+    from ...typed import slash   # (here, not above: typed.routes imports this module through server.v1)
+
     text = body.text.strip()
     name = text.split(maxsplit=1)[0][1:].lower() if text.startswith("/") else ""
     under_card(c, p, name)
