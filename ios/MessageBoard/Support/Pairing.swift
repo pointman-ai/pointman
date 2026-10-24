@@ -8,7 +8,7 @@ import UIKit
 // Pairing a new device from an app you're signed in on (James, thread 649 [1990]; core's side
 // 6231d43, [1999]): Settings › Pair a device asks core for a one-time code (10 minutes) and shows
 // its link as a QR; the new iPad, iPhone or Mac scans or pastes it and trades the code for its own
-// app token (POST /v1/pair), signed in as you. No node is involved, and the QR never holds a token.
+// app token (CreateApp), signed in as you. No node is involved, and the QR never holds a token.
 // `mb pair`'s links, which carry a token, still work. Shared with the Mac.
 
 /// A pairing link: dailies://pair?url=…&code=… (a one-time code from another of your apps) or
@@ -34,21 +34,20 @@ enum Pairing {
         #endif
     }
 
-    /// Trades a one-time code for this device's own app token (no token needed to ask).
+    /// Trades a one-time code for this device's own app token (CreateApp, which takes no token: the client's is empty).
     static func redeem(code: String, name: String, at server: URL) async throws -> String {
-        var req = URLRequest(url: server.appending(path: "v1/pair"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "name": name])
-        let (data, response) = try await Wire.shared.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard (200..<300).contains(status), let token = body?["token"] as? String else {
-            let message = (body?["error"] as? [String: Any])?["message"] as? String
-            throw BoardV1.Failure(status: status, code: "pairing",
-                                  message: message ?? "The board didn't take that code. Ask for a new one.")
+        let failed = "The board didn't take that code. Ask for a new one."
+        let body = Components.Schemas.CreateAppRequest(app: .init(name: name), pairingCode: code)
+        switch try await BoardV1(API(baseURL: server, token: "")).client.createApp(body: .json(body)) {
+        case .created(let made):
+            guard let token = try made.body.json.token, !token.isEmpty else {
+                throw BoardV1.Failure(status: 201, code: "pairing", message: failed)
+            }
+            return token
+        case .undocumented(let status, let payload):
+            let said = await BoardV1.Failure(status, payload)
+            throw BoardV1.Failure(status: status, code: "pairing", message: said.code == "http_\(status)" ? failed : said.message)
         }
-        return token
     }
 
     /// A QR code of `text`, sharp at any size (draw it with .interpolation(.none)).

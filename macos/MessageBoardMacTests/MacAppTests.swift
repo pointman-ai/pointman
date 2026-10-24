@@ -1562,19 +1562,54 @@ final class TimingsTests: XCTestCase {
         let at = Date(timeIntervalSince1970: 1_790_000_000)
         let body = Timings.body([Timings.Item(name: "thread", ms: 120, from: "cache", detail: "50 posts", at: at),
                                  Timings.Item(name: "send", ms: 410, from: nil, detail: "", at: at)], device: "studio")
-        XCTAssertEqual(body["device"] as? String, "studio")
-        XCTAssertEqual(body["app"] as? String, "mac")
-        XCTAssertNotNil(body["build"] as? String)
-        let items = try XCTUnwrap(body["items"] as? [[String: Any]])
-        XCTAssertEqual(items.map { $0["name"] as? String }, ["thread", "send"])
-        XCTAssertEqual(items.map { $0["ms"] as? Int }, [120, 410])
-        XCTAssertEqual(items[0]["from"] as? String, "cache")
-        XCTAssertNil(items[1]["from"])                                  // only a thread says where it came from
-        XCTAssertEqual(items[0]["at"] as? String, "2026-09-21T14:13:20.000Z")
+        XCTAssertEqual(body.device, "studio")
+        XCTAssertEqual(body.app, "TIMING_APP_MAC")
+        XCTAssertNotNil(body.build)
+        let items = try XCTUnwrap(body.items)
+        XCTAssertEqual(items.map(\.name), ["thread", "send"])
+        XCTAssertEqual(items.map { BoardV1.duration($0.took) }, [0.12, 0.41])
+        XCTAssertEqual(items[0].origin, "cache")
+        XCTAssertNil(items[1].origin)                                   // only a thread says where it came from
+        // on the wire: a Duration's seconds and a Timestamp
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(body)) as? [String: Any])
+        let first = try XCTUnwrap((sent["items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(first["took"] as? String, "0.120000s")
+        XCTAssertEqual(first["at"] as? String, "2026-09-21T14:13:20.000Z")
         Timings.reset()
         for i in 0..<(Timings.keep + 50) { Timings.record("inbox", ms: Double(i), from: nil, detail: "") }
         XCTAssertEqual(Timings.items.count, Timings.keep)               // the newest kept, the rest let go
         XCTAssertEqual(Timings.items.last?.ms, Timings.keep + 49)
+    }
+
+    /// flush sends them with RecordTimings; a core without the call stops them for the session, and one that fails keeps
+    /// them for the next try.
+    @MainActor func testTheyGoToCoreAndWaitWhenItFails() async throws {
+        let api = API(baseURL: URL(string: "https://core.test")!, token: "mb_timings")
+        BoardV1.answer(api, with: CoreRoutes.transport)
+        defer { Timings.reset() }
+        Timings.reset()
+        CoreRoutes.start { _, _ in (500, #"{"error": {"code": "internal", "message": "stand-in"}}"#) }
+        Timings.record("inbox", ms: 80, from: nil, detail: "")
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        XCTAssertEqual(Timings.items.map(\.ms), [80], "kept for the next try")
+
+        CoreRoutes.start()
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        XCTAssertTrue(Timings.items.isEmpty)
+        let asked = CoreRoutes.asked.withLock { $0 }
+        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test/next/v1/workspaces/ws_1/timings:record"])
+        XCTAssertEqual(asked.first?.auth, "Bearer mb_timings")
+        guard case .array(let items)? = asked.first?.body?.at("items"), case .object(let one)? = items.first else {
+            return XCTFail("its items: \(String(describing: asked.first?.body))")
+        }
+        XCTAssertEqual(one["name"], .string("inbox"))
+        XCTAssertEqual(one["took"], .string("0.080000s"))
+
+        CoreRoutes.start { _, _ in (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#) }
+        Timings.record("inbox", ms: 90, from: nil, detail: "")
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        Timings.record("inbox", ms: 95, from: nil, detail: "")
+        XCTAssertTrue(Timings.items.isEmpty, "a core without RecordTimings: none kept for the rest of the session")
     }
 
     /// The render alone, as the thread lays its posts out: the first screen (LazyVStack, as

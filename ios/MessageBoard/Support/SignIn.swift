@@ -15,7 +15,7 @@ import AppKit
 //   Sign in → AuthKit (web, PKCE) → pointman://auth/callback?code → POST {auth}/user_management/authenticate
 //   → GET {accounts}/v1/me → the workspace (a picker if there's more than one)
 //   → POST {accounts}/v1/workspaces/{name}/grant {device} → {grant, url}, 2 minutes
-//   → POST {url}/v1/auth/grant {grant, device} → {token, member, workspace} → AppModel.pair(url:token:name:)
+//   → CreateApp at {url} {grant, deviceKind, app.name} → {token, member, workspace} → AppModel.pair(url:token:name:)
 
 /// Where Sign in with Pointman goes. From Info.plist: `MBAuthClientID` (the apps' WorkOS client, a public
 /// one: PKCE, no secret) and `MBAccountsURL` (api.pointman.ai); `MBAuthURL` only if AuthKit has a domain of
@@ -287,26 +287,39 @@ struct Accounts {
         try await call("POST", config.accounts.appending(path: "v1/workspaces/\(workspace)/grant"), ["device": device.json], bearer: access)
     }
 
-    /// The grant traded at the workspace's core for this device's app token, already paired (no Let in).
+    /// The grant traded at the workspace's core for this device's app token, already paired (no Let in): CreateApp,
+    /// which takes no token, with the device's name and kind.
     func redeem(_ grant: Grant, device: Device) async throws -> String {
-        struct Out: Decodable { let token: String }
-        let out: Out = try await call("POST", grant.url.appending(path: "v1/auth/grant"), ["grant": grant.grant, "device": device.json])
-        return out.token
+        let body = Components.Schemas.CreateAppRequest(app: .init(name: device.name), deviceKind: BoardV1.enumValue(device.kind, "KIND_"),
+                                                       grant: grant.grant)
+        let core = BoardV1.typed.isEmpty ? grant.url : grant.url.appending(path: BoardV1.typed)
+        let made = try BoardV1.decode(Components.Schemas.CreateAppResponse.self,
+                                      from: try await data("POST", core.appending(path: "v1/me/apps"), BoardV1.protoEncoder.encode(body)))
+        guard let token = made.token, !token.isEmpty else {
+            throw BoardV1.Failure(status: 0, code: "no_token", message: "The board didn't give this device a token. Try again.")
+        }
+        return token
     }
 
     private func call<T: Decodable>(_ method: String, _ url: URL, _ body: [String: Any]?, bearer: String? = nil) async throws -> T {
+        let sent = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        return try JSONDecoder().decode(T.self, from: try await data(method, url, sent, bearer: bearer))
+    }
+
+    /// One request out with its JSON body, the answer's bytes once it's a success, else the server's error.
+    private func data(_ method: String, _ url: URL, _ body: Data?, bearer: String? = nil) async throws -> Data {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearer { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            req.httpBody = body
         }
         let (data, response) = try await send(req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw Self.failure(status, data) }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 
     /// Ours say `{"error": {"code", "message"}}` (as core does); WorkOS says `{"error", "error_description"}`.

@@ -227,13 +227,12 @@ final class TrustedDevicesTests: XCTestCase {
     /// Let in and Remove go to the device's own calls (JoinDevice, DeleteDevice), with the signed envelope as core's
     /// `Signed` takes it.
     func testTheRoutes() async throws {
-        let wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [DeviceRoutes.self] }
-        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: H3Transport(wire: wire))
+        CoreRoutes.start()
+        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
         let signed = SignedRequest(device: "CA7B-1CD5-F5D4-94AD", payload: "{}", signature: "sig")
-        DeviceRoutes.asked.withLock { $0 = [] }
         try await v1.joinDevice("dev_3", signed: signed)
         try await v1.removeDevice("dev_3")
-        let asked = DeviceRoutes.asked.withLock { $0 }
+        let asked = CoreRoutes.asked.withLock { $0 }
         XCTAssertEqual(asked.map(\.method), ["POST", "DELETE"])
         XCTAssertEqual(asked.map(\.url), ["https://core.test/next/v1/me/devices/dev_3:join", "https://core.test/next/v1/me/devices/dev_3"])
         XCTAssertEqual(asked.map(\.auth), ["Bearer tok", "Bearer tok"])
@@ -350,10 +349,21 @@ final class TrustedDevicesTests: XCTestCase {
     #endif
 }
 
-/// What the device calls ask (testTheRoutes): each request's method, address, token and body; every answer `{}`.
-final class DeviceRoutes: URLProtocol, @unchecked Sendable {
+/// A stand-in core on https://core.test for a typed call's whole request (StubTransport's closure sees no body): each
+/// request's method, address, token and JSON body, kept in order, and `answer`'s status and body for it (`{}` unless a
+/// test says). The device calls' tests here, and Pairing's and Timings'.
+final class CoreRoutes: URLProtocol, @unchecked Sendable {
     struct Asked { let method: String; let url: String; let auth: String?; let body: JSONValue? }
     static let asked = Locked<[Asked]>([])
+    static let answer = Locked<@Sendable (_ method: String, _ path: String) -> (Int, String)>({ _, _ in (200, "{}") })
+    /// a client's transport to it
+    static let transport = H3Transport(wire: Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] })
+
+    /// Nothing asked yet, and every answer `{}` unless `answer` says otherwise.
+    static func start(_ answer: @escaping @Sendable (_ method: String, _ path: String) -> (Int, String) = { _, _ in (200, "{}") }) {
+        asked.withLock { $0 = [] }
+        self.answer.withLock { $0 = answer }
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "core.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -376,9 +386,11 @@ final class DeviceRoutes: URLProtocol, @unchecked Sendable {
                           auth: request.value(forHTTPHeaderField: "Authorization"),
                           body: data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) })
         Self.asked.withLock { $0.append(asked) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        let answer = Self.answer.withLock { $0 }
+        let (status, body) = answer(asked.method, request.url?.path ?? "")
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }

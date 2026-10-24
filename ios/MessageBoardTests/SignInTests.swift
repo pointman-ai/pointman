@@ -27,6 +27,8 @@ final class SignInTests: XCTestCase {
         private(set) var webOpened: [URL] = []
         /// the devices the grants were for
         private(set) var devices: [[String: String]] = []
+        /// what each core's CreateApp named the device: its app's name, and its kind
+        private(set) var apps: [[String: String]] = []
 
         private var challenges: [String: String] = [:]   // code → the challenge it was asked with
         private var refreshes: Set<String> = []
@@ -131,11 +133,15 @@ final class SignInTests: XCTestCase {
                     }
                     return try fail(404, "not_found")
                 }
-                // a workspace's core
-                guard url.path == "/v1/auth/grant", bearer == nil, let grant = body["grant"] as? String else { return try fail(404, "not_found") }
+                // a workspace's core: CreateApp (/next's JSON), with no token
+                guard url.path == "/next/v1/me/apps", bearer == nil, let grant = body["grant"] as? String,
+                      let name = (body["app"] as? [String: Any])?["name"] as? String, let kind = body["deviceKind"] as? String
+                else { return try fail(404, "not_found") }
+                apps.append(["name": name, "kind": kind])
                 guard let aud = grants.removeValue(forKey: grant), aud.host() == url.host() else { return try fail(401, "grant_expired") }
-                return try reply(200, ["token": "mb_app_\(url.host()!.split(separator: ".")[0])", "member": ["id": "mem_1", "handle": "james"],
-                                       "workspace": "ws_1"])
+                return try reply(201, ["token": "mb_app_\(url.host()!.split(separator: ".")[0])",
+                                       "app": ["id": ["value": "app_9"], "name": name, "current": true, "lastUsedAt": "2026-10-24T05:00:00Z"],
+                                       "member": ["id": ["value": "mem_1"], "handle": "james"], "workspace": ["value": "ws_1"]])
             }
         }
     }
@@ -168,8 +174,9 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(paired.calls.first?.token, "mb_app_james")
         XCTAssertEqual(paired.calls.first?.name, "James's iPhone")
         XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
-                                       "POST /v1/workspaces/james/grant", "POST /v1/auth/grant"])
+                                       "POST /v1/workspaces/james/grant", "POST /next/v1/me/apps"])
         XCTAssertEqual(standIn.devices, [["name": "James's iPhone", "kind": "mobile"]])
+        XCTAssertEqual(standIn.apps, [["name": "James's iPhone", "kind": "KIND_MOBILE"]], "the core names this device as the grant did")
         XCTAssertEqual(store.session?.email, "james@example.com", "the session is kept, so switching later doesn't ask again")
         XCTAssertEqual(store.session?.name, "James Briggs")
         XCTAssertNotNil(store.session?.refresh)
@@ -374,7 +381,7 @@ final class SignInTests: XCTestCase {
         await flow.join(standIn.workspaces[1])
         XCTAssertEqual(flow.step, .signedIn(standIn.workspaces[1]))
         XCTAssertEqual(Array(standIn.asked.suffix(4)), ["POST /v1/workspaces/aurelio/grant", "POST /user_management/authenticate refresh_token",
-                                                         "POST /v1/workspaces/aurelio/grant", "POST /v1/auth/grant"])
+                                                         "POST /v1/workspaces/aurelio/grant", "POST /next/v1/me/apps"])
         let refresh = seen.steps.last { $0.0 == "/user_management/authenticate" }
         XCTAssertEqual(refresh?.1, .joining(standIn.workspaces[1]), "a refresh mid-join is still joining: the picker stays up")
     }
@@ -402,7 +409,7 @@ final class SignInTests: XCTestCase {
         XCTAssertNil(flow.problem)
         XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
         XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
-                                       "POST /v1/workspaces/aurelio/grant", "POST /v1/auth/grant"])
+                                       "POST /v1/workspaces/aurelio/grant", "POST /next/v1/me/apps"])
     }
 
     func testALinkToTheWorkspaceThisAppIsInJoinsNothing() async throws {
@@ -600,7 +607,7 @@ final class SignInTests: XCTestCase {
         XCTAssertFalse(browser.waiting)
         XCTAssertEqual(paired.calls.map(\.token), ["mb_app_james"])
         XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
-                                       "POST /v1/workspaces/james/grant", "POST /v1/auth/grant"], "PKCE as before: the code and its verifier")
+                                       "POST /v1/workspaces/james/grant", "POST /next/v1/me/apps"], "PKCE as before: the code and its verifier")
     }
 
     func testOnlyTheCallbackForTheSignInWaitingIsTaken() async throws {
