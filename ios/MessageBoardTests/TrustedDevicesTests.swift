@@ -128,7 +128,7 @@ final class TrustedDevicesTests: XCTestCase {
 
     /// Remove says what happens to a device's sign-in to the board, and signs it out when it has its own
     /// (loupe, thread 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
-    func testRemoveSaysWhatHappensToItsSignIn() {
+    func testRemoveSaysWhatHappensToItsSignIn() throws {
         var mac = Self.mac, ipad = Self.ipad, phone = Self.phone
         (mac.app, ipad.app, phone.app) = ("app_9", "app_12", "app_9")
         let studio = MyDevice(id: "dev_9", name: "studio", key: "k", fingerprint: "5757-0000-1111-2222", state: .joined,
