@@ -28,6 +28,7 @@ mod fetch;
 mod fileoffer;
 mod files;
 mod footprint;
+mod frames; // TYPES-6: the stream's frames as stream.proto's Frame, and back
 mod gc;
 mod gemini;
 mod guarded;
