@@ -478,8 +478,14 @@ mod tests {
     #[tokio::test]
     async fn the_fixtures_ping() {
         let job = fixture("node_ping");
-        let ping =
-            Command { id: 1, kind: "node_ping".into(), params: fixture_params("node_ping"), machine: None, created_at: None, created_by: None };
+        let ping = Command {
+            id: 1,
+            kind: "node_ping".into(),
+            params: fixture_params("node_ping"),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
         let t = Instant::now();
         let out = perform(&ctx(), &ping).await;
         assert!(t.elapsed() >= Duration::from_millis(1500));

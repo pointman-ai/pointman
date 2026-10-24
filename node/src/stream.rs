@@ -1029,7 +1029,10 @@ mod tests {
         assert_eq!((c.created_at, c.created_by.as_deref()), (Some(1_792_818_120.25), Some("scene")));
         assert_eq!(c.params, serde_json::json!({"delayMs": "1.500s"}), "its kind's member");
         // an extension's own kind: its object, whole numbers as integers
-        s.on_frame(r#"{"command": {"id": {"value": "job_5"}, "kind": "rota.status", "params": {"extension": {"week": 43}}}}"#, &ctx);
+        s.on_frame(
+            r#"{"command": {"id": {"value": "job_5"}, "kind": "rota.status", "params": {"extension": {"week": 43}}}}"#,
+            &ctx,
+        );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
         assert_eq!(c.params, serde_json::json!({"week": 43}));
         s.on_frame(r#"{"cancel": {"id": {"value": "job_412"}}}"#, &ctx);
@@ -1078,7 +1081,10 @@ mod tests {
         s.on_frame(term, &ctx);
         s.on_frame(r#"{"termCtl": {"id": {"value": "term_1"}, "keys": {"on": true}}}"#, &ctx);
         assert_eq!(trx.try_recv().unwrap(), serde_json::json!({"t": "term", "id": "term_1", "seq": 3, "data": "AA=="}));
-        assert_eq!(trx.try_recv().unwrap(), serde_json::json!({"t": "term_ctl", "id": "term_1", "op": "keys", "on": true}));
+        assert_eq!(
+            trx.try_recv().unwrap(),
+            serde_json::json!({"t": "term_ctl", "id": "term_1", "op": "keys", "on": true})
+        );
         assert!(trx.try_recv().is_err() && crx.try_recv().is_err());
         // out: only while the stream is up, as its Frame, and counted until written
         let today = r#"{"t":"term","id":"term_1","seq":3,"data":"AA=="}"#;

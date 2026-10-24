@@ -503,7 +503,8 @@ mod tests {
             let (k, want) = job["typed"].as_object().unwrap().iter().next().unwrap();
             assert_eq!(&member, want, "{kind}: {k}");
         }
-        let wake: AgentWakeParams = params(&params_of(&params_pb("agent.wake", &fixture_params("agent.wake")).unwrap())).unwrap();
+        let wake: AgentWakeParams =
+            params(&params_of(&params_pb("agent.wake", &fixture_params("agent.wake")).unwrap())).unwrap();
         assert_eq!(wake.run_id.value, "run_3301");
         let ext = params_pb("rota.status", &json!({"week": 43, "who": ["scene"]})).unwrap();
         assert_eq!(params_of(&ext), json!({"week": 43, "who": ["scene"]}));
@@ -560,8 +561,7 @@ mod tests {
         assert_eq!(refused(json!({"notes": 4})), "notes: 4 isn't text");
         assert_eq!(refused(json!({"mcp_servers": "x"})), r#"mcp_servers: "x" isn't a list"#);
         assert_eq!(refused(json!({"thread": "five", "run_id": true})), r#"run_id: true isn't an id"#);
-        let wake: AgentWakeParams =
-            v1(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
+        let wake: AgentWakeParams = v1(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
         assert_eq!(wake.behaviors, ["karpathy"]);
         let open = |p: Value| v1::<TerminalOpenParams>(&p).unwrap_err();
         assert_eq!(open(json!({"driver_mode": "root"})), r#"driver_mode: "root" isn't one of read, type"#);

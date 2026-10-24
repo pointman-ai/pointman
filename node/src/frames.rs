@@ -1058,7 +1058,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
             o.insert("format".into(), format.into());
             insert_some(&mut o, "path", x.path.as_deref());
             if let Some(v) = x.video.as_option() {
-                let mut video = json!({"codec": v.codec, "width": v.width, "height": v.height, "fps": whole(v.fps)});
+                let mut video = json!({"codec": v.codec, "width": v.width, "height": v.height, "fps": v.fps});
                 if let Some(a) = v.audio.as_option() {
                     video["audio"] = audio_out(a);
                 }

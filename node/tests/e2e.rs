@@ -632,7 +632,10 @@ async fn a_refused_token_or_protocol_is_retried_with_backoff() {
     core.hello(5.0).await.unwrap();
     core.hello(5.0).await.expect("tries again");
     let log = node.log_text();
-    assert!(log.contains("core speaks the old stream protocol; update core (it said: core speaks protocol [1]"), "{log}");
+    assert!(
+        log.contains("core speaks the old stream protocol; update core (it said: core speaks protocol [1]"),
+        "{log}"
+    );
 }
 
 /// `pointman-node mcp` relays a session's JSON-RPC to the node and back.

@@ -99,7 +99,11 @@ impl Drop for Handoff {
 pub fn handoff(line: &[u8]) -> Result<Handoff> {
     let v: Value = serde_json::from_slice(line).context("the app's first line isn't JSON")?;
     if v["v"] != VERSION {
-        let update = if v["v"].as_u64().is_some_and(|n| n > u64::from(VERSION)) { "pointman upgrade" } else { "update the Pointman app" };
+        let update = if v["v"].as_u64().is_some_and(|n| n > u64::from(VERSION)) {
+            "pointman upgrade"
+        } else {
+            "update the Pointman app"
+        };
         bail!("the app speaks version {} of the handoff, and this pointman speaks {VERSION}: {update}", v["v"]);
     }
     let terminal = v["terminal"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| anyhow!("no terminal"))?;
@@ -793,10 +797,14 @@ mod tests {
         // and core's own close, in the clear, so it records why
         assert_eq!(f[4], json!({"t": "term_ctl", "id": "term_7", "op": "close", "reason": "closed in the terminal"}));
         // each line a Frame, as on the stream
-        let lines: Vec<Value> = buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+        let lines: Vec<Value> =
+            buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
         assert_eq!(lines[0]["term"]["id"], json!({"value": "term_7"}));
         assert_eq!(lines[0]["term"]["seq"], "3");
-        assert_eq!(lines[4], json!({"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "closed in the terminal"}}}));
+        assert_eq!(
+            lines[4],
+            json!({"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "closed in the terminal"}}})
+        );
     }
 
     #[test]
@@ -819,12 +827,13 @@ mod tests {
     fn the_nodes_frames_open_in_turn_and_anything_else_is_broken() {
         let h = handoff(&line(true)).unwrap();
         let node = Sealer::new(&[7u8; 32]);
-        let frame = |seq: u64, text: &str| {
-            wire(&serde_json::to_vec(
+        let frame =
+            |seq: u64, text: &str| {
+                wire(&serde_json::to_vec(
                 &json!({"t": "term", "id": "term_7", "seq": seq, "data": node.seal(TO_APP, seq, text.as_bytes())}),
             )
             .unwrap())
-        };
+            };
         let mut r = Reader::new(&h);
         let opened = wire(br#"{"t": "term_ctl", "id": "term_7", "op": "opened", "cols": 100, "rows": 30}"#);
         assert_eq!(r.take(&opened), Down::Opened { cols: Some(100), rows: Some(30) });
@@ -866,10 +875,12 @@ mod tests {
         let h = handoff(&line(Some(0))).unwrap();
         let frame = |epoch: u32, seq: u64, text: &str| {
             let s = Sealer::new(&epoch_key(&key, epoch));
-            wire(&serde_json::to_vec(
-                &json!({"t": "term", "id": "term_7", "seq": seq, "data": s.seal(TO_APP, seq, text.as_bytes())}),
+            wire(
+                &serde_json::to_vec(
+                    &json!({"t": "term", "id": "term_7", "seq": seq, "data": s.seal(TO_APP, seq, text.as_bytes())}),
+                )
+                .unwrap(),
             )
-            .unwrap())
         };
         let ctl = |op: &str, more: Value| {
             let mut v = json!({"t": "term_ctl", "id": "term_7", "op": op});

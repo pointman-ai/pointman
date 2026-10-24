@@ -165,6 +165,8 @@ pub struct Mock {
     pub history: Arc<Mutex<Vec<Value>>>,
     /// Every frame the node sent, its hello first, as the wire had it.
     pub wire: Arc<Mutex<Vec<String>>>,
+    /// The stand-in's converter, for a test that passes the node's frames on as the wire has them (an app's relay).
+    pub frames: Arc<Frames>,
 }
 
 /// The node's own converter for the stream's frames (`pointman frames typed|today`), one of each way kept running for
@@ -247,17 +249,17 @@ impl Mock {
         let history: Arc<Mutex<Vec<Value>>> = Arc::default();
         let wire: Arc<Mutex<Vec<String>>> = Arc::default();
         let frames = Arc::new(Frames::start());
-        let (h, w) = (history.clone(), wire.clone());
+        let (h, w, f) = (history.clone(), wire.clone(), frames.clone());
         tokio::spawn(async move {
             let mut n = 0;
             loop {
                 let (tcp, _) = listener.accept().await.unwrap();
                 n += 1;
-                let seen = Seen { history: h.clone(), wire: w.clone(), frames: frames.clone() };
+                let seen = Seen { history: h.clone(), wire: w.clone(), frames: f.clone() };
                 tokio::spawn(connection(tcp, n, opts.clone(), tx.clone(), seen));
             }
         });
-        Mock { addr, events, history, wire }
+        Mock { addr, events, history, wire, frames }
     }
 
     /// Waits for a call frame in the history, from position `from` on, that `want` takes.
@@ -320,7 +322,13 @@ struct Seen {
 
 // tungstenite's handshake callback returns its error response by value
 #[allow(clippy::result_large_err)]
-async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events: mpsc::UnboundedSender<Event>, seen: Seen) {
+async fn connection(
+    tcp: tokio::net::TcpStream,
+    conn: usize,
+    opts: Opts,
+    events: mpsc::UnboundedSender<Event>,
+    seen: Seen,
+) {
     let Seen { history, wire, frames } = seen;
     let mut auth = None;
     let want = format!("Bearer {}", opts.token);
