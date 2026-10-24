@@ -376,6 +376,10 @@ struct ThreadView: View {
             case .stopAgent:
                 if let run = runs.first(where: { $0.status == "running" }) { Task { await stop(run) } }
                 else { model.notice = "No agent is working here" }
+            case .status:                                   // the pill above the reply box, opened or folded (MB-629)
+                let set = ThreadStatusSet(status: status, runs: runs)
+                if set.folds { withAnimation(.snappy(duration: 0.25)) { StatusPills.shared.toggle(threadId, set) } }
+                else { model.notice = set.isEmpty ? "No agent is at work here" : "Only one line here, already in full" }
             case .attach, .jumpToLatest, .markRead:
                 break                                   // the composer, the scroll view and the list
             }

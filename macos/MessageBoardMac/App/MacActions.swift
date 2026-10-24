@@ -125,6 +125,7 @@ struct MacActions {
         case "thread.copy_link": post(.threadCommand, ThreadCommand.copyLink)
         case "thread.rename": post(.threadCommand, ThreadCommand.rename)
         case "thread.stop_agent": post(.threadCommand, ThreadCommand.stopAgent)
+        case "thread.status": post(.threadCommand, ThreadCommand.status)
         case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
         case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
         case "view.force_reload":
