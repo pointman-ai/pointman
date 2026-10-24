@@ -981,9 +981,11 @@ struct API {
         }
     }
 
-    /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end.
+    /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end. TYPES-11: the spec gives
+    /// `day` the Date object, which goes as `year=…&month=…&day=…` where core reads `day=2026-10-11` (listed for
+    /// shipwright).
     func todos(day: String? = nil) async throws -> TodoDay {
-        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: day)) {
+        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: BoardV1.day(day))) {
         case .ok(let ok): return TodoDay(try ok.body.json)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
