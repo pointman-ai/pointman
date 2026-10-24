@@ -3,6 +3,10 @@ the reader in a few queries, with done, missing and no_access told apart."""
 
 from messageboard.server import db, refs
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_replies import general as general_id, ok, say, start
+from tests.test_text_refs import project as new_project, task
+
+W = "/v1/workspaces/ws_1"
 
 
 def sql(env, statement: str, args=()):
@@ -15,12 +19,12 @@ def sql(env, statement: str, args=()):
 
 def test_each_named_object_is_one_ref_with_its_state(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    open_ = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Voice picker", "parent": "MB"},
-                   headers=james).json()
-    done = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "The v1 plan", "parent": "MB"},
-                  headers=james).json()
-    c.post(f"/v1/workspaces/ws_1/items/{done['ref']}/moves", json={"to": "done", "outcome": "completed"}, headers=james)
+    new_project(c, james)
+    open_ = task(c, james, "Voice picker")
+    done = task(c, james, "The v1 plan")
+    ok(c.post(f"{W}/tasks/{done['ref']}:transition", json={"to": "done", "outcome": "OUTCOME_COMPLETED"},
+              headers=james))
+    open_["id"], done["id"] = (f"item_{x['id']['value'][5:]}" for x in (open_, done))   # core's item ids
     [(scene, )] = sql(env, "SELECT id FROM members WHERE handle = 'scene'")
     [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
     [(project, )] = sql(env, "SELECT id FROM items WHERE ref = 'MB'")
@@ -69,39 +73,38 @@ def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F8
     threads as Refs: its channel's and each of its items' own, the latest activity first, only those the reader can
     read."""
     c, james, editor = env["client"], env["james"], env["editor"]
-    c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    task = c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Voice picker", "parent": "MB"},
-                  headers=james).json()
-    own = c.post(f"/v1/workspaces/ws_1/items/{task['ref']}/thread", headers=james).json()["thread"]  # in #projects
-    mb = c.post("/v1/workspaces/ws_1/channels", json={"name": "mb"}, headers=james).json()["id"]
-    assert c.patch("/v1/workspaces/ws_1/items/MB", json={"channel": mb}, headers=james).status_code == 200
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
+    new_project(c, james)
+    voice = task(c, james, "Voice picker")
+    own = ok(c.post(f"{W}/tasks/{voice['ref']}:discuss", json={}, headers=james))["task"]["work"]["thread"]["value"]
+    mb = ok(c.post(f"{W}/channels", json={"name": "mb"}, headers=james), 201)["channel"]["id"]["value"]
+    ok(c.patch(f"{W}/projects/MB", json={"changes": {"channel": {"value": mb}}}, headers=james))
+    general = general_id(c, james)
 
     def thread(ch, title):
-        return c.post(f"/v1/workspaces/ws_1/channels/{ch}/threads", json={"title": title, "text": "start"},
-                      headers=james).json()["id"]
+        return start(c, james, title, "start", channel=ch)["id"]["value"]
+
+    def project_threads(who, key="MB"):
+        return c.get(f"{W}/threads", params={"project": key}, headers=who)
 
     first, second, other = thread(mb, "First"), thread(mb, "Second"), thread(general, "Elsewhere")
-    named, carried = thread(general, f"About {task['ref']}"), thread(general, "Carries it")
-    c.post(f"/v1/workspaces/ws_1/threads/{named}/posts", json={"text": f"{task['ref']} is next"}, headers=james)
-    c.post(f"/v1/workspaces/ws_1/threads/{carried}/posts", json={"text": "on it", "item": task["ref"]}, headers=james)
-    c.post(f"/v1/workspaces/ws_1/threads/{first}/posts", json={"text": "newest now"}, headers=james)
-    got = c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=james)
-    assert got.status_code == 200, got.text
-    threads = got.json()["threads"]
+    named, carried = thread(general, f"About {voice['ref']}"), thread(general, "Carries it")
+    say(c, james, named, f"{voice['ref']} is next")
+    ok(c.post(f"{W}/posts", json={"thread": {"value": carried}, "blocks": [{"text": {"markdown": "on it"}}],
+                                  "task": {"ref": voice["ref"]}}, headers=james), 201)
+    say(c, james, first, "newest now")
+    got = ok(project_threads(james))
+    threads = got["threads"]
     # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
-    assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(threads)
-    assert threads[0] == {"kind": "thread", "id": first, "label": "First", "url": f"pointman://thread/{first[4:]}",
-                          "state": "open", "image": None}
+    assert [t["id"]["value"] for t in threads] == [first, carried, named, second, own] and other not in str(got)
+    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"value": mb})
     # an item's thread in a DM the reader isn't in: not theirs to see
-    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
-    secret = thread(dm["id"], "Salary talk")
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    secret = thread(dm, "Salary talk")
     conn = db.connect(env["data"] / "board.db")
     try:
-        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(task["id"][5:])))
+        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(voice["id"]["value"][5:])))
     finally:
         conn.close()
-    assert secret in [t["id"] for t in c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=james).json()["threads"]]
-    assert secret not in str(c.get("/v1/workspaces/ws_1/projects/MB/threads", headers=editor).json())
-    assert c.get(f"/v1/workspaces/ws_1/projects/{task['ref']}/threads", headers=james).status_code == 404
+    assert secret in [t["id"]["value"] for t in ok(project_threads(james))["threads"]]
+    assert secret not in str(ok(project_threads(editor)))
+    assert project_threads(james, voice["ref"]).status_code == 422     # a task's ref isn't a project's key
