@@ -123,26 +123,61 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(PostLinks.shorten("nothing secret"), "nothing secret")
     }
 
-    /// `/secrets get NAME` (James, thread 649 [15747]): posted as typed, never run privately or taken by the form;
-    /// core posts it as `/secrets get NAME pointman://secret/NAME`, which reads "/secrets get" and the chip.
-    func testGetPostsTheChip() {
-        XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
-        XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
-                       [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "named once")
-        XCTAssertEqual(SecretPointers.blocks("/secrets get A pointman://secret/B"),
-                       [.line([.text("/secrets get A "), .secret("B")])])
-        XCTAssertEqual(PostLinks.shorten(SecretPointers.got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY", "previews")
+    /// `/secrets share NAME` (James, thread 649 [15747]; `/secrets get` until TYPES-8's typed get took that name, pm-cli
+    /// 5918 [20050]): posted as typed, never run privately or taken by the form; core posts it as `/secrets share NAME
+    /// pointman://secret/NAME`, which reads "/secrets share" and the chip.
+    func testSharePostsTheChip() {
+        XCTAssertEqual(SecretPointers.shared("OPENAI_KEY"), "/secrets share OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.shared("OPENAI_KEY")),
+                       [.line([.text("/secrets share "), .secret("OPENAI_KEY")])], "named once")
+        XCTAssertEqual(SecretPointers.blocks("/secrets share A pointman://secret/B"),
+                       [.line([.text("/secrets share A "), .secret("B")])])
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.shared("OPENAI_KEY")), "/secrets share 🔒 OPENAI_KEY", "previews")
         let core = [BoardCommand(name: "secrets", usage: "/secrets", summary: "", args: [], isPrivate: true)]
-        for text in ["/secrets get OPENAI_KEY", "  /secrets get rota.work\n", SecretPointers.got("OPENAI_KEY")] {
-            XCTAssertTrue(SecretPointers.isGet(text), text)
+        for text in ["/secrets share OPENAI_KEY", "  /secrets share rota.work\n", SecretPointers.shared("OPENAI_KEY")] {
+            XCTAssertTrue(SecretPointers.isShare(text), text)
             XCTAssertNil(PrivateCommands.name(text, commands: core), "posted, as /pin is: \(text)")
             XCTAssertNil(SecretCommand.parse(text), "only add opens the form: \(text)")
             XCTAssertNil(SecretCommand.ready(text + " "))
         }
-        for text in ["/secrets get A pointman://secret/B", "/secrets get", "/secrets list"] {
-            XCTAssertFalse(SecretPointers.isGet(text), text)
+        for text in ["/secrets share A pointman://secret/B", "/secrets share", "/secrets list"] {
+            XCTAssertFalse(SecretPointers.isShare(text), text)
             XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "run, and core says why: \(text)")
         }
+    }
+
+    /// `/secrets get NAME` is the typed get now (the item and its log), run for you rather than posted; a chip posted
+    /// before the switch as `/secrets get NAME pointman://secret/NAME` still draws as one.
+    func testGetIsTheTypedGetAndOldChipsStillDraw() {
+        let core = [BoardCommand(name: "secrets", usage: "/secrets", summary: "", args: [], isPrivate: true)]
+        for text in ["/secrets get OPENAI_KEY", "  /secrets get rota.work\n"] {
+            XCTAssertFalse(SecretPointers.isShare(text), text)
+            XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "the typed get, run for you: \(text)")
+        }
+        XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
+                       [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "an old chip, named once")
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY")
+    }
+
+    /// The "/" menu's /secrets is TYPES-8's: its usage word for word (docs/dev/commands.json), its verbs, the vault's names
+    /// for those that take one, and who for update's access flags.
+    func testTheSecretsMenuIsTheTypedOne() {
+        let item = VaultItem(name: "DEER_API_KEY", note: nil, kind: "env", keys: nil, createdBy: "james", createdAt: 0, revokedAt: nil,
+                             revokedBy: nil, version: 1, expiresAt: nil, expired: false, access: ["james"], machines: [], versions: [], log: [])
+        let loupe = Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: 9, wake: nil)
+        let cmd = CommandSuggestions.secrets(vault: [item], members: [loupe])
+        XCTAssertEqual(cmd.usage, "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · "
+                       + "/secrets revoke <secret> · /secrets reveal <secret> --signed <Signed> · /secrets add <name> "
+                       + "pointman://secret/<name> · /secrets share <name>")
+        XCTAssertEqual(cmd.args.first?.choices, ["list", "get", "update", "revoke", "reveal", "add", "share"])
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "share"]), ["DEER_API_KEY"])
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "add"]), [], "add takes a new name")
+        let add = cmd.args.first { $0.flag == "--access-add" }, remove = cmd.args.first { $0.flag == "--access-remove" }
+        XCTAssertEqual(add.map { CommandInput.choices(for: $0, partial: "", earlier: ["action": "update", "name": "DEER_API_KEY"]) },
+                       ["@loupe"], "who doesn't have it yet")
+        XCTAssertEqual(remove.map { CommandInput.choices(for: $0, partial: "", earlier: ["action": "update", "name": "DEER_API_KEY"]) },
+                       ["@james"], "who has it")
     }
 
     /// A line with a chip wraps by words: each word with its marks, a gap where the spaces were.
@@ -391,7 +426,7 @@ final class SecretCore: URLProtocol, @unchecked Sendable {
 final class SecretRenderTests: XCTestCase {
     static let posts: [(Int, String, String, String, SecretChip.Phase?)] = [
         (1, "james", "/secrets add OPENAI_API_KEY pointman://secret/OPENAI_API_KEY", "OPENAI_API_KEY", nil),
-        (7, "james", "/secrets get ELEVENLABS_API_KEY pointman://secret/ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", nil),
+        (7, "james", "/secrets share ELEVENLABS_API_KEY pointman://secret/ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", nil),
         (2, "loupe", "Stored the Grafana token as pointman://secret/GRAFANA_TOKEN, so `use_secret(\"GRAFANA_TOKEN\")` hands it to one command.",
          "GRAFANA_TOKEN", .asking(Date())),
         (3, "james", "/secrets add STRIPE_KEY pointman://secret/STRIPE_KEY", "STRIPE_KEY",

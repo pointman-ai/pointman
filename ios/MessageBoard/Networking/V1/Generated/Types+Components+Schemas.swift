@@ -3981,6 +3981,90 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ControlPaneResponse`.
         internal typealias ControlPaneResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/CreateAppRequest`.
+        internal struct CreateAppRequest: Codable, Hashable, Sendable {
+            /// The new app: what it's called. A pairing's own name, when it has one, comes first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppRequest/app`.
+            internal var app: Components.Schemas.App?
+            /// With a grant: the device it's on, mobile (iPhone, iPad) or desktop (the Mac).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppRequest/deviceKind`.
+            internal var deviceKind: Components.Schemas.DeviceKind?
+            /// A sign-in grant, as api.pointman.ai gave it (a JWT): the app is a device's from the start.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppRequest/grant`.
+            internal var grant: Swift.String?
+            /// A pairing code, from one of your devices (CreatePairing): it works once.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppRequest/pairingCode`.
+            internal var pairingCode: Swift.String?
+            /// Creates a new `CreateAppRequest`.
+            ///
+            /// - Parameters:
+            ///   - app: The new app: what it's called. A pairing's own name, when it has one, comes first.
+            ///   - deviceKind: With a grant: the device it's on, mobile (iPhone, iPad) or desktop (the Mac).
+            ///   - grant: A sign-in grant, as api.pointman.ai gave it (a JWT): the app is a device's from the start.
+            ///   - pairingCode: A pairing code, from one of your devices (CreatePairing): it works once.
+            internal init(
+                app: Components.Schemas.App? = nil,
+                deviceKind: Components.Schemas.DeviceKind? = nil,
+                grant: Swift.String? = nil,
+                pairingCode: Swift.String? = nil
+            ) {
+                self.app = app
+                self.deviceKind = deviceKind
+                self.grant = grant
+                self.pairingCode = pairingCode
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case deviceKind
+                case grant
+                case pairingCode
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateAppResponse`.
+        internal struct CreateAppResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CreateAppResponse/app`.
+            internal var app: Components.Schemas.App?
+            /// Who it's signed in as.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppResponse/member`.
+            internal var member: Components.Schemas.MemberSummary?
+            /// The app's own token: keep it in the keychain.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppResponse/token`.
+            internal var token: Swift.String?
+            /// With a grant: the workspace it signed in to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateAppResponse/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CreateAppResponse`.
+            ///
+            /// - Parameters:
+            ///   - app:
+            ///   - member: Who it's signed in as.
+            ///   - token: The app's own token: keep it in the keychain.
+            ///   - workspace: With a grant: the workspace it signed in to.
+            internal init(
+                app: Components.Schemas.App? = nil,
+                member: Components.Schemas.MemberSummary? = nil,
+                token: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.app = app
+                self.member = member
+                self.token = token
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case member
+                case token
+                case workspace
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CreateBlockRequest`.
         internal struct CreateBlockRequest: Codable, Hashable, Sendable {
             /// unset: first in the post

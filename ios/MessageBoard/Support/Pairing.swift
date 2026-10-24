@@ -73,7 +73,7 @@ extension BoardV1 {
 
     /// A one-time code to sign a new device in as you; its `link` goes in a QR.
     func newPairing(name: String? = nil) async throws -> PairingCode {
-        switch try await client.newPairing(body: .json(.init(name: name))) {
+        switch try await old.newPairing(body: .json(.init(name: name))) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't make a pairing code.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
