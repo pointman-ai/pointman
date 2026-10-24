@@ -7,6 +7,8 @@ enum Tab: String, Hashable {
     case today, needsYou, extensions, board, inbox, projects, mac
     /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
     case workflows
+    /// your pinned posts and side threads (MB-624)
+    case pinned
 }
 
 enum Route: Hashable {
@@ -49,7 +51,7 @@ enum SidebarPick: Hashable {
         case .today: self = .today
         case .projects: self = .projects
         case .workflows: self = .workflows
-        case .needsYou, .inbox, .extensions, .mac, .board: return nil
+        case .needsYou, .inbox, .extensions, .mac, .board, .pinned: return nil
         }
     }
 }
@@ -68,6 +70,7 @@ extension Tab: Identifiable {
         case .projects: "Projects"
         case .mac: "Machines"
         case .workflows: "Workflows"
+        case .pinned: "Pinned"
         }
     }
 
@@ -81,6 +84,7 @@ extension Tab: Identifiable {
         case .projects: "rectangle.split.3x1.fill"
         case .mac: "desktopcomputer"
         case .workflows: "arrow.triangle.branch"
+        case .pinned: "pin.fill"
         }
     }
 
@@ -95,6 +99,7 @@ extension Tab: Identifiable {
         case .projects: self = .projects
         case .machines: self = .mac
         case .workflows: self = .workflows
+        case .pinned: self = .pinned
         case .usage: return nil
         }
     }
@@ -164,7 +169,7 @@ final class AppModel {
         case .inbox: inboxUnread
         case .mac: machinesBadge
         case .today: todayWaiting
-        case .extensions, .projects, .workflows: 0
+        case .extensions, .projects, .workflows, .pinned: 0
         }
     }
     var detailRoot: Route?
@@ -207,6 +212,8 @@ final class AppModel {
     var recordDismissMissing = false
     /// how long Undo is offered before the call goes (tests shorten it)
     @ObservationIgnored var needsUndoFor: Duration = .seconds(5)
+    /// your pinned posts and side threads, and what's pinned or unpinned since each was drawn (MB-624, Support/PostPins.swift)
+    let pins = PinStore()
     /// Commands on your machines asking to act as you (Support/Approvals.swift): those pending from GET …/approvals,
     /// then each approval.created and approval.updated. An owner's only
     var approvals: [Approval] = []
@@ -919,6 +926,8 @@ final class AppModel {
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
                     Task { await refreshStatus() }              // and a node.updated
+                    pins.gap()                                  // and a pin.added or pin.removed
+                    if pins.list != nil { Task { await loadPins() } }
                     boardRev += 1
                     reloadBoardSoon()
                     continue
@@ -1009,6 +1018,10 @@ final class AppModel {
             if ["item.created", "item.updated"].contains(e.type), e.itemLevel == "project" {
                 projectsChanged = true                       // a project renamed or moved on, as the sidebars list it
             }
+            if e.type == "item.moved", let m = e.move, m.toRef != nil, let it = e.item {   // to another project, here or anywhere
+                projects.transferred(it, from: m.fromRef)   // (MB-627): the old board drops it, the new one gains it
+                continue
+            }
             if e.type == "project.archived" || e.type == "project.restored" {   // here or anywhere (MB-537)
                 Task {
                     await connectedProjects.load(api)
@@ -1026,6 +1039,10 @@ final class AppModel {
             }
             if e.type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
                 Task { await refreshThemes(force: true) }
+                continue
+            }
+            if e.type == "pin.added" || e.type == "pin.removed" {     // one of yours, here or on another device (MB-624)
+                applyPin(e)
                 continue
             }
             if e.type == "today.updated" {                  // the sections it names moved: Today reads just those
@@ -1579,6 +1596,7 @@ final class AppModel {
         threadsRead = [:]
         channelsRead = [:]
         recordDismissMissing = false
+        pins.forget()
         recordsAsked = false
         coreRecords = []
         restoring = true
@@ -1807,6 +1825,10 @@ final class AppModel {
     /// Opens a link's route. A link to a post (`pointman://thread/40?post=1170`, messageboard://message/1893) is a jump
     /// to it (PostJump): where it is first (core takes a thread's id for a thread), then its thread at it.
     func openLink(_ route: Route, in tab: Tab? = nil) {
+        if case .side(let thread, let root) = route {          // a side thread's link (…&side=1, a side pin): its root on top
+            engagements.note(.thread(thread), .link)
+            return show(PostJump(thread: thread, post: root, root: root), in: tab)
+        }
         guard case .thread(let id, let focus?) = route else {
             engagements.note(route, .link)
             return open(route, in: tab)
@@ -1916,7 +1938,10 @@ final class AppModel {
             let seek = q["t"].flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             return .asset(id, seek: seek, version: q["v"].flatMap(Int.init))
         case "channel": return .channel(id)
-        case "thread": return .thread(id, focus: q["post"].flatMap(Int.init))   // …/thread/40?post=1170
+        case "thread":
+            // …/thread/40?post=1170; with &side=1, that post's side thread, the post on top (a side pin, MB-624)
+            if q["side"] == "1", let root = q["post"].flatMap(Int.init) { return .side(id, root: root) }
+            return .thread(id, focus: q["post"].flatMap(Int.init))
         case "message": return .thread(id, focus: id)
         default: return nil
         }

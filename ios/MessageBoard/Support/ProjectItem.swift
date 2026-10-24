@@ -134,7 +134,7 @@ struct ProjectItemView: View {
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
-            // posts about it in other threads (MB-526). TYPES-11: /next lists a task's (ListPosts' `task`), not an epic's
+            // posts about it in other threads (MB-526). TYPES-11: typed /v1 lists a task's (ListPosts' `task`), not an epic's
             if (item.postCount ?? 0) > 0, item.level == "task" {
                 #if os(macOS)
                 TaskPostsSection(item: item, takesKeys: postsKeys)
@@ -187,7 +187,7 @@ struct ProjectItemView: View {
         }
     }
 
-    /// Its ⋯: Close as and Delete… (MB-576), and its ref to copy.
+    /// Its ⋯: Move to Project… (MB-627), Close as and Delete… (MB-576), and its ref to copy.
     private func more(_ item: BoardV1.Item) -> some View {
         Menu {
             TaskCloseItems(item: item)
@@ -206,7 +206,7 @@ struct ProjectItemView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         #if os(macOS)
-        .help("Close or delete \(item.ref ?? "this task")")
+        .help("Move, close or delete \(item.ref ?? "this task")")
         #endif
         .accessibilityLabel("More for \(item.ref ?? "this task")")
         .accessibilityIdentifier("task-more")
@@ -480,7 +480,7 @@ struct ProjectItemView: View {
                 Text(MessageText.attributed(Self.why(m, undoneBy: undoneBy))).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if latest, m.undoneAt == nil {
+            if latest, m.undoneAt == nil, m.toRef == nil {     // a move to another project is undone by moving it back
                 Button("Undo") { undo(m) }.font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
                     .buttonStyle(.plain).frame(minHeight: 44).hoverTarget()
             }
@@ -525,29 +525,40 @@ struct ProjectItemView: View {
 
     static func icon(_ m: BoardV1.Move) -> String {
         if m.undoneAt != nil { return "arrow.uturn.backward" }
+        if m.toRef != nil { return "arrow.turn.up.right" }   // to another project (MB-627)
         if m.by == nil { return "bolt.fill" }               // on evidence
         return "arrow.right"
     }
 
-    /// "pm moved it to In review", "Moved to Done on evidence"; `linked`, who moved it opens their profile (MB-610)
+    /// "pm moved it to In review", "Moved to Done on evidence", "james moved it to VOICE" (to another project, MB-627);
+    /// `linked`, who moved it opens their profile (MB-610)
     static func headline(_ m: BoardV1.Move, linked: Bool = false) -> Text {
-        let to = Text(m.toState).fontWeight(.semibold)
+        let to = Text(m.toRef.map(projectKey) ?? m.toState).fontWeight(.semibold)
         if let by = m.by {
             var name = AttributedString(by)
             if linked { name.link = Ref.member(by) }
             return Text("\(Text(name).fontWeight(.semibold)) moved it to \(to)")
         }
-        return Text("Moved to \(to) on evidence")
+        return Text(m.toRef == nil ? "Moved to \(to) on evidence" : "Moved to \(to)")
+    }
+
+    /// "VOICE-7" → "VOICE"
+    static func projectKey(_ ref: String) -> String {
+        ref.lastIndex(of: "-").map { String(ref[..<$0]) } ?? ref
     }
 
     /// Where from, why (or the evidence), when, and who took it back.
     static func why(_ m: BoardV1.Move, undoneBy: String? = nil) -> String {
         var parts: [String] = []
-        if let from = m.fromState { parts.append("from \(from)") }
-        if let reason = m.reason, !reason.isEmpty {
-            parts.append(reason)
-        } else if let event = m.event {
-            parts.append(words(event))
+        if let to = m.toRef {           // to another project (MB-627): its state as it was, core's reason the headline's
+            parts.append("\(m.fromRef ?? "it") is now \(to)")
+        } else {
+            if let from = m.fromState { parts.append("from \(from)") }
+            if let reason = m.reason, !reason.isEmpty {
+                parts.append(reason)
+            } else if let event = m.event {
+                parts.append(words(event))
+            }
         }
         if let at = m.at { parts.append(at.formatted(.relative(presentation: .named))) }
         if m.undoneAt != nil { parts.append(undoneBy.map { "undone by \($0)" } ?? "undone") }
@@ -586,7 +597,7 @@ struct ProjectItemView: View {
                 it = try await v1.item(id, in: ws)
                 fresh = try await v1.moves(of: it.id, level: it.level, in: ws)
             }
-            model.projects.took(it)
+            model.projects.took(it, asked: id)             // opened by a ref it had before it moved (MB-627): still it
             if fresh != moves { moves = fresh }
             failed = nil
             notThere = false

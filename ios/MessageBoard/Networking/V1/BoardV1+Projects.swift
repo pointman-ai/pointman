@@ -8,7 +8,7 @@ import OpenAPIRuntime
 // (`MB-14`). Shared with the Mac.
 
 extension BoardV1 {
-    /// An initiative, project, epic or task, as the boards, cards and charts draw any of them: /next answers each level
+    /// An initiative, project, epic or task, as the boards, cards and charts draw any of them: typed /v1 answers each level
     /// as its own type (Task, Epic, Project, Initiative, each with its Work), read into this one. What it names is kept
     /// as ItemRefs (ItemRefs.swift), from the summaries its answer linked.
     struct Item: Hashable, Sendable, Codable {
@@ -84,7 +84,7 @@ extension BoardV1 {
         var duplicateRefs: [ItemRef] = []
         var linkRefs: [ItemRef] = []
         var labelRefs: [ItemRef] = []
-        /// TYPES-11: /next has no `waiting_on` (its attention and needs say it), so this stays empty
+        /// TYPES-11: typed /v1 has no `waiting_on` (its attention and needs say it), so this stays empty
         var waitingOnRefs: [ItemRef] = []
     }
 
@@ -107,6 +107,10 @@ extension BoardV1 {
         /// the move this one took back
         var undoOf: String? = nil
         var undoneAt: Date? = nil
+        /// a move to another project (MB-625): the ref it had there (MB-12), and its ref now (VOICE-7), else that
+        /// project's key when its answer didn't link the task
+        var fromRef: String? = nil
+        var toRef: String? = nil
     }
 
     /// A team's dated stretch of work: its first and last days, `2026-10-05`.
@@ -151,7 +155,7 @@ extension BoardV1 {
         }
     }
 
-    /// An item as /next takes it at `level` (a path's {task}, a query's task=): its key or any level's id as that
+    /// An item as typed /v1 takes it at `level` (a path's {task}, a query's task=): its key or any level's id as that
     /// level's id (`item_412` -> `task_412`), a ref or a key (MB-12, MB) as it is.
     static func named(_ item: String, _ level: String) -> String {
         guard let n = idNumber(item), let prefix = idPrefix(level) else { return item }
@@ -206,7 +210,7 @@ extension BoardV1 {
 
     // MARK: reading
 
-    /// Every item that matches, in the one manual order, following the pages. /next lists each level on its own: a
+    /// Every item that matches, in the one manual order, following the pages. typed /v1 lists each level on its own: a
     /// project's board is its epics' and its tasks' lists together. Closed ones come too, as /v1 listed them.
     func allItems(_ filter: ItemFilter, in ws: String) async throws -> [Item] {
         let member = filter.mine == true ? try await myHandle() : nil
@@ -259,7 +263,7 @@ extension BoardV1 {
         try await typedProjects(archived: archived, in: ws).items
     }
 
-    /// The projects as /next answers them (their sources too: ConnectedProject reads those), and as items.
+    /// The projects as typed /v1 answers them (their sources too: ConnectedProject reads those), and as items.
     func typedProjects(archived: Bool = false, in ws: String) async throws
         -> (projects: [Components.Schemas.Project], items: [Item]) {
         switch try await client.listProjects(path: .init(workspace: ws), query: .init(archived: archived ? true : nil)) {
@@ -371,7 +375,7 @@ extension BoardV1 {
     }
 
     /// The posts about a task (MB-526), newest first, each with its thread: `elsewhere` leaves out its own thread's,
-    /// which its card shows as the comments. `after`: the last page's `next`. (/v1's answered an epic's too; /next's
+    /// which its card shows as the comments. `after`: the last page's `next`. (the old /v1 answered an epic's too; the typed
     /// ListPosts takes a task.)
     func posts(of item: String, in ws: String, elsewhere: Bool = true, after: String? = nil,
                limit: Int = 20) async throws -> (posts: [TaskPosts.Entry], next: String?) {
@@ -447,6 +451,19 @@ extension BoardV1 {
         }
         guard let m = answer.0.flatMap({ Move($0, linked: Linked(answer.1)) }) else { throw Failure.answer("move") }
         return m
+    }
+
+    /// Moves a task to another project (MB-625, MoveTask), with everything under it: under `epic` there (its ref or
+    /// id), else straight under the project, only if it's still at `revision`. It keeps its id and gets a ref there;
+    /// core answers with it as it is now. A stale revision is a 409; an archived project, an epic elsewhere or a guest
+    /// are refused in a sentence.
+    func transfer(_ item: String, to project: String, under epic: String? = nil, revision: Int, in ws: String) async throws -> Item {
+        let name = Self.named(item, "task")
+        switch try await client.moveTask(path: .init(workspace: ws, task: name), body: .json(.init(
+            epic: epic.map(Self.epicRef), revision: Int32(revision), task: Self.taskRef(name), to: Self.projectRef(project)))) {
+        case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
     }
 
     /// Takes a move back: the item returns to where it was, and the undo is logged too.
@@ -637,7 +654,7 @@ extension BoardV1 {
 
     // MARK: sprints' and milestones' names
 
-    /// The names /v1 gave an item's sprint and milestone (its sprint's name, its milestone's slug), by their ids: /next
+    /// The names the old /v1 gave an item's sprint and milestone (its sprint's name, its milestone's slug), by their ids: typed /v1
     /// names them by id, and its Linked has no summaries for either (TYPES-11, listed for shipwright). Each workspace's
     /// are kept as `sprints` and `milestones` read them, and read again when an item names one not known yet.
     struct Plans: Sendable {
@@ -715,7 +732,7 @@ extension BoardV1.Item {
         parentRef = p.initiative?.number.map { ItemRef("item_\($0)") }
         goal = p.goal
         team = p.team
-        auto = p.auto ?? false              // every /next core has auto mode; standard JSON leaves a false out
+        auto = p.auto ?? false              // every typed core has auto mode; standard JSON leaves a false out
         priority = BoardV1.word(p.priority, "PRIORITY_")
         progress = Self.counts(p.progress)
         archivedAt = p.archivedAt
@@ -783,10 +800,13 @@ extension BoardV1.Move {
     /// A typed move, its mover by handle. A move to another project (MB-625) has no state: it says the project's key.
     init?(_ m: Components.Schemas.Move, linked: Linked) {
         guard let id = m.id?.value, let item = BoardV1.itemKey(m.item) else { return nil }
+        let toKey = linked.project(m.toProject)?.key
         self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.value ?? "" },
-                  fromState: m.fromState?.name, toState: m.toState?.name ?? linked.project(m.toProject)?.key ?? "",
+                  fromState: m.fromState?.name, toState: m.toState?.name ?? toKey ?? "",
                   toCategory: BoardV1.word(m.toState?.category, "CATEGORY_") ?? "", reason: m.reason, event: m.event,
-                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.value, undoneAt: m.undoneAt)
+                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.value, undoneAt: m.undoneAt,
+                  fromRef: m.toProject == nil ? nil : m.oldRef,
+                  toRef: m.toProject == nil ? nil : linked.task(m.item?.task)?.ref ?? toKey ?? m.toProject?.value)
     }
 }
 

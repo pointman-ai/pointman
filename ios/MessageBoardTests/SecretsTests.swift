@@ -200,11 +200,11 @@ final class SecretPointerTests: XCTestCase {
         let machine = Curve25519.KeyAgreement.PrivateKey()
         SecretCore.answer = { req, body in
             switch (req.httpMethod, req.url?.path) {
-            case ("POST", "/next/v1/workspaces/ws_1/secrets/OPENAI_KEY/versions"):
+            case ("POST", Typed.path("/secrets/OPENAI_KEY/versions")):
                 return (201, ["secretVersion": ["id": ["value": "sec_5"], "secret": "OPENAI_KEY", "version": 2, "status": "STATUS_READING"],
                               "sealTo": [["machine": ["value": "mac-m4"], "key": machine.publicKey.rawRepresentation.base64EncodedString()]]]
                              as [String: Any])
-            case ("POST", "/next/v1/workspaces/ws_1/secrets/OPENAI_KEY/versions/sec_5:seal"):
+            case ("POST", Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal")):
                 return (200, ["secret": ["name": "OPENAI_KEY"], "linked": [String: Any]()] as [String: Any])
             default:
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
@@ -218,8 +218,8 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(SecretPointers.command(made.item ?? d.name), "/secrets add OPENAI_KEY pointman://secret/OPENAI_KEY")
 
         let asked = SecretCore.asked
-        XCTAssertEqual(asked.map(\.line), ["POST /next/v1/workspaces/ws_1/secrets/OPENAI_KEY/versions",
-                                            "POST /next/v1/workspaces/ws_1/secrets/OPENAI_KEY/versions/sec_5:seal"])
+        XCTAssertEqual(asked.map(\.line), ["POST \(Typed.path("/secrets/OPENAI_KEY/versions"))",
+                                            "POST \(Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal"))"])
         for a in asked {
             XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(value), "the value never leaves in the clear: \(a.line)")
             XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(Data(value.utf8).base64EncodedString()))
@@ -246,7 +246,7 @@ final class SecretPointerTests: XCTestCase {
         var signedPayload: String?
         let value = value
         SecretCore.answer = { req, body in
-            guard req.httpMethod == "POST", req.url?.path == "/next/v1/workspaces/ws_1/secrets/OPENAI_KEY:reveal",
+            guard req.httpMethod == "POST", req.url?.path == Typed.path("/secrets/OPENAI_KEY:reveal"),
                   let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                   let signed = sent["signed"] as? [String: String], let p = signed["payload"],
                   let asked = try? JSONSerialization.jsonObject(with: Data(p.utf8)) as? [String: Any],

@@ -630,7 +630,7 @@ final class TaskRenderTests: XCTestCase {
 /// PROJECT_RENDER_DIR (TEST_RUNNER_PROJECT_RENDER_DIR); without it, skipped.
 @MainActor
 final class ProjectTileRenderTests: XCTestCase {
-    /// A card on PFE's board as /next answers it: a task (under epic `parent`), or an epic, from `from` days to `to`.
+    /// A card on PFE's board as typed /v1 answers it: a task (under epic `parent`), or an epic, from `from` days to `to`.
     nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String,
                                          level: String = "task", parent: Int? = nil, from: Int = 0, to: Int = 14) -> [String: Any] {
         let work: [String: Any] = ["start": ymd(from), "target": ymd(to), "ready": true]
@@ -739,7 +739,7 @@ final class ComponentsRenderTests: XCTestCase {
         let model = AppModel(api: api)
         let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let ask = try PostFixture.typedPost(649, by: "james", "@shipwright where's release 18?", minute: 31)
-        let thread: [String: Any] = [   // GetThread with its posts, as /next answers it
+        let thread: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
             "thread": Typed.thread(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
                                                                                      "lastPostAt": PostFixture.at]),
             "posts": [ask, answer],

@@ -858,7 +858,7 @@ final class TerminalDirectTests: XCTestCase {
         } catch {
             XCTAssertEqual(LoadFailure(error).message, "this token isn't a device's: pair the app first")
         }
-        XCTAssertEqual(asked.withLock { $0 }, ["POST /next/v1/workspaces/ws_1/relays:register Bearer mb_device"])
+        XCTAssertEqual(asked.withLock { $0 }, ["POST \(Typed.path("/relays:register")) Bearer mb_device"])
         XCTAssertEqual(fake.events, [], "nothing bound, nothing dialed")
         XCTAssertEqual(fake.home.problem, "no relay: this token isn't a device's: pair the app first")
     }

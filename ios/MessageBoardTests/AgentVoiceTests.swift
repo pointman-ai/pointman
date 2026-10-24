@@ -172,7 +172,7 @@ final class AgentVoiceTests: XCTestCase {
         let api = api
         standInWorkspace(api)
         VoiceCore.answer = { req, _ in
-            guard req.httpMethod == "PATCH", req.url?.path == "/next/v1/workspaces/ws_1/agents/ux2" else {
+            guard req.httpMethod == "PATCH", req.url?.path == Typed.path("/agents/ux2") else {
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
             return (200, ["agent": ["id": ["value": "mem_12"], "handle": "ux2", "name": "UX2", "machine": ["value": "mac-m4"],
@@ -184,7 +184,7 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertEqual(saved.voiceSpeed, 0.9)
         XCTAssertEqual(AgentVoices.summary(saved), "Emma · 0.9×")
         let asked = try XCTUnwrap(VoiceCore.asked.last)
-        XCTAssertEqual(asked.line, "PATCH /next/v1/workspaces/ws_1/agents/ux2")
+        XCTAssertEqual(asked.line, "PATCH \(Typed.path("/agents/ux2"))")
         XCTAssertFalse(String(decoding: asked.body, as: UTF8.self).contains("0.90000"), "the speed as shown: \(String(decoding: asked.body, as: UTF8.self))")
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked.body) as? [String: Any])
         let changes = try XCTUnwrap(sent["changes"] as? [String: Any])
@@ -243,7 +243,7 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertTrue(AgentVoices.problem(BoardV1.Failure(status: 403, code: "forbidden", message: "no"), handle: "ux2").readOnly)
         XCTAssertEqual(AgentVoices.problem(CommandFailed(message: "The voice model is still downloading (40%)."), handle: "ux2").message,
                        "The voice model is still downloading (40%).")
-        XCTAssertEqual(VoiceCore.asked.map(\.line), Array(repeating: "PATCH /next/v1/workspaces/ws_1/agents/ux2", count: 3))
+        XCTAssertEqual(VoiceCore.asked.map(\.line), Array(repeating: "PATCH \(Typed.path("/agents/ux2"))", count: 3))
     }
 }
 

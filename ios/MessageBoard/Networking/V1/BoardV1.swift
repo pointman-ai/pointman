@@ -50,14 +50,18 @@ struct BoardV1 {
         var errorDescription: String? { message }
     }
 
-    /// The typed calls, from the .proto files (TYPES-11): protobuf's standard JSON, under `typed` until the switch.
+    /// The typed calls, from the .proto files (TYPES-11): protobuf's standard JSON, at `typed` under the board's address.
     let client: Client
     /// who's asking: the key this token's workspace is kept under (`workspace()`)
     private let token: String
 
-    /// Where the typed calls are, under the board's address: /next until the switch, when they take /v1's place
-    /// and this becomes "" (shipwright, thread 5918 [19888]). Their paths start with /v1 themselves.
-    static let typed = "next"
+    /// Where the typed calls are, under the board's address: since the switch (TYPES-12) they're /v1 itself, so "";
+    /// before it, "next" (shipwright, thread 5918 [19888]). Their paths start with /v1 themselves. Everything else that
+    /// builds a typed path (plain requests, tests' stand-ins) starts it with `typedPrefix`.
+    static let typed = ""
+
+    /// `typed` as the start of a path: "" now, "/next" before the switch. A route's own /v1… follows.
+    static var typedPrefix: String { typed.isEmpty ? "" : "/" + typed }
 
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
         self.token = token

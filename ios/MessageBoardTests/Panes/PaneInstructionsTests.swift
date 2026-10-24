@@ -234,7 +234,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
     private func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://instructions-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let thread: [String: Any] = [   // GetThread with its posts, as /next answers it
+        let thread: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
             "thread": Typed.thread(649, title: "Releases", replies: 1, extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
             "posts": [Typed.post(901, thread: 649, author: 6, text: "Build 412 is waiting for the App Store review.",
                                  at: "2026-10-22T08:58:00Z")],
