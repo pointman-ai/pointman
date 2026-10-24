@@ -1104,6 +1104,8 @@ class AvailableOut(BaseModel):
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
     score: float = Field(0.0, description="how good a suggestion they are here (the list is best first): "
                                           "posted in the thread or channel, mentioned and answered, recent, available")
+    limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
+                                                   "resets_at when the node said it")
 
 
 class AgentLimits(BaseModel):

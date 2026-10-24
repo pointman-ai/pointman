@@ -318,7 +318,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
                                   title=last["title"], at=iso(last["at"]))
-            if last and last["channel_id"] in channels else None, score=m["score"]))
+            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"]))
     return out
 
 

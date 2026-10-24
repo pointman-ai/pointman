@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from pointman.v1 import agents_pb2, agents_service_pb2 as svc, ids_pb2, people_pb2
 
-from ..server import db as core_db, unheard
 from ..server.v1 import agents as v1_agents
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import AgentChanges, AgentMove, AgentRegistration
@@ -370,14 +369,9 @@ def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
     return svc.GetAtWorkResponse(at_work=a, linked=linked(x, a))
 
 
-def out_of_usage(c) -> dict[str, dict]:
-    """The agents out of usage now (unheard.limits), by their MemberId: what Available says of them."""
-    return {encode("member", mid): limit for mid, limit in unheard.limits(c, core_db.now()).items()}
-
-
-def available_pb(a, held: dict[str, dict]) -> agents_pb2.Available:
+def available_pb(a) -> agents_pb2.Available:
     """Today's AvailableOut as an Available (GetThread's include_available too), with whether its account is out of
-    usage and until when (`held`: out_of_usage)."""
+    usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
     m = agents_pb2.Available(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
     for f in ("registered", "activity", "description"):
@@ -390,9 +384,9 @@ def available_pb(a, held: dict[str, dict]) -> agents_pb2.Available:
         m.last_post.channel.value = a.last_post.channel
         m.last_post.thread.value = a.last_post.thread
         put(m.last_post, "at", stamp(a.last_post.at))
-    if (limit := held.get(a.member.id)) is not None:
+    if a.limited is not None:
         m.out_of_usage = True
-        put(m, "out_of_usage_until", stamp(limit.get("resets_at")))
+        put(m, "out_of_usage_until", stamp(a.limited.get("resets_at")))
     return m
 
 
@@ -400,8 +394,7 @@ def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableRe
     got, nxt = page(v1_agents.list_available(thread=req.thread.value if req.HasField("thread") else None,
                                              channel=req.channel.value if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)
-    held = out_of_usage(x.c)
-    out = svc.ListAvailableResponse(available=[available_pb(a, held) for a in got])
+    out = svc.ListAvailableResponse(available=[available_pb(a) for a in got])
     out.linked.CopyFrom(linked(x, *out.available))
     return paged(out, nxt)
 
