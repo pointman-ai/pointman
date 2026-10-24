@@ -555,7 +555,7 @@ struct BoardV1 {
     func follow(_ repo: String, in channel: String, ws: String) async throws -> GitHubFollow {
         let body = Components.Schemas.CreateGithubFollowRequest(follow: .init(channel: .init(channel), repo: repo))
         switch try await client.createGithubFollow(path: .init(workspace: ws), body: .json(body)) {
-        case .created(let created): return GitHubFollow(try created.body.json.follow ?? .init())
+        case .created(let created): return try created.body.json.follow.map(GitHubFollow.init) ?? GitHubFollow(id: "", channel: channel, repo: repo)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -613,7 +613,7 @@ extension BoardV1.App {
 
 extension BoardV1.GitHubFollow {
     init(_ f: Components.Schemas.GithubFollow) {
-        self.init(id: f.id?.value ?? "", channel: f.channel?.value ?? "", repo: f.repo ?? "")
+        self.init(id: f.id?.value ?? "", channel: f.channel.value ?? "", repo: f.repo ?? "")
     }
 }
 
