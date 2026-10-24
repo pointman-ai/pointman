@@ -405,6 +405,37 @@ extension ReplyRenderTests {
         XCTAssertTrue(blank.isEmpty, "the side thread showed none of its posts: \(blank.prefix(3))")
         XCTAssertTrue(last.end && !last.empty, "your post out of sight at the end: \(last.line)")
     }
+
+    /// The keyboard in a side thread (MB-630; James, thread 649 [20276]): opened to read, its reply box doesn't take the
+    /// keys; opened to reply, it does; and dragging its posts down puts the keyboard away, as in the thread. Needs no
+    /// REPLY_RENDER_DIR. (A tap on the posts, and the drag itself: MessageBoardUITests.testSideThreadPutsTheKeyboardAway.)
+    func testTheSideThreadsReplyBoxTakesTheKeysOnlyToReply() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+        defer { SideThreads.typingIn = nil }
+        for typing in [false, true] {
+            SideThreads.ready(SideRef(thread: 649, root: 901), typing: typing)
+            let model = try self.model()
+            model.columns = false
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.rootViewController = UIHostingController(rootView: NavigationStack { SideThreadView(thread: 649, root: 901) }
+                .environment(model).environment(try self.tiles()).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            let views = all(window)
+            let editing = views.contains { $0.isFirstResponder && $0 is UITextInput }
+            XCTAssertEqual(editing, typing, typing ? "Reply: the cursor in its box" : "its line: the keyboard stays down")
+            XCTAssertNil(SideThreads.typingIn, "taken once, as it opened")
+            let scroll = try XCTUnwrap(views.compactMap { $0 as? UIScrollView }.filter { $0.bounds.height > 300 }
+                .max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
+            let interactive: [UIScrollView.KeyboardDismissMode] = [.interactive, .interactiveWithAccessory]
+            XCTAssertTrue(interactive.contains(scroll.keyboardDismissMode),
+                          "dragging its posts down puts the keyboard away (\(scroll.keyboardDismissMode.rawValue))")
+            window.endEditing(true)
+            window.isHidden = true
+        }
+    }
 }
 
 /// Renders of posts linked to tasks (MB-527, thread 14876): a thread whose posts carry task chips (one in its header, one

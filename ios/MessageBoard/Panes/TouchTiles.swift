@@ -548,6 +548,7 @@ extension TouchTiles {
             case .needsYou: self?.openList(.needsYou)
             case .inbox: self?.openList(.inbox)
             case .mac: self?.openList(.machines)
+            case .pinned: self?.openList(.pinned)
             case .extensions: self?.openExtensions(nil)
             case .today, .board, .projects, .workflows: break
             }

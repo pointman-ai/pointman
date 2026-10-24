@@ -867,6 +867,35 @@ extension BoardV1 {
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
+
+    // MARK: pins (MB-624, Support/PostPins.swift)
+
+    /// Your pinned posts, the newest pin first: a page, and its `next` for the one after (nil: that's all).
+    func pins(in ws: String, after: String? = nil, limit: Int? = nil) async throws -> Components.Schemas.PagePostPinOut {
+        switch try await client.listPostPins(path: .init(ws: ws), query: .init(after: after, limit: limit)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't list your pins.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Pins a post, with its side thread when `side` (pinned already: only `side` changes); the pin as core has it.
+    func pin(_ post: String, side: Bool, in ws: String) async throws -> Components.Schemas.PostPinOut {
+        switch try await client.pinPost(path: .init(post: post, ws: ws), body: .json(.init(side: side))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Unpins it: a 404 of core's own if it wasn't pinned.
+    func unpin(_ post: String, in ws: String) async throws {
+        switch try await client.unpinPost(path: .init(post: post, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
 }
 
 extension BoardV1.Failure {

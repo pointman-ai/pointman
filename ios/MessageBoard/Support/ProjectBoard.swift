@@ -1034,9 +1034,10 @@ struct OutcomeChip: View {
     }
 }
 
-/// A task's Close as › Done / Not needed / Duplicate of…, and Delete… for the workspace's owners and admins (MB-576;
-/// James, thread 2141 [17201]): in its card's menu on the board and in its own card's ⋯. Close as is off once it's
-/// closed (Move to opens it again); Delete… isn't there at all for others (core refuses them anyway).
+/// A task's Move to Project… (MB-627), Close as › Done / Not needed / Duplicate of…, and Delete… for the workspace's
+/// owners and admins (MB-576; James, thread 2141 [17201]): in its card's menu on the board, its rows' in My work, the
+/// Schedule and the Timeline, and in its own card's ⋯. Close as is off once it's closed (Move to opens it again); Delete…
+/// isn't there at all for others (core refuses them anyway).
 struct TaskCloseItems: View {
     @Environment(AppModel.self) private var model
     /// in a card's sheet (iOS): the picker and the confirm show over it
@@ -1044,6 +1045,8 @@ struct TaskCloseItems: View {
     let item: BoardV1.Item
 
     var body: some View {
+        Button("Move to Project…") { model.askMove(item.id, inSheet: cardSheet != nil) }    // ⌥⌘P on the Mac
+            .disabled(!model.canMove(item.id))
         Menu("Close as") {
             Button("Done") { close(.done) }
             Button("Not needed") { close(.notNeeded) }

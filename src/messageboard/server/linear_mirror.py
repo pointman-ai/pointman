@@ -261,8 +261,11 @@ def _board_state(conn, ws: int, kind_name: str, linear_state: str, category: str
 
 
 def upsert(conn, proj: dict, issue: dict) -> str | None:
-    """One Linear issue onto the board, inside the caller's transaction. Returns what it did."""
+    """One Linear issue onto the board, inside the caller's transaction. Returns what it did. An issue let go (its
+    item moved to another project, MB-625) is left alone."""
     ws = proj["workspace_id"]
+    if conn.execute("SELECT 1 FROM mirror_released WHERE tool = ? AND remote_id = ?", (TOOL, issue["id"])).fetchone():
+        return None
     have = mirrors.item_for(conn, TOOL, issue["id"])
     r = remote(issue)
     level = "epic" if is_epic(issue) else "task"
@@ -283,7 +286,8 @@ def upsert(conn, proj: dict, issue: dict) -> str | None:
     mapped = import_state(st.get("type") or "", st.get("name") or "")
     if have is None:
         try:
-            it = projects.item(conn, ws, issue["identifier"])      # named in a project file already
+            # named in a project file already; a ref a moved item had isn't it (MB-625)
+            it = projects.item(conn, ws, issue["identifier"], past=False)
         except LookupError:
             it = None
         if it is None:
@@ -481,6 +485,7 @@ def push_item(conn, proj: dict, it: dict, cache: dict) -> str | None:
         issue = made["issue"]
         with db.transaction(conn):
             if it.get("ref") != issue["identifier"]:
+                projects.retire_ref(conn, it["workspace_id"], it.get("ref"), it["id"])   # text written before (MB-625)
                 conn.execute("UPDATE items SET ref = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
                              (issue["identifier"], db.now(), it["id"]))
             mirrors.link(conn, projects.item(conn, it["workspace_id"], it["id"]), TOOL, issue["id"],

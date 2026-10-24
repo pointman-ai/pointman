@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.server import approvals, db, devices
+from tests.test_board import call as mcp_call, channel_id
 from tests.test_device_network import pin
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a fixture)
@@ -273,6 +274,14 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
                          ("POST", f"/v1/workspaces/ws_1/needs-you/{asked['id']}/done")):
         r = c.request(method, path, headers=token, json={"text": "hi"})
         assert (r.status_code, r.json()["error"]["message"]) == (403, "a read-only approval only reads"), (method, path)
+    # nor through /api, nor MCP's tools (PT-11: they once posted as him)
+    general = channel_id(c, james, "general")
+    r = c.post(f"/api/channels/{general}/messages", json={"body": "as James"}, headers=token)
+    assert r.status_code == 403 and "only reads" in r.text
+    text, err = mcp_call(c, token, "post_message", thread_id=int(private["id"][4:]), text="as James")
+    assert err and "only reads" in text, text
+    text, err = mcp_call(c, token, "check_inbox")
+    assert err and "only reads" in text, text
     assert as_written() == before
     # done: refused at once, its token gone
     assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204

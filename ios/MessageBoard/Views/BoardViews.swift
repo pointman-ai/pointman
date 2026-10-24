@@ -594,8 +594,6 @@ struct ThreadView: View {
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
     @State private var newCount = 0
-    /// the agents' rows above the reply box, opened from their one line
-    @State private var workingOpen = false
     /// the keyboard is coming up while you're at the newest post: it mustn't cover it
     @State private var keyboardAtBottom = false
     /// a long thread opens on its newest posts (MB-200, ThreadPages.swift): the cursor for the ones
@@ -673,18 +671,12 @@ struct ThreadView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    let others = StatusLine.unmatched(status, runs: runs)
-                    if !others.isEmpty {              // waiting on someone, late, offline: a line each
-                        ThreadStatusLines(lines: others, here: threadId)
+                    let atWork = ThreadStatusSet(status: status, runs: runs)
+                    if !atWork.isEmpty {              // agents at work, waiting, late, stuck: one row, or one pill for more
+                        ThreadStatusFold(set: atWork, posts: posts, here: threadId) { run in Task { await stop(run) } }
                             .padding(.top, 8)
                             .frame(maxWidth: .infinity)
                             .background(.bar)
-                    }
-                    if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
-                        WorkingRuns(runs: runs, posts: posts, status: status, open: $workingOpen) { run in Task { await stop(run) } }
-                        .padding(.top, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
                     }
                     if answer != nil {
                         AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
@@ -692,7 +684,7 @@ struct ThreadView: View {
                     Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
                              focusTrigger: replyFocus,
-                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { workingOpen = false } },
+                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(threadId) } },
                              sendsWhileUploading: true) {
                         var queued: UUID?
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
@@ -888,8 +880,8 @@ struct ThreadView: View {
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
                              landed: m.id == landed, pulse: pulse && m.id == landed, threadTask: thread?.task?.id,
                              onQuote: { id in go(to: id) },
-                             onSide: { openSide(m) },
-                             onReply: { openSide(m) },
+                             onSide: { openSide(m, typing: false) },
+                             onReply: { openSide(m, typing: true) },
                              onQuoteInThread: { quoteInThread(m) },
                              onReact: { e in Task { await react(m, e) } },
                              onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
@@ -1189,11 +1181,11 @@ struct ThreadView: View {
     /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's side thread, its reply box ready (Reply, the swipe, the line under a root): a tile beside the thread on
-    /// the iPad, pushed in on the iPhone.
-    private func openSide(_ m: Message) {
+    /// A post's side thread: a tile beside the thread on the iPad, pushed in on the iPhone. `typing` (Reply, the swipe),
+    /// its reply box ready; opened to read (the line under a root), the keyboard stays down (SideThreads.ready).
+    private func openSide(_ m: Message, typing: Bool) {
         let ref = SideRef(thread: threadId, root: Replies.root(of: m))
-        if model.columns { SideThreads.open(ref) } else { SideThreads.typingIn = ref.root; sidePushed = ref }
+        if model.columns { SideThreads.open(ref, typing: typing) } else { SideThreads.ready(ref, typing: typing); sidePushed = ref }
     }
 
     /// Quote in thread: the reply box answers the post in the main stream, its quote over the box.

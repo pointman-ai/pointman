@@ -8,6 +8,7 @@ import SwiftUI
 //   orange   a decision, or a run past its estimate (the app's one warm colour)   Tone.warm
 //   green    done, or here now: answers, ✅ results, agents online                 Tone.done
 //   highlight  what's picked out: an open row, the post you jumped to            Tone.highlight
+//   pinned   a post you pinned: its tint, its edge and its pin (MB-624)           Tone.pinned
 //
 // Each is the theme's own shade (Looks.swift, Hues: James, thread 649 [2231], [2233]), read from the
 // theme in use, so they change with it and keep their meanings.
@@ -21,6 +22,8 @@ enum Tone {
     static var warm: Color { ActiveLook.shared.hues.warm }
     static var done: Color { ActiveLook.shared.hues.done }
     static var highlight: Color { ActiveLook.shared.hues.highlight }
+    /// a post you pinned (MB-624): its tint (at Fill.pinned), its edge and its pin
+    static var pinned: Color { ActiveLook.shared.hues.pinned }
     /// text and icons on a fill of the accent (Ink's is white on black by day, black on white by night)
     static var ink: Color { ActiveLook.shared.hues.ink }
     /// and on a fill of red
@@ -53,6 +56,8 @@ enum Fill {
     static let edge = 0.3
     /// a label's or a chip's background
     static let chip = 0.15
+    /// a post you pinned, behind it in threads and side threads (MB-624)
+    static let pinned = 0.12
     /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
     static let pulse = 0.28
     /// a chart's grid lines (the Timeline's days, weeks or months)

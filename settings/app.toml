@@ -110,13 +110,13 @@ default = ["rings", "needs_you", "todos", "done"]
 doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos`, `done` (done today) and `pinned` (your pinned posts), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config update --values app.today.sections=todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."
 
 # James, thread 9921 [12920], [12928]: the sidebar's items are yours to pick and order, by default Today, Needs you,
-# Extensions and Board (Board: what was Channels); Workflows (FLOW-4) is one to add
+# Extensions, Pinned (MB-624: "a new Pinned panel", 649 [19387]) and Board (Board: what was Channels); Workflows (FLOW-4) is one to add
 [[setting]]
 key = "app.sidebar.items"
 type = "enums"
-values = ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows"]
-default = ["today", "needs_you", "extensions", "board"]
-doc = "The sidebar's items, in the order shown, and the iPhone's tabs: `today`, `needs_you`, `inbox`, `extensions` (the extensions manager), `board` (your channels, their groups and your direct messages), `projects`, `usage` (Telemetry), `machines` and `workflows` (a trigger, then saved steps). One that isn't listed isn't shown, though its keys still go to it; with none, Today is shown alone. An app without one of them leaves it out."
+values = ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows", "pinned"]
+default = ["today", "needs_you", "extensions", "pinned", "board"]
+doc = "The sidebar's items, in the order shown, and the iPhone's tabs: `today`, `needs_you`, `inbox`, `extensions` (the extensions manager), `board` (your channels, their groups and your direct messages), `projects`, `usage` (Telemetry), `machines`, `workflows` (a trigger, then saved steps) and `pinned` (the posts and side threads you pinned). One that isn't listed isn't shown, though its keys still go to it; with none, Today is shown alone. An app without one of them leaves it out."
 
 # James, thread 649 [11146]: a sidebar you arrange: sections that fold, and channels in groups of your own
 [[setting]]

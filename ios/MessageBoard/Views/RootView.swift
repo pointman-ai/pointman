@@ -22,6 +22,7 @@ struct RootView: View {
             if SettingsNav.shared.open(url) { return }   // pointman://settings/<page>[#<item>]
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
+            if PinnedLink.matches(url) { model.go(.pinned); return }                // pointman://pinned (MB-624)
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
@@ -63,6 +64,10 @@ struct RootView: View {
             }
             if let link = Marketplace.Link(url) {         // pointman://extensions[/<publisher>/<id>]: the manager
                 openExtensions(link)
+                return .handled
+            }
+            if PinnedLink.matches(url) {                  // pointman://pinned: your pins (Today's All pinned; MB-624)
+                model.go(.pinned)
                 return .handled
             }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
@@ -161,11 +166,13 @@ struct MainTabs: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+                PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
                 ArrangedToast(sync: tiles.sync(model))
             }
             .padding(.bottom, model.columns ? 0 : 56)                // over the tab bar
             .animation(.smooth, value: tiles.sync(model).arranged?.by)
             .animation(.smooth, value: model.needsPending)
+            .animation(.smooth, value: model.pins.undo)
         }
         .task {
             // the board, the machines and the badges at launch, in one request with the rest of the first
@@ -232,8 +239,14 @@ struct MainTabs: View {
                         }
                     }
             }
-            .overlay(alignment: .bottom) { NeedsUndoToast() }        // over the tabs' own, which the sheet covers (MB-616)
+            .overlay(alignment: .bottom) {                           // over the tabs' own, which the sheet covers (MB-616)
+                VStack(spacing: 0) {
+                    NeedsUndoToast()
+                    PinsUndoToast()
+                }
+            }
             .animation(.smooth, value: model.needsPending)
+            .animation(.smooth, value: model.pins.undo)
             .frontSheets(model, on: true)
         }
     }
@@ -281,6 +294,7 @@ struct TabList: View {
         case .projects: ProjectsView()
         case .mac: MachinesView()
         case .workflows: WorkflowsPage()
+        case .pinned: PinnedView()
         }
     }
 }

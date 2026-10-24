@@ -185,16 +185,41 @@ enum SideThreads {
     /// The side thread whose reply box takes the keys as it opens (Reply, Return on a post): once.
     @MainActor static var typingIn: Int?
 
-    /// Opens a side thread beside its thread, the reply box ready to type in.
-    @MainActor static func open(_ ref: SideRef) {
-        typingIn = ref.root
+    /// Opens a side thread beside its thread; `typing` (Reply, Return on a post), with the reply box ready to type in.
+    @MainActor static func open(_ ref: SideRef, typing: Bool = true) {
+        ready(ref, typing: typing)
         NotificationCenter.default.post(name: .openSideThread, object: ref)
+    }
+
+    /// Whether `ref`'s reply box takes the keys as it opens: only when it's opened to reply. Opened to read (its line under
+    /// a post), the keyboard stays down: on a phone it took half the screen (James, thread 649 [20276]).
+    @MainActor static func ready(_ ref: SideRef, typing: Bool) {
+        typingIn = typing ? ref.root : nil
+    }
+
+    /// Whether the reply box shows "Also post in the thread" on the iPhone and iPad: while you write a reply (the cursor in
+    /// the box, or something in it), or with it on. The rest of the time the posts have its row (James, thread 649 [20276]).
+    static func showsAlso(typing: Bool, text: String, files: Bool, on: Bool) -> Bool {
+        typing || on || files || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A side thread opening beside its thread (what takes `.openSideThread`): an open by you, so it marks its newest reply
     /// (ThreadOpens), unless a jump to one of its posts opened it, whose post is marked instead.
     @MainActor static func opening(_ ref: SideRef) {
         if PostJumps.shared.fresh(thread: ref.thread, root: ref.root) == nil { ThreadOpens.shared.ask(thread: ref.thread, root: ref.root) }
+    }
+}
+
+/// A side thread's posts' room, as its scroll view has it: how tall what shows of them is, and how far their end is
+/// below it.
+struct SideRoom: Equatable {
+    var shown: CGFloat
+    var fromEnd: CGFloat
+
+    /// The room shrank from below (the keyboard came up, the row and the box over it grew) while their end was in view:
+    /// it stays in view, as the thread keeps its newest post over the keyboard. Read where you'd scrolled to, it's left.
+    static func keepsEnd(_ old: SideRoom, _ new: SideRoom) -> Bool {
+        new.shown < old.shown - 1 && old.fromEnd < 120
     }
 }
 
@@ -244,6 +269,9 @@ struct SideThreadView: View {
     @State private var onTop = false
     #if os(macOS)
     @FocusState private var postsFocused: Bool
+    #else
+    /// the cursor's in the reply box (Also post in the thread shows while you write)
+    @State private var typing = false
     #endif
 
     private var rootPost: Message? { posts.first { $0.id == root } }
@@ -313,6 +341,21 @@ struct SideThreadView: View {
                     if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
                 }
             }
+            #if os(iOS)
+            // the keyboard put away as in the thread (James, thread 649 [20276]): drag the posts down (Messages), or tap them
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            })
+            // the keyboard (and the row and box over it) takes room from below without moving the posts, so at the newest
+            // reply the newest went behind it: when the posts' room shrinks at their end, they keep their end in view
+            .onScrollGeometryChange(for: SideRoom.self) { g in
+                SideRoom(shown: (g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(),
+                         fromEnd: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
+            } action: { old, new in
+                if SideRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            #endif
             #if os(macOS)
             .background {                              // the posts' keys, once you move to them (PostKeys.swift)
                 Color.clear.frame(width: 1, height: 1)
@@ -486,11 +529,24 @@ struct SideThreadView: View {
         .foregroundStyle(.secondary)
     }
 
+    /// "Also post in the thread" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
+    /// the rest of the time the posts have its row (SideThreads.showsAlso).
+    private var showsAlso: Bool {
+        #if os(macOS)
+        true
+        #else
+        SideThreads.showsAlso(typing: typing, text: text, files: !pending.isEmpty, on: alsoInThread)
+        #endif
+    }
+
     /// The reply box: what it answers, "Also post in the thread", and the box itself.
     private func replyBox(_ proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            AnswerBar(answer: $answer, alsoInThread: $alsoInThread)
-                .padding(.horizontal, Space.l)
+        let over = showsAlso || answer?.quote != nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            if over {
+                AnswerBar(answer: $answer, alsoInThread: showsAlso ? $alsoInThread : nil)
+                    .padding(.horizontal, Space.l)
+            }
             #if os(macOS)
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
                      mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), side: root,
@@ -499,13 +555,14 @@ struct SideThreadView: View {
             #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread",
                      mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), sending: false,
-                     focusTrigger: typeTrigger, sendsWhileUploading: true) { sent(proxy) }
+                     focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #endif
         }
-        .padding(.top, Space.s)
+        .padding(.top, over ? Space.s : 0)
         .frame(maxWidth: .infinity)
         .skyEdgeBackground(top: false)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: over)
     }
 
     @ViewBuilder private func row(_ m: Message, _ proxy: ScrollViewProxy) -> some View {
@@ -518,12 +575,13 @@ struct SideThreadView: View {
             MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
                        onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
                        onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
-                       threadTask: task)
+                       threadTask: task, sideRoot: m.id == root)
                 .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
             #else
             MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task)
+                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task,
+                       sideRoot: m.id == root)
                 .landedMark(on, pulse: pulse && on)
             #endif
         }
@@ -738,6 +796,7 @@ struct SideThreadView: View {
             if case .hold = outcome { return .handled }
             return .ignored
         }
+        if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
         switch id {
         case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))

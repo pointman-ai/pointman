@@ -278,6 +278,7 @@ extension Sidebar {
         case .extensions: return [.panel(.extensions)]
         case .usage: return [.panel(.list(.usage))]
         case .machines: return [.panel(.list(.machines))]
+        case .pinned: return [.panel(.list(.pinned))]
         case .projects:
             guard hasProjects else { return [] }
             return [.heading(.projects)] + (showsRoadmap ? [.panel(.roadmap)] : []) + shownProjects.map { .panel(.project($0.ref ?? $0.id)) }
