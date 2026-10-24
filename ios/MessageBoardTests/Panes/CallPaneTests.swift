@@ -358,13 +358,21 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(feed.room.members.map(\.handle), ["loupe"])
         XCTAssertEqual(feed.room.speaking, ["loupe"], "the copy of seq 1 was dropped")
 
+        // a floor: whose hands are up, this person's too
+        feed.me = "james"
+        feed.setHand(true)
+        link.push(try Self.event(4, ["kind": "floor", "hands": ["loupe"]]))
+        try await waitFor { !feed.hand }
+        XCTAssertFalse(feed.hand, "called on: their hand comes down")
+        XCTAssertEqual(feed.room.members.first?.hand, true)
+
         // the voices: real Opus, decoded into the jitter buffer by seq
         let packets = try Self.opusPackets(rate: 48000, count: 6)
         for (seq, p) in packets.enumerated() { link.push(try Self.sound(UInt64(seq), p)) }
         try await waitFor { FakeCallSound.made.first?.ends.player.jitter?.snapshot.held ?? 0 >= 960 * 5 + 1 }
         let jitter = try XCTUnwrap(FakeCallSound.made.first?.ends.player.jitter)
         XCTAssertGreaterThan(jitter.snapshot.held, 960 * 5, "six 20 ms packets held at 48 kHz (the first may be shorter)")
-        link.push(try Self.event(3, ["kind": "flush", "through": 3]))
+        link.push(try Self.event(5, ["kind": "flush", "through": 3]))
         try await waitFor { jitter.snapshot.held == 960 * 2 }
         XCTAssertEqual(jitter.snapshot.floor, 3, "a barge-in: held sound through seq 3 went")
 

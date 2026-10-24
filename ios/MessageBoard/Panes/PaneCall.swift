@@ -418,6 +418,8 @@ final class CallFeed {
     private(set) var soundProblem: String?
     /// when the first path attached: the call's clock
     private(set) var since: Date?
+    /// this person's handle, as the call names them (`viewer.person`): a `floor` without it lowers their hand
+    var me: String?
 
     nonisolated let paneID: String
     let machine: String
@@ -653,10 +655,14 @@ final class CallFeed {
         }
     }
 
-    /// An event the path brought, in the order it came.
+    /// An event the path brought, in the order it came. A `floor` says whose hands are up, this person's too: called
+    /// on, theirs comes down.
     private func take(_ event: [String: Any]) {
         guard !stopped else { return }
         room.take(event)
+        if event["kind"] as? String == "floor", let me, let hands = event["hands"] as? [Any] {
+            hand = hands.contains { $0 as? String == me }
+        }
     }
 
     /// The path ended, went silent or brought what doesn't open: look for one again.

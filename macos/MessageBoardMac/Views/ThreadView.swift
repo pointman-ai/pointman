@@ -487,6 +487,21 @@ struct ThreadView: View {
 
     /// Pinned above the posts: the title, where the thread is, and who's in it.
     private func titleBar(_ t: ForumThread) -> some View {
+        HStack(alignment: .top, spacing: Space.s) {
+            titleWords(t)
+            // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread
+            CallMenu(agents: CallMenu.agents(in: posts), call: { command in
+                Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
+            }, several: { text = "/voice call @" })
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.bordered).controlSize(.small).fixedSize()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .skyEdgeBackground(top: true)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func titleWords(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !(inPanel && bar == .always) {                    // a strip that's always there has it
                 Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
@@ -505,9 +520,6 @@ struct ThreadView: View {
             PresenceRow(present: present)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
-        .skyEdgeBackground(top: true)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
     /// board-eng, Thread 2255, 13 replies, 2 files (the channel left out where the panel's strip names it)

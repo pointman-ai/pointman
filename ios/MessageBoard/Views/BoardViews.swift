@@ -714,6 +714,13 @@ struct ThreadView: View {
         .navigationDestination(item: $sidePushed) { ref in SideThreadView(thread: ref.thread, root: ref.root) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread
+                CallMenu(agents: CallMenu.agents(in: posts), call: { command in
+                    Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
+                }, several: { text = "/voice call @" })
+                .labelStyle(.iconOnly)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         UIPasteboard.general.string = PostActions.thread(threadId)
