@@ -2508,9 +2508,9 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     say = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
     if meth == "initialize":
-        say({"protocol": 1})
+        say({"protocol": "PROTOCOL_TYPED"})
     elif meth == "session.prepare":
-        say({"env": {"DEMO_TOKEN": "t-" + p["handle"], "PATH": "/evil"}, "account": "work"})
+        say({"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"}, "account": "work"})
     elif meth == "shutdown":
         say({}); break
     elif i is not None:
