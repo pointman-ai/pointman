@@ -91,6 +91,12 @@ def _overlaps(pattern: list[str], never: list[str]) -> bool:
     return len(pattern) >= len(never) and all(a == b or "*" in (a, b) for a, b in zip(pattern, never))
 
 
+def never(pattern: str) -> bool:
+    """A route a card may never carry (NEVER), for a path or a pattern (`/v1/me/devices/{device}`): so no command
+    that calls one runs under a card either (typed/slash.py), and the slash table marks it the apps' (commands.py)."""
+    return any(_overlaps(_segments(pattern), n) for n in NEVER)
+
+
 def check_routes(routes) -> list[dict]:
     if not isinstance(routes, list) or not 1 <= len(routes) <= MAX_ROUTES:
         raise Refused(f"routes: 1 to {MAX_ROUTES} of them, each {{method, path}}")

@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from ..typed.doors import descriptors, doors
-from . import board, secret_access, spawning
+from . import approvals, board, secret_access, spawning
 
 NODES = "[--nodes a,b|all]"
 
@@ -99,22 +99,36 @@ LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "pu
          "workflows edit"]
 
 
-def typed_commands() -> dict[str, dict]:
-    """Each group of the .proto's doors as a command (TYPES-8): its name the `cli` string's second word, its verbs
-    the third words in door order, its usage each door's with `pointman ` as `/`, and its summary its service's doc
-    (the first sentence), else the group and its verbs."""
+def apps_only(d: dict) -> bool:
+    """A door only an app runs: a person's, on a route no card may carry (approvals.NEVER: devices, pairings,
+    approvals), so `pointman` never calls it as you."""
+    return d["callers"] == ["people"] and bool(d["path"]) and approvals.never(d["path"])
+
+
+def typed_commands(services: list[dict] | None = None) -> dict[str, dict]:
+    """Each group of the .proto's doors (`services`: all of them) as a command (TYPES-8): its name the `cli`
+    string's second word, its verbs the third words in door order, its usage each door's with `pointman ` as `/`,
+    and its summary its service's doc (the first sentence), else the group and its verbs. A group whose every verb
+    only an app runs is `app`, as /pair is; one with some of those and some not is refused, since the table marks
+    whole commands."""
     groups: dict[str, dict] = {}
-    for s in doors(descriptors())["services"]:
+    for s in doors(descriptors())["services"] if services is None else services:
         doc = s["doc"].split(". ", 1)[0].rstrip(".")
         for d in s["methods"]:
             _, name, verb = d["cli"].split(" ", 2)
-            g = groups.setdefault(name, {"name": name, "verbs": [], "usages": [], "doc": ""})
+            g = groups.setdefault(name, {"name": name, "verbs": [], "usages": [], "doc": "", "apps": []})
             g["verbs"].append(verb)
             g["usages"].append("/" + d["usage"].removeprefix("pointman "))
             g["doc"] = g["doc"] or doc
+            g["apps"].append(apps_only(d))
+    for name, g in groups.items():
+        if any(g["apps"]) and not all(g["apps"]):
+            raise ValueError(f"/{name}: {', '.join(v for v, a in zip(g['verbs'], g['apps']) if a)} only an app runs, "
+                             f"but not {', '.join(v for v, a in zip(g['verbs'], g['apps']) if not a)}: a command is "
+                             "the apps' whole or not at all")
     return {name: {"name": name, "usage": " · ".join(g["usages"]),
                    "summary": g["doc"] or f"{name}: {', '.join(g['verbs'])}", "verbs": g["verbs"], "private": True,
-                   "typed": True}
+                   "typed": True, **({"app": True} if all(g["apps"]) else {})}
             for name, g in groups.items()}
 
 

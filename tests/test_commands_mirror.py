@@ -53,7 +53,29 @@ def test_commands_json_is_the_table():
     for c in on_disk["commands"]:
         assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli", "app", "typed"} and \
             c["usage"].startswith("/" + c["name"])
-    assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair"}
+    assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair",
+                                                                         "approvals", "pairings", "devices"}
+
+
+def test_a_typed_group_is_the_apps_when_each_verb_is():
+    """A person's verb on a route no card may carry (approvals.NEVER) only an app runs; a group of them is `app`,
+    as /pair is, and a group with some of them and some not is refused (the table marks whole commands)."""
+    from messageboard.typed.doors import descriptors, doors
+
+    every = {f"{s['service']}.{d['method']}": d for s in doors(descriptors())["services"] for d in s["methods"]}
+    assert sorted(d["cli"].removeprefix("pointman ") for d in every.values() if commands.apps_only(d)) == sorted(
+        ["approvals list", "approvals get", "approvals approve", "approvals deny", "pairings create", "devices list",
+         "devices create", "devices update", "devices delete", "devices join", "devices leave"])
+    assert {n for n, t in commands.TYPED.items() if t.get("app")} == {"approvals", "pairings", "devices"}
+    mixed = [{"service": "DeviceService", "doc": "", "methods": [every["DeviceService.ListDevices"],
+                                                                 {**every["DeviceService.ListDevices"],
+                                                                  "cli": "pointman devices peek", "callers": ["people", "agents"]}]}]
+    try:
+        commands.typed_commands(mixed)
+    except ValueError as e:
+        assert str(e) == "/devices: list only an app runs, but not peek: a command is the apps' whole or not at all"
+    else:
+        raise AssertionError("a mixed group was let through")
 
 
 def test_every_door_is_a_slash_verb_in_the_table():
@@ -468,9 +490,10 @@ def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
     assert c.get("/v1/workspaces/ws_1/secrets/DEER_API_KEY", headers=james).json()["access"] == ["james"]
 
 
-def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core):  # noqa: F811
+def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core, monkeypatch):  # noqa: F811
     """A card can't carry a route that makes a pairing, a device or a token (approvals.NEVER), so this route, which
-    runs every command, never runs the typed verb of one either, even on a card that names it."""
+    runs every command, never runs the typed verb of one either, even on a card that names it: its group is the
+    apps' (`app`, as /pair is), and the runner checks the route itself too."""
     c, mac, james = core["c"], core["mac"], core["james"]
     k, fp = james_device(core)
     a = c.post("/v1/node/approvals", headers=mac, json={
@@ -479,5 +502,8 @@ def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core):  # n
     assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
                   json=signed(k, fp, a)).status_code == 200
     r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": "/pairings create"})
-    assert r.json()["status"] == 403 and "an approval never runs it" in r.text, r.text
+    assert r.json()["status"] == 403 and "needs a card of its own" in r.text, r.text      # the apps' command
+    monkeypatch.delitem(commands.BY_NAME["pairings"], "app")                                # were it not marked
+    r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": "/pairings create"})
+    assert r.json()["status"] == 403 and "an approval never runs it" in r.text, r.text      # the route's own check
     assert rows(core, "SELECT COUNT(*) AS n FROM pairings") == [{"n": 0}]
