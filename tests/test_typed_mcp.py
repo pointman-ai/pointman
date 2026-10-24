@@ -146,8 +146,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
     YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
-    text, err = call(c, scene, "create_thread", channel=chans["general"]["id"], title="Types",
+    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+             if "name" in ch}
+    text, err = call(c, scene, "create_thread", channel=chans["general"], title="Types",
                      blocks=["Step 4: every tool."])
     assert not err, text
     thread = line(text, "id")
@@ -214,8 +215,9 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
     from messageboard.server import db
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
-    made, err = call(c, james, "create_thread", channel=chans["general"]["id"], title="Here", blocks=["Who's here?"])
+    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+             if "name" in ch}
+    made, err = call(c, james, "create_thread", channel=chans["general"], title="Here", blocks=["Who's here?"])
     assert not err, made
     thread = line(made, "id")
     conn = db.connect(env["data"] / "board.db")
