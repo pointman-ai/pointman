@@ -8,7 +8,7 @@
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::api::{self, Card, Core};
+use super::api::{Card, Core};
 
 /// Core's table of commands (CommandService.ListCommands), where an extension's verbs are.
 const TABLE: &str = "/v1/workspaces/{ws}/commands";
