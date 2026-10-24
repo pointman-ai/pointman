@@ -729,6 +729,8 @@ struct Composer: View {
     var focusTrigger = 0
     /// you've put the cursor in the box (the thread closes the agents' rows above it)
     var onFocus: () -> Void = {}
+    /// whether the cursor's in the box, for a caller that shows more while you write (a side thread's Also post in the thread)
+    var typing: Binding<Bool>? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
     var sendsWhileUploading = false
     var onSend: () -> Void
@@ -830,6 +832,7 @@ struct Composer: View {
         .onChange(of: focused) { _, now in
             clipboardImage = UIPasteboard.general.hasImages
             if now { onFocus() }
+            typing?.wrappedValue = now
         }
         .onChange(of: focusTrigger) { _, _ in focused = true }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in

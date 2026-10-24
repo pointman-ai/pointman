@@ -146,6 +146,56 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(inSide.quote?.id, 905)
     }
 
+    // MARK: the keyboard in a side thread (MB-630)
+
+    /// Opened to read (its line under a post), a side thread's reply box doesn't take the keys, so the keyboard stays
+    /// down; opened to reply (Reply, the swipe, Return), it does (James, thread 649 [20276]).
+    func testOnlyAReplyOpensItsKeyboard() {
+        defer { SideThreads.typingIn = nil }
+        let side = SideRef(thread: 649, root: 901)
+        SideThreads.ready(side, typing: false)
+        XCTAssertNil(SideThreads.typingIn, "its line: to read, the keyboard down")
+        SideThreads.ready(side, typing: true)
+        XCTAssertEqual(SideThreads.typingIn, 901, "Reply: the box ready to type in")
+        SideThreads.ready(SideRef(thread: 649, root: 902), typing: false)
+        XCTAssertNil(SideThreads.typingIn, "a Reply's that never opened doesn't raise it in the next one, opened to read")
+    }
+
+    /// A notification, Needs you and the inbox open a side thread by a jump to its post: pushed in on the iPhone, its
+    /// keyboard down.
+    func testAJumpIntoASideThreadLeavesItsKeyboardDown() {
+        defer { SideThreads.typingIn = nil }
+        SideThreads.typingIn = nil
+        let model = AppModel(api: API(baseURL: URL(string: "https://side-keys-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.columns = false
+        model.show(PostJump(thread: 649, post: 907, root: 901))
+        XCTAssertTrue(model.paths.values.contains { $0.last == .side(649, root: 901) }, "the side thread pushed in at its post")
+        XCTAssertNil(SideThreads.typingIn, "its reply box doesn't take the keys")
+    }
+
+    /// "Also post in the thread" over a side thread's reply box shows while you write a reply, or while it's on; the rest
+    /// of the time the posts have its row (James, thread 649 [20276]: the keyboard down, it took the screen).
+    func testAlsoInThreadShowsOnlyWhileYouWrite() {
+        XCTAssertFalse(SideThreads.showsAlso(typing: false, text: "", files: false, on: false), "reading: no row")
+        XCTAssertFalse(SideThreads.showsAlso(typing: false, text: " \n", files: false, on: false), "a blank box is empty")
+        XCTAssertTrue(SideThreads.showsAlso(typing: true, text: "", files: false, on: false), "the cursor in the box")
+        XCTAssertTrue(SideThreads.showsAlso(typing: false, text: "half a reply", files: false, on: false), "a draft, the keyboard down")
+        XCTAssertTrue(SideThreads.showsAlso(typing: false, text: "", files: true, on: false), "a photo on its way")
+        XCTAssertTrue(SideThreads.showsAlso(typing: false, text: "", files: false, on: true), "on: you can see it and turn it off")
+    }
+
+    /// The keyboard takes the posts' room from below without moving them: read to the newest reply, the newest stays in
+    /// view; read further up, where you were stays (the first run's newest went behind the keyboard).
+    func testTheNewestReplyStaysOverTheKeyboard() {
+        let atEnd = SideRoom(shown: 560, fromEnd: 0)
+        XCTAssertTrue(SideRoom.keepsEnd(atEnd, SideRoom(shown: 224, fromEnd: 336)), "the keyboard up at the newest reply")
+        XCTAssertTrue(SideRoom.keepsEnd(atEnd, SideRoom(shown: 524, fromEnd: 36)), "Also post in the thread's row over the box")
+        XCTAssertFalse(SideRoom.keepsEnd(SideRoom(shown: 560, fromEnd: 900), SideRoom(shown: 224, fromEnd: 1236)),
+                       "read further up: left where it was")
+        XCTAssertFalse(SideRoom.keepsEnd(SideRoom(shown: 224, fromEnd: 0), SideRoom(shown: 560, fromEnd: 0)), "the keyboard down")
+        XCTAssertFalse(SideRoom.keepsEnd(atEnd, SideRoom(shown: 560, fromEnd: 80)), "a scroll isn't a change of room")
+    }
+
     func testQuoteInThreadStaysInTheStream() {
         let a = Replies.quoteInThread(message(901))
         XCTAssertNil(a.sideOf)

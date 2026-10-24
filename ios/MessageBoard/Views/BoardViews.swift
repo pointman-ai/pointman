@@ -880,8 +880,8 @@ struct ThreadView: View {
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
                              landed: m.id == landed, pulse: pulse && m.id == landed, threadTask: thread?.task?.id,
                              onQuote: { id in go(to: id) },
-                             onSide: { openSide(m) },
-                             onReply: { openSide(m) },
+                             onSide: { openSide(m, typing: false) },
+                             onReply: { openSide(m, typing: true) },
                              onQuoteInThread: { quoteInThread(m) },
                              onReact: { e in Task { await react(m, e) } },
                              onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
@@ -1181,11 +1181,11 @@ struct ThreadView: View {
     /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's side thread, its reply box ready (Reply, the swipe, the line under a root): a tile beside the thread on
-    /// the iPad, pushed in on the iPhone.
-    private func openSide(_ m: Message) {
+    /// A post's side thread: a tile beside the thread on the iPad, pushed in on the iPhone. `typing` (Reply, the swipe),
+    /// its reply box ready; opened to read (the line under a root), the keyboard stays down (SideThreads.ready).
+    private func openSide(_ m: Message, typing: Bool) {
         let ref = SideRef(thread: threadId, root: Replies.root(of: m))
-        if model.columns { SideThreads.open(ref) } else { SideThreads.typingIn = ref.root; sidePushed = ref }
+        if model.columns { SideThreads.open(ref, typing: typing) } else { SideThreads.ready(ref, typing: typing); sidePushed = ref }
     }
 
     /// Quote in thread: the reply box answers the post in the main stream, its quote over the box.
