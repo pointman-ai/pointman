@@ -467,21 +467,15 @@ struct ThreadView: View {
         return landing
     }
 
-    /// Just above the reply box: the thread's status lines that have no run of their own (waiting on
-    /// someone, late, offline), then the agents at work, with Stop.
+    /// Just above the reply box: the agents at work (with Stop), waiting on someone, late or stuck. One shows as its row,
+    /// more as one pill that counts them and opens their rows, as on the iPhone (MB-629: in a narrow panel they piled up).
     @ViewBuilder private var atWork: some View {
-        let others = StatusLine.unmatched(status, runs: runs)
-        if !others.isEmpty {
-            ThreadStatusLines(lines: others, here: threadId, inset: 16)
+        let set = ThreadStatusSet(status: status, runs: runs)
+        if !set.isEmpty {
+            ThreadStatusFold(set: set, posts: posts, here: threadId, inset: 16) { run in Task { await stop(run) } }
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity)
                 .skyEdgeBackground(top: false)
-        }
-        if !runs.isEmpty {
-            WorkingRuns(runs: runs, posts: posts, status: status) { run in Task { await stop(run) } }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity)
-            .skyEdgeBackground(top: false)
         }
     }
 
