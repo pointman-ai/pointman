@@ -8,7 +8,7 @@ from tests.test_needs import BUILD, bind, report
 from tests.test_server import make_token
 
 V1 = "/v1/workspaces/ws_1"
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def general(c, who) -> str:
@@ -78,7 +78,7 @@ def test_what_the_inbox_and_read_states_refuse(env):  # noqa: F811
     mac = env["mac"]
     assert ok(c.get(f"{NEXT}/inbox", headers=mac)).get("items", []) == []
     assert c.get(f"{V1}/inbox", headers=mac).json()["items"] == []
-    assert c.get("/next/v1/workspaces/ws_9/inbox", headers=scene).status_code == 404
+    assert c.get("/v1/workspaces/ws_9/inbox", headers=scene).status_code == 404
     assert c.patch(f"{NEXT}/threads/thr_999999/readState", json={}, headers=james).status_code == 404
 
 
@@ -310,6 +310,6 @@ def test_the_attention_doors(env):  # noqa: F811
         "CreateEngagement": ("POST", f"{w}/engagements", None, "pointman engagements create"),
         "CloseEngagement": ("POST", f"{w}/engagements/{{engagement}}:close", None, "pointman engagements close"),
     }
-    paths = set(env["client"].get("/next/openapi.json").json()["paths"])
+    paths = set(env["client"].get("/v1/openapi.json").json()["paths"])
     assert {"/v1/workspaces/{workspace}/inbox", "/v1/workspaces/{workspace}/needRecords:acknowledge",
             "/v1/workspaces/{workspace}/engagements/{engagement}:close"} <= paths

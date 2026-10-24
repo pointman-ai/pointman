@@ -12,7 +12,7 @@ from tests.test_profile_upgrades import APPROVE, land, loupe
 from tests.test_terminals import core, sign  # noqa: F401  (core: a fixture)
 
 V1 = "/v1/workspaces/ws_1"
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ok(r, status=200):

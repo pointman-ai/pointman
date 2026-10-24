@@ -6,7 +6,7 @@ from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_github_app import connect, fake, made  # noqa: F401  (fixtures)
 from tests.test_github_watch import PASSED, PR_URL, RUNNING, thread
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811

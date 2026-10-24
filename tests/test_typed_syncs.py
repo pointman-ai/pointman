@@ -7,7 +7,7 @@ import json
 from messageboard.server import db
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def test_a_sync_through_the_typed_routes(env):  # noqa: F811

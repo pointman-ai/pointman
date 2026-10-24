@@ -352,10 +352,6 @@ class SyncPatch(BaseModel):
     backfilled: bool | None = None
 
 
-class EditIn(BaseModel):
-    body: str
-
-
 class ReadIn(BaseModel):
     message_id: int
 
@@ -535,10 +531,12 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
-# what a projects token (admin.PROJECTS) may do: who it is, the items list, and the workspace and project
-# files, read and applied (`pointman projects export|apply`); nothing else
-PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:items|projects\.toml|projects/[^/]+/toml)")
-PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:projects\.toml|projects/[^/]+/toml)")
+# what a projects token (admin.PROJECTS) may do, through the typed calls (TYPES-12): who it is (GetMe), the items
+# lists (ListProjects, ListTasks, ListEpics, ListInitiatives), and the workspace and project files, read and applied
+# (Get/UpdateWorkspaceFile, Get/UpdateProjectFile: `pointman projects export|apply`); nothing else
+PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:projects|tasks|epics|initiatives|workspaceFile|"
+                             r"projects/[^/]+/file)")
+PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:workspaceFile|projects/[^/]+/file)")
 
 
 class ReadOnlyTokens:
@@ -569,7 +567,7 @@ class ReadOnlyTokens:
                     return
                 path, method = scope.get("path") or "", scope["method"]
                 if not ((method in ("GET", "HEAD") and PROJECTS_ROUTES.fullmatch(path))
-                        or (method == "PUT" and PROJECTS_WRITES.fullmatch(path))):
+                        or (method == "PATCH" and PROJECTS_WRITES.fullmatch(path))):
                     return await self._refuse(send, "a projects token: only the workspace and project files "
                                                     "(and who it is, and the items list)")
         return await self.app(scope, receive, send)
@@ -1438,6 +1436,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         with db.transaction(conn):
             conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
             conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
+            from ..typed import blockrows   # the posts' files blocks drop it too
+            blockrows.unfiled(conn, asset_id)
             conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
                          (asset_id,))
             conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
@@ -3415,12 +3415,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = messages_out(conn, [root, *replies], p.member_id)
         return {"root": out[0], "replies": out[1:]}
 
-    @app.patch("/api/messages/{mid}")
-    def edit_message(mid: int, body: EditIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        with db.transaction(conn):
-            board.edit(conn, mid, p.member_id, body.body, admin=p.admin)
-        return messages_out(conn, [board.message(conn, mid)], p.member_id)[0]
-
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         with db.transaction(conn):
@@ -3784,15 +3778,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
-    # the calls from the .proto files (TYPES-4, docs/dev/types.md), under /next until the switch (TYPES-12)
-    from ..typed import routes as typed_routes
-    next_app = typed_routes.build(ctx, typed_routes.all_impls())
-    # and their MCP tools at /next/mcp (TYPES-7): its one route, not a mount of everything, so a /next route asked with
-    # the wrong method still answers 405
+    # the calls' MCP tools at /next/mcp (TYPES-7) until typesmcp's switch moves them to /mcp (TYPES-12)
+    next_app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     next_app.router.routes.extend(mcp_server.typed.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False)).routes)
-    app.mount(typed_routes.PREFIX, next_app)
+    app.mount("/next", next_app)
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
@@ -3829,8 +3820,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                         "last_seen": r["last_seen"]})
         return out
 
-    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until everything has moved
-    v1_app = v1.build(ctx)
+    # /v1 (v1/, docs/dev/api-v1.md): the calls from the .proto files (TYPES-12) and the plain routes beside them
+    from ..typed import routes as typed_routes
+    v1_app = v1.build(ctx, typed_routes.all_impls())
     app.mount("/v1", v1_app)
 
     # /v1/node: every route a node uses, served by the same handlers under /v1, so a node moves off

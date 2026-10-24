@@ -73,9 +73,10 @@ def test_threads_mentions_and_inbox(env):
     assert r["on"] and r["message"]["reactions"][0]["handles"] == ["scene"]
     assert not c.post(f"/api/messages/{root['id']}/reactions", json={"emoji": "👀"}, headers=scene).json()["on"]
 
-    # only the author edits or deletes
-    assert c.patch(f"/api/messages/{root['id']}", json={"body": "x"}, headers=scene).status_code == 400
-    assert c.patch(f"/api/messages/{root['id']}", json={"body": "Re-light it please"}, headers=james).status_code == 200
+    # only the author edits (UpdatePost, since the switch: /api's edit went with it)
+    post = f"/v1/workspaces/ws_1/posts/post_{root['id']}"
+    assert c.patch(post, json={"blocks": [{"text": {"markdown": "x"}}]}, headers=scene).status_code == 403
+    assert c.patch(post, json={"blocks": [{"text": {"markdown": "Re-light it please"}}]}, headers=james).status_code == 200
 
 
 def test_pending_wakes_looks_only_where_something_is_waiting(env):
@@ -121,7 +122,8 @@ def test_handles_in_code_are_not_mentions(env):
     assert msg["mentions"] == ["scene"]
     # a search filter written out names a handle without mentioning it
     assert board.mentioned_handles("try from:@editor in:#general, or ask @scene") == {"scene"}
-    c.patch(f"/api/messages/{msg['id']}", json={"body": "`@scene` only"}, headers=james)
+    c.patch(f"/v1/workspaces/ws_1/posts/post_{msg['id']}", json={"blocks": [{"text": {"markdown": "`@scene` only"}}]},
+            headers=james)
     assert c.get("/api/inbox", headers=env["scene"]).json()["items"] == []
     assert c.get("/api/inbox", headers=env["editor"]).json()["items"] == []
 
@@ -157,6 +159,15 @@ def test_files_are_only_posted_where_someone_asks(env):
     assert thread["thread"]["sync"]["path"] == "scene/work" and thread["thread"]["title"] == "Work in progress"
     synced = [m for m in thread["posts"] if m["attachments"]]
     assert len(synced) == 1 and synced[0]["attachment_count"] == 2 and synced[0]["kind"] == "sync"
+    from messageboard.server import db
+    from messageboard.typed import blockrows
+    conn = db.connect(env["data"] / "board.db")      # its rows follow the burst: its words now, and both files
+    try:
+        [words, files] = blockrows.read(conn, [synced[0]["id"]])[synced[0]["id"]]
+    finally:
+        conn.close()
+    assert words.text.markdown == synced[0]["body"] == "↻ 2 files updated in `scene/work`"
+    assert len(files.files.files) == 2
     # an unchanged file isn't posted again
     again = publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": a, "name": "b.png"}],
                     post={"sync_id": sync["id"]})

@@ -182,7 +182,7 @@ def test_today_updated_names_its_sections_and_is_todays_version(env):  # noqa: F
     c, james = env["client"], env["james"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
-    ok(c.post("/next/v1/me/todos", headers=james, json={"todo": {"text": "One"}}), 201)
+    ok(c.post("/v1/me/todos", headers=james, json={"todo": {"text": "One"}}), 201)
     [e] = of(since(c, james, start), "todayUpdated")
     assert e["todayUpdated"] == {"sections": ["todos"]} and "channel" not in e
     today = ok(c.get(f"{NEXT}/today", headers=james, params={"tz": "Europe/London"}))["today"]
@@ -195,7 +195,7 @@ def test_settings_changed_are_yours_alone(env):  # noqa: F811
     c, james = env["client"], env["james"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
-    ok(c.patch("/next/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "retry"}}))
+    ok(c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "retry"}}))
     page = since(c, james, start)
     [e] = of(page, "configUpdated")
     config = e["configUpdated"]["config"]
@@ -204,7 +204,7 @@ def test_settings_changed_are_yours_alone(env):  # noqa: F811
     assert config["updatedBy"] == {"value": member(env, "james")} and config["updatedAt"].endswith("Z")
     assert "channel" not in e and "james" in {m["handle"] for m in page["linked"]["members"]}
     # back to its default: the values without it
-    ok(c.patch("/next/v1/me/config", headers=james, json={"version": 1, "values": {ON_EXIT: None}}))
+    ok(c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {ON_EXIT: None}}))
     [again] = of(since(c, james, page["next"]), "configUpdated")
     assert again["configUpdated"]["config"]["version"] == 2 and "values" not in again["configUpdated"]["config"]
     assert not of(since(c, olive, theirs), "configUpdated")
@@ -214,8 +214,8 @@ def test_themes_changed_are_yours_alone(env, builtins):  # noqa: F811
     c, james = env["client"], env["james"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
-    ok(c.patch("/next/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE}))
-    assert c.delete("/next/v1/me/themes/mine", headers=james, params={"version": 1}).status_code == 200
+    ok(c.patch("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE}))
+    assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 1}).status_code == 200
     got = of(since(c, james, start), "themesUpdated")
     assert [e["themesUpdated"] for e in got] == [{"version": 1}, {"version": 2}]
     assert all("channel" not in e and e["workspace"] == {"value": "ws_1"} for e in got)

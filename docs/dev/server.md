@@ -472,10 +472,10 @@ Sessions as members (tool-use-id lookups, `X-MB-Session`, `X-MB-Conn`, channels)
 and `annotations`. `validate_spec()` rejects literal colours and pixel sizes. It also enforces at
 most 2,000 rows, 64 columns, 64 series and 256 KB, refuses a number that isn't finite or is past
 ±2^53 (`numbers.py`), and reports stable `CHART_*` codes. Charts are posted only over MCP:
-`board.post_chart()` stores the validated spec in `meta.chart` (kind `chart`), and
-`board.update_chart()` changes it in place (new spec, `append_rows`, or caption). That bumps
-`updated_at`, not `edited_at`, so apps redraw without an "edited" mark. There's no REST route
-for posting charts.
+`board.post_chart()` keeps the validated spec as the post's Chart block row, after its caption (kind
+`chart`; types.md, TYPES-13), and `board.update_chart()` redraws it in place, the block keeping its id
+(new spec, `append_rows`, or caption). That bumps `updated_at`, not `edited_at`, so apps redraw without
+an "edited" mark. There's no REST route for posting charts.
 
 ## 9. Profiles and avatars
 

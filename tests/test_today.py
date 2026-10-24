@@ -13,7 +13,7 @@ from messageboard.server import db
 from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extensions import MINIMAL
-from tests.test_launch import general
+from tests.test_launch import general, new_post, new_task, new_thread, ok
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_server import make_token
 
@@ -140,23 +140,24 @@ def make_person(env, handle):
 
 
 def seeded(env) -> dict:
-    """A decision for james, a run going on, a task closed and a ✅ result to him."""
+    """A decision for james, a run going on, a task closed and a ✅ result to him: each by its id (thr_12, post_34,
+    task_5), the posts with when they were made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = c.post(f"{BASE}/channels/{general(c, james)}/threads", json={"title": "Relight", "text": "go @scene"},
-               headers=james).json()
-    asked = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james which model?"}, headers=scene).json()
+    t = new_thread(c, james, "Relight", "go @scene")["id"]["value"]
+    asked = new_post(c, scene, t, "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
-    decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
+    decisions.attach(conn, int(asked["id"]["value"][5:]), ["SDXL", "FLUX"], 2)
     decisions.refresh(conn, None)
-    run = open_run(env["data"], "scene", int(t["id"][4:]), "s1")
-    c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    task = c.post(f"{BASE}/items", json={"level": "task", "title": "Launch", "parent": "MB"}, headers=james).json()
+    run = open_run(env["data"], "scene", int(t[4:]), "s1")
+    ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
+    task = new_task(c, james, "Launch")
     conn.execute("""UPDATE items SET category = 'done', closed_at = ?, owner_id = (SELECT id FROM members
-                    WHERE handle = 'james') WHERE id = ?""", (time.time(), int(task["id"][5:])))
-    result = c.post(f"{BASE}/threads/{t['id']}/posts", json={"text": "@james ✅ Relit the set\n\nDetails…"},
-                    headers=scene).json()
-    return {"thread": t, "asked": asked, "run": run, "task": task, "result": result, "conn": conn}
+                    WHERE handle = 'james') WHERE id = ?""", (time.time(), int(task["id"]["value"][5:])))
+    result = new_post(c, scene, t, "@james ✅ Relit the set\n\nDetails…")
+    return {"thread": {"id": t}, "asked": {"id": asked["id"]["value"], "created_at": asked["createdAt"]}, "run": run,
+            "task": {"id": task["id"]["value"], "ref": task["ref"]},
+            "result": {"id": result["id"]["value"], "created_at": result["createdAt"]}, "conn": conn}
 
 
 def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811

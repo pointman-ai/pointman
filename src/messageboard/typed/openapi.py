@@ -1,6 +1,6 @@
 """The OpenAPI of the calls from the .proto files (TYPES-4, docs/dev/types.md): each implemented call's path and method
 from its doors, and each message as the JSON schema of its protobuf standard JSON, so the apps' Swift client is
-generated from the same files (TYPES-11). Served at /next/openapi.json until the switch."""
+generated from the same files (TYPES-11). Served at /v1/openapi.json since the switch (TYPES-12)."""
 
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ def schema_name(full: str) -> str:
     return "".join(full.removeprefix(".pointman.v1.").split("."))
 
 
-def spec(impls) -> dict:
-    """The OpenAPI document of the calls in `impls`."""
+def spec(impls, version: str) -> dict:
+    """The OpenAPI document of the calls in `impls`, at this version of the API."""
     fds = descriptors()
     messages, enums, notes = {}, {}, {}
 
@@ -156,6 +156,6 @@ def spec(impls) -> dict:
             if params:
                 op["parameters"] = params
             paths.setdefault(door["path"], {})[door["http"].lower()] = op
-    return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": "next"},
-            "servers": [{"url": "/next"}], "paths": paths,
+    return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": version},
+            "servers": [{"url": "/"}], "paths": paths,
             "components": {"schemas": dict(sorted(wanted.items()))}}
