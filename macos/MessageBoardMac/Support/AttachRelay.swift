@@ -148,16 +148,16 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
 
     func handoff(_ line: [String: Any]) {
         guard let body = try? JSONSerialization.data(withJSONObject: line) else { return }
-        write(body)
+        sendLine(body)
     }
 
     func send(_ frame: Frame) {
         guard let body = StreamFrames.data(frame) else { return }
-        write(body)
+        sendLine(body)
     }
 
     /// One line to attach, after what's already on its way.
-    private func write(_ body: Data) {
+    private func sendLine(_ body: Data) {
         let bytes = body + Data([0x0A])
         writes.async { [self] in
             let fd = lock.withLock { peer }
