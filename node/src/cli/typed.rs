@@ -202,7 +202,18 @@ pub fn run(d: &Door, m: &ArgMatches) -> Result<()> {
 /// One method's call from the CLI's own commands (TYPES-12: every call core answers is a typed one), by its full name
 /// (`HealthService.CheckHealth`): `req` in protobuf's standard JSON, checked against its message; the workspace is
 /// the caller's when the request has one and doesn't say. The answer is read as the method's response message.
-pub fn call(core: &Core, method: &str, mut req: Value) -> Result<Value> {
+pub fn call(core: &Core, method: &str, req: Value) -> Result<Value> {
+    let (status, out) = send(core, method, req)?;
+    if status >= 400 {
+        bail!("server: {}", out["message"].as_str().unwrap_or("no reason given"));
+    }
+    Ok(out)
+}
+
+/// [`call`] with core's status, for a caller that reads what an error holds (a file's `problems`, a conflict's
+/// `current`): the answer read as the method's response, else core's error as /v1 gives it (`{"code", "message",
+/// …}`).
+pub fn send(core: &Core, method: &str, mut req: Value) -> Result<(u16, Value)> {
     let d = door_of(method)?;
     let pool = types::pool();
     if in_workspace(d)? && req.get("workspace").is_none() {
@@ -230,9 +241,9 @@ pub fn call(core: &Core, method: &str, mut req: Value) -> Result<Value> {
     let body = (d.place == "body").then_some(&req);
     let (status, out) = core.request(&d.http, &format!("{path}{query}"), body, &[])?;
     if status >= 400 {
-        bail!("server: {}", out["message"].as_str().unwrap_or("no reason given"));
+        return Ok((status, out));
     }
-    answer(d, &out)
+    Ok((status, answer(d, &out)?))
 }
 
 /// A method's door by its full name (`PostService.CreatePost`).
@@ -503,13 +514,14 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
     Ok((path, api::query(&pairs)))
 }
 
-/// A value as one word: text, a number, true or false, or an id (`{"value": "post_1"}`) as its text.
+/// A value as one word: text, a number, true or false, an id (`{"value": "post_1"}`) as its text, or a ref as the one
+/// it was given as (`{"key": "MB"}`, `{"id": {"value": "project_5"}}`), which core reads back by its pattern.
 fn plain(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
-        Value::Object(o) if o.len() == 1 => o.get("value").and_then(plain),
+        Value::Object(o) if o.len() == 1 => o.values().next().and_then(plain),
         _ => None,
     }
 }
@@ -614,6 +626,18 @@ mod tests {
         }
         let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");
+        // a ref in the path: as it was given, its key, name or ref, or its id
+        for (cli, field, given, path) in [
+            ("pointman project-files get", "project", "MB", "/v1/workspaces/ws_1/projects/MB/file"),
+            ("pointman project-files get", "project", "project_5", "/v1/workspaces/ws_1/projects/project_5/file"),
+            ("pointman workflows get", "workflow", "canary", "/v1/workspaces/ws_1/workflows/canary"),
+            ("pointman tasks get", "task", "MB-12", "/v1/workspaces/ws_1/tasks/MB-12"),
+        ] {
+            let d = door(cli);
+            let a = args(d, &[(field, &[given])]);
+            let req = request(d, Some("ws_1"), &a).unwrap();
+            assert_eq!(route(d, &req, &a).unwrap(), (path.into(), String::new()), "{cli} {given}");
+        }
     }
 
     #[test]
