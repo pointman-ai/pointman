@@ -3,31 +3,35 @@
 
 use serde_json::Value;
 
-/// Each of the workspace's extensions (MB-237), where it runs (core or node) and its state, the
-/// machines running it and the agents a behaviour is on for (`pointman integrations`): ready ones
+use super::mcp_servers::{text, word};
+
+/// Each of the workspace's extensions (MB-237; ListExtensions' `extensions`), where it runs (core or node) and its
+/// state, the machines running it and the agents a behaviour is on for (`agents`: its `agents`' handles): ready ones
 /// first, then by name.
-pub(super) fn integration_lines(items: &[Value]) -> Vec<String> {
+pub(super) fn integration_lines(items: &[Value], agents: &dyn Fn(&Value) -> Vec<String>) -> Vec<String> {
     let mut sorted: Vec<&Value> = items.iter().collect();
-    sorted.sort_by_key(|i| (i["state"] != "ready", s(&i["name"]).to_lowercase()));
+    sorted.sort_by_key(|i| (i["state"] != "STATE_READY", s(&i["name"]).to_lowercase()));
     let mut out = vec![];
     for i in sorted {
-        out.push(format!("{:<20} {:<10} {}", s(&i["name"]), or_q(&i["runs_in"]), s(&i["state"])));
+        let runs_in = Some(word(&i["runsIn"], "RUNS_IN_")).filter(|r| !r.is_empty()).unwrap_or_else(|| "?".into());
+        out.push(format!("{:<20} {runs_in:<10} {}", s(&i["name"]), word(&i["state"], "STATE_")));
         for n in list(&i["nodes"]) {
-            let where_ = n["machine"].as_str().or(n["node"].as_str()).unwrap_or("?");
+            let where_ = [text(&n["machine"]), text(&n["node"])].into_iter().find(|w| !w.is_empty()).unwrap_or("?");
             let mut line = format!("{:<20} on {where_}: {}", "", or_q(&n["state"]));
             if let Some(v) = n["version"].as_str().filter(|v| !v.is_empty()) {
                 line += &format!(" ({v})");
             }
-            if let Some(v) = n["via"].as_str().filter(|v| !v.is_empty()) {
-                line += &format!(", via {v}");
+            let via = word(&n["via"], "VIA_");
+            if !via.is_empty() {
+                line += &format!(", via {via}");
             }
             out.push(line);
         }
-        let could: Vec<&str> = list(&i["could_add"]).iter().filter_map(Value::as_str).collect();
+        let could: Vec<&str> = list(&i["couldAdd"]).iter().map(text).collect();
         if !could.is_empty() {
             out.push(format!("{:<20} could add on {}", "", could.join(", ")));
         }
-        let agents: Vec<String> = list(&i["agents"]).iter().filter_map(Value::as_str).map(|a| format!("@{a}")).collect();
+        let agents: Vec<String> = agents(&i["agents"]).iter().map(|a| format!("@{a}")).collect();
         if !agents.is_empty() {
             out.push(format!("{:<20} on for {}", "", agents.join(", ")));
         }
@@ -112,21 +116,27 @@ mod tests {
     #[test]
     fn integrations_read_as_mb_prints_them() {
         let items = json!([
-            {"name": "Spacesheep", "runs_in": "node", "state": "needs_sign_in"},
-            {"name": "blender", "runs_in": "node", "state": "ready",
-             "nodes": [{"machine": "studio", "state": "on", "version": "0.3.0", "via": "python"}, {"node": "x"}],
-             "could_add": ["nixos"]},
-            {"name": "Resolve", "runs_in": "node", "state": "ready", "nodes": []},
-            {"name": "karpathy", "runs_in": "node", "state": "ready", "agents": ["cairn", "loupe"]},
-            {"name": "GitHub", "runs_in": "core", "state": "ready"}
+            {"name": "Spacesheep", "runsIn": "RUNS_IN_NODE", "state": "STATE_NEEDS_SIGN_IN"},
+            {"name": "blender", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+             "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "studio"}, "state": "on", "version": "0.3.0",
+                        "via": "VIA_HEARTBEAT"}, {"node": {"value": "node_2"}}],
+             "couldAdd": [{"value": "nixos"}]},
+            {"name": "Resolve", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"},
+            {"name": "karpathy", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+             "agents": [{"value": "mem_4"}, {"value": "mem_5"}]},
+            {"name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}
         ]);
-        let got = integration_lines(items.as_array().unwrap());
+        let handles = |ids: &Value| -> Vec<String> {
+            let ids = ids.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            ids.iter().map(|i| if i["value"] == "mem_4" { "cairn" } else { "loupe" }.to_string()).collect()
+        };
+        let got = integration_lines(items.as_array().unwrap(), &handles);
         assert_eq!(
             got,
             [
                 format!("{:<20} {:<10} ready", "blender", "node"),
-                format!("{:<20} on studio: on (0.3.0), via python", ""),
-                format!("{:<20} on x: ?", ""),
+                format!("{:<20} on studio: on (0.3.0), via heartbeat", ""),
+                format!("{:<20} on node_2: ?", ""),
                 format!("{:<20} could add on nixos", ""),
                 format!("{:<20} {:<10} ready", "GitHub", "core"),
                 format!("{:<20} {:<10} ready", "karpathy", "node"),

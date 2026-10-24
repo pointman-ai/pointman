@@ -297,7 +297,7 @@ pub fn export(name: &str, dir: Option<&Path>, publisher: Option<&str>, id: Optio
         400.. => bail!("server: {}", got["message"].as_str().unwrap_or("refused")),
         _ => {}
     }
-    let agent = agent_of(&got, &catalogue);
+    let agent = agent_of(&got, &catalogue.extensions);
     let avatar = member.as_ref().and_then(|m| m["avatar_url"].as_str()).filter(|u| !u.is_empty()).and_then(|u| {
         match fetch(&board.server, u) {
             Ok(bytes) => Some(("avatar.webp".to_string(), bytes)),
