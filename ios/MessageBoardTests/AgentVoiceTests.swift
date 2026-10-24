@@ -21,7 +21,7 @@ final class AgentVoiceTests: XCTestCase {
     """
 
     /// The workspace's agents: @scene has Bella, @Cairn (a capital, as an old handle might be) has George, @ux2 has Heart.
-    static let agents = """
+    nonisolated static let agents = """
     [{"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
      {"id": {"value": "mem_14"}, "handle": "scene", "name": "Scene", "machine": {"value": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
      {"id": {"value": "mem_15"}, "handle": "Cairn", "name": "Cairn", "machine": {"value": "mac-m4"}, "voice": "bm_george"},

@@ -8,7 +8,7 @@ import XCTest
 /// card for an installed one, and /spawn offering `--profile` after the name, then the profiles with their descriptions.
 @MainActor
 final class AgentProfilesTests: XCTestCase {
-    static let list = """
+    nonisolated static let list = """
     {"extensions": [
       {"id": {"value": "loupe"}, "name": "Loupe", "version": "0.3.0", "summary": "A designer and UI/UX engineer with taste.", "source": {"repo": "pointman-ai/pointman-loupe", "tag": "v0.3.0"}, "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.3.0", "state": "installed"}], "agents": [{"value": "mem_16"}, {"value": "mem_12"}], "profile": {"description": "Designer and UI/UX engineer for the apps.", "clients": [{"value": "claude"}, {"value": "codex"}], "client": {"value": "claude"}, "model": "opus"}},
       {"id": {"value": "cairn"}, "name": "Cairn", "version": "0.1.0", "summary": "Keeps a project moving.", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE", "profile": {"description": "Project manager: shapes epics and tasks.", "clients": [{"value": "claude"}]}},
@@ -618,7 +618,7 @@ final class AgentNotesTests: XCTestCase {
 /// row links to its upgrade card when that's yours.
 @MainActor
 final class PendingProfileTests: XCTestCase {
-    static let health = """
+    nonisolated static let health = """
     {"health": [
       {"machine": {"value": "studio"}, "reportedAt": "2026-10-18T16:00:00Z", "parts": [{"id": "extension/loupe", "kind": "profile", "version": "0.3.0", "latest": "0.3.0", "state": "STATE_OK", "why": "update waits for approval (0.4.0)", "pending": "0.4.0"}, {"id": "extension/cairn", "kind": "profile", "version": "0.1.0", "latest": "0.1.0", "state": "STATE_OK"}], "summary": "update waits for approval: extension/loupe 0.4.0"}]}
     """
