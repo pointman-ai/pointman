@@ -16,12 +16,13 @@ FAILED = PASSED + [{"name": "lint", "status": "completed", "conclusion": "failur
 
 
 def thread(made):
+    """James's thread in #general (CreateThread): (its id, the channel's number)."""
     c = made["client"]
     ch = channel_id(c, made["env"]["james"], "general")
-    r = c.post(f"/v1/workspaces/ws_1/channels/ch_{ch}/threads", json={"title": "CI", "text": "Is #42 green?"},
-               headers=made["james"])
+    r = c.post("/v1/workspaces/ws_1/threads", headers=made["james"], json={
+        "channel": {"value": f"ch_{ch}"}, "title": "CI", "blocks": [{"text": {"markdown": "Is #42 green?"}}]})
     assert r.status_code == 201, r.text
-    return r.json()["id"], ch
+    return r.json()["thread"]["id"]["value"], ch
 
 
 NEXT = "/v1/workspaces/ws_1"
