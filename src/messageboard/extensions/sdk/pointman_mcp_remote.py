@@ -36,6 +36,7 @@ from mcp.shared.auth import (AuthorizationCodeResult, OAuthClientInformationFull
                              OAuthToken)
 from mcp.types import LATEST_PROTOCOL_VERSION, Implementation
 
+import pointman_extension_types as types
 from pointman_extension import Extension
 
 SIGN_IN_SECONDS = 900          # how long a sign-in link stays good
@@ -71,18 +72,16 @@ class Storage:
 
     async def load(self) -> dict:
         if self.data is None:
-            got = await asyncio.to_thread(self.ext.request, "oauth.load", {"person": self.person})
-            self.data = got.get("data") or {}
-            self.refresh = got.get("refresh") is not False
+            got = await asyncio.to_thread(self.ext.request, types.OauthLoadRequest(person=_ref(self.person)))
+            self.data = got.data or {}
+            self.refresh = got.refresh
             if not self.refresh:
                 (self.data.get("tokens") or {}).pop("refresh_token", None)
         return self.data
 
     async def _save(self) -> None:
-        ask = {"person": self.person, "data": self.data}
-        if self.state:
-            ask["state"] = self.state
-        await asyncio.to_thread(self.ext.request, "oauth.save", ask)
+        ask = types.OauthSaveRequest(person=_ref(self.person), data=self.data, state=self.state or None)
+        await asyncio.to_thread(self.ext.request, ask)
 
     @property
     def expires_at(self) -> float | None:
@@ -250,11 +249,11 @@ class Remote:
         while True:
             await asyncio.sleep(CHECK_SECONDS)
             try:
-                got = await asyncio.to_thread(self.ext.request, "oauth.people", {})
+                got = await asyncio.to_thread(self.ext.request, types.OauthPeopleRequest())
             except Exception as e:  # noqa: BLE001 - said, and asked again next time
                 self.ext.log(f"which sign-ins this machine refreshes: {e}")
                 continue
-            for person in [str(x) for x in got.get("people") or [] if x]:
+            for person in [h for h in (_handle(x) for x in got.people) if h]:
                 try:
                     await self.refresh_ahead(person)
                 except Exception as e:  # noqa: BLE001 - one person's failure isn't the others'
@@ -357,20 +356,22 @@ class Remote:
         self.tools[person] = (time.monotonic(), tools)
         return {"signed_in": True, "tools": tools}
 
-    async def health(self, people: list[str]) -> list[dict]:
-        """Whether each person's sign-in still works (node health's `health.check`): connecting
-        refreshes an expired token, and one that can't be refreshed any more needs a new sign-in."""
+    async def health(self, people: list[str]) -> list[types.Health.Part]:
+        """Whether each person's sign-in still works (node health's `health.check`), one part each, by their
+        handle: connecting refreshes an expired token, and one that can't be refreshed any more needs a new
+        sign-in."""
+        State, auth = types.Health.Part.State, [types.Health.Action.ACTION_AUTH]
         out = []
         for person in people:
-            p = {"id": person, "kind": "sign-in", "for": person, "state": "ok", "needs": [], "why": None}
+            p = types.Health.Part(id=person, kind="sign-in", state=State.STATE_OK)
             try:
                 got = await asyncio.wait_for(self.list_tools(person, fresh=True), 45)
                 if not got["signed_in"]:
-                    p.update(state="stopped", needs=["auth"], why=f"@{person} isn't signed in any more")
+                    p.state, p.needs, p.why = State.STATE_STOPPED, auth, f"@{person} isn't signed in any more"
             except NotSignedIn:
-                p.update(state="failing", needs=["auth"], why=f"@{person}'s sign-in has lapsed")
+                p.state, p.needs, p.why = State.STATE_FAILING, auth, f"@{person}'s sign-in has lapsed"
             except Exception as e:  # noqa: BLE001 - the server's down or slow: say so, not "sign in"
-                p.update(state="failing", why=str(_cause(e))[:200] or type(e).__name__)
+                p.state, p.why = State.STATE_FAILING, str(_cause(e))[:200] or type(e).__name__
             out.append(p)
         return out
 
@@ -404,10 +405,19 @@ def _cause(e: BaseException) -> BaseException:
             return e
 
 
-def _person(p: dict) -> str:
-    person = str(p.get("person") or "")
+def _handle(ref: types.MemberRef | None) -> str:
+    """A person by their handle, as the node names them (a MemberRef by id has none here)."""
+    return (ref.handle or "").removeprefix("@") if ref is not None else ""
+
+
+def _ref(person: str) -> types.MemberRef:
+    return types.MemberRef(handle=person)
+
+
+def _person(ref: types.MemberRef | None) -> str:
+    person = _handle(ref)
     if not person:
-        raise ValueError("which person? (the node says, for each call)")
+        raise ValueError("which person? (the node says, by handle, for each call)")
     return person
 
 
@@ -417,32 +427,38 @@ def main() -> None:
     ext.on_start(lambda: asyncio.run_coroutine_threadsafe(remote.keep_fresh(), remote.loop))
 
     @ext.method("oauth.start")
-    def oauth_start(p: dict) -> dict:
-        return remote.run(remote.start(_person(p), str(p["redirect_uri"])), 90)
+    def oauth_start(req: types.OauthStartRequest) -> types.OauthStartResponse:
+        got = remote.run(remote.start(_person(req.person), req.redirect_uri), 90)
+        return types.OauthStartResponse(signed_in=bool(got.get("signed_in")), url=got.get("url"),
+                                        state=got.get("state"), expires_in=got.get("expires_in"))
 
     @ext.method("oauth.callback")
-    def oauth_callback(p: dict) -> dict:
-        return remote.run(remote.finish(str(p["state"]), str(p["code"]), p.get("iss")), 120)
+    def oauth_callback(req: types.OauthCallbackRequest) -> types.OauthCallbackResponse:
+        got = remote.run(remote.finish(req.state, req.code, req.iss), 120)
+        return types.OauthCallbackResponse(signed_in=True, person=_ref(got["person"]), tools=int(got["tools"]))
 
     @ext.method("mcp.status")
-    def status(p: dict) -> dict:
-        return remote.run(remote.status(_person(p)), 60)
+    def status(req: types.McpStatusRequest) -> types.McpStatusResponse:
+        got = remote.run(remote.status(_person(req.person)), 60)
+        return types.McpStatusResponse(signed_in=got["signed_in"], url=got["url"])
 
     @ext.method("mcp.info")
-    def info(p: dict) -> dict:
-        return {"name": ext.manifest["extension"]["name"], "instructions": remote.instructions}
+    def info(req: types.McpInfoRequest) -> types.McpInfoResponse:
+        return types.McpInfoResponse(name=ext.manifest["extension"]["name"], instructions=remote.instructions)
 
     @ext.method("mcp.list_tools")
-    def list_tools(p: dict) -> dict:
-        return remote.run(remote.list_tools(_person(p), bool(p.get("fresh"))), 120)
+    def list_tools(req: types.McpListToolsRequest) -> types.McpListToolsResponse:
+        got = remote.run(remote.list_tools(_person(req.person), req.fresh), 120)
+        return types.McpListToolsResponse(signed_in=got["signed_in"], tools=got["tools"])
 
     @ext.method("health.check")
-    def health_check(p: dict) -> list[dict]:
-        people = [str(x) for x in p.get("people") or [] if x]
-        return remote.run(remote.health(people), 50 * max(1, len(people)))
+    def health_check(req: types.HealthCheckRequest) -> types.HealthCheckResponse:
+        people = [h for h in (_handle(x) for x in req.people) if h]
+        return types.HealthCheckResponse(parts=remote.run(remote.health(people), 50 * max(1, len(people))))
 
     @ext.method("mcp.call_tool")
-    def call_tool(p: dict) -> dict:
-        return remote.run(remote.call_tool(_person(p), str(p["name"]), p.get("arguments")), CALL_SECONDS + 30)
+    def call_tool(req: types.McpCallToolRequest) -> types.McpCallToolResponse:
+        got = remote.run(remote.call_tool(_person(req.person), req.name, req.arguments), CALL_SECONDS + 30)
+        return types.McpCallToolResponse(result=got)
 
     ext.run()
