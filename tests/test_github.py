@@ -138,9 +138,10 @@ def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
 def test_follows(gh):
     c, james = gh["client"], gh["james"]
     follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()["follows"]       # ListGithubFollows
-    assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", {"value": f"ch_{gh['channel']}"})]
-    bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {
-        "repo": "not a repo", "channel": {"value": f"ch_{gh['channel']}"}}})
+    channel = {"value": f"ch_{gh['channel']}"}
+    assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", channel)]
+    bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {"repo": "not a repo",
+                                                                               "channel": channel}})
     assert bad.status_code == 422 and bad.json()["error"]["violations"][0]["field"] == "follow.repo", bad.text
     status = c.get("/v1/github", headers=james).json()["github"]                                 # GetGithub
     assert status["connected"] and status["hookUrl"].endswith("/v1/hooks/github") and "workflow_run" in status["events"]
