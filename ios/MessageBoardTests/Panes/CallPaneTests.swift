@@ -945,3 +945,73 @@ final class LoopbackCallNode: @unchecked Sendable {
         connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
     }
 }
+
+#if os(iOS)
+/// The call drawn on a phone, as PNGs in CALL_RENDER_DIR (TEST_RUNNER_CALL_RENDER_DIR), light and dark: live (faces, the
+/// one speaking lit, a hand up, captions final, partial and cut short, a table an agent showed), muted with a hand up, and
+/// ended. Skipped without it. Staged as if a node had said it: no node, no path, no sound card.
+@MainActor
+final class CallRenderTests: XCTestCase {
+    func testRenderTheCall() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["CALL_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("CALL_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = AppModel()
+        func member(_ id: Int, _ handle: String, _ name: String, _ kind: String) -> Member {
+            Member(id: id, handle: handle, name: name, kind: kind, description: nil, lastSeen: nil, wake: kind == "agent" ? true : nil)
+        }
+        model.me = member(9, "james", "James", "human")
+        model.members = [member(9, "james", "James", "human"), member(16, "loupe", "Loupe", "agent"), member(17, "cairn", "Cairn", "agent")]
+        let events: [[String: Any]] = [
+            ["kind": "joined", "handle": "james", "role": "person"],
+            ["kind": "joined", "handle": "loupe", "role": "agent"],
+            ["kind": "joined", "handle": "cairn", "role": "agent"],
+            ["kind": "caption", "id": "j1", "handle": "james", "text": "Loupe, which voice is quicker?", "final": true],
+            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Kokoro, by a long way. I've put both on screen, with Orpheus", "final": false],
+            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Kokoro, by a long way. I've put both on screen,", "final": true],
+            ["kind": "caption", "id": "j2", "handle": "james", "text": "And does it sound", "final": false],
+            ["kind": "block", "handle": "loupe", "block": ["id": "ttfa", "type": "table", "columns": ["Voice", "First audio"],
+                                                          "rows": [["id": "k", "cells": ["Kokoro", "0.1 s"]], ["id": "o", "cells": ["Orpheus", "0.2 s"]]]]],
+            ["kind": "floor", "hands": ["cairn"]],
+            ["kind": "speaking", "handle": "loupe", "on": true],
+        ]
+        func call(_ more: [[String: Any]] = [], muted: Bool = false) -> PaneSession {
+            var opened = PaneOpened(id: "pane_40", extension: "voice", open: "call", machine: "mac-m4", state: "open", title: "Call in #board-eng")
+            opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
+            let pane = PaneSession(opened, link: nil)
+            pane.call?.stage(events + more, since: Date().addingTimeInterval(-372))
+            if muted {
+                pane.call?.setMuted(true)
+                pane.call?.setHand(true)
+            }
+            return pane
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let screens: [(String, PaneSession)] = [
+            ("live", call()),
+            ("muted", call(muted: true)),
+            ("ended", call([["kind": "ended", "reason": "ended", "by": "cairn"]])),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            for (name, pane) in screens {
+                window.rootViewController = UIHostingController(rootView: PaneView(pane: pane).environment(model))
+                try await Task.sleep(for: .seconds(1.2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let url = dir.appendingPathComponent("\(device)-call-\(name)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+        for (_, pane) in screens { pane.close() }
+    }
+}
+#endif
