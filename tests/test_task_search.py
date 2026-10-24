@@ -1,9 +1,11 @@
-"""Task search (James, thread 2141 [4470]): ListTasks' query (GET /v1/workspaces/{ws}/tasks?query=) serves find_items
+"""Task search (James, thread 2141 [4470]): ListTasks' query (GET /v1/workspaces/{ws}/tasks?query=) serves list_tasks
 and the apps' inline task menu. A number or a ref matches refs as typed; words match titles, refs, labels
 and bodies; open tasks first."""
 
 from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_projects_tools import refs as listed
+from tests.test_typed_mcp import line
 from tests.test_typed_projects import member, ok
 
 BASE = "/v1/workspaces/ws_1"
@@ -66,7 +68,7 @@ def test_tasks_are_found_by_number_as_typed_and_by_words(env):
     assert len(refs(c, james, query="  ")) == 6
 
 
-def test_agents_find_items_without_reading_a_whole_project(env):
+def test_agents_find_tasks_without_reading_a_whole_project(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james, "MB", "Message Board")
     for title in ("Spawn cards in threads", "Despawn keeps posts"):
@@ -74,11 +76,14 @@ def test_agents_find_items_without_reading_a_whole_project(env):
             "title": title, "owner": {"value": member(env, "scene")}}}}, headers=james), 201)
     ok(c.post(f"{BASE}/tasks/MB-1:transition", json={"to": "Done"}, headers=james))
 
-    text, err = call(c, scene, "find_items", query="spawn")
-    assert not err and text == "- MB-2 · Backlog · Despawn keeps posts · owner @scene"
-    text, err = call(c, scene, "find_items", query="spawn cards", closed=True)
-    assert not err and text.startswith("- MB-1 · Done · Spawn cards in threads")
-    text, err = call(c, scene, "find_items", query="cards")
-    assert not err and text == "Nothing matches 'cards' among open items (closed=true looks in done ones too)."
-    text, err = call(c, scene, "my_work")                      # still a plain list, not a search
-    assert not err and "MB-2" in text and "MB-1" not in text
+    text, err = call(c, scene, "list_tasks", query="spawn")
+    assert not err and listed(text) == ["MB-2"], text
+    assert (line(text, "title"), line(text, "name"), line(text, "owner")) == (
+        "Despawn keeps posts", "Backlog", f"@scene ({member(env, 'scene')})")
+    text, err = call(c, scene, "list_tasks", query="spawn cards", closed=True)
+    assert not err and listed(text)[0] == "MB-1", text
+    assert (line(text, "title"), line(text, "name")) == ("Spawn cards in threads", "Done")
+    text, err = call(c, scene, "list_tasks", query="cards")
+    assert not err and text == "None."
+    text, err = call(c, scene, "list_tasks", member="scene")   # still a plain list, not a search
+    assert not err and listed(text) == ["MB-2"], text
