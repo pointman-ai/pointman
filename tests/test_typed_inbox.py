@@ -1,6 +1,6 @@
-"""The typed twins of check_inbox, wait_for_inbox, raise_need and clear_need (TYPES-7, docs/dev/types.md): TakeInbox,
-RaiseNeedRecord and ClearNeedRecord, through the routes core builds under /next. Each does what today's tool does, by
-the same functions, and refuses what it refuses, plus what the .proto's rules and callers do."""
+"""What's for you, taken, and an agent's own Needs you records (TYPES-7, docs/dev/types.md): TakeInbox,
+RaiseNeedRecord and ClearNeedRecord, through the routes core builds under /next. Each does what the board's inbox and
+needs do, by the same functions, and refuses what they refuse, plus what the .proto's rules and callers do."""
 
 import threading
 import time
@@ -36,7 +36,7 @@ def test_taking_the_inbox(env):  # noqa: F811
     thr, first = thread(c, james, "Release 50 is live @scene")
     second = post(c, james, thr, "And the nodes @scene")
     third = post(c, james, thr, "And the apps @scene")
-    # what check_inbox takes, oldest first, at most `limit`, and what's still waiting after them
+    # what take_inbox takes, oldest first, at most `limit`, and what's still waiting after them
     got = take(c, scene, limit=2)
     assert taken(got) == [first, second] and got["unread"] == 2 - 1
     item = got["items"][0]
@@ -56,7 +56,7 @@ def test_taking_the_inbox(env):  # noqa: F811
     assert [(i["post"]["id"]["value"], i["why"]) for i in got["items"]] == [(plain, "WHY_THREAD")]
     assert "alert" not in got["items"][0]
     assert plain not in [i["post"]["id"]["value"] for i in ok(c.get(f"{NEXT}/inbox", headers=scene)).get("items", [])]
-    # a person takes theirs, as check_inbox lets them: a person's has no wake rules
+    # a person takes theirs too: a person's has no wake rules
     done = post(c, scene, thr, "Done @james")
     assert taken(take(c, james)) == [done]
 
@@ -103,7 +103,7 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
     assert raised["people"] == [{"value": member(env, "james")}] and r["agent"] == {"value": member(env, "scene")}
     assert {m["handle"] for m in raised["linked"]["members"]} == {"james", "scene"}
-    # what raise_need keeps: the person sees it
+    # what raise_need_record keeps: the person sees it
     assert records(c, james) == [r]
     # raised again: replaced whole, for whom it names, by id or handle
     again = ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={
@@ -112,7 +112,7 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
     assert int(again["needRecord"]["version"]) > int(r["version"])
     assert [x["state"] for x in records(c, james)] == ["STATE_DONE"]
 
-    # what raise_need refuses, by the same checks
+    # what raise_need_record refuses, by needs' own checks
     for more, status, why in (({"state": "STATE_DONE", "kind": "KIND_AUTH"}, 400, "kind"),
                               ({"people": [{"handle": "nobody"}]}, 400, "@nobody"),
                               ({"people": [{"id": {"value": "mem_999999"}}]}, 422, "mem_999999"),
@@ -162,7 +162,7 @@ def test_the_new_attention_doors(env):  # noqa: F811
 
 
 def test_the_tools(env):  # noqa: F811
-    """take_inbox, raise_need_record and clear_need_record at /next/mcp, a wait as text (30s)."""
+    """take_inbox, raise_need_record and clear_need_record at /mcp, a wait as text (30s)."""
     from tests.test_typed_mcp import call, line
 
     c, james, scene = env["client"], env["james"], env["scene"]

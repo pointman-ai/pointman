@@ -7,6 +7,7 @@ import json
 from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 R = "/v1/workspaces/ws_1/needRecords"
 E = "/v1/workspaces/ws_1/events"
@@ -317,9 +318,9 @@ def test_a_full_size_program_id_fits_under_a_terminal(env):  # noqa: F811
 
 def test_agents_raise_and_clear_their_own(env):  # noqa: F811
     c, scene, editor = env["client"], env["scene"], env["editor"]
-    text, err = call(c, scene, "raise_need", id="deploy/creds", title="AWS keys for the deploy", kind="auth",
+    text, err = call(c, scene, "raise_need_record", id="deploy/creds", title="AWS keys for the deploy", kind="auth",
                      link="pointman://thread/1", label="Open the thread")
-    assert not err and "agents/scene/deploy/creds" in text and "@james" in text, text
+    assert not err and line(text, "id") == "agents/scene/deploy/creds" and "@james" in line(text, "people"), text
     got = mine(env)
     assert [(r["id"]["value"], r["state"], r["kind"], r["app"]) for r in got] == \
         [("agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman")]
@@ -327,20 +328,20 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
 
     for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "@nobody"),
                       ({"link": "file:///etc/passwd"}, "https://"), ({"label": "Go"}, "label goes with link")):
-        text, err = call(c, scene, "raise_need", id="deploy", title="x", **args)
+        text, err = call(c, scene, "raise_need_record", id="deploy", title="x", **args)
         assert err and why in text, (args, text)
 
     # another agent can't clear it: its ids are its own
-    text, err = call(c, editor, "clear_need", id="deploy")
-    assert not err and "agents/editor/deploy: nothing there" in text
+    text, err = call(c, editor, "clear_need_record", id="deploy")
+    assert not err and text == "record: agents/editor/deploy", text      # nothing there: cleared is false
     assert len(mine(env)) == 1
     # a clear takes everything under the id
-    text, err = call(c, scene, "clear_need", id="deploy")
-    assert not err and "cleared" in text
+    text, err = call(c, scene, "clear_need_record", id="deploy")
+    assert not err and line(text, "cleared") == "true", text
     assert mine(env) == []
 
-    text, err = call(c, env["james"], "raise_need", id="x", title="x")
-    assert err and "for agents" in text
+    text, err = call(c, env["james"], "raise_need_record", id="x", title="x")
+    assert err and "for agents" in text, text
 
 
 def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811

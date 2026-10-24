@@ -49,7 +49,9 @@ service InboxService {
   // DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads
   // you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an
   // answer.
-  rpc TakeInbox(TakeInboxRequest) returns (TakeInboxResponse);
+  rpc TakeInbox(TakeInboxRequest) returns (TakeInboxResponse) {
+    option (pointman.v1.always_load) = true;
+  }
   // Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
   rpc ListUnreadMentions(ListUnreadMentionsRequest) returns (ListUnreadMentionsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;

@@ -548,6 +548,12 @@ async fn media(
     let _ = w.write_all(&body).await;
 }
 
+/// What a tools/call echoes: create_post's first block, or another tool's text (the mock's echo).
+fn echoed(params: &Value) -> Value {
+    let a = &params["arguments"];
+    if params["name"] == "create_post" { a["blocks"][0].clone() } else { a["text"].clone() }
+}
+
 /// What core would answer a call with: (delay, status, body), or None to never answer.
 fn answer(
     call: &Value,
@@ -655,7 +661,7 @@ fn answer(
                 }
             }
             "tools/call" => {
-                json!({"content": [{"type": "text", "text": body["params"]["arguments"]["text"]}], "isError": false})
+                json!({"content": [{"type": "text", "text": echoed(&body["params"])}], "isError": false})
             }
             "sleep" => {
                 let ms = body["params"]["ms"].as_u64().unwrap_or(0);

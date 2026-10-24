@@ -198,7 +198,7 @@ impl<'a> Node<'a> {
     /// CreateExtension: a repo's release into the workspace's catalogue. One the marketplace lists as a community
     /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once the
     /// person approves it on their device ([`add_unverified`]), since this node's token can't.
-    fn add_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
+    fn install_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
         let mut req = json!({"workspace": {"value": ws}, "repo": repo});
         if let Some(t) = tag {
@@ -1377,7 +1377,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     }
     let node = Node::new(&here.board);
     let (name, want) = match github(spec) {
-        Some((o, r)) => (text(&node.add_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
+        Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
     if crate::clients::named(&name).is_some() {
@@ -1395,7 +1395,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
             return Ok(false);
         }
         if entry.is_none() {
-            node.add_extension(&name, exact.as_deref())?;
+            node.install_extension(&name, exact.as_deref())?;
             listed = catalogue(&raw)?;
         }
     }
@@ -1562,7 +1562,7 @@ fn add_on_this_node(
         Err(e) if is(&e, |f| matches!(f, Fail::Unreachable(_) | Fail::Said(_))) => return Err(e),
         Err(e) => {
             let Some(tag) = exact else { return Err(e) };
-            node.add_extension(name, Some(tag))?; // kept from now on
+            node.install_extension(name, Some(tag))?; // kept from now on
             resolve(raw, name, want.as_deref())?
         }
     };
@@ -1591,7 +1591,7 @@ fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &P
     // not in the workspace's catalogue (taken out, or never put in): its pointman-<name> repo's release first, as
     // `pointman add rota` adds rota's (thread 9921 [12842])
     if !catalogue(&here.raw()?)?.contains_key(name) {
-        node.add_extension(name, None)?;
+        node.install_extension(name, None)?;
     }
     let search = crate::clients::Search::here(None);
     if here.only_here(pick) {

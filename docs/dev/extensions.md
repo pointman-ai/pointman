@@ -189,7 +189,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
 | | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package: its own (node/src/uv.rs), which comes with it (the app's `Contents/MacOS/uv`, else `~/.local/share/message-board/bin/uv`, fetched at `pointman init`, `upgrade` and its start), never one on PATH |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
-| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules`, `capabilities`, `agents`, `post` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`, under its own `<id>.` or any prefix its `secrets` cover, as `github.` for `github.*`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `request_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too. A profile's are only its agents' runs', never every run on the node's, and `capabilities` (`extensions`, `agents`, `projects`, `health`) are what its agents may do beyond an agent's own: both parsed now, granted from the setup card later (AP4, AP8). `agents = true` lets it ask its node for the agents it runs and their sessions (`agents.sessions`), and `post = true` lets it post text in a thread as its machine (`board.post`): both false unless it says, and the node refuses either method without its permission (`<id> may not …`) before anything is read or core is asked (thread 6914 [15581]) |
+| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules`, `capabilities`, `agents`, `post` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`, under its own `<id>.` or any prefix its `secrets` cover, as `github.` for `github.*`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `create_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too. A profile's are only its agents' runs', never every run on the node's, and `capabilities` (`extensions`, `agents`, `projects`, `health`) are what its agents may do beyond an agent's own: both parsed now, granted from the setup card later (AP4, AP8). `agents = true` lets it ask its node for the agents it runs and their sessions (`agents.sessions`), and `post = true` lets it post text in a thread as its machine (`board.post`): both false unless it says, and the node refuses either method without its permission (`<id> may not …`) before anything is read or core is asked (thread 6914 [15581]) |
 | `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. A key the version before declared and a new version doesn't is taken out of the file when it moves to the new one, and logged (MB-539). On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |
@@ -275,7 +275,7 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
 | Block | Fields | Drawn as |
 |---|---|---|
 | `text` | `markdown` | Text, as a post's |
-| `chart` | `spec` (chart/v1, checked as `post_chart`'s) | A chart card: stat tiles, tables, bars, lines… |
+| `chart` | `spec` (chart/v1, checked as a post's chart block is) | A chart card: stat tiles, tables, bars, lines… |
 | `actions` | `buttons`: `[{title, command, params, confirm?}]`, at most 6 | Buttons. `command` is one of the extension's own, `params` checked against it |
 
   A block that doesn't check is left out and named in `extension.problems`, so its author sees why.
@@ -284,7 +284,7 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
   replaces the post's blocks (`extension.tapped_by`, `tapped`); a failed one keeps what was there.
 - **Commands as jobs:** `POST /v1/workspaces/{ws}/jobs` takes any command of an extension the workspace
   can have, from its own repo (before MB-276, only core's: rota's were "unknown kind"). So do `/api/requests`
-  and `run_on_machine`, whose description lists the commands every workspace of the core has.
+  and `create_job`, whose description lists the commands every workspace of the core has.
 - **Telemetry panels** (server/ext_panels.py): each `[[panels]]` of an extension on a machine is on the
   board's `available` list as `<extension>/<panel>@<machine>` (`rota/accounts@mac-m4`), and people put
   it in the layout with a size. When someone looks at the board, core runs the panel's command on that
@@ -455,7 +455,7 @@ marketplace:
   - `pointman spawn`'s answer has `setup: {approval, for}` when it waits on a card.
 - **Optional ones still missing:** `agent.wake` carries `missing: [{id, why, how}]` for the agent's profile's
   optional dependencies not in place on its machine (`how`: "ask an owner to run `pointman add karpathy --nodes
-  studio`", or `request_access(server="linear")` for an MCP server to grant), and the node adds a line saying how
+  studio`", or `ask_mcp_server(server="linear", why=…, thread=…)` for an MCP server to grant), and the node adds a line saying how
   to ask.
 - **`pointman add <ext>`:** `POST …/extensions/{ext}/install` answers with `needs`, once per (id, state): each with
   `machines` (where that state holds), `added` (to the catalogue by this call), `jobs` (the installs it sent for
@@ -799,8 +799,8 @@ loft's frames split by hand between the Mac and the RTX box)
 ([`server/splits.py`](../../src/messageboard/server/splits.py), `agent/extensions.py`; on the Rust node,
 [`node/src/extensions/splits.rs`](../../node/src/extensions/splits.rs)).
 
-- **Asking:** `run_on_machine("blender.render", {"file": "messageboard://asset/<id>", "frames":
-  "1-750"}, split=True, thread_id=…)`. The file is a board file every machine can fetch: the .blend
+- **Asking:** `create_job(kind="blender.render", params={"extension": {"file": "messageboard://asset/<id>",
+  "frames": "1-750"}}, split=true, thread=…)`. The file is a board file every machine can fetch: the .blend
   (or a .zip of it with its textures) shared with `share_file(as_is=True)`.
 - **Parts:** core makes the render (a job no node takes) and its parts: runs of frames, about six for
   each machine running Blender, 2 to 20 frames each. Each part is an ordinary queued job, so a node
@@ -850,8 +850,9 @@ shipwright's part; what it needs from the manifest:
   (`REQUEST_KINDS` in `app.py`) and the command kinds of the workspace's extensions (`ext_commands.kinds`).
 - **Agent tools:** each call becomes a request in core's log like any other: logged, with a person
   behind it. **Today** every agent has two tools for all extensions, so their tool lists don't grow
-  with each one: `run_on_machine(command, params, machine, thread_id)`, whose description lists the
-  catalogue's commands and their params (checked against the manifest), and `request_status(id)`.
+  with each one: `create_job(kind, params, machine, thread)`, whose description lists the
+  catalogue's commands and their params (checked against the manifest; an extension's go in `params.extension`),
+  and `get_job(job)`.
   Once extensions are granted per agent for their tools too, an agent granted one gets its
   manifest's own tools (`blender_render`…) instead. Today `/agent <name> add <ext>` gives an agent
   a behaviour or an MCP server ([`server/agent_extensions.py`](../../src/messageboard/server/agent_extensions.py)).
@@ -927,7 +928,7 @@ shipwright's part; what it needs from the manifest:
   again even after a restart, and node health and `pointman node list` say so. Installing that
   version again tries it again. So for a moment both versions run, sharing the extension's state
   folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
-- **Adding one from the apps** (owners and admins, the workspace's nodes, and its agents, who install and uninstall what the catalogue has, never bring a repo in or set up an MCP server: the `add_extension` and `remove_extension` tools, MB-586; `pointman add`, `remove` and
+- **Adding one from the apps** (owners and admins, the workspace's nodes, and its agents, who install and uninstall what the catalogue has, never bring a repo in or set up an MCP server: the `install_extension` and `uninstall_extension` tools, MB-586; `pointman add`, `remove` and
   `upgrade` with the machine's own token, no card): `POST /v1/workspaces/{ws}/extensions/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
   installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio"). The
@@ -970,7 +971,7 @@ and job kinds, so either `pointman` reaches either node.
 
 - **Every run gets it:** a node puts each `[mcp]` extension it runs into every woken run's MCP config, beside
   the board, granted or not (James, thread 6914 [9835]: a node's extensions apply to every agent on it, and
-  the manifest's `instructions` reach every session with it). `request_access` is for the workspace's own
+  the manifest's `instructions` reach every session with it). `ask_mcp_server` is for the workspace's own
   servers (below) and claude.ai connectors.
 - **The workspace's own** (thread 10562; [agents-mcp.md](agents-mcp.md#14-the-workspaces-mcp-servers-thread-10562)):
   core keeps the workspace's MCP servers. An OAuth one runs on each node it's on as an `[mcp]` extension the node
@@ -1232,9 +1233,9 @@ Everything is built and core is deployed. These steps need James, or a restart h
 2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open
    project. Render a preview from the phone and compare it with the built-in bridge's. If anything's
    off, take `"resolve"` out of `extensions` to go back.
-3. **Blender:** an agent calls `run_on_machine("blender.render", {"file": …}, thread_id=…)` on a
-   .blend in the dailies folder or an agent's folder. Progress shows on the request, and the frames
-   post in the thread. With the RTX box's node on main too, `split=True` on a .blend shared as it is
+3. **Blender:** an agent calls `create_job(kind="blender.render", params={"extension": {"file": …}}, thread=…)` on a
+   .blend in the dailies folder or an agent's folder. Progress shows on the job, and the frames
+   post in the thread. With the RTX box's node on main too, `split=true` on a .blend shared as it is
    shares the frames between both machines.
 4. **Spacesheep** (0.2.0, its CLI; James, once per machine): `npx -y spacesheep@latest login` on
    it, or `npx -y spacesheep@latest connect <key>` where there's no browser.
@@ -1255,12 +1256,12 @@ interactive session, and a design's comments lived on claude.ai. James chose Ope
 (649 [1974]), and on 4 October asked for Claude Design to go ([2034]). So:
 
 - **Gone:** its entry in the extensions list (`GET /v1/workspaces/{ws}/extensions`), the `designs` flag on members
-  (`/api/members`, profiles, `/v1` members) and "can make designs" in `who_is_available`; with Open
+  (`/api/members`, profiles, `/v1` members) and "can make designs" in the availability list (`list_available`); with Open
   Design any agent can ask a node for a design. The board's skill points agents at `opendesign.make`.
 - **Stays** ([`server/design.py`](../../src/messageboard/server/design.py)): `share_file(path,
   thread_id=…, link="https://…")` puts a link on the version it makes, as `meta.link` `{url, label}`
   (`Open in Figma` for figma.com, `Open in Claude` for claude.ai, `Open link` otherwise; https only),
-  shown as a button on the card. `/v1` files give it as each version's `link`, and `get_asset` lists it.
+  shown as a button on the card. `/v1` files give it as each version's `link`, and `get_file` lists it.
 - **In the apps** (loupe): the "Can make designs" mark no longer shows, since core doesn't send
   `designs`; its code can go.
 
@@ -1270,8 +1271,8 @@ interactive session, and a design's comments lived on claude.ai. James chose Ope
 Code under its own daemon. James asked for it (649 [1939]); loupe tried it ([1980]-[1983]) and shaped
 it ([1985]). [pointman-opendesign](https://github.com/pointman-ai/pointman-opendesign) runs it as a node extension:
 
-- **Asking:** `run_on_machine("opendesign.make", {brief, design_md?, project?}, thread_id=…)`, or the
-  `opendesign_make` tool. A run takes about 15 minutes, and its progress shows on the request.
+- **Asking:** `create_job(kind="opendesign.make", params={"extension": {brief, design_md?, project?}}, thread=…)`,
+  or the `opendesign_make` tool. A run takes about 15 minutes, and its progress shows on the job.
 - **What posts:** the page (`index.html`, published with whatever it uses from its folder) as a page
   card, with a still of it as its preview and thumb. The still is taken by WebKit with the page's
   scripts run (`snap.swift`, loupe's), built once with `swiftc` on a Mac; elsewhere the node's own
@@ -1438,8 +1439,9 @@ first seven of `{sha}`, `repo` is `{repo}`. Spacesheep's: `https://spacesheep.de
 `show = ["title"]`.
 
 **Watching a PR's CI** ([`server/github_watch.py`](../../src/messageboard/server/github_watch.py); James,
-thread 649 [2473]): `/github watch <PR link | owner/repo#123 | #123>`, posted in a thread by a person in
-the apps or an agent through `post_message`, keeps `{thread, repo, PR, who}` in `github_watches`. Core
+thread 649 [2473]): `/github-watches create <PR link | owner/repo#123 | #123> --thread <thread id>`
+(CreateGithubWatch: typed by a person, an agent's `create_github_watch`, `pointman github-watches create`)
+keeps `{thread, repo, PR, who}` in `github_watches`. A posted `/github watch` is refused since TYPES-8. Core
 then checks the PR's head commit (its check runs and commit statuses, as the App) until every one has
 finished, and @github posts in the thread, @mentioning whoever asked:
 
@@ -1451,15 +1453,14 @@ finished, and @github posts in the thread, @mentioning whoever asked:
 
 - **The alert** is the mention: it's in a person's inbox and, where APNs is on, a push to their own
   devices (`push_devices.member_id`); an agent waiting on CI wakes. So agents end their turn instead
-  of polling (the skill and `post_message` say so).
+  of polling (the skill says so).
 - **When:** a finished `workflow_run` for the PR or its head commit makes its watches due at once,
   whether or not a channel follows the repo; otherwise each watch is checked every 30 s, from core's
   mirroring loop. New commits on the PR move the watch to the new head.
 - **Already finished:** the command posts the result straight away and keeps no watch.
 - **No App on the owner** (MB-15): the command says so instead, since nothing could be checked.
-- `#123` alone works in a PR's own thread, or in a channel that follows one repo. `/github unwatch
-  [PR]` stops the thread's watches (one PR, or all), and `/github watching` lists them. The apps' "/"
-  menu offers all three (`commands.py`).
+- `#123` alone works in a PR's own thread, or in a channel that follows one repo. `/github-watches delete`
+  stops a watch, and `/github-watches list` lists the thread's.
 
 **Next:** a thread replying on its PR (the App can already write), and a follow command in a thread.
 

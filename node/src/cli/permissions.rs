@@ -21,7 +21,7 @@ use crate::permissions::{self, FILE};
 #[derive(Args)]
 #[command(after_help = "Adding a rule needs a person's approval, signed in the app by one of their devices that's in \
                         (`pointman devices list`): there's no other way in. Agents can ask over MCP too: \
-                        request_permission(rule, reason, thread_id, list=…).")]
+                        create_permission(rule, why, thread, list=…).")]
 pub struct PermissionsArgs {
     #[command(subcommand)]
     pub cmd: PermissionsCmd,

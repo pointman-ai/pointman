@@ -14,6 +14,7 @@ from messageboard.server.v1 import permissions as v1permissions
 from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, event, next_of, rows, sign, stream  # noqa: F401  (core: a fixture)
+from tests.test_typed_mcp import line
 
 NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["permission.add", "permission.list"]}
@@ -302,27 +303,26 @@ def test_what_a_request_may_ask_for(core):
 def test_an_agent_asks_through_mcp_with_a_list(core):
     c, james, scene = core["c"], core["james"], core["scene"]
     sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
-    text, err = call(c, scene, "request_permission", rule=RULE, reason="the Mac's key stops asking",
-                     thread_id=core["n"], list="permissions.allow")
+    text, err = call(c, scene, "create_permission", rule=RULE, why="the Mac's key stops asking",
+                     thread=core["n"], list="allow")
     assert not err, text
-    assert "perm_" in text and "studio" in text
+    assert line(text, "id").startswith("perm_") and line(text, "machine") == "studio", text
     [card] = [p for p in posts(core) if p["permission"]]
     assert card["author"] == "scene" and card["permission"]["rule"] == RULE
     assert card["permission"]["machine"] == {"value": "studio"} and card["permission"]["list"] == "permissions.allow"
     # without a list it's the per-agent grant, as before: a decision, nothing in permission_requests
-    text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="merge the release PR",
-                     thread_id=core["n"])
+    text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="merge the release PR",
+                     thread=core["n"])
     assert not err, text
     last = posts(core)[-1]
     assert last["choice"]["options"] == ["Allow for @scene", "Not now"] and last["permission"] is None
     assert rows(core, "SELECT COUNT(*) AS n FROM permission_requests") == [{"n": 1}]
-    text, err = call(c, scene, "request_permission", rule=RULE, reason="x", thread_id=core["n"], list="nope")
-    assert err and "list" in text
+    text, err = call(c, scene, "create_permission", rule=RULE, why="x", thread=core["n"], list="nope")
+    assert err and "list" in text, text
     # an agent the board can't place: it says so
     sql(core, "UPDATE members SET wake_machine = NULL, spawned_machine = NULL, machine = NULL WHERE handle = 'scene'")
-    text, err = call(c, scene, "request_permission", rule="Read(~/y)", reason="x", thread_id=core["n"],
-                     list="permissions.allow")
-    assert err and "machine" in text
+    text, err = call(c, scene, "create_permission", rule="Read(~/y)", why="x", thread=core["n"], list="allow")
+    assert err and "machine" in text, text
 
 
 def in_background(fn):
@@ -352,9 +352,9 @@ def test_what_a_machine_has_is_read_by_its_node(core):
         assert r.json() == {"machine": {"value": "studio"}, "file": FILE, "permissionRules": [
             {"list": "PERMISSION_LIST_ALLOW", "rule": "Bash(gh pr merge:*)"},
             {"list": "PERMISSION_LIST_AUTO_MODE_ALLOW", "rule": "$defaults"}]}
-        # an agent through MCP, its own machine by default
+        # an agent through MCP
         sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
-        t, out = in_background(lambda: call(c, core["scene"], "list_permissions"))
+        t, out = in_background(lambda: call(c, core["scene"], "list_permission_rules", machine="studio"))
         cmd = next_of(node, "command")
         node.send_json({"t": "call", "id": 2, "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
                         "body": {"status": "failed", "message": "settings.json isn't JSON"}})

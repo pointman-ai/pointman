@@ -342,7 +342,7 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 - Loads `GET /api/telemetry?days=1|7|30&tz=<minutes from UTC>`: an ordered list of panels, each `{panel, size, spec}`.
 - Lays them out in a grid of 4 columns, or 2 when narrower than 560 pt. Small takes one column, medium two, full the whole row.
 - A board without the telemetry layout gets `GET /api/usage` charts instead.
-- The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `telemetry_layout` MCP tool.
+- The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `update_telemetry_layout` MCP tool.
 
 ### Terminals: questions as cards, sessions, shells (MB-265)
 
@@ -623,7 +623,7 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 ```
 
 - `ChartTheme` colours series from a categorical palette, or green/red where `valence` says positive/negative; `focus` dims other marks to 30%. `ChartFormat` writes numbers and dates as the spec says (`style`, `notation`, `unit`, `time_unit`). The Mac shows tooltips on hover.
-- Full size: `ChartSheet` on iPhone (360 pt and up to 500 rows), `ChartWindowView` on the Mac (440 pt, Copy Data as CSV via `ChartSpec.csv`). Both redraw as `update_chart` changes the post. Telemetry panels are the same `ChartCard`s.
+- Full size: `ChartSheet` on iPhone (360 pt and up to 500 rows), `ChartWindowView` on the Mac (440 pt, Copy Data as CSV via `ChartSpec.csv`). Both follow the post, so they redraw when its chart changes. Telemetry panels are the same `ChartCard`s.
 
 ---
 

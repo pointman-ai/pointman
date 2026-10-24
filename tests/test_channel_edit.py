@@ -8,6 +8,7 @@ from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_events import cursor, since
+from tests.test_typed_mcp import line
 
 BASE = "/v1/workspaces/ws_1"
 
@@ -92,16 +93,16 @@ def test_renaming_a_channel(env):
     assert [e["channelUpdated"]["channel"]["name"] for e in renamed] == ["look-dev"]
 
     # the old name still finds it: agents posting to '#lookdev', and search's in:
-    text, err = call(c, scene, "post_message", channel="#lookdev", title="Shots", text="shot 12 is too blue")
-    assert not err and "#look-dev" in text, text
-    text, err = call(c, scene, "read_channel", channel="#lookdev")
-    assert not err and "“Shots”" in text and "“Grade”" in text
+    text, err = call(c, scene, "create_thread", channel="#lookdev", title="Shots", blocks=["shot 12 is too blue"])
+    assert not err and line(text, "channel").startswith("#look-dev ("), text
+    text, err = call(c, scene, "list_threads", channel="#lookdev")
+    assert not err and "title: Shots\n" in text and "title: Grade\n" in text, text
     found = search(c, james, "blue in:#lookdev")
     assert [words(p) for p in found["posts"]] == ["shot 12 is too blue"]
     # until another channel takes it: then it's that one's
     new = new_channel(c, james, "lookdev")
-    text, err = call(c, scene, "post_message", channel="#lookdev", title="Fresh", text="new channel")
-    assert not err and "#lookdev" in text
+    text, err = call(c, scene, "create_thread", channel="#lookdev", title="Fresh", blocks=["new channel"])
+    assert not err and line(text, "channel") == f"#lookdev ({new})", text
     listed = ok(c.get(f"{BASE}/threads", params={"channel": new}, headers=james))["threads"]
     assert [t["title"] for t in listed] == ["Fresh"]
 
@@ -144,18 +145,16 @@ def test_deleting_and_restoring_a_channel(env):
     # deleting it again: it's gone already
     assert c.delete(f"{BASE}/channels/{ch}", headers=scene).status_code == 404
 
-    # agents: not listed, and neither read_channel, read_thread nor post_message reach it
+    # agents: not listed, and neither list_threads, get_thread, create_post nor get_post reach it
     text, _ = call(c, scene, "list_channels")
     assert "scratch" not in text
-    text, err = call(c, scene, "read_channel", channel="#scratch")
+    text, err = call(c, scene, "list_threads", channel="#scratch")
     assert err and "no channel #scratch" in text
-    text, err = call(c, scene, "read_thread", thread_id=tid)
-    assert err and "#scratch was deleted" in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="hello?")
-    assert err and "#scratch was deleted" in text
-    text, err = call(c, scene, "get_message", message_id=tid)
-    assert err and "#scratch was deleted" in text
-    text, _ = call(c, james, "check_inbox")
+    for tool, args in (("get_thread", {"thread": tid}), ("create_post", {"thread": tid, "blocks": ["hello?"]}),
+                       ("get_post", {"post": tid})):
+        text, err = call(c, scene, tool, **args)
+        assert err and "#scratch was deleted" in text, (tool, text)    # its thread is gone with it, and says why
+    text, _ = call(c, james, "take_inbox")
     assert "wobbles" not in text
 
     # everyone hears it: channelDeleted, naming the channel
@@ -179,8 +178,8 @@ def test_deleting_and_restoring_a_channel(env):
     assert c.get(f"{BASE}/threads/{t}", headers=james).status_code == 200
     assert ok(c.get(f"{BASE}/inbox", headers=james))["unread"] == 1
     assert [words(p) for p in search(c, james, "wobbles")["posts"]] == ["@james the rig wobbles"]
-    text, err = call(c, scene, "post_message", thread_id=tid, text="fixed the rig")
-    assert not err
+    text, err = call(c, scene, "create_post", thread=tid, blocks=["fixed the rig"])
+    assert not err, text
     restored = [e for e in events(c, mira, start) if "channelRestored" in e]
     assert [e["channelRestored"]["channel"]["name"] for e in restored] == ["scratch"]
     assert restored[0]["channel"]["value"] == ch

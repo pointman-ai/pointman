@@ -36,7 +36,7 @@ enum PostBlock: Hashable {
     static let version = 1
 
     case text(String)
-    /// a chart/v1 spec, as a chart block's in create_post
+    /// a chart/v1 spec, as a chart block's
     case chart(JSONValue)
     case actions([Button])
 

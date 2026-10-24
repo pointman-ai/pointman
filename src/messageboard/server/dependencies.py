@@ -267,7 +267,7 @@ def how(need: dict, machine: str | None) -> str:
     if need["state"] == "unconnected":
         return f"ask an owner to connect {need.get('name') or ext} (Settings › Extensions)"
     if need["action"] == "grant":
-        return f'ask for it with request_access(server="{ext}")'
+        return f'ask for it with ask_mcp_server(server="{ext}", why=…, thread=…)'
     if need["state"] == "unsupported":
         return f"{machine or 'this machine'} can't run it: ask an owner to move you to a machine that can"
     if need["action"] == "upgrade":

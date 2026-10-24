@@ -1,11 +1,11 @@
 """The telemetry board: a layout of panels (which ones, how big, in what order) over the board's
 numbers. Agents' tokens, working time, woken runs and messages come from usage.py; each machine's
 vital signs (CPU, memory, GPU, temperature, thermal pressure) from its Mac agent (agent/machine.py,
-a sample a minute). Every panel is a chart/v1 spec, the format agents post with post_chart, so the
+a sample a minute). Every panel is a chart/v1 spec, the format of agents' chart blocks, so the
 apps draw them with the chart cards they already have, and agents can read or reuse them.
 
 The layout is a list of {"panel": <id in PANELS>, "size": small | medium | full}, kept in the
-database and changed by people (PUT /api/telemetry/layout) or agents (the telemetry_layout MCP
+database and changed by people (PUT /api/telemetry/layout) or agents (the update_telemetry_layout MCP
 tool). A new panel is one entry in PANELS and one builder.
 """
 
@@ -204,7 +204,7 @@ def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, ex
 
 
 def text(conn, extra: dict | None = None) -> str:
-    """The layout and the panels there are, for a model to read (the telemetry_layout MCP tool). `extra`:
+    """The layout and the panels there are, for a model to read (what get_telemetry and update_telemetry_layout answer). `extra`:
     extensions' panels (ext_panels.available)."""
     current = layout(conn)
     lines = ["Telemetry board, top to bottom:"]

@@ -49,8 +49,8 @@ on the CLI.
 | `agent <name> [add\|remove <ext> \| notes <text> \| profile <id\|none>]` | `/agent <name> …` | An agent's extensions, notes and profile (owners, admins) |
 | `member list` · `machine list\|approve\|reject\|rename` | `/member list` · `/machine …` | People and agents; machines' keys (owners, admins) |
 | (none: in an app only) | `/member add\|remove` · `/token …` · `/pair` | A new member's or device's token, or a pairing: never made from a machine (James, thread 7431 [13870]) |
-| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` · tool `add_extension` | An extension, a client, or an MCP server (`--url`, `--command`); agents' tools install only what the catalogue has (MB-586) |
-| `remove <ext> [--nodes a,b]` (tool `remove_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
+| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` · tool `install_extension` | An extension, a client, or an MCP server (`--url`, `--command`); agents' tools install only what the catalogue has (MB-586) |
+| `remove <ext> [--nodes a,b]` (tool `uninstall_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
 | `secrets add\|share` | `/secrets add\|share` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent (its typed list, get, update, revoke beside them) |
@@ -275,7 +275,7 @@ pointman permissions remove allow 'Bash(gh pr merge:*)'
 - **`add`** posts a card in the thread for a person to approve, then waits (up to `--wait`, 600 s) until the
   rule is in. Asking without waiting is the API's `pointman permissions create <rule> --why … --thread N`.
 - Either way, a rule goes in only when a person approves it in the app, signed by a device this
-  machine trusts. Agents ask with the `request_permission` tool.
+  machine trusts. Agents ask with the `create_permission` tool.
 - **`remove`** takes a rule out of `allow`, `autoMode.allow` or `autoMode.environment`.
 - A machine's rules, by list, are the API's `pointman permission-rules list --machine M`: its node reads them.
 
@@ -620,12 +620,12 @@ pointman post '#scene' 'Grade exported' --reply-to 812 --task PFE-12   # about a
 pointman post '#general' 'Nightly: all green' --blocks nightly.json    # stats, a table… under the text
 ```
 
-`--blocks` takes a JSON file of blocks drawn under the text, as post_message's `blocks`: a list of them, or a pane's
+`--blocks` takes a JSON file of blocks drawn under the text, as the API's `NewPost.blocks`: a list of them, or a pane's
 `{"blocks": [...]}` ([panes.md](panes.md#blocks-version-2), "In posts"). Core checks them and refuses the post saying
 where one's wrong (`blocks[1].value: …`); the text stays, as their summary.
 
-`--task` says which project item the post is about (a ref, or an id like `item_412`), as post_message's
-`task_id` does: the post shows on the task ([projects.md](projects.md#posts-about-items)). One that isn't in
+`--task` says which project item the post is about (a ref, or an id like `item_412`), as create_post's
+`task` does: the post shows on the task ([projects.md](projects.md#posts-about-items)). One that isn't in
 the workspace is refused, and nothing is posted.
 
 It posts as this machine, which wakes nobody, so a script's post never starts an agent. To post
@@ -700,7 +700,7 @@ pointman push automation/out/cut.mp4 --by editor        # stored, not posted
 - `--thread` posts each file in that thread. `--channel` with `--title` starts a thread (or a DM, with
   `'@james'`) with the first file, and the rest follow it. With neither, files are only stored.
 - **`--as-is`** publishes the file exactly as it is, with no proxy, poster or thumbnail, so another
-  machine can fetch the full-quality original (`get_asset` gives its link). Not with `--watch`.
+  machine can fetch the full-quality original (`get_file` gives its link). Not with `--watch`.
 - **`--watch`** keeps a folder or file published into the thread: whenever something in it changes, the
   node publishes it. `--existing` also posts what's there now. `pointman push --watching` lists what's
   watched, and `pointman push --unwatch ID` stops one.
@@ -881,8 +881,8 @@ pointman secrets share KEY --thread 812                   # its chip in thread 8
   if KEY is in the vault and you may use it. The apps draw it as the hidden chip: a tap reveals it, with Copy. The
   value never comes here or to core.
 - These act as you, and agents can't run them without asking. An agent asks for a secret with
-  `request_secret`, or stores one it has with `store_secret`.
-- **An agent's `/secrets add NAME <value>`** (its post_message's first line) is taken out on its machine: the
+  `ask_secret`, or stores one it has with `store_secret`.
+- **An agent's `/secrets add NAME <value>`** (its post's first line) is taken out on its machine: the
   node writes the value to a private file under `~/.cache/pointman/secret-posts`, the agent's own `store_secret`
   has this machine read and seal it, the file goes, and the post goes on with `pointman://secret/NAME` in the
   value's place. A NAME that's a variable's name is stored as one (`NAME=value`, as `add` stores it), any other as

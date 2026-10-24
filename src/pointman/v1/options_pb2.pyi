@@ -56,3 +56,5 @@ ID_PREFIX_FIELD_NUMBER: _ClassVar[int]
 id_prefix: _descriptor.FieldDescriptor
 CALLERS_FIELD_NUMBER: _ClassVar[int]
 callers: _descriptor.FieldDescriptor
+ALWAYS_LOAD_FIELD_NUMBER: _ClassVar[int]
+always_load: _descriptor.FieldDescriptor

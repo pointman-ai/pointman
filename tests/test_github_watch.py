@@ -6,6 +6,7 @@ test_github_app."""
 from messageboard.server import db, github_app, github_watch
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import REPO, connect, fake, made, signed  # noqa: F401  (fixtures)
+from tests.test_typed_mcp import line
 from tests.test_v1 import text_of
 
 PR_URL = "https://github.com/pointman-ai/message-board/pull/42"
@@ -102,9 +103,10 @@ def test_an_agent_watches_with_a_number_and_hears_what_failed(made):
     assert c.post("/v1/workspaces/ws_1/github/follows", headers=made["james"], json={"follow": {   # CreateGithubFollow
         "repo": "pointman-ai/message-board", "channel": {"value": f"ch_{ch}"}}}).status_code == 201
     fake.checks = RUNNING
-    tid = int(thr.removeprefix("thr_"))
-    text, err = call(c, scene, "post_message", thread_id=tid, text="/github watch #42")
-    assert not err and text.startswith("Watching [") and "wakes you" in text
+    text, err = call(c, scene, "create_github_watch", thread=thr, pr="#42")
+    assert not err and line(text, "number") == "42" and line(text, "repo") == "pointman-ai/message-board", text
+    note = board_rows(made, f"SELECT body FROM messages WHERE id = {int(line(text, 'post').removeprefix('post_'))}")
+    assert note[0]["body"].startswith(f"👀 Watching CI on {PR_URL} at `") and "with an @mention" in note[0]["body"]
 
     fake.checks = FAILED
     board_rows(made, "UPDATE github_watches SET due_at = 0")
@@ -212,7 +214,7 @@ def test_github_is_asked_outside_the_posting_transaction(made, monkeypatch):
     monkeypatch.setattr(github_app, "call", call)
     fake.checks = RUNNING
     assert watch(made, thr, PR_URL).status_code == 201                                        # the apps (/next)
-    text, err = call_tool(made, thr, "/github watch pointman-ai/message-board#42")             # agents (MCP)
+    text, err = call_tool(made, thr, "pointman-ai/message-board#42")                           # agents (MCP)
     assert not err, text
     tid = int(thr.removeprefix("thr_"))
     old_api = c.post(f"/api/threads/{tid}/posts", json={"body": "/github watch " + PR_URL},     # the old /api
@@ -221,5 +223,5 @@ def test_github_is_asked_outside_the_posting_transaction(made, monkeypatch):
     assert asked and all(n == 0 for _, n in asked), asked
 
 
-def call_tool(made, thr, text):
-    return call(made["client"], made["env"]["scene"], "post_message", thread_id=int(thr.removeprefix("thr_")), text=text)
+def call_tool(made, thr, pr):
+    return call(made["client"], made["env"]["scene"], "create_github_watch", thread=thr, pr=pr)

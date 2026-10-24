@@ -5,6 +5,7 @@ run queued when it's on and matches."""
 import hashlib
 import hmac
 import json
+import textwrap
 import time
 
 import pytest
@@ -257,25 +258,32 @@ def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
 
 def test_agents_use_workflows_through_mcp(env):
     from tests.test_board import call
+    from tests.test_typed_mcp import line
 
     c, scene = env["c"], env["scene"]
-    text, err = call(c, scene, "save_workflow", name="canary", text=CANARY)
-    assert not err and text == "Saved canary, revision 1: a draft, off until a person saves it on.", text
-    text, err = call(c, scene, "read_workflow", name="canary")
-    assert text.startswith("# canary · revision 1 · off\n\nname = \"Canary fired\"")
-    # read back whole, its first line and all: the line isn't kept
-    again, err = call(c, scene, "save_workflow", name="canary", text=text.replace("Canary fired", "Canary!"), revision=1)
-    assert not err and "revision 2" in again
-    assert not call(c, scene, "read_workflow", name="canary")[0].split("\n", 1)[1].lstrip().startswith("#")
-    text, err = call(c, scene, "save_workflow", name="bad", text='name = "x"\n[trigger]\nkind = "email"\n')
+    text, err = call(c, scene, "save_workflow", workflow="canary", text=CANARY)
+    assert not err and (line(text, "revision"), line(text, "draft")) == ("1", "true") and " on: " not in text, text
+    text, err = call(c, scene, "get_workflow", workflow="canary")
+    assert line(text, "revision") == "1" and " on: " not in text, text
+    assert textwrap.indent(CANARY.strip(), "    ") in text, text                 # the file, as it was saved
+    # read back and saved again, at the revision read
+    again, err = call(c, scene, "save_workflow", workflow="canary", text=CANARY.replace("Canary fired", "Canary!"),
+                      revision=1)
+    assert not err and line(again, "revision") == "2", again
+    assert '\n    name = "Canary!"\n' in call(c, scene, "get_workflow", workflow="canary")[0]
+    text, err = call(c, scene, "save_workflow", workflow="bad", text='name = "x"\n[trigger]\nkind = "email"\n')
     assert err and "- trigger.kind: one of webhook, canary, schedule, event" in text
     text, _ = call(c, scene, "list_workflows")
-    assert text == "- canary (Canary!): off, canary trigger, revision 2"
-    text, _ = call(c, scene, "test_workflow", name="canary")
-    assert "1. say (post): post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7" in text
-    # an agent drafts one and asks a person to switch it on, in one call
-    text, err = call(c, scene, "save_workflow", name="canary2", text=CANARY, ask="james")
-    assert not err and "a draft, off until a person saves it on. Asked @james to switch it on (post" in text, text
+    assert text == "id: flow_1\nname: canary\ntitle: Canary!\ntrigger: canary\nrevision: 2\n" \
+                   f"updated_at: {line(text, 'updated_at')}", text           # off: no on
+    text, _ = call(c, scene, "test_workflow", workflow="canary")
+    assert "- step: say\n    kind: post\n    would: post in #security › Canary: Decoy aws keys on mac-m4 used from " \
+           "203.0.113.7\n" in text, text
+    # an agent drafts one and asks a person to switch it on
+    text, err = call(c, scene, "save_workflow", workflow="canary2", text=CANARY)
+    assert not err and line(text, "draft") == "true", text
+    text, err = call(c, scene, "propose_workflow", workflow="canary2", person="james")
+    assert not err and line(text, "post").startswith("post_") and line(text, "person").startswith("@james"), text
 
 
 def test_an_agent_makes_only_a_workflows_first_secret(env):

@@ -129,9 +129,9 @@ POST /v1/workspaces/{ws}/terminals
   workspace's jobs, and nobody can ask for one as a job (`terminal.` and `session.` kinds are core's).
 - **Only the node that should have them** gets these jobs: one on the stream whose token is bound to the
   request's machine and whose workspace is the request's. `/api/requests/claim` never hands them out,
-  `GET /api/requests` and MCP's `request_status` don't show them, and only the node that took one can
+  `GET /api/requests` and MCP's `get_job` don't show them, and only the node that took one can
   change it (`PATCH /api/requests/{id}`). No extension may be called `terminal` or `session`, and
-  `run_on_machine` refuses those kinds.
+  `create_job` refuses those kinds.
 
 **Frames** go on the stream ([stream.md](stream.md#terminals-on-the-stream)). App and node send the
 same shape:

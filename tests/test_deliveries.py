@@ -164,8 +164,9 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     r = c.get("/v1/workspaces/ws_1/status", headers=james)
     assert r.status_code == 200, r.text
     assert int(r.json()["workspaceStatus"]["counts"].get("bytesStored", 0)) == 0       # (proto3 leaves a 0 out)
-    text, err = call(c, core["scene"], "get_asset", asset_id=landed["asset_id"])
-    assert not err and f"file: not on the board, delivered node to node: it's on mac-m4:{LANDED}, studio:{SENT}" in text
+    text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
+    assert not err and ("      held_on:\n        - machine: mac-m4\n          path: " + LANDED + "\n"
+                        "        - machine: studio\n          path: " + SENT + "\n") in text, text
 
 
 def test_the_offers_key_is_only_for_its_jobs_own_node(core):

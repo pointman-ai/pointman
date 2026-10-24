@@ -44,6 +44,10 @@ def parse(text: str) -> tuple[str, str | None, list[str]] | None:
         raise board.BoardError(NOT_A_POST)
     if action == "share" and (len(parts) == 3 or (len(parts) == 4 and parts[3] == POINTER + parts[2])):
         return "share", parts[2], []
+    if action in ("allow", "disallow"):
+        raise board.BoardError(f"/secrets {action} is `/secrets update <name> --access-"
+                               f"{'add' if action == 'allow' else 'remove'} @who` now, a person's (whoever stored it, "
+                               "or an owner or admin); an agent asks for a secret with ask_secret")
     raise board.BoardError(f"usage: {USAGE}")
 
 

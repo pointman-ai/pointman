@@ -294,7 +294,9 @@ impl Items<'_> {
             (Items::Table(d), K::Row(r)) => {
                 let cells = r.cells.as_option().cloned().unwrap_or_default();
                 if let Some(i) = d.row_ids.iter().position(|x| *x == r.id) {
-                    d.rows[i] = cells;
+                    // more ids than rows: the id names no row
+                    let Some(row) = d.rows.get_mut(i) else { return Err("a table whose rows have no ids".into()) };
+                    *row = cells;
                 } else {
                     if d.row_ids.len() != d.rows.len() {
                         return Err("a table whose rows have no ids".into());

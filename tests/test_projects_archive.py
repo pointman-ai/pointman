@@ -11,6 +11,7 @@ from messageboard.server import projects as pj
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_events import cursor, since
+from tests.test_typed_mcp import line
 from tests.test_typed_projects import member, ok
 
 BASE = "/v1/workspaces/ws_1"
@@ -85,9 +86,9 @@ def test_a_board_is_archived_restored_and_archived_again(env):  # noqa: F811
     assert tasks(c, james, member="@james") == ["PFE-1", "PFE-2"]
     assert tasks(c, james, query="archive") == ["PFE-1"] and tasks(c, james, query="MB-1") == [] and \
         tasks(c, james, query="1") == ["PFE-1"]
-    text, err = call(c, env["scene"], "find_items", query="archive")
+    text, err = call(c, env["scene"], "list_tasks", query="archive")
     assert not err and "PFE-1" in text and "MB-1" not in text
-    text, err = call(c, env["scene"], "search", query="archive", find="tasks")
+    text, err = call(c, env["scene"], "search_threads", query="archive", kinds=["item"])
     assert not err and "PFE-1" in text and "MB-1" not in text
     reply = ok(c.post(f"{BASE}/commands/tasks:run", headers=james, json={"args": "list --query archive"}))["reply"]
     assert "PFE-1" in reply and "MB-1" not in reply
@@ -168,17 +169,18 @@ def test_the_slash_command_and_the_tool_archive_and_restore(env):  # noqa: F811
     assert run(james, "/projects archive").status_code == 400
     assert run(env["editor"], "/projects archive MB").status_code == 403
 
-    text, err = call(c, scene, "update_item", ref="MB", changes={"archived": True})
-    assert not err and text.startswith("MB · ") and " · archived 20" in text
+    text, err = call(c, scene, "archive_project", project="MB")
+    assert not err and line(text, "key") == "MB" and line(text, "archived_at").startswith("20"), text
     assert listed(c, james) == []
-    text, err = call(c, scene, "read_project", key="MB")
-    assert not err and " · archived 20" in text.split("\n", 1)[0]
-    text, err = call(c, env["editor"], "update_item", ref="MB", changes={"archived": False})
+    text, err = call(c, scene, "get_project", project="MB")
+    assert not err and line(text, "archived_at").startswith("20"), text
+    assert not call(c, scene, "get_project_file", project="MB")[1]    # still read by its key
+    text, err = call(c, env["editor"], "restore_project", project="MB")
     assert err and "an agent can restore only a project it owns" in text
-    text, err = call(c, scene, "update_item", ref="MB", changes={"archived": "yes"})
-    assert err and "archived: true archives a project" in text
-    text, err = call(c, scene, "update_item", ref="MB", changes={"archived": False, "goal": "Ship it"})
-    assert not err and "archived" not in text
+    text, err = call(c, scene, "restore_project", project="MB")
+    assert not err and "archived_at" not in text, text
+    text, err = call(c, scene, "update_project", project="MB", goal="Ship it")
+    assert not err and line(text, "goal") == "Ship it"
     assert ok(c.get(f"{BASE}/projects/MB", headers=james))["project"]["goal"] == "Ship it"
 
 

@@ -43,6 +43,10 @@ def visible(c: sqlite3.Connection, w: Workspace, p, channel_id: int) -> sqlite3.
                        AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                     (channel_id, w.id, p.member_id)).fetchone()
     if row is None:
+        gone = c.execute("SELECT name FROM channels WHERE id = ? AND workspace_id = ? AND kind = 'channel' "
+                         "AND deleted_at IS NOT NULL", (channel_id, w.id)).fetchone()
+        if gone is not None:
+            raise ApiError(404, "not_found", f"#{gone['name']} was deleted")
         raise not_found("channel")
     return row
 

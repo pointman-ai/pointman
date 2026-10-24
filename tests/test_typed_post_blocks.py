@@ -343,7 +343,7 @@ def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):
 
 def test_a_command_with_other_blocks_is_refused(env):  # noqa: F811
     """A post whose words are a /command runs as those words alone, so blocks beside it would be lost: refused, as
-    post_message refused them (typesmcp, thread 20439 [20640])."""
+    the board's posting tool refused them before the switch (typesmcp, thread 20439 [20640])."""
     c, james = env["client"], env["james"]
     thr = thread(c, james)
     r = create(c, james, thr, words("/pin https://example.com"), TABLE, status=422)

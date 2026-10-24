@@ -5,6 +5,7 @@ in standard JSON, with the summaries of what it links, and refused to callers an
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
+from tests.test_typed_mcp import line
 from tests.test_v1 import png, upload
 
 NEXT = "/v1/workspaces/ws_1"
@@ -224,10 +225,10 @@ def test_decisions(env):  # noqa: F811
     tid = new_thread(c, james, "Decide", "Which model?")["id"]["value"]
 
     def ask() -> str:
-        text, err = call(c, scene, "post_message", thread_id=int(tid.split("_")[1]), text="@james Which model?",
-                         options=["SDXL", "FLUX"], pick=2)
+        text, err = call(c, scene, "create_post", thread=tid,
+                         blocks=["@james Which model?", {"ask": {"choice": {"options": ["SDXL", "FLUX"], "pick": 2}}}])
         assert not err, text
-        return "post_" + text.split("[")[1].split("]")[0]
+        return line(text, "id")
 
     first = ask()
     r = ok(c.post(f"{NEXT}/decisions/{first}:answer", headers=james, json={"choice": 2}))

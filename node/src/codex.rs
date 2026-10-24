@@ -407,7 +407,7 @@ mod tests {
             [Event::ToolUse { activity: Some("ls".into()) }]
         );
         assert_eq!(
-            e(r#"{"type":"item.started","item":{"type":"mcp_tool_call","server":"pointman","tool":"react"}}"#),
+            e(r#"{"type":"item.started","item":{"type":"mcp_tool_call","server":"pointman","tool":"create_reaction"}}"#),
             [Event::ToolUse { activity: Some("Reacting to a post".into()) }]
         );
         let long = format!(

@@ -29,7 +29,9 @@ import "pointman/v1/projects.proto";
 
 service PostService {
   // Post in a thread: the answer first, then the blocks.
-  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse);
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
+    option (pointman.v1.always_load) = true;
+  }
 
   // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
   // what they link and what's around them.
@@ -41,6 +43,7 @@ service PostService {
 
   // One post, with what it links and what's around it.
   rpc GetPost(GetPostRequest) returns (GetPostResponse) {
+    option (pointman.v1.always_load) = true;
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
@@ -73,7 +76,9 @@ service PostService {
 // Reactions: one emoji at a time, yours.
 service ReactionService {
   // Add your reaction to a post. Adding it twice is the same as once.
-  rpc CreateReaction(CreateReactionRequest) returns (CreateReactionResponse);
+  rpc CreateReaction(CreateReactionRequest) returns (CreateReactionResponse) {
+    option (pointman.v1.always_load) = true;
+  }
   // Take your reaction off a post.
   rpc DeleteReaction(DeleteReactionRequest) returns (DeleteReactionResponse);
 }
@@ -125,9 +130,18 @@ message CreatePostRequest {
   WorkspaceId workspace = 1;
   // The thread.
   ThreadId thread = 2 [(buf.validate.field).required = true];
-  // What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a
-  // person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the
-  // words saying why. Their answer comes as a reply that mentions you.
+  // What it says, in order, at least one block: its words first, as a string (a text block), then any others as
+  // JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type":
+  // "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids":
+  // ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows":
+  // [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type":
+  // "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding":
+  // {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}},
+  // "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title":
+  // "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified",
+  // "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask":
+  // {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions,
+  // the words saying why. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
   optional PostId reply_to = 4;

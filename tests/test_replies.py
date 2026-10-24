@@ -1,12 +1,13 @@
 """Replies and side threads, phase 1 (docs/dev/replies.md; James, #board-eng thread 649 [13026]): where a post can
-go, side threads one level deep and their counts, following them, the inbox's five rules, waking, agents' answers
-by default, read_thread's output, the events, and an agent's panes beside the thread."""
+go, side threads one level deep and their counts, following them, the inbox's five rules, waking, where agents'
+answers go, get_thread's and list_posts' output, the events, and an agent's panes beside the thread."""
 
 from messageboard.server import board, db, pane_agents, wake_prompts
 from tests.fake_waker import on_node
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_events import cursor, since
+from tests.test_typed_mcp import line
 
 W = "/v1/workspaces/ws_1"
 
@@ -105,12 +106,12 @@ def test_where_a_post_can_go(env):
     assert [(x["id"], x["preview"]) for x in made["linked"]["posts"]] == [(q["id"], "warmer?")]   # its quote
     b = say(c, scene, t["id"], "how warm?", reply_to=a["id"], side=True)      # a reply in it stays in it
     assert b["sideOf"] == q["id"] and b["replyTo"] == a["id"]
-    assert "replyTo" not in say(c, scene, t["id"], "3200K", side_of=q["id"])   # side_of alone answers nothing
+    assert "replyTo" not in say(c, scene, t["id"], "3200K", side_of=plain(q["id"]))   # side_of alone answers nothing
 
-    assert "one level deep" in refused(c, james, t["id"], side_of=a["id"])            # a side post's side thread
+    assert "one level deep" in refused(c, james, t["id"], side_of=plain(a["id"]))            # a side post's side thread
     other = start(c, james, "Other")
     assert "isn't in this thread" in refused(c, james, other["id"], reply_to=q["id"])  # another thread's post
-    assert "isn't in this thread" in refused(c, james, other["id"], side_of=q["id"])
+    assert "isn't in this thread" in refused(c, james, other["id"], side_of=plain(q["id"]))
     assert "also_in_thread" in refused(c, james, t["id"], also_in_thread=True)          # not in a side thread
     assert "reply_to" in refused(c, james, t["id"], side=True)                         # side, but whose?
     q2 = say(c, scene, t["id"], "or cooler?")
@@ -197,7 +198,7 @@ def test_following_side_threads(env):
     # done: off the unread ones (and read), until something new comes
     assert ok(c.post(f"{W}/follows:complete", json={"post": q["id"]}, headers=scene)) == {}
     assert [unread_done(f) for f in follows(scene)] == [(0, True)] and follows(scene, unread="true") == []
-    say(c, james, t["id"], "warmer still", side_of=q["id"])
+    say(c, james, t["id"], "warmer still", side_of=plain(q["id"]))
     assert [unread_done(f) for f in follows(scene, unread="true")] == [(1, False)]
 
     # by hand: one with no side thread yet, then gone; never a side post's
@@ -212,9 +213,9 @@ def test_following_side_threads(env):
     assert c.post(f"{W}/follows:complete", json={"post": q2["id"]}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
     ok(c.delete(f"{W}/follows/{q['id']['value']}", headers=editor))
-    say(c, editor, t["id"], "on it", side_of=q["id"])
+    say(c, editor, t["id"], "on it", side_of=plain(q["id"]))
     assert [f["reason"] for f in follows(editor)] == ["REASON_REPLIED"]
-    say(c, scene, t["id"], "thanks", side_of=q["id"])
+    say(c, scene, t["id"], "thanks", side_of=plain(q["id"]))
     assert [f["reason"] for f in follows(scene)] == ["REASON_STARTED"]
 
 
@@ -229,17 +230,17 @@ def test_the_inbox_shows_whats_for_you(env):
     mention = say(c, scene, t["id"], "@james look")
     q = say(c, james, t["id"], "warmer?")
     say(c, scene, t["id"], "yes", reply_to=q["id"], side=True)                  # a reply to his: `reply`
-    side = say(c, scene, t["id"], "and more", side_of=q["id"])                  # in his side thread: `side`
+    side = say(c, scene, t["id"], "and more", side_of=plain(q["id"]))                  # in his side thread: `side`
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene))["channel"]
     dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
-    text, err = call(c, scene, "post_message", text="please approve the deploy", thread_id=n(first(t)),
+    text, err = call(c, scene, "create_post", thread=plain(t["id"]), blocks=["please approve the deploy"],
                      needs=["james"])
     assert not err, text
-    needed = text.split("[")[1].split("]")[0]
+    needed = line(text, "id")
     got = inbox(c, james)
     assert got == [("WHY_REPLY", reply["id"]["value"]), ("WHY_MENTION", mention["id"]["value"]),
                    ("WHY_REPLY", got[2][1]), ("WHY_SIDE", side["id"]["value"]), ("WHY_DM", first(dm_thread)),
-                   ("WHY_NEEDS", f"post_{needed}")]
+                   ("WHY_NEEDS", needed)]
     assert plain_post["id"]["value"] not in {p for _, p in got}
     page = ok(c.get(f"{W}/inbox", headers=james))
     assert page["unread"] == 6 and all(i["unread"] for i in page["items"])
@@ -266,9 +267,9 @@ def test_waking_follows_the_rules(env):
     assert why("scene", person) == "thread" and why("helper", person) == "thread" and why("editor", person) is None
     r = say(c, editor, t["id"], "agent's answer", reply_to=q["id"], side=True)   # an agent's reply to scene's post
     assert why("scene", r) == "reply" and why("helper", r) is None              # not a follower: not for helper
-    s = say(c, james, t["id"], "in the side thread", side_of=q["id"])
+    s = say(c, james, t["id"], "in the side thread", side_of=plain(q["id"]))
     assert why("scene", s) == "side" and why("editor", s) == "side" and why("helper", s) is None
-    s2 = say(c, editor, t["id"], "an agent's side post", side_of=q["id"])        # agents' side posts wake followers
+    s2 = say(c, editor, t["id"], "an agent's side post", side_of=plain(q["id"]))        # agents' side posts wake followers
     assert why("scene", s2) == "side"
     pending = board.pending_wakes(conn)
     woke = {i["id"] for i in pending["scene"] if not i.get("skip")}
@@ -280,76 +281,92 @@ def test_waking_follows_the_rules(env):
     assert item["side_of"] == n(q["id"]) and [m["id"] for m in item["context"]] == [n(q["id"]), n(r["id"])]
     prompt = wake_prompts.prompt_v4("scene", [item])
     assert f"side thread of [{n(q['id'])}]" in prompt and "side thread so far:" in prompt
-    assert f"post_message(thread_id={n(first(t))}, reply_to_post={n(s['id'])}, text=...)" in prompt
+    assert f"create_post(thread={n(first(t))}, reply_to={n(s['id'])}, side=true, blocks=[\"…\"])" in prompt
     assert f"side thread of [{n(q['id'])}]" in wake_prompts.resident_prompt([item])
     conn.close()
 
 
-def test_agents_answer_where_they_were_woken(env):
-    """Woken by a post in a side thread, or by a reply to its post, an agent's post_message goes there by default,
-    replying to it, unless it says otherwise (docs/dev/replies.md, "Waking agents")."""
+def test_agents_say_where_their_answer_goes(env):
+    """Woken by a reply in a side thread, an agent answers there by saying so, reply_to and side (the wake line gives
+    both); a post that doesn't say goes in the main stream, whatever woke it: no default that depends on who's
+    calling (TYPES-12, typesmcp [20616])."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    tid = n(first(t))
     q = say(c, scene, t["id"], "warmer?")
-    a = say(c, james, t["id"], "yes, warmer", reply_to=q["id"], side=True)
-    text, _ = call(c, scene, "check_inbox")
-    assert "replied to your post" in text and f"in [{n(q['id'])}]'s side thread" in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="on it")
-    assert not err and f"in [{n(q['id'])}]'s side thread, replying to [{n(a['id'])}]" in text, text
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="and in the thread", side=False)
-    assert f", replying to [{n(a['id'])}]." in text and "side thread" not in text            # quoted in the thread
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="also here", also_in_thread=True)
-    assert "(also in the thread)" in text
-    # a reply to a post in a side thread stays in it; reply_to_post alone finds the thread
-    text, _ = call(c, scene, "post_message", reply_to_post=n(a["id"]), text="answering a")
-    assert f"in [{n(q['id'])}]'s side thread, replying to [{n(a['id'])}]" in text
+    a = say(c, james, t["id"], "yes, warmer", reply_to=plain(q["id"]), side=True)
+    text, _ = call(c, scene, "take_inbox")
+    assert line(text, "why") == "reply" and line(text, "side_of") == plain(q["id"]) and line(text, "id") == plain(a["id"])
 
-    # a person's main-stream post next: the default goes back to the thread
-    say(c, james, t["id"], "another thing, in the thread")
-    text, _ = call(c, scene, "check_inbox")
-    assert "a person's post in your thread" in text
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="plain")
-    assert "side thread" not in text and "replying to" not in text
+    def post(**where) -> str:
+        text, err = call(c, scene, "create_post", thread=plain(t["id"]), blocks=["on it"], **where)
+        assert not err, text
+        return text
+
+    text = post(reply_to=plain(a["id"]), side=True)                                        # in a's side thread: q's
+    assert line(text, "side_of") == plain(q["id"]) and line(text, "reply_to") == plain(a["id"])
+    text = post(reply_to=plain(a["id"]))                                                    # quoted in the thread
+    assert line(text, "reply_to") == plain(a["id"]) and "side_of" not in text
+    text = post(reply_to=plain(a["id"]), side=True, also_in_thread=True)
+    assert line(text, "side_of") == plain(q["id"]) and line(text, "also_in_thread") == "true"
+    text = post()                                                                    # woken there, said nothing
+    assert "side_of" not in text and "reply_to" not in text
+
     # a reply to its main-stream post: the answer quotes it, in the thread
     mine = say(c, scene, t["id"], "the render's done")
-    back = say(c, james, t["id"], "thanks, one more", reply_to=mine["id"])
-    call(c, scene, "check_inbox")
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="sure")
-    assert f", replying to [{n(back['id'])}]." in text and "side thread" not in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="x", side=True, reply_to_post=n(first(t)) + 10_000)
-    assert err
-    # reply_to was thread_id's old name: a session that still passes it (the tools drop unknown arguments) is told
-    # to say where, rather than its post going somewhere else (loupe, 649 [13249])
-    text, err = call(c, scene, "post_message", reply_to=tid, text="stale")
-    assert err and "thread_id=" in text, text
-    text, err = call(c, scene, "share_file", path="scene/x.png", reply_to=tid)
+    back = say(c, james, t["id"], "thanks, one more", reply_to=plain(mine["id"]))
+    call(c, scene, "take_inbox")
+    text = post(reply_to=plain(back["id"]))
+    assert line(text, "reply_to") == plain(back["id"]) and "side_of" not in text
+    text, err = call(c, scene, "create_post", thread=plain(t["id"]), blocks=["x"], side=True,
+                     reply_to=n(first(t)) + 10_000)
+    assert err, text
+    # reply_to without the thread: refused, rather than its post going somewhere else (loupe, 649 [13249])
+    text, err = call(c, scene, "create_post", reply_to=plain(a["id"]), blocks=["stale"])
+    assert err and "thread" in text, text
+    text, err = call(c, scene, "share_file", path="scene/x.png", reply_to=n(first(t)))
     assert err and "thread_id" in text, text
 
 
-def test_read_thread_and_get_message(env):
-    """read_thread is the main stream, each post with its quote, a root saying how many replies its side thread has;
-    read_thread(side_of=) is that side thread; get_message shows reply_to and side_of."""
+def posts_in(text: str) -> dict[str, dict[str, str]]:
+    """A tool's posts by id, each its `field: value` lines (reply_to, side_of) and its words."""
+    out = {}
+    for chunk in text.split("- id: ")[1:]:
+        pid, _, rest = chunk.partition("\n")
+        fields = dict(ln.strip().split(": ", 1) for ln in rest.splitlines()
+                      if ": " in ln and ln.strip().split(": ", 1)[0] in ("reply_to", "side_of"))
+        fields["words"] = " ".join(ln.split("] ", 1)[1] for ln in rest.splitlines() if ln.strip().startswith("- [block_"))
+        out[pid] = fields
+    return out
+
+
+def test_get_thread_list_posts_and_get_post(env):
+    """get_thread is the main stream, each post saying what it replies to, a root's activity saying how many replies
+    its side thread has and who wrote them; list_posts(side_of=) is that side thread; get_post shows reply_to and
+    side_of."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    tid = n(first(t))
     q = say(c, scene, t["id"], "warmer?")
-    a = say(c, james, t["id"], "yes, warmer", reply_to=q["id"], side=True)
-    say(c, scene, t["id"], "how warm?", reply_to=a["id"], side=True)
+    a = say(c, james, t["id"], "yes, warmer", reply_to=plain(q["id"]), side=True)
+    b = say(c, scene, t["id"], "how warm?", reply_to=plain(a["id"]), side=True)
     m = say(c, james, t["id"], "quoting the root", reply_to=first(t))
-    text, err = call(c, scene, "read_thread", thread_id=tid)
-    assert not err
-    assert "↳ 2 replies in its side thread, last " in text and "(@scene, @james)" in text      # (scene's read it all)
-    assert f"read_thread({tid}, side_of={n(q['id'])})" in text
-    assert "how warm?" not in text and "yes, warmer" not in text               # (side posts stay in their side thread)
-    assert f"[{n(m['id'])}]" in text and f"↪ replying to [{tid}] @james: “Too blue?”" in text
-    text, err = call(c, scene, "read_thread", thread_id=tid, side_of=n(q["id"]))
-    assert not err and f"› side thread of [{n(q['id'])}] (2 replies" in text
-    assert "warmer?" in text and "yes, warmer" in text and "how warm?" in text and "quoting the root" not in text
-    assert f"↪ replying to [{n(a['id'])}] @james: “yes, warmer”" in text
-    assert call(c, scene, "read_thread", thread_id=tid, side_of=n(a["id"]))[1]           # a side post: refused
-    text, _ = call(c, scene, "get_message", message_id=n(a["id"]))
-    assert f"(in [{n(q['id'])}]'s side thread)" in text and f"↪ replying to [{n(q['id'])}] @scene: “warmer?”" in text
+    text, err = call(c, scene, "get_thread", thread=plain(t["id"]), include_posts=True)
+    assert not err, text
+    side = text.split(f"- post: {plain(q['id'])}\n")[1].split("\n  - post: ")[0]
+    assert "    count: 2\n" in side and "people: @scene (mem_" in side and ", @james (mem_" in side   # latest first
+    assert "unread" not in side                                         # none: scene's read it all (0 is left out)
+    main = posts_in(text)
+    assert list(main) == [first(t), plain(q["id"]), plain(m["id"])]          # (side posts stay in their side thread)
+    assert main[plain(m["id"])] == {"reply_to": first(t), "words": "quoting the root"}
+    text, err = call(c, scene, "list_posts", thread=plain(t["id"]), side_of=plain(q["id"]))
+    assert not err, text
+    inside = posts_in(text)
+    assert list(inside) == [plain(q["id"]), plain(a["id"]), plain(b["id"])] and "quoting the root" not in text
+                                                                        # (the root first)
+    assert inside[plain(b["id"])] == {"reply_to": plain(a["id"]), "side_of": plain(q["id"]),
+                                      "words": "how warm?"}
+    assert call(c, scene, "list_posts", thread=plain(t["id"]), side_of=plain(a["id"]))[1]   # a side post: refused
+    text, _ = call(c, scene, "get_post", post=n(a["id"]))
+    assert line(text, "side_of") == plain(q["id"]) and line(text, "reply_to") == plain(q["id"])
 
 
 def test_events_for_replies(env):
@@ -388,22 +405,3 @@ def test_an_agents_pane_goes_beside_the_thread_not_its_side_thread():
     assert pane_agents._thread_place(layout, "thr_7") == (0, 0, "1")
     layout = {"windows": [{"tabs": [{"root": side}]}]}
     assert pane_agents._thread_place(layout, "thr_7") is None
-
-
-def test_a_sessions_channel_says_where_its_answers_go(env):
-    """A post a session's channel read into the conversation (channel_note's `read`) decides where the agent's
-    answer goes, as a wake does (MB-412's offers: the post is the agent's once Claude Code has read it)."""
-    from messageboard.server import replies
-
-    c, data, james, scene = env["client"], env["data"], env["james"], env["scene"]
-    t = start(c, james)
-    q = say(c, scene, t["id"], "warmer?")
-    a = say(c, james, t["id"], "yes, warmer", reply_to=q["id"], side=True)
-    conn = db.connect(data / "board.db")
-    me = member_id(data, "scene")
-    _, items = board.channel_take(conn, me, n(q["id"]), "S1")
-    assert [i["id"] for i in items] == [n(a["id"])] and items[0]["side_of"] == n(q["id"])
-    assert replies.answer_default(conn, me, n(first(t))) == (None, None)            # offered isn't read
-    board.channel_note(conn, me, got=[], read=[n(a["id"])], back=[])
-    assert replies.answer_default(conn, me, n(first(t))) == (n(a["id"]), n(q["id"]))
-    conn.close()

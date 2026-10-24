@@ -162,7 +162,14 @@ class FileVersion(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., caption: _Optional[str] = ..., notes: _Optional[int] = ..., page_url: _Optional[str] = ..., link: _Optional[_Union[FileVersion.Link, _Mapping]] = ..., timeline: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., meta: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class Rendition(_message.Message):
-    __slots__ = ("role", "mime", "size", "sha256", "url", "width", "height", "name", "duration", "stream_url")
+    __slots__ = ("role", "mime", "size", "sha256", "url", "width", "height", "name", "duration", "stream_url", "held_on")
+    class Held(_message.Message):
+        __slots__ = ("machine", "path")
+        MACHINE_FIELD_NUMBER: _ClassVar[int]
+        PATH_FIELD_NUMBER: _ClassVar[int]
+        machine: _ids_pb2.MachineId
+        path: str
+        def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., path: _Optional[str] = ...) -> None: ...
     ROLE_FIELD_NUMBER: _ClassVar[int]
     MIME_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
@@ -173,6 +180,7 @@ class Rendition(_message.Message):
     NAME_FIELD_NUMBER: _ClassVar[int]
     DURATION_FIELD_NUMBER: _ClassVar[int]
     STREAM_URL_FIELD_NUMBER: _ClassVar[int]
+    HELD_ON_FIELD_NUMBER: _ClassVar[int]
     role: str
     mime: str
     size: int
@@ -183,7 +191,8 @@ class Rendition(_message.Message):
     name: str
     duration: _duration_pb2.Duration
     stream_url: str
-    def __init__(self, role: _Optional[str] = ..., mime: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., url: _Optional[str] = ..., width: _Optional[int] = ..., height: _Optional[int] = ..., name: _Optional[str] = ..., duration: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., stream_url: _Optional[str] = ...) -> None: ...
+    held_on: _containers.RepeatedCompositeFieldContainer[Rendition.Held]
+    def __init__(self, role: _Optional[str] = ..., mime: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., url: _Optional[str] = ..., width: _Optional[int] = ..., height: _Optional[int] = ..., name: _Optional[str] = ..., duration: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., stream_url: _Optional[str] = ..., held_on: _Optional[_Iterable[_Union[Rendition.Held, _Mapping]]] = ...) -> None: ...
 
 class FileSummary(_message.Message):
     __slots__ = ("id", "name", "kind", "thumb_url", "version", "number", "main", "renditions", "page_url")

@@ -2,7 +2,7 @@
 today's /v1 route underneath (v1/secrets.py), answered as the .proto's messages. Never a value: names, holders,
 machines and sealed copies only, as /v1 has them. /v1's handles become MemberIds; who may use an item changes by
 adding and taking away, each one /v1's own route. An agent's own (RevokeSecret not in an app, AskSecret: TYPES-7)
-make revoke_secret's and request_secret's checks, through the same functions."""
+make /v1's and secret_requests' checks, through the same functions."""
 
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ async def RevealSecret(req: secrets_service_pb2.RevealSecretRequest, x: Call):
 
 
 def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
-    """request_secret's: secret_requests.request posts the ask in the thread, a card for the owners (or, when it's in
+    """secret_requests.request posts the ask in the thread, a card for the owners (or, when it's in
     the vault already, a decision for whoever stored it)."""
     try:
         with db.transaction(x.c):

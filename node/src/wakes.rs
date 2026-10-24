@@ -148,7 +148,7 @@ pub struct Allow {
     /// answer once a device is pinned, nothing before.
     #[serde(default)]
     pub require_signed: Option<Vec<String>>,
-    /// Whether permission rules a person granted an agent in the apps (core's request_permission) reach its
+    /// Whether permission rules a person granted an agent in the apps (core's create_permission) reach its
     /// runs here. On unless this file says `permission_grants = false`: the node has the last word.
     #[serde(default)]
     pub permission_grants: Option<bool>,
@@ -185,7 +185,7 @@ impl Allow {
         wake.permission_mode = mode;
         wake.allowed_tools = tools;
         if self.permission_grants != Some(false) {
-            // rules a person granted this agent (request_permission), each checked again here
+            // rules a person granted this agent (create_permission), each checked again here
             for r in wake.permissions.iter().filter(|r| granted_rule_ok(r)) {
                 if !wake.allowed_tools.contains(r) {
                     wake.allowed_tools.push(r.clone());
@@ -3419,7 +3419,7 @@ mod tests {
             "Edit(/**)",
             "Bash(pointman token create:*)",
             "Bash(sudo ls)",
-            "mcp__pointman__post_message",
+            "mcp__pointman__create_post",
             "Shell(ls)",
         ] {
             assert!(!granted_rule_ok(bad), "{bad}");

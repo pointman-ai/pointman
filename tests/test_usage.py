@@ -1,6 +1,7 @@
 """Usage tracking: tokens and working time nodes read from transcripts (node/src/usage.rs), messages from the
 board."""
 
+import re
 import time
 
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from messageboard.server.app import create_app
 from tests.test_board import call
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 
 def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypatch):
@@ -68,8 +70,11 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         week = {c_["title"] for c_ in c.get("/api/usage", params={"days": 7, "tz": 480}, headers=james).json()["charts"]}
         assert {"Output tokens by day", "Posts by day"} <= week
         monkeypatch.delenv("MB_AGENT_REST")
-        text, err = call(c, scene, "usage")
-        assert not err and "@message-board-56: 500 out" in text and "person→agent 1" in text
+        # an agent reads the same numbers through get_usage, the period and time zone as the app asks for them
+        text, err = call(c, scene, "get_usage", days=1, tz=480)
+        assert not err and line(text, "days") == "1", text
+        assert re.search(r"^    - key: @message-board-56\n      tally:\n        input: 10\n        output: 500$", text, re.M)
+        assert '"person→agent":"1"' in line(text, "flows") and line(text, "api_usd") == "0.01508"
 
 
 

@@ -12,7 +12,7 @@ import anyio
 from pointman.v1 import attention_pb2, ids_pb2
 from pointman.v1 import attention_service_pb2 as svc
 
-from ..server import alerts, board, decisions, needs, replies, terminals
+from ..server import alerts, board, decisions, needs, terminals
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import engage as v1_engage
@@ -71,9 +71,9 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
 
 
 async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse:
-    """check_inbox's take: what's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
-    then the place moved past it and where your answers go noted (replies.handed). With `wait` and nothing new,
-    wait_for_inbox's wait first: woken by core's change feed, the database polled without one."""
+    """What's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
+    then the place moved past it. With `wait` and nothing new,
+    a wait first: woken by core's change feed, the database polled without one."""
     limit = req.limit if req.HasField("limit") else 20
     wakes = x.p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
     changes = getattr(x.ctx, "changes", None)
@@ -93,7 +93,6 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
     if items:
         with core_db.transaction(x.c):
             board.advance_inbox(x.c, x.p.member_id, items[-1][0]["id"])
-            replies.handed(x.c, x.p.member_id, [r["id"] for r, _ in items])
     posts, _ = posts_pb(x.c, v1_conv.posts_out(x.c, x.ctx, x.p.member_id, [r for r, _ in items]))
     out = svc.TakeInboxResponse(unread=board.unread_inbox(x.c, x.p.member_id, wakes=wakes))
     for (_, why), post in zip(items, posts):
@@ -206,13 +205,13 @@ def DismissNeedRecord(req: svc.DismissNeedRecordRequest, x: Call) -> svc.Dismiss
 
 
 def need_id(x: Call, rid: str) -> tuple[str, str]:
-    """An agent's own prefix, and its record's whole id under it, as raise_need and clear_need make them."""
+    """An agent's own prefix, and its record's whole id under it, as RaiseNeedRecord and ClearNeedRecord make them."""
     prefix = f"agents/{x.p.handle}"
     return prefix, f"{prefix}/{rid.strip('/')}" if rid else prefix
 
 
 def RaiseNeedRecord(req: svc.RaiseNeedRecordRequest, x: Call) -> svc.RaiseNeedRecordResponse:
-    """raise_need's: one record replaced whole (needs.put_one, which checks it), for the people named or the
+    """One record replaced whole (needs.put_one, which checks it), for the people named or the
     workspace's owners, and the Needs you of everyone it changes for refreshed."""
     R = attention_pb2.NeedRecord
     prefix, rid = need_id(x, req.id)
@@ -241,7 +240,7 @@ def RaiseNeedRecord(req: svc.RaiseNeedRecordRequest, x: Call) -> svc.RaiseNeedRe
 
 
 def ClearNeedRecord(req: svc.ClearNeedRecordRequest, x: Call) -> svc.ClearNeedRecordResponse:
-    """clear_need's: the record and everything under it, within the agent's own prefix (needs.clear)."""
+    """The record and everything under it, within the agent's own prefix (needs.clear)."""
     prefix, rid = need_id(x, req.id)
     try:
         with core_db.transaction(x.c):

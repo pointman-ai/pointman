@@ -16,7 +16,7 @@ Three families are drawn from their records when read, never stored whole (DRAWN
 extension's command is going). Their state changes after posting, so their rows keep only their place, id and which
 record they follow, and each read fills them in from it. They're core's: a change may move one, never make, change or
 delete one. The one a post may bring is its decision (TYPES-7, shipwright 5918 [20293]): a new post's Ask with a
-choice, checked as post_message's options are (asked), which becomes the post's decision, its row a marker."""
+choice, checked as /v1's decision options are (asked), which becomes the post's decision, its row a marker."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def words(blocks) -> str:
 
 
 def asked(blocks) -> tuple[list[str], int | None] | None:
-    """A new post's decision: its Ask block's options and pick, checked as post_message's are (decisions.check), or
+    """A new post's decision: its Ask block's options and pick, checked as /v1's are (decisions.check), or
     None. One a post, and only a choice: a question, a permission request and a secret request are core's (asked
     through their own calls), and the rest of an Ask (its state, who asked and decides, the answer) is drawn."""
     found = [(b, where) for b, where in walk(blocks) if b.WhichOneof("family") == "ask"]
@@ -172,7 +172,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
 
 def commanded(blocks) -> None:
     """A new post whose words are a /command is those words alone: the command runs and its blocks would be lost, so
-    a post with others is refused, as post_message refused it."""
+    a post with others is refused, as it was before the switch."""
     from ..server import ext_commands   # (it imports this module's importers)
 
     text = words(blocks)
@@ -771,8 +771,7 @@ def shown_of(c, mid: int) -> list[blocks_pb2.Block]:
 
 
 def shown_today(c, rows) -> dict[int, list[dict]]:
-    """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body), for the text
-    agents read (mcp_tools' read_thread and get_message)."""
+    """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body)."""
     mids = [r["id"] for r in rows]
     blocks = read(c, mids)
     named = {i.who.value for bs in blocks.values() for b, _ in walk(bs) if b.WhichOneof("family") == "list"

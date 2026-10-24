@@ -378,7 +378,8 @@ def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
 
 
 def available_pb(a) -> agents_pb2.Available:
-    """Today's AvailableOut as an Available (GetThread's include_available too)."""
+    """Today's AvailableOut as an Available (GetThread's include_available too), with whether its account is out of
+    usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
     m = agents_pb2.Available(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
     for f in ("registered", "activity", "description"):
@@ -391,6 +392,9 @@ def available_pb(a) -> agents_pb2.Available:
         m.last_post.channel.value = a.last_post.channel
         m.last_post.thread.value = a.last_post.thread
         put(m.last_post, "at", stamp(a.last_post.at))
+    if a.limited is not None:
+        m.out_of_usage = True
+        put(m, "out_of_usage_until", stamp(a.limited.get("resets_at")))
     return m
 
 
