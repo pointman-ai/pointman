@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use buffa::EnumValue;
 use serde_json::{json, value::to_raw_value, Value};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -12,6 +13,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::extensions::Extensions;
+use crate::jobparams;
 use crate::permissions::{is_permission_kind, Permissions};
 use crate::proto::{Command, Order, VERSION};
 use crate::questions::{is_question_kind, Questions};
@@ -19,6 +21,7 @@ use crate::secrets::{is_secret_kind, Vault};
 use crate::spawns::{is_spawn_kind, Spawns};
 use crate::stream::Stream;
 use crate::terminals::{is_terminal_kind, Terminals};
+use crate::types::pointman::v1::{Client, NodePingParams, NodePingResult};
 use crate::wakes::{is_wake_kind, Waker};
 
 /// How many reports a job tries before giving up (a report waits up to 30 s for the stream each
@@ -194,14 +197,19 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     let name = &*ctx.name;
     match cmd.kind.as_str() {
         "node_ping" => {
-            if let Some(ms) = cmd.params.get("delay_ms").and_then(Value::as_u64) {
+            let p: NodePingParams = match jobparams::params(&cmd.params) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Outcome { status: "failed", message: format!("node_ping's params: {e}"), result: None }
+                }
+            };
+            // today's milliseconds: a wait below none is none
+            let ms = p.delay_ms.as_option().map(|d| d.seconds.saturating_mul(1000) + i64::from(d.nanos) / 1_000_000);
+            if let Some(ms) = ms.and_then(|ms| u64::try_from(ms).ok()) {
                 tokio::time::sleep(Duration::from_millis(ms).min(MAX_PING_DELAY)).await;
             }
-            Outcome {
-                status: "done",
-                message: format!("pong from {name}"),
-                result: Some(json!({"node": name, "version": VERSION})),
-            }
+            let pong = NodePingResult { node: name.to_string(), version: VERSION.to_string(), ..Default::default() };
+            Outcome { status: "done", message: format!("pong from {name}"), result: Some(jobparams::value(&pong)) }
         }
         other => {
             Outcome { status: "failed", message: format!("the node {name} doesn't do {other} jobs"), result: None }
@@ -354,6 +362,26 @@ pub async fn patch(stream: &Stream, path: &str, body: &Value, what: &str) -> boo
     false
 }
 
+/// Core's number in an id's text, as today's JSON has it (`run_3301` is 3301).
+pub fn id_number(text: &str) -> Option<i64> {
+    text.rsplit_once('_').and_then(|(_, n)| n.parse().ok())
+}
+
+/// A client as the node names them (clientspec.rs): `claude` unless it says.
+pub fn client_name(c: Option<EnumValue<Client>>) -> &'static str {
+    match c.and_then(|c| c.as_known()) {
+        Some(Client::CLIENT_CODEX) => "codex",
+        _ => crate::clientspec::DEFAULT,
+    }
+}
+
+/// One job of `kind` as proto/fixtures/jobs has it: its `params` and `result` in today's JSON (jobparams.rs).
+#[cfg(test)]
+pub fn fixture(kind: &str) -> Value {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+    serde_json::from_slice(&std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +456,25 @@ mod tests {
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("the board:"), "{}", out.message);
         std::fs::remove_dir_all(std::env::temp_dir().join(format!("pointman-node-jobs-{}", std::process::id()))).ok();
+    }
+
+    /// The fixture's ping, as core sends it: it waits its 1.5 s, and answers as the fixture's does.
+    #[tokio::test]
+    async fn the_fixtures_ping() {
+        let job = fixture("node_ping");
+        let ping =
+            Command { id: 1, kind: "node_ping".into(), params: job["params"].clone(), machine: None, created_by: None };
+        let t = Instant::now();
+        let out = perform(&ctx(), &ping).await;
+        assert!(t.elapsed() >= Duration::from_millis(1500));
+        let mut want = job["result"].clone();
+        want["node"] = json!("studio");
+        want["version"] = json!(VERSION);
+        assert_eq!(out.result, Some(want));
+        // a delay that isn't a number is no delay, as before
+        let bad = Command { params: json!({"delay_ms": "soon"}), ..ping };
+        let out = perform(&ctx(), &bad).await;
+        assert_eq!(out.status, "done", "{}", out.message);
     }
 
     #[tokio::test]

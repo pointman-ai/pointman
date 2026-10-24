@@ -34,11 +34,13 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
+use crate::jobparams;
 use crate::jobs::{self, Outcome};
 use crate::proto::Command;
 use crate::sessions::{self, Sessions, State};
 use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
+use crate::types::pointman::v1::{QuestionId, SessionAnswerParams, SessionAnswerResult};
 use crate::wakes::Allow;
 
 /// The command kinds this module answers.
@@ -527,8 +529,12 @@ impl Questions {
 
     /// One `session.answer`: the option chosen on screen, or failed with why (core opens the card again).
     pub async fn answer(&self, cmd: &Command) -> Outcome {
-        match self.choose(&cmd.params).await {
-            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+        let chosen = match jobparams::params::<SessionAnswerParams>(&cmd.params) {
+            Ok(p) => self.choose(&p).await,
+            Err(e) => Err(format!("session.answer's params: {e}")),
+        };
+        match chosen {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(jobparams::value(&result)) },
             Err(why) => {
                 warn!("session.answer not typed: {why}");
                 Outcome { status: "failed", message: why, result: None }
@@ -536,20 +542,20 @@ impl Questions {
         }
     }
 
-    async fn choose(&self, p: &Value) -> Result<(String, Value), String> {
+    async fn choose(&self, p: &SessionAnswerParams) -> Result<(String, SessionAnswerResult), String> {
         let allow = Allow::load(&self.allow_file).ok().filter(|a| a.questions).ok_or_else(|| {
             "this machine doesn't take answers from the apps: questions = true in its node-allow.toml".to_string()
         })?;
-        let id = p.get("question").and_then(Value::as_str).ok_or("no question")?;
-        let handle = p.get("handle").and_then(Value::as_str).unwrap_or_default().to_string();
-        let key = p.get("key").and_then(Value::as_str).ok_or("no key")?;
+        let id = p.question.as_option().map(|q| q.value.as_str()).ok_or("no question")?;
+        let handle = p.handle.clone();
+        let key = Some(p.key.as_str()).filter(|k| !k.is_empty()).ok_or("no key")?;
         let k = handle.clone();
         // signed by a device pinned here (MB-269), for this question, pane and option
-        let signer = match p.get("signed").filter(|v| !v.is_null()) {
+        let signer = match p.signed.as_option().map(jobparams::value) {
             Some(signed) => {
-                let devices = self.joined.devices(signed, &allow).await;
+                let devices = self.joined.devices(&signed, &allow).await;
                 let here = Here { machine: &self.machine, workspace: allow.workspace.as_deref(), devices: &devices };
-                let v = signed::verify(signed, "session.answer", &here, &self.nonces)?;
+                let v = signed::verify(&signed, "session.answer", &here, &self.nonces)?;
                 let pane = self.sent.lock().unwrap().get(&k).map(|s| s.pane.clone());
                 v.matches(&[("question", json!(id)), ("pane", json!(pane)), ("key", json!(key))])?;
                 Some(v.device.fingerprint)
@@ -569,7 +575,7 @@ impl Questions {
             if s.answered || s.answering {
                 return Err(format!("question {id} was answered already"));
             }
-            if let Some(given) = p.get("pane").and_then(Value::as_str) {
+            if let Some(given) = p.pane.as_deref() {
                 if given != s.pane {
                     return Err(format!("question {id} is in pane {}, not {given}", s.pane));
                 }
@@ -597,10 +603,13 @@ impl Questions {
         }
         let by = signer.map(|f| format!(", signed by {f}")).unwrap_or_default();
         info!("question {id}: option {key} chosen for @{handle} (pane {pane}){by}");
-        Ok((
-            format!("chose \"{}\" for @{handle}", cut(&label, 80)),
-            json!({"question": id, "key": key, "label": label}),
-        ))
+        let chosen = SessionAnswerResult {
+            question: QuestionId { value: id.to_string(), ..Default::default() }.into(),
+            key: key.to_string(),
+            label: label.clone(),
+            ..Default::default()
+        };
+        Ok((format!("chose \"{}\" for @{handle}", cut(&label, 80)), chosen))
     }
 
     /// The keys that choose `key`, right after checking it's still asking, the same question.
@@ -758,6 +767,45 @@ Which colour should the button be?
         // and a label cut short on the card still counts in full
         let long = |end: &str| format!(" Q?\n ❯ 1. {}{end}\n   2. No\n", "y".repeat(300));
         assert!(!read_question(&long("a")).same(&read_question(&long("b"))));
+    }
+
+    /// The fixture's answer, through its message: its signature is checked as signed (no device is pinned here), and
+    /// unsigned, its question and agent are looked for here.
+    #[tokio::test]
+    async fn the_fixtures_answer() {
+        let d = std::env::temp_dir().join(format!("pointman-questions-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("allow.toml"), "questions = true\n").unwrap();
+        let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
+        let sessions = Sessions::new(sessions::Options {
+            state_dir: d.clone(),
+            exe: "pointman-node".into(),
+            node_exe: "pointman-node".into(),
+            shell: "/bin/sh".into(),
+            settle: Duration::from_secs(1),
+            alone: Duration::from_secs(5),
+        });
+        let q = Questions::new(
+            stream,
+            sessions,
+            d.join("allow.toml"),
+            "studio".into(),
+            Arc::default(),
+            crate::joined::Joined::none(),
+            Duration::from_millis(50),
+        );
+        let mut params = crate::jobs::fixture("session.answer")["params"].clone();
+        let cmd =
+            |params: Value| Command { id: 4, kind: "session.answer".into(), params, machine: None, created_by: None };
+        let out = q.answer(&cmd(params.clone())).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.contains("no device pinned"), "{}", out.message);
+        params.as_object_mut().unwrap().remove("signed");
+        let out = q.answer(&cmd(params)).await;
+        assert_eq!(out.message, "question q_301 isn't open on this node (@scene)");
+        let out = q.answer(&cmd(json!({"question": "q_301", "handle": "scene"}))).await;
+        assert_eq!(out.message, "no key");
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
