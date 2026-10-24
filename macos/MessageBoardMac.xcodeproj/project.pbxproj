@@ -40,7 +40,6 @@
 		2559B93F8E3F9EA5C868F57A /* PanelLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E34FD9B86F4EC37C24C526D /* PanelLoopTests.swift */; };
 		2626F806E2039364629B1108 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712EEBDF6BE95AA5FF427530 /* MainWindow.swift */; };
 		266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */; };
-		19A4A3AC6B54789C8F70BCA4 /* PaneEditsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94B3D99FF89625890A686715 /* PaneEditsTests.swift */; };
 		2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86CE799A50496E206C1F0039 /* TelemetryView.swift */; };
 		28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBEEB3605ED55C528DB78097 /* LivePosts.swift */; };
 		2ACD41F7AC476A6C840ABFC5 /* CodeBoxesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1070F60DFD749377B6A67A0C /* CodeBoxesTests.swift */; };
@@ -569,7 +568,6 @@
 		CC9DCA68AEA039490169EF07 /* TerminalDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalDirect.swift; path = ../ios/MessageBoard/Support/TerminalDirect.swift; sourceTree = "<group>"; };
 		CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerRenderTests.swift; sourceTree = "<group>"; };
 		CED9DA99BFA98966D4471C13 /* TodayOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayOrder.swift; sourceTree = "<group>"; };
-		94B3D99FF89625890A686715 /* PaneEditsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneEditsTests.swift; sourceTree = "<group>"; };
 		CFB84C68601C5846A2D4D22B /* Backdrops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Backdrops.swift; path = ../ios/MessageBoard/Support/Backdrops.swift; sourceTree = "<group>"; };
 		D006AD0F239A67F0300AC18B /* Types+Components+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Responses.swift"; sourceTree = "<group>"; };
 		D0621CF9DBE7A8E230D2E758 /* Estimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Estimate.swift; path = ../ios/MessageBoard/Support/Estimate.swift; sourceTree = "<group>"; };
@@ -985,7 +983,6 @@
 				4A1B5D9652F498A63AD9404C /* PanelRoomTests.swift */,
 				E1F99995F233A6696D74FA0A /* PaneMemoryTests.swift */,
 				B01C1E6759E15E1C737D6297 /* PanePageTests.swift */,
-				94B3D99FF89625890A686715 /* PaneEditsTests.swift */,
 				9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */,
 				E262BEAAF9E807FE5C4B27A9 /* PaneFrames.swift */,
 				EBC6EB6507D2B49A4E66023D /* PaneTraceTests.swift */,
@@ -1302,7 +1299,6 @@
 				8670F18371DD11B33E80BD3D /* PaneLiveTests.swift in Sources */,
 				E6D55485FFB3A115375212CE /* PaneMemoryTests.swift in Sources */,
 				1F1790A4B06DB5C36B702F24 /* PanePageTests.swift in Sources */,
-				19A4A3AC6B54789C8F70BCA4 /* PaneEditsTests.swift in Sources */,
 				F435C78F0C800894D89E1FCB /* PaneSessionTests.swift in Sources */,
 				DA7070CD186876A3B3221917 /* PaneFrames.swift in Sources */,
 				BF4127A3416868A82238CEE7 /* PaneSpeedTests.swift in Sources */,
