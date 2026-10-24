@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(jobparams::value(p.signed.as_option().unwrap()), job["params"]["signed"]);
         let (_, d) = device(24);
         let f = fixture("fixture", &[d]);
-        let cmd = Command { id: 1, kind: KIND.into(), params: job["params"].clone(), machine: None, created_by: None };
+        let cmd = Command { id: 1, kind: KIND.into(), params: job["params"].clone(), machine: None, created_at: None, created_by: None };
         let out = f.reveals.perform(&cmd).await;
         assert_eq!(out.status, "failed");
         assert!(

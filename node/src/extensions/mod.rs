@@ -2898,7 +2898,7 @@ for line in sys.stdin:
         std::fs::create_dir_all(&dir).unwrap();
         let x = demo_node(&dir, "/no/python");
         let job =
-            |kind: &str, params: Value| Command { id: 1, kind: kind.into(), params, machine: None, created_by: None };
+            |kind: &str, params: Value| Command { id: 1, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
         for kind in SIGN_IN_KINDS {
             let out = x.perform(&job(kind, job_fixture(kind)["params"].clone())).await;
             assert_eq!((out.status, out.message.as_str()), ("failed", "elevenlabs isn't running on studio"), "{kind}");

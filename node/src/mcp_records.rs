@@ -775,7 +775,7 @@ mod tests {
     #[test]
     fn the_fixtures_records_and_agents() {
         let cmd =
-            |params: Value| Command { id: 1, kind: "mcp.changed".into(), params, machine: None, created_by: None };
+            |params: Value| Command { id: 1, kind: "mcp.changed".into(), params, machine: None, created_at: None, created_by: None };
         let changed = crate::jobs::fixture("mcp.changed");
         assert_eq!(McpServers::agents_in(&cmd(changed["params"].clone())).unwrap(), ["loupe", "scene"]);
         assert_eq!(McpServers::agents_in(&cmd(json!({"agents": ["@Scene"]}))).unwrap(), ["scene"]);

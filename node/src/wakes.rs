@@ -3558,6 +3558,7 @@ mod tests {
             kind: kind.into(),
             params: job(kind)["params"].clone(),
             machine: None,
+            created_at: None,
             created_by: None,
         };
         for kind in ["agent.wake", "agent.prompt"] {

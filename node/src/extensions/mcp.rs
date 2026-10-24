@@ -871,6 +871,7 @@ mod tests {
                 kind: kind.to_string(),
                 params: job["params"].clone(),
                 machine: None,
+                created_at: None,
                 created_by: None,
             };
             let out = x.perform_mcp(&cmd).await;

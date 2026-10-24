@@ -1150,7 +1150,7 @@ mod tests {
         let d = scratch("fixtures");
         let h = health(&d);
         let job =
-            |kind: &str, params: Value| Command { id: 7, kind: kind.into(), params, machine: None, created_by: None };
+            |kind: &str, params: Value| Command { id: 7, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
         let out = h.perform(&job("health.check", job_fixture("health.check")["params"].clone())).await;
         assert_eq!(out.status, "done", "{}", out.message);
         let result = out.result.unwrap();

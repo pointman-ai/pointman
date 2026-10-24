@@ -414,6 +414,7 @@ mod tests {
             kind: kind.into(),
             params: crate::jobs::fixture(kind)["params"].clone(),
             machine: None,
+            created_at: None,
             created_by: None,
         };
         let out = s.perform(&job("spawn")).await;

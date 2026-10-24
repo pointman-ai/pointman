@@ -769,7 +769,7 @@ mod tests {
             assert_eq!(today[k], add["params"][k], "{k}");
         }
         let f = fixture("fixtures");
-        let cmd = Command { id: 1, kind: KIND.into(), params: add["params"].clone(), machine: None, created_by: None };
+        let cmd = Command { id: 1, kind: KIND.into(), params: add["params"].clone(), machine: None, created_at: None, created_by: None };
         let out = f.perms.perform(&cmd).await;
         assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
         let done = PermissionAddResult {
@@ -795,7 +795,7 @@ mod tests {
                        "autoMode": {"allow": ["$defaults"]}, "env": {"TOKEN": "x"}}"#;
         std::fs::write(&settings, text).unwrap();
         let cmd =
-            Command { id: 2, kind: LIST_KIND.into(), params: list["params"].clone(), machine: None, created_by: None };
+            Command { id: 2, kind: LIST_KIND.into(), params: list["params"].clone(), machine: None, created_at: None, created_by: None };
         let out = f.perms.perform(&cmd).await;
         assert_eq!(out.result, Some(list["result"].clone()), "{}", out.message);
     }

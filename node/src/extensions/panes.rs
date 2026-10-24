@@ -1678,7 +1678,7 @@ mod tests {
         let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         let stream = Stream::new(crate::proto::Offer::default());
         let panes = Panes::new(stream.clone(), "m".into());
-        let cmd = Command { id: 1, kind: OPEN_KIND.into(), params, machine: None, created_by: None };
+        let cmd = Command { id: 1, kind: OPEN_KIND.into(), params, machine: None, created_at: None, created_by: None };
         let (live, _notes) = panes.register(Some(host), &cmd, &jobparams::params(&cmd.params).unwrap()).unwrap();
         (panes, live, stream, dir)
     }
