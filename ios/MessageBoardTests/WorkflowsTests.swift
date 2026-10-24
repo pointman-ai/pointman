@@ -100,9 +100,9 @@ final class WorkflowsTests: XCTestCase {
          "linked": {"members": [{"id": {"value": "mem_12"}, "handle": "pm-cli", "name": "PM CLI", "kind": "KIND_AGENT"}]}}
         """)
         let w = try XCTUnwrap(got.workflow), file = try XCTUnwrap(got.file)
-        let f = BoardV1.WorkflowFileOut(name: w.name ?? "", revision: Int(file.revision ?? 0), text: file.text ?? "", on: w.on ?? false,
-                                        liveRevision: w.liveRevision.map(Int.init), savedBy: Linked(got.linked).member(file.savedBy)?.handle,
-                                        hasSecret: w.hasSecret)
+        let f = BoardV1.WorkflowFileOut(hasSecret: w.hasSecret, liveRevision: w.liveRevision.map(Int.init), name: w.name ?? "", on: w.on ?? false,
+                                        revision: Int(file.revision ?? 0), savedBy: Linked(got.linked).member(file.savedBy)?.handle,
+                                        text: file.text ?? "")
         XCTAssertEqual(f.text, #"name = "x""#)
         let editor = WorkflowEditor(name: "canary", file: f)
         XCTAssertTrue(editor.draftWaiting)

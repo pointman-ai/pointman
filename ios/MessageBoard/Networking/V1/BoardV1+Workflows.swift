@@ -24,15 +24,16 @@ extension BoardV1 {
         var hasSecret = false
     }
 
-    /// A workflow's file, with what the editor shows beside it: who saved it (a handle) and whether it's on.
+    /// A workflow's file, with what the editor shows beside it: who saved it (a handle) and whether it's on. (Its
+    /// fields in /v1's WorkflowFileOut's order, so the editor's tests make one as before.)
     struct WorkflowFileOut: Equatable {
-        let name: String
-        let revision: Int
-        let text: String
-        let on: Bool
-        var liveRevision: Int? = nil
-        var savedBy: String? = nil
         var hasSecret: Bool? = nil
+        var liveRevision: Int? = nil
+        let name: String
+        let on: Bool
+        let revision: Int
+        var savedBy: String? = nil
+        let text: String
     }
 
     /// A webhook's secret, shown once, and the address deliveries go to.
@@ -54,9 +55,9 @@ extension BoardV1 {
         case .ok(let ok):
             let got = try ok.body.json
             let w = got.workflow, f = got.file
-            return WorkflowFileOut(name: w?.name ?? name, revision: Int(f?.revision ?? w?.revision ?? 0), text: f?.text ?? "", on: w?.on ?? false,
-                                   liveRevision: w?.liveRevision.map(Int.init), savedBy: Linked(got.linked).member(f?.savedBy)?.handle,
-                                   hasSecret: w?.hasSecret)
+            return WorkflowFileOut(hasSecret: w?.hasSecret, liveRevision: w?.liveRevision.map(Int.init), name: w?.name ?? name, on: w?.on ?? false,
+                                   revision: Int(f?.revision ?? w?.revision ?? 0), savedBy: Linked(got.linked).member(f?.savedBy)?.handle,
+                                   text: f?.text ?? "")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
