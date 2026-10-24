@@ -63,7 +63,8 @@ service Blocks {   // a block is a resource inside its post (James, [19446])
 | MoveBlock (custom) | POST …/blocks/{block}:move | move_block | pointman blocks move |
 | a request field | body or query | a tool input | a flag or argument |
 
-Today's tool names change with the conventions (`post_message` becomes `create_post`); pre-release, without aliases.
+The tools took these names at the switch (TYPES-12: `post_message` became `create_post`), pre-release, without
+aliases; the table below has each old name.
 The full drafts are in `proto/pointman/v1`.
 
 ## Every value has a real type
@@ -292,8 +293,8 @@ changes on the wire for anyone until then.
   through (deleting a post is a person's).
 - **MCP tools:** messageboard/typed/mcp.py makes each implemented call agents may make a tool, named and
   described by its doors (create_post, list_posts, get_post; delete_post is a person's). Ids are taken as their
-  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's. Since
-  step 4 they're served at /next/mcp, every area's (below).
+  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's. From
+  step 4 they were served at /next/mcp, every area's (below), and from the switch (TYPES-12) at /mcp.
 - **OpenAPI:** messageboard/typed/openapi.py, served at `/next/openapi.json`: each implemented call's path from its
   doors, each message as its standard JSON's schema (camelCase, ids as `{value}` objects, 64-bit numbers as strings,
   Timestamps as date-time), the .proto's comments as descriptions, protovalidate's required fields as `required`.
@@ -416,7 +417,7 @@ move_pane, close_pane, update_pane, read_layout). This table is the one place th
 
 | Before the switch | From the switch |
 |---|---|
-| post_message | create_post (thread, blocks, reply_to, side, side_of, also_in_thread, task, needs, expect, waiting_on); a new thread: create_thread (channel, title, blocks); someone's DM: open_dm, then create_thread; a decision: an Ask block with a choice; settles: settle_decision; choice: answer_decision |
+| post_message | create_post (thread, blocks, reply_to, side, side_of, also_in_thread, task, needs, expect, waiting_on); a new thread: create_thread (channel, title, blocks); someone's DM: create_thread (channel="@james"); a decision: an Ask block with a choice; settles: settle_decision; choice: answer_decision |
 | post_chart, update_chart | a chart block in create_post's blocks; update_block |
 | read_thread, get_message, read_channel | get_thread (include_posts; a side thread: list_posts side_of; read: update_thread_read_state), get_post, list_threads |
 | check_inbox, wait_for_inbox | take_inbox (limit; wait for the wait); list_inbox peeks |
@@ -498,7 +499,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 
 - **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
   takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ, and a
-  decision: one Ask block with a choice, checked and kept by post_message's own functions (decisions.check and
+  decision: one Ask block with a choice, checked and kept by the decision's own functions (decisions.check and
   attach). Its row keeps only the choice; the rest (state, who asked and decides, the answer) is the post's decision,
   read back into the block, and a change may move the block but not change, add or remove it. A /spawn card is
   core's. A post with other blocks needs words saying what they show, as /v1's does.
@@ -534,7 +535,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   (DecisionService, a question's answer, a permission's approval, a stored secret, the agent's spawn, the command's
   job and TapAction). Every other family is stored whole.
 - **A drawn block is core's:** CreateBlock refuses one, and CreatePost and CreateThread take only one, a new post's
-  decision (an Ask with a choice, checked as post_message's options are: TYPES-7, shipwright 5918 [20293]), kept as
+  decision (an Ask with a choice, its options checked by decisions.check: TYPES-7, shipwright 5918 [20293]), kept as
   its marker row and drawn from the decision. UpdateBlock and DeleteBlock refuse to change or drop one (422: "a
   decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
   it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.

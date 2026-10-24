@@ -119,8 +119,8 @@ show the last 50 per workflow, and a run's log step by step.
   `SaveWorkflow` (`:save`, `revision` in the body rather than If-Match), `:test`, `:propose` (ask-on), `:rekey` (a
   new secret), `…/senderKey`, `…/events` and `…/runs` paged newest first (`flowevt_`, `flowrun_` ids), and
   `…/workflowSchema` as messages. A run's wait and log are typed; an event stays free JSON (whatever its sender posted).
-- MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft; `ask` sends the card to a person),
-  `test_workflow`.
+- MCP: `list_workflows`, `get_workflow`, `save_workflow` (an agent's is a draft), `propose_workflow` (sends the card
+  to a person), `test_workflow`.
 - `pointman workflows edit` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows-edit)) edits a file here; the rest
   are the API's calls (`workflows list|get|save|test|propose|rekey`, `workflow-runs list`) and `/workflows …`.
   Neither saves as a person by itself: `edit` takes `--token` or `$POINTMAN_TOKEN`, so an agent's edit is a

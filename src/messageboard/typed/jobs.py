@@ -64,7 +64,7 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind} takes {want}, not {given}")
     params = jobparams.params_dict(req.job.params)
     if req.HasField("thread"):
-        # where an extension's command posts its result: a thread the caller sees, as run_on_machine's thread_id
+        # where an extension's command posts its result: a thread the caller sees, as /v1's thread_id
         if jobparams.built_in(req.job.kind):
             raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
         params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.value)["id"]
@@ -101,7 +101,7 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
 
 
 def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
-    """A render shared by every machine running its extension, as run_on_machine's split (splits.py): the render,
+    """A render shared by every machine running its extension, as /v1's split (splits.py): the render,
     its parts queued."""
     if req.job.HasField("machine"):
         raise ApiError(422, "invalid_request", "split: a split render goes to every machine running it; leave out "

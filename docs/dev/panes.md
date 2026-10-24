@@ -212,14 +212,14 @@ that's unique in the pane; containers have `children`.
 **In posts** (James, thread 649 [16405]: "more dynamic and visual rather than always walls of text"): a post can
 carry version 2's display blocks under its text, `stack`, `heading`, `text`, `stat`, `meter`, `ring`, `table`,
 `list`, `chart`, `code`, `diff`, `image`, `timeline` and `empty`: `NewPost.blocks` (and `NewThread`'s), MCP
-`post_message(blocks=[…])`, `pointman post --blocks FILE`, and an extension's `board.post` ([extensions.md](extensions.md)). Nothing that takes input: no `tabs`, `checklist`, `form`,
+`create_post(blocks=[…])`, `pointman post --blocks FILE`, and an extension's `board.post` ([extensions.md](extensions.md)). Nothing that takes input: no `tabs`, `checklist`, `form`,
 `credential` or `actions`, and no `tap`, `more` or `swipe`, since no extension answers a post (a choice is a
-decision, `options=`). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
-in the post, a chart as post_chart's, an image an `asset_<id>` of the post's workspace or an https link, at most
+decision: an Ask block with a choice). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
+in the post, a chart's spec as `charts.validate_spec` takes it, an image an `asset_<id>` of the post's workspace or an https link, at most
 64 KB as JSON) and refuses the post saying where and why (`blocks[1].value: must be text or a number`). They're kept
 as the post's block rows after its words (types.md, TYPES-13). The text stays required: it's what
-notifications, search, previews, older apps and agents read, and read_thread adds `▦ blocks: heading, stat ×3,
-table` (get_message shows them as JSON).
+notifications, search, previews and agents read. get_thread and get_post show a text block as its words, any
+other as its family and compact JSON (typed/text.py).
 
 | Block | Fields | Drawn as |
 |---|---|---|
@@ -377,7 +377,7 @@ drag. A Linear team's board and the MB board look and behave alike.
   `open {item}`, `edit {item, fields}`, `create {fields}`, `comment {item, body}`. The extension makes the change in its tool and sends the patch
   back, so the card settles where the tool put it. A refused move snaps back with the tool's reason.
 - **A pane or a mirror.** A `board` pane is a live view: nothing is stored in core but its snapshot.
-  A mirror (projects.md, section 6) copies the items into core, which agents need for `my_work`,
+  A mirror (projects.md, section 6) copies the items into core, which agents need for `list_tasks`,
   evidence and moves. Use a pane to look at a team's board, and a mirror for a project the board's
   agents work on. Both use the same map, so moving from one to the other changes nothing on screen.
 

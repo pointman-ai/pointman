@@ -1,6 +1,6 @@
 """Links pinned to a thread: a post that's `/pin <link> [title]` pins it to the thread's title bar
-(both apps), and `/unpin <link or title>` takes it off. Agents see a thread's pins at the top of
-read_thread. As with /spawn, a post is the way in, so anyone (a person in the apps, an agent over
+(both apps), and `/unpin <link or title>` takes it off. Agents see a thread's pins in
+get_thread(include_pins=true). As with /spawn, a post is the way in, so anyone (a person in the apps, an agent over
 MCP) can do it and the thread shows who did: the post itself becomes "📌 Pinned [title](link)".
 """
 

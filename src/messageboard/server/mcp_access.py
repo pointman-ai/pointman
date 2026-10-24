@@ -2,7 +2,7 @@
 (James, thread 1018 [4229]: like Google Drive, which the person connected on claude.ai once).
 
 A woken run gets the board, its node's extensions and the workspace's MCP servers that are for it
-(mcp_servers.py), and an agent can't widen its own access. So it asks: `request_access(server, reason)` posts a
+(mcp_servers.py), and an agent can't widen its own access. So it asks: `ask_mcp_server(server, why, thread)` posts a
 decision from it in the thread it's working in, for the workspace's owners, with "Allow <server>" and "Not
 now". When a person who's an owner or admin there allows it (a tap in the apps, or a reply naming the option),
 the agent goes on that server's `agents` (a claude.ai connector: on its own `mcp_servers` in the registry),
@@ -58,7 +58,7 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     """The agent's request, as a decision in its thread (inside the caller's transaction). Returns its id."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
-        raise board.BoardError("request_access is for agents; a person changes an agent's settings in the apps")
+        raise board.BoardError("ask_mcp_server is for agents; a person changes an agent's settings in the apps")
     server = " ".join(str(server or "").split())
     machine = agent["wake_machine"] or agent["spawned_machine"] or agent["machine"]
     known = servers_on(conn, machine)
@@ -135,7 +135,7 @@ def request_permission(conn, agent_id: int, rule: str, reason: str, thread_id: i
     rule goes on its registry entry and its node adds it to its runs' allowed tools. Returns the post's id."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
-        raise board.BoardError("request_permission is for agents; a person changes an agent's settings in the apps")
+        raise board.BoardError("a rule for your own session is for agents; a person changes an agent's settings in the apps")
     rule = " ".join(str(rule or "").split())
     if why := agent_registry.rule_problem(rule):
         raise board.BoardError(f"rule: {why}")

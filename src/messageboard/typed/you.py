@@ -1,7 +1,8 @@
 """you_service.proto in core (TYPES-5): who you are, your picture, your apps, devices and the machines you added, outside
 any workspace (Call.w is None). Each call is today's /v1 route underneath, answered as the .proto's messages; an
-agent's own (UpdateMe, GenerateAvatar: TYPES-7) call what set_name, set_profile and generate_avatar do. A new
-device's sign-in (CreateApp) takes no token, so /next leaves it out until that's reviewed (options.proto)."""
+agent's own (UpdateMe, GenerateAvatar: TYPES-7) rename and describe you (board.rename, board.set_description) and
+draw your picture (avatars.generate). A new device's sign-in (CreateApp) takes no token, so /next leaves it out until
+that's reviewed (options.proto)."""
 
 from __future__ import annotations
 
@@ -95,8 +96,8 @@ def GetMe(req: you_service_pb2.GetMeRequest, x: Call) -> you_service_pb2.GetMeRe
 
 
 def UpdateMe(req: you_service_pb2.UpdateMeRequest, x: Call) -> you_service_pb2.UpdateMeResponse:
-    """board.rename and board.set_description, as /v1's PATCH /me and the tools (set_name, set_profile) call them: a
-    handle at most once a day. A name not given is set_name's: it follows the handle when it was the handle."""
+    """board.rename and board.set_description, as /v1's PATCH /me calls them: a
+    handle at most once a day. A name not given follows the handle when it was the handle."""
     paths = given(req.changes, req.update_mask, {"handle", "name", "description"}, "your handle, name or description")
     ch = req.changes
     for field in ("handle", "name"):

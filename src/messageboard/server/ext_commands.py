@@ -10,7 +10,7 @@ community extensions plug into the apps, all of it in the extension; the shape a
   ExtensionAnswer block, drawn from it). The extension answers `{text, blocks}`: `text` is the post's words
   (agents, search and notifications read them), and `blocks` its block rows, after the words when the blocks
   don't say them (typed/blockrows.py, TYPES-12). An answer with a chart is a chart post.
-- **Blocks** (BLOCKS_VERSION 1): `text` (markdown), `chart` (a chart/v1 spec, checked as post_chart's) and
+- **Blocks** (BLOCKS_VERSION 1): `text` (markdown), `chart` (a chart/v1 spec, checked by charts.validate_spec) and
   `actions` (buttons, each a command of the same extension with its params, kept whole as a Custom block). A
   tap runs it as the person on the same machine, and its answer replaces the post's blocks (`tap`). A block
   that doesn't check is left out, and the post says why, so an extension's author sees it.
@@ -65,7 +65,7 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
 
 def machines_running(conn, ext_id: str) -> list[str]:
     """Machines whose node reported this extension running in the last two minutes (its heartbeat): where
-    run_on_machine and a split render send it."""
+    create_job and a split render send it."""
     out = []
     for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
         info = db.loads(r["info"], {}) or {}
