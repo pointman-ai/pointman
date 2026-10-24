@@ -127,9 +127,9 @@ final class OpenedSocket: TermSocket {
 }
 
 /// A stream that's open and says nothing: rota's pane in the drop check, opened by its hub's own `open`.
-final class QuietSocket: TermSocket {
-    func send(_ frame: [String: Any]) {}
-    func receive() async throws -> [String: Any] {
+final class QuietSocket: CoreSocket {
+    func send(_ frame: Frame) {}
+    func receive() async throws -> Frame {
         while true { try await Task.sleep(for: .seconds(3600)) }
     }
     func close() {}
@@ -1559,6 +1559,14 @@ final class VideoStandIn: @unchecked Sendable {
 /// a step of the video checks, printed as it starts (`·`), to see where one stops
 func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(includingFractionalSeconds: true)), what) }
 
+/// The node's `opened` for a video pane: a 640×360 test pattern at 15 fps (with AAC sound if `sound`), reached on this
+/// Mac's listener at `port`.
+func videoOpened(_ id: String, port: UInt16, title: String = "Test pattern", sound: Bool = false) -> Frame {
+    Frame(paneCtl: .init(id: .init(id), opened: .init(
+        direct: .init(addrs: ["127.0.0.1"], port: Int32(port)), format: "PANE_FORMAT_VIDEO", title: title,
+        video: .init(audio: sound ? .init(channels: 1, codec: "aac", rate: 48000) : nil, codec: "mjpeg", fps: 15, height: 360, width: 640))))
+}
+
 @MainActor func videoChecks() async {
     videoStep("video: starting the stand-in")
     let key = SymmetricKey(size: .bits256)
@@ -1568,10 +1576,6 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
         var opened = PaneOpened(id: id, extension: "cam", open: "live", machine: "mac-m4", state: "opening")
         opened.video = VideoKey(raw: key.withUnsafeBytes { Data($0) }, machine: "mac-m4")
         return PaneSession(opened, request: PaneRequest(ext: "cam", open: "live", target: .object(["device": .string("test")])), link: nil)
-    }
-    func opened(_ id: String, port: UInt16) -> [String: Any] {
-        ["t": "pane_ctl", "id": id, "op": "opened", "format": "video", "title": "Test pattern",
-         "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15], "direct": ["port": Int(port), "addrs": ["127.0.0.1"]]]
     }
     func keep(_ image: CGImage?, _ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image,
@@ -1600,7 +1604,7 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
     window.orderFrontRegardless()
     await settle(0.3)
     videoStep("video: opened, attaching")
-    session.receive(opened("pane_31", port: node.port))
+    session.receive(videoOpened("pane_31", port: node.port))
     for _ in 0..<80 where session.video?.shown == nil { await settle(0.1) }
     let feed = session.video
     check("a video pane attaches to this Mac's listener with video_attach and its proof", feed?.path == .thisMac && node.attaches == 1,
@@ -1655,7 +1659,7 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
     let away = pane("pane_32")
     window.contentView = NSHostingView(rootView: PaneView(pane: away).frame(width: rect.width, height: rect.height).environment(\.scenePhase, .active))
     await settle(0.3)
-    away.receive(opened("pane_32", port: 9))                                 // the discard port: nothing there
+    away.receive(videoOpened("pane_32", port: 9))                            // the discard port: nothing there
     for _ in 0..<30 where away.video?.noPath != true { await settle(0.1) }
     await settle(0.3)
     keep(capture(window), "video-no-path")
@@ -1712,8 +1716,7 @@ struct PlacedPane: View {
         guard let slot = nav.panels.tree.leaves.first(where: { !before.contains($0.id) })?.id else { return nil }
         for _ in 0..<50 where hub.session(slot) == nil { await settle(0.1) }
         guard let pane = hub.session(slot), let feed = pane.video else { return nil }
-        hub.take(["t": "pane_ctl", "id": "pane_51", "op": "opened", "format": "video", "title": "Screen",
-                  "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15], "direct": ["port": Int(node.port), "addrs": ["127.0.0.1"]]])
+        hub.take(videoOpened("pane_51", port: node.port, title: "Screen"))
         for _ in 0..<80 where feed.shown == nil || node.paths == 0 { await settle(0.1) }
         return (slot, pane, feed)
     }
@@ -1830,9 +1833,7 @@ func aacTone(seconds: Double) -> [Data] {
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
     await settle(0.3)
-    session.receive(["t": "pane_ctl", "id": "pane_41", "op": "opened", "format": "video", "title": "Test pattern",
-                     "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15, "audio": ["codec": "aac", "rate": 48000, "channels": 1]],
-                     "direct": ["port": Int(node.port), "addrs": ["127.0.0.1"]]])
+    session.receive(videoOpened("pane_41", port: node.port, sound: true))
     let feed = session.video
     videoStep("sound: opened, waiting for its clock")
     for _ in 0..<60 where feed?.soundClock == nil { await settle(0.1) }

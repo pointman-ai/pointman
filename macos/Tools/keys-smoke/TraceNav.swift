@@ -11,7 +11,8 @@ import SwiftUI
 @MainActor func traceNavChecks(model: AppModel, main: NSWindow) async {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../ios/MessageBoardTests/Panes/trace-17856.json").standardizedFileURL
-    guard let data = try? Data(contentsOf: file), case .object(let fixture)? = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+    guard let data = try? Data(contentsOf: file), let typed = try? BoardV1.decode(Components.Schemas.Block.self, from: data),
+          case .object(let fixture)? = TypedBlocks.dict(typed) else {
         check("trace navigator: the fixture", false, file.path)
         return
     }
