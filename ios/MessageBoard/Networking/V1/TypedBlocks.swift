@@ -73,12 +73,15 @@ enum TypedBlocks {
         } else if let e = b.empty {
             put("empty", ["title": e.title.flatMap { $0.isEmpty ? nil : .string($0) }, "note": e.note.map(JSONValue.string)])
         } else if let v = b.view {
-            for (kind, value) in [("review", v.review), ("waterfall", v.waterfall), ("traces", v.traces)] {
-                guard let value, case .object(let fields)? = V1Models.json(value) else { continue }
-                put(kind, fields)
-                break
+            if let w = v.waterfall {
+                put("waterfall", waterfall(w))
+            } else if let t = v.traces {
+                put("traces", traces(t))
+            } else if let r = v.review, case .object(let fields)? = V1Models.json(r) {
+                put("review", fields)
+            } else {
+                return nil
             }
-            if out.isEmpty { return nil }
         } else {
             return nil   // an Ask, a Spawn or a family newer than this app: the post draws those itself, or not at all
         }
@@ -86,6 +89,55 @@ enum TypedBlocks {
     }
 
     private static func compact(_ d: [String: JSONValue?]) -> [String: JSONValue] { d.compactMapValues { $0 } }
+
+    /// An enum's word as core's `word` writes it, `unspecified` for none.
+    private static func word(_ value: String?, _ prefix: String) -> JSONValue { .string(BoardV1.word(value, prefix) ?? "unspecified") }
+
+    /// An int64, which protobuf's JSON writes as text, as a number.
+    private static func count(_ text: String?) -> JSONValue? { text.flatMap(Double.init).map(JSONValue.number) }
+
+    /// core's `totals_dict`: every count, a zero too.
+    private static func totals(_ t: Components.Schemas.WaterfallViewTotals?) -> JSONValue {
+        .object(["ms": count(t?.ms) ?? .number(0), "cost_usd": .number(t?.costUsd ?? 0), "tokens": count(t?.tokens) ?? .number(0),
+                 "tokens_cached": count(t?.tokensCached) ?? .number(0), "llm_calls": count(t?.llmCalls) ?? .number(0),
+                 "tool_calls": count(t?.toolCalls) ?? .number(0), "errors": count(t?.errors) ?? .number(0)])
+    }
+
+    /// core's `waterfall_dict`: a run's spans as the waterfall block draws them (EXT-54, docs/dev/panes.md).
+    private static func waterfall(_ v: Components.Schemas.WaterfallView) -> [String: JSONValue?] {
+        let spans: [JSONValue] = (v.spans ?? []).map { sp in
+            var x = compact(["id": .string(sp.id ?? ""), "parent": sp.parent.map(JSONValue.string), "kind": word(sp.kind, "KIND_"),
+                             "name": .string(sp.name ?? ""), "start_ms": count(sp.startMs) ?? .number(0), "state": word(sp.state, "STATE_"),
+                             "agent": sp.agent?.handle.map(JSONValue.string)])
+            for (key, text) in [("detail", sp.detail), ("model", sp.model), ("service", sp.service), ("input", sp.input),
+                                ("output", sp.output)] {
+                if let text { x[key] = .string(text) }
+            }
+            for (key, n) in [("end_ms", count(sp.endMs)), ("cost_usd", sp.costUsd.map(JSONValue.number)), ("tokens_in", count(sp.tokensIn)),
+                             ("tokens_out", count(sp.tokensOut)), ("tokens_cached", count(sp.tokensCached))] {
+                if let n { x[key] = n }
+            }
+            return .object(x)
+        }
+        return ["title": .string(v.title ?? ""), "state": word(v.state, "STATE_"), "totals": totals(v.totals),
+                "started": v.started.map { JSONValue.string(stamp($0)) }, "compact": v.compact == true ? JSONValue.bool(true) : nil,
+                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": v.machine?.value.map(JSONValue.string),
+                "spans": .array(spans)]
+    }
+
+    /// core's `traces_dict`: the runs a machine lists, each a row the navigator draws (EXT-70).
+    private static func traces(_ v: Components.Schemas.TracesView) -> [String: JSONValue?] {
+        let items: [JSONValue] = (v.items ?? []).map { r in
+            .object(compact(["id": .string(r.id ?? ""), "thread": .number(Double(r.thread?.number ?? 0)), "title": .string(r.title ?? ""),
+                             "state": word(r.state, "STATE_"), "start": r.start.map { JSONValue.string(stamp($0)) },
+                             "end": r.end.map { JSONValue.string(stamp($0)) },
+                             "agents": .array((r.agents ?? []).compactMap { $0.handle.map(JSONValue.string) }),
+                             "machines": .array((r.machines ?? []).compactMap { $0.value.map(JSONValue.string) }),
+                             "totals": totals(r.totals)]))
+        }
+        return ["days": .number(Double(v.days ?? 0)), "more": .bool(v.more ?? false), "loading": .bool(v.loading ?? false),
+                "items": .array(items)]
+    }
 
     private static func stamp(_ date: Date) -> String { (try? ProtoDates().encode(date)) ?? "" }
 

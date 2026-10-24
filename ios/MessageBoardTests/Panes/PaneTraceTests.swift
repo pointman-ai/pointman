@@ -57,6 +57,27 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(t.thread)
     }
 
+    /// A waterfall in a typed post or pane (a View, waterfall.proto) reads as the block core's typed/blocks.py writes:
+    /// enums as words, counts as numbers, every total, its agents by handle; and the pane draws it with no problems.
+    func testATypedWaterfallReadsAsItsBlock() throws {
+        let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
+        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"value": "thr_17856"}, "compact": true,
+          "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
+          "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"handle": "scene"}},
+                    {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
+                     "model": "opus", "tokensIn": "40"}]}}}
+        """#.utf8))
+        let got = try XCTUnwrap(TypedBlocks.dict(b))
+        XCTAssertEqual(got, PaneFixture.json(#"""
+        {"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "thread": 17856,
+         "totals": {"ms": 1200, "cost_usd": 0.5, "tokens": 300, "tokens_cached": 0, "llm_calls": 0, "tool_calls": 0, "errors": 0},
+         "spans": [{"id": "a", "kind": "agent", "name": "@a", "start_ms": 0, "state": "running", "agent": "scene"},
+                   {"id": "b", "parent": "a", "kind": "llm", "name": "think", "start_ms": 10, "end_ms": 900, "state": "ok",
+                    "model": "opus", "tokens_in": 40}]}
+        """#))
+        XCTAssertEqual(PaneBlocks.decode(.array([got])).problems, [])
+    }
+
     /// What the node refuses (EXT-54) the app leaves out and says why; a parent it hasn't had yet puts a span at the top.
     func testLeavesOutWhatTheNodeWouldRefuse() {
         func problems(_ spans: String, state: String = "live") -> [String] {
