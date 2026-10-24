@@ -445,7 +445,7 @@ fn old_names_and_cores_commands_never_reach_python() {
 #[test]
 fn projects_check_asks_core_for_a_dry_run() {
     let core = Core::start(vec![
-        (200, json!({"workspaces": [{"id": "ws_1"}]})),
+        (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})),
         (200, json!({"project": "MB", "revision": 4, "text": "", "operations": []})),
         (
             422,

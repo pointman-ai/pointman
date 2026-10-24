@@ -28,8 +28,8 @@ use crate::types;
 pub const SHARED: [&str; 8] =
     ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
 
-/// Where core serves the routes from the .proto files until the switch (TYPES-12).
-pub const BASE: &str = "/next";
+/// Where core serves the routes from the .proto files: at their own paths since the switch (TYPES-12), /next before.
+pub const BASE: &str = "";
 
 /// Every service's doors, derived once.
 pub fn services() -> &'static [Service] {
@@ -562,7 +562,7 @@ mod tests {
                    "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
                    "replyTo": {"value": "post_19443"}, "task": {"ref": "TYPES-4"}})
         );
-        assert_eq!(route(d, &req, &a).unwrap(), ("/next/v1/workspaces/ws_1/posts".into(), String::new()));
+        assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts".into(), String::new()));
         // a task by its id, or its number
         for t in ["task_412", "412"] {
             let req = request(d, Some("ws_1"), &args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &[t])]))
@@ -600,7 +600,7 @@ mod tests {
         );
         assert_eq!(
             route(d, &req, &a).unwrap(),
-            ("/next/v1/workspaces/ws_1/posts".into(), "?thread=thr_868&after=c2&limit=20".into())
+            ("/v1/workspaces/ws_1/posts".into(), "?thread=thr_868&after=c2&limit=20".into())
         );
         for (cli, method) in [("pointman posts get", "GET"), ("pointman posts delete", "DELETE")] {
             let d = door(cli);
@@ -609,7 +609,7 @@ mod tests {
             let req = request(d, Some("ws_1"), &a).unwrap();
             assert_eq!(
                 route(d, &req, &a).unwrap(),
-                ("/next/v1/workspaces/ws_1/posts/post_19443".into(), String::new())
+                ("/v1/workspaces/ws_1/posts/post_19443".into(), String::new())
             );
         }
         let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
@@ -622,9 +622,9 @@ mod tests {
             let path = format!("{BASE}{}", d.path.as_deref().unwrap()).replace("{workspace}", "{ws}");
             assert!(routed(&d.http, &path), "{} {path}", d.http);
         }
-        assert!(routed("GET", "/next/v1/workspaces/ws_1/posts/post_19443"));
-        assert!(!routed("PUT", "/next/v1/workspaces/ws_1/posts/post_19443"));
-        assert!(!routed("GET", "/next/v1/workspaces/ws_1/nothing"));
+        assert!(routed("GET", "/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("PUT", "/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("GET", "/v1/workspaces/ws_1/nothing"));
     }
 
     /// What only an app can do has no command: a pairing, a device's key, an approval.

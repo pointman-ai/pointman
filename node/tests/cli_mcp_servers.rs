@@ -122,7 +122,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"handle": "james", "workspaces": [{"id": "ws_1"}]}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
 }
 
 fn linear() -> Value {

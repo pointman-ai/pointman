@@ -69,8 +69,9 @@ impl Client {
             None => super::board()?.server,
         };
         let core = Core::new(&server, &token)?;
-        let me = core.get("/v1/me")?;
-        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"].as_str()).map(str::to_string) else {
+        let me = super::typed::call(&core, "MeService.GetMe", serde_json::json!({}))?;
+        let me = &me["me"];
+        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()).map(str::to_string) else {
             bail!("this token's member isn't in a workspace")
         };
         Ok(Client { core, ws, me: plain(&me["handle"]) })

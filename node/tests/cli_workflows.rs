@@ -117,7 +117,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me(handle: &str) -> (u16, Value) {
-    (200, json!({"handle": handle, "workspaces": [{"id": "ws_1"}]}))
+    (200, json!({"me": {"handle": handle, "workspaces": [{"id": {"value": "ws_1"}}]}}))
 }
 
 const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"say\"\n\

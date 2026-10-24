@@ -801,11 +801,8 @@ impl Projects {
         if let Some(w) = self.ws.get() {
             return Ok(w);
         }
-        let (status, me) = self.core.request("GET", "/v1/me", None, &[])?;
-        if status != 200 {
-            bail!("server: {}", plain(&me["message"]));
-        }
-        let Some(id) = me["workspaces"].get(0).and_then(|w| w["id"].as_str()) else {
+        let me = super::typed::call(&self.core, "MeService.GetMe", serde_json::json!({}))?;
+        let Some(id) = me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) else {
             bail!("server: this token's member isn't in a workspace")
         };
         Ok(self.ws.get_or_init(|| id.to_string()))

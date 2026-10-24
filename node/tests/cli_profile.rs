@@ -115,7 +115,7 @@ fn loupe() -> Value {
 #[test]
 fn an_agent_becomes_a_profile_repo() {
     let core = Core::start(vec![
-        (200, json!({"handle": "studio", "workspaces": [{"id": "ws_1"}]})),
+        (200, json!({"me": {"handle": "studio", "workspaces": [{"id": {"value": "ws_1"}}]}})),
         (200, json!([{"handle": "loupe", "kind": "agent", "avatar_url": "/media/abc/avatar.webp?e=1&s=sig"}])),
         (200, json!([{"id": "linear", "kind": "mcp", "agents": ["loupe"]}, {"id": "rota", "kind": "extension"}])),
         (200, loupe()),
@@ -174,7 +174,7 @@ fn an_agent_becomes_a_profile_repo() {
 #[test]
 fn it_never_writes_over_a_folder_or_exports_a_stranger() {
     let core = Core::start(vec![
-        (200, json!({"workspaces": [{"id": "ws_1"}]})),
+        (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})),
         (200, json!([])),
         (200, json!([])),
         (404, json!({"error": {"code": "not_found", "message": "agent"}})),
