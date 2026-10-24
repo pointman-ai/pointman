@@ -24,8 +24,8 @@ def test_settings_through_the_typed_routes(env):  # noqa: F811
     assert set(config["sources"].values()) == {"app.toml"} and config["updatedAt"].endswith("Z")
     me = r.json()["linked"]["members"][0]
     assert me["handle"] == "james" and config["updatedBy"] == me["id"]
-    # the same through today's /v1: a whole number stays whole
-    assert c.get("/v1/me/config", headers=james).json()["values"]["app.font.size"] == 14
+    # read back: a whole number stays whole
+    assert c.get("/v1/me/config", headers=james).json()["config"]["values"]["app.font.size"] == 14
 
     # a layer, and every layer with your devices
     r = c.patch("/v1/me/config", headers=james, json={"version": 1, "on": "mobile", "values": {ON_EXIT: "close"}})

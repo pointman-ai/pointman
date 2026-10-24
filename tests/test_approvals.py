@@ -15,9 +15,28 @@ from tests.test_device_network import pin
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a fixture)
 
+V1 = "/v1/workspaces/ws_1"
+MCP = f"{V1}/mcp-servers"           # CreateMcpServer: what pm import-mcp's calls take
 VECTOR = json.loads((Path(__file__).parent / "fixtures" / "approval_vector.json").read_text())
 ASK = {"machine": "studio", "command": "pm import-mcp", "summary": "Bring in 1 MCP server from ~/.claude.json",
        "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/mcp-servers"}], "limit": 2}    # CreateMcpServer
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def server(name: str, url: str) -> dict:
+    """CreateMcpServer's body for an http server."""
+    return {"name": name, "mcpServer": {"transport": "TRANSPORT_HTTP", "url": url}}
+
+
+def audit(c, who) -> list[dict]:
+    """The workspace's audit (ListAuditEvents), each with `by` as its member's handle."""
+    got = ok(c.get(f"{V1}/auditEvents", headers=who, params={"limit": 200}))
+    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**e, "by": handles.get(e.get("by", {}).get("value"))} for e in got.get("auditEvents", [])]
 
 
 def test_the_apps_shared_vector():
@@ -65,7 +84,7 @@ def call(c, mac, a, method, path, body=None):
 def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     k, fp = james_device(core)
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    cursor = ok(c.get(f"{V1}/events", headers=james))["next"]["value"]
     r = c.post("/v1/node/approvals", headers=mac, json=ASK)
     assert r.status_code == 201, r.text
     a = r.json()
@@ -73,51 +92,46 @@ def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
     assert a["request_sha256"] == approvals.canonical_sha256(
         {"command": a["command"], "routes": a["routes"], "limit": 2, "machine": "studio", "expires_at": a["expires_at"]})
     # his card, live; nobody else's
-    assert [x["id"] for x in c.get("/v1/workspaces/ws_1/approvals?state=pending", headers=james).json()["items"]] \
-        == [a["id"]]
-    events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": cursor}, headers=james).json()["items"]
-              if e["type"].startswith("approval.")]
-    assert [(e["type"], e["approval"]["id"]) for e in events] == [("approval.created", a["id"])]
+    pending = ok(c.get(f"{V1}/approvals", params={"state": "STATE_PENDING"}, headers=james))["approvals"]
+    assert [x["id"]["value"] for x in pending] == [a["id"]]
+    events = ok(c.get(f"{V1}/events", params={"after": cursor}, headers=james)).get("events", [])
+    assert [(kind, e[kind]["approval"]["id"]["value"]) for e in events for kind in e if kind.startswith("approval")] \
+        == [("approvalCreated", a["id"])]
     editor = core["editor"]
-    assert c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=editor).status_code in (403, 404)
+    assert c.get(f"{V1}/approvals/{a['id']}", headers=editor).status_code in (403, 404)
     # nothing runs before it's approved
-    assert call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/linear",
-                {"kind": "mcp", "url": "https://mcp.linear.app/mcp"}).json()["error"]["code"] == "not_approved"
+    assert call(c, mac, a, "POST", MCP, server("linear", "https://mcp.linear.app/mcp")).json()["error"]["code"] \
+        == "not_approved"
     # a signature over another card, or from a device that isn't his, is refused
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
+    assert c.post(f"{V1}/approvals/{a['id']}:approve", headers=james,
                   json=signed(k, fp, a, request_sha256="0" * 64)).status_code == 400
-    r = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james, json=signed(k, fp, a))
-    assert r.status_code == 200, r.text
-    assert (r.json()["state"], r.json()["decided_by_device"]) == ("approved", fp) and r.json()["ends_at"]
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
-                  json=signed(k, fp, a)).status_code == 409
+    card = ok(c.post(f"{V1}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)))["approval"]
+    assert (card["state"], card["decidedByDevice"]) == ("STATE_APPROVED", fp) and card["endsAt"]
+    assert c.post(f"{V1}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 409
     # its calls run as James: on the card, up to its limit
-    r = call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/linear", {"kind": "mcp", "url": "https://mcp.linear.app/mcp"})
-    assert r.status_code == 200 and r.json()["status"] == 200, r.text
-    assert r.json()["body"]["id"] == "linear"
-    added = next(x for x in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-                 if x["action"] == "mcp_server.add")
+    r = call(c, mac, a, "POST", MCP, server("linear", "https://mcp.linear.app/mcp"))
+    assert r.status_code == 200 and r.json()["status"] == 201, r.text
+    assert r.json()["body"]["mcpServer"]["name"] == {"value": "linear"}
+    added = next(x for x in audit(c, james) if x["action"] == "mcp_server.add")
     assert added["by"] == "james", added
-    r = call(c, mac, a, "GET", "/v1/workspaces/ws_1/extensions")
+    r = call(c, mac, a, "GET", f"{V1}/extensions")
     assert r.status_code == 403 and r.json()["error"]["code"] == "not_on_card"
-    assert call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/notes",
-                {"kind": "mcp", "url": "https://notes.dev/mcp"}).json()["status"] == 200
-    r = call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/third", {"kind": "mcp", "url": "https://x.dev/mcp"})
+    assert call(c, mac, a, "POST", MCP, server("notes", "https://notes.dev/mcp")).json()["status"] == 201
+    r = call(c, mac, a, "POST", MCP, server("third", "https://x.dev/mcp"))
     assert r.status_code == 403 and r.json()["error"]["code"] == "limit_reached"
-    got = c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=james).json()
-    assert [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
-        ("PUT", "/v1/workspaces/ws_1/extensions/linear", 200), ("PUT", "/v1/workspaces/ws_1/extensions/notes", 200)]
+    got = ok(c.get(f"{V1}/approvals/{a['id']}", headers=james))["approval"]
+    assert [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [("POST", MCP, 201), ("POST", MCP, 201)]
     # done: no more calls, and its token is gone
     assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204
-    assert call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/linear",
-                {"kind": "mcp", "url": "https://mcp.linear.app/mcp"}).json()["error"]["code"] == "expired"
+    assert call(c, mac, a, "POST", MCP, server("linear", "https://mcp.linear.app/mcp")).json()["error"]["code"] \
+        == "expired"
     cx = db.connect(core["data"] / "board.db")
     try:
         assert cx.execute("SELECT count(*) FROM tokens WHERE name LIKE 'approval:%'").fetchone()[0] == 0
     finally:
         cx.close()
     assert c.get(f"/v1/node/approvals/{a['id']}?machine=studio", headers=mac).json()["state"] == "done"
-    actions = {x["action"] for x in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]}
+    actions = {x["action"] for x in audit(c, james)}
     assert {"approval.asked", "approval.approved", "approval.call"} <= actions
 
 
@@ -141,12 +155,9 @@ def test_denied_expired_and_other_nodes(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     k, fp = james_device(core)
     a = c.post("/v1/node/approvals", headers=mac, json=ASK).json()
-    r = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/deny", headers=james)
-    assert r.status_code == 200 and r.json()["state"] == "denied"
-    assert call(c, mac, a, "PUT", "/v1/workspaces/ws_1/extensions/x", {"kind": "mcp", "url": "https://x.dev"}
-                ).json()["error"]["code"] == "not_approved"
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
-                  json=signed(k, fp, a)).status_code == 409
+    assert ok(c.post(f"{V1}/approvals/{a['id']}:deny", headers=james))["approval"]["state"] == "STATE_DENIED"
+    assert call(c, mac, a, "POST", MCP, server("x", "https://x.dev")).json()["error"]["code"] == "not_approved"
+    assert c.post(f"{V1}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 409
     # one nobody decides in time expires
     b = c.post("/v1/node/approvals", headers=mac, json=ASK).json()
     cx = db.connect(core["data"] / "board.db")
@@ -155,8 +166,7 @@ def test_denied_expired_and_other_nodes(core):
     finally:
         cx.close()
     assert c.get(f"/v1/node/approvals/{b['id']}?machine=studio", headers=mac).json()["state"] == "expired"
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{b['id']}/approve", headers=james,
-                  json=signed(k, fp, b)).status_code == 409
+    assert c.post(f"{V1}/approvals/{b['id']}:approve", headers=james, json=signed(k, fp, b)).status_code == 409
     # another node can't see it, nor call on it; a person can't ask as a node
     other = make_token(core["data"], "laptop", "agent")
     assert c.get(f"/v1/node/approvals/{a['id']}?machine=laptop", headers=other).status_code in (403, 404)

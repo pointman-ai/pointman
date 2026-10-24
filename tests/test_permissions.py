@@ -20,6 +20,7 @@ NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "
 APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
 RULE = "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"
 FILE = "~/.claude/settings.json"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def sql(core, statement, args=()):
@@ -31,18 +32,22 @@ def sql(core, statement, args=()):
 
 
 def ask(core, who=None, **over):
-    """scene (an agent on studio) asks for a rule in the thread."""
+    """scene (an agent on studio) asks for a rule in the thread: CreatePermission's answer. `over` gives fields in
+    standard JSON (list=None leaves the list out: the agent's own session's rule)."""
     sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
-    body = {"rule": RULE, "list": "permissions.allow", "why": "the Mac's key stops asking (cc @editor)",
-            "thread": core["thread"], **over}
-    return core["c"].post("/v1/workspaces/ws_1/permissions", headers=who or core["scene"], json=body)
+    body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking (cc @editor)",
+            "thread": {"value": core["thread"]}, **over}
+    body = {k: v for k, v in body.items() if v is not None}
+    return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
 
 def a_device(core):
-    """James's phone's key, registered: (its private key, its fingerprint)."""
+    """James's phone's key, registered (CreateDevice): (its private key, its fingerprint)."""
     k, public = device_key()
-    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public, "kind": "mobile"}).json()
-    return k, fp["fingerprint"]
+    r = core["c"].post("/v1/me/devices", headers=core["james"],
+                       json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    assert r.status_code == 201, r.text
+    return k, r.json()["device"]["fingerprint"]
 
 
 def payload(perm, **over):
