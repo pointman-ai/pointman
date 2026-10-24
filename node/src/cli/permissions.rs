@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::api::{self, Core};
 use super::slash::thread_ref;
+use super::typed;
 use crate::config;
 use crate::permissions::{self, FILE};
 
@@ -105,41 +106,54 @@ fn asker(a: &AskArgs) -> Result<Core> {
     Core::new(&board.server, &token)
 }
 
-fn request(a: &AskArgs) -> Result<(Core, String, Value)> {
+fn request(a: &AskArgs) -> Result<(Core, Value, Value)> {
     let rule = permissions::clean_rule(&a.rule).map_err(anyhow::Error::msg)?;
     if a.why.trim().is_empty() {
         bail!("--why: what it's for, in a line");
     }
     let core = asker(a)?;
-    let ws = api::workspace(&core)?;
+    let ws = json!({"value": api::workspace(&core)?});
     let machine = super::board()?.name;
-    let made = core.post(
-        &format!("/v1/workspaces/{ws}/permissions"),
-        &json!({"rule": rule, "list": a.list, "why": a.why.trim(), "thread": thread_ref(&a.thread)?, "machine": machine}),
-    )?;
-    Ok((core, ws, made))
+    let req = json!({"workspace": ws, "rule": rule, "list": list_value(&a.list), "why": a.why.trim(),
+                     "thread": {"value": thread_ref(&a.thread)?}, "machine": {"value": machine}});
+    let made = typed::call(&core, "PermissionService.CreatePermission", req)?;
+    Ok((core, ws, made["permission"].clone()))
+}
+
+/// A list's full name (permissions.allow) as PermissionList's value.
+fn list_value(list: &str) -> &'static str {
+    match list {
+        "permissions.ask" => "PERMISSION_LIST_ASK",
+        "permissions.deny" => "PERMISSION_LIST_DENY",
+        "autoMode.allow" => "PERMISSION_LIST_AUTO_MODE_ALLOW",
+        "autoMode.environment" => "PERMISSION_LIST_AUTO_MODE_ENVIRONMENT",
+        _ => "PERMISSION_LIST_ALLOW",
+    }
 }
 
 fn add(a: &AskArgs, wait: Duration) -> Result<()> {
     let (core, ws, made) = request(a)?;
-    let id = made["id"].as_str().ok_or_else(|| anyhow!("core's answer has no request id"))?.to_string();
+    let id = made["id"]["value"].as_str().ok_or_else(|| anyhow!("core's answer has no request id"))?.to_string();
     println!(
         "Asked for `{}` ({id}): waiting for a person to approve it in the app…",
         made["rule"].as_str().unwrap_or(&a.rule)
     );
     let until = Instant::now() + wait;
     loop {
-        let p = core.get(&format!("/v1/workspaces/{ws}/permissions/{id}"))?;
+        let got = typed::call(
+            &core,
+            "PermissionService.GetPermission",
+            json!({"workspace": ws, "permission": {"value": id}}),
+        )?;
+        let p = &got["permission"];
         let said = p["result"].as_str().unwrap_or_default();
         match p["state"].as_str().unwrap_or_default() {
-            "added" => {
+            "STATE_ADDED" => {
                 println!("{}", if said.is_empty() { "Added." } else { said });
                 return Ok(());
             }
-            "declined" => {
-                bail!("declined{}", p["decided_by"].as_str().map(|h| format!(" by @{h}")).unwrap_or_default())
-            }
-            "failed" => bail!("the node didn't add it: {said}"),
+            "STATE_DECLINED" => bail!("declined{}", decided_by(&got).map(|h| format!(" by @{h}")).unwrap_or_default()),
+            "STATE_FAILED" => bail!("the node didn't add it: {said}"),
             _ => {}
         }
         if Instant::now() >= until {
@@ -147,6 +161,13 @@ fn add(a: &AskArgs, wait: Duration) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(3));
     }
+}
+
+/// Who decided a request (GetPermission's answer), by handle from its `linked` members.
+fn decided_by(got: &Value) -> Option<&str> {
+    let id = &got["permission"]["decidedBy"];
+    let members = got["linked"]["members"].as_array()?;
+    members.iter().find(|m| !id.is_null() && m["id"] == *id)?["handle"].as_str()
 }
 
 fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
@@ -178,6 +199,25 @@ fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_and_deciders_as_core_has_them() {
+        let lists = permissions::LISTS.map(list_value);
+        assert_eq!(
+            lists,
+            [
+                "PERMISSION_LIST_ALLOW",
+                "PERMISSION_LIST_ASK",
+                "PERMISSION_LIST_DENY",
+                "PERMISSION_LIST_AUTO_MODE_ALLOW",
+                "PERMISSION_LIST_AUTO_MODE_ENVIRONMENT"
+            ]
+        );
+        let got = serde_json::json!({"permission": {"state": "STATE_DECLINED", "decidedBy": {"value": "mem_1"}},
+                                     "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james"}]}});
+        assert_eq!(decided_by(&got), Some("james"));
+        assert_eq!(decided_by(&serde_json::json!({"permission": {}, "linked": {"members": []}})), None);
+    }
 
     #[test]
     fn threads_as_typed() {

@@ -123,7 +123,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"handle": "james", "workspaces": [{"id": "ws_1"}]}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
 }
 
 /// `ext list` reads the catalogue as this machine; `ext remove` is yours, approved on your device.
@@ -131,19 +131,23 @@ fn me() -> (u16, Value) {
 fn the_catalogue_is_listed_here_and_one_removed_as_you() {
     let core = Core::start(vec![
         me(),
+        // ListExtensions, in protobuf's standard JSON
         (
             200,
-            json!([
-                {"id": "rota", "name": "Rota", "version": "0.9.1", "runs_in": "node", "state": "ready",
+            json!({"extensions": [
+                {"id": {"value": "rota"}, "name": "Rota", "version": "0.9.1", "runsIn": "RUNS_IN_NODE",
+                 "state": "STATE_READY",
                  "source": {"repo": "pointman-ai/mb-rota", "tag": "v0.9.1", "commit": "0123456789abcdef"},
-                 "nodes": [{"machine": "mac-m4", "state": "running"}, {"machine": null, "state": "running"}]},
-                {"id": "github", "name": "GitHub", "version": "1.0.0", "runs_in": "core", "state": "ready", "nodes": []}
-            ]),
+                 "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "state": "running"},
+                           {"node": {"value": "node_2"}, "state": "running"}]},
+                {"id": {"value": "github"}, "name": "GitHub", "version": "1.0.0", "runsIn": "RUNS_IN_CORE",
+                 "state": "STATE_READY"}
+            ]}),
         ),
         me(),
-        (200, json!([])),
+        (200, json!({})),
         me(),
-        (200, json!({"removed": "rota", "versions": 3})),
+        (200, json!({"versions": 3})),
         me(),
         (404, json!({"error": {"code": "not_found", "message": "no such extension"}})),
     ]);
@@ -181,7 +185,7 @@ fn the_catalogue_is_listed_here_and_one_removed_as_you() {
     assert_eq!(cards.len(), 2, "one card per removal, none for a list");
     assert_eq!(cards[0]["command"], "pointman core ext remove rota");
     assert_eq!(cards[0]["summary"], "Take rota out of the workspace's catalogue");
-    assert_eq!(cards[0]["routes"], json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/extensions/{ext}"}]));
+    assert_eq!(cards[0]["routes"], json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/extensions/{extension}"}]));
     assert_eq!(cards[0]["limit"], 1);
 }
 
