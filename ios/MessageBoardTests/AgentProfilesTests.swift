@@ -21,9 +21,7 @@ final class AgentProfilesTests: XCTestCase {
     private func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try Self.extensions(json) }
 
     /// A ListExtensions answer as the app keeps its extensions.
-    nonisolated static func extensions(_ json: String = list) throws -> [BoardV1.Extension] {
-        BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
-    }
+    nonisolated static func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try Typed.extensions(json) }
 
     /// /spawn as core lists it (flagcore, thread 7431 [13561]): its type's choices are the clients and their models, and
     /// its last argument is the `--profile` flag, the workspace's profiles its choices.

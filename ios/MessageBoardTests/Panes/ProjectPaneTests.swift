@@ -34,7 +34,7 @@ final class ProjectPaneTests: XCTestCase {
 
     /// The workspace's extensions as ListExtensions answers them: a board pane with targets, on a node that runs it.
     func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
-        let extensions = try AgentProfilesTests.extensions("""
+        let extensions = try Typed.extensions("""
         {"extensions": [
           {"id": {"value": "linear"}, "name": "Linear", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},

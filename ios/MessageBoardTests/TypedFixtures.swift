@@ -85,6 +85,11 @@ enum Typed {
     /// GetMe's path: `/next/v1/me` until the switch.
     static let mePath = (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/me"
 
+    /// A ListExtensions answer as the app keeps its extensions.
+    static func extensions(_ json: String) throws -> [BoardV1.Extension] {
+        BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
+    }
+
     static func json(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 
     /// The path a typed call goes to: `/next/v1/workspaces/ws_1/…` (BoardV1.typed until the switch).
