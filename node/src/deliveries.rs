@@ -275,7 +275,7 @@ impl Deliveries {
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
             .ok_or_else(|| here("no sha256"))?
             .to_string();
-        let size = p.size;
+        let size = p.size.ok_or_else(|| here("no size"))?;
         let name = clean_name(&p.name)?;
         let into = clean_into(p.into.as_deref())?;
         let (inbox, folder) = folder_in(&self.opts.config.inbox, &into)?;
@@ -1161,16 +1161,19 @@ mod tests {
         assert_eq!(up.path, "/Users/james/Documents/youtube/cut-v2.mp4");
         let job = job_fixture(FETCH);
         let p: FileFetchParams = read(&job["params"]).unwrap();
-        assert_eq!((p.sha256.len(), p.size, clean_name(&p.name).unwrap().as_str()), (64, 73_400_320, "cut-v2.mp4"));
+        assert_eq!(
+            (p.sha256.len(), p.size, clean_name(&p.name).unwrap().as_str()),
+            (64, Some(73_400_320), "cut-v2.mp4")
+        );
         assert_eq!(clean_into(p.into.as_deref()).unwrap(), PathBuf::from("renders"));
         assert_eq!((p.from_machine.value.as_str(), p.url.as_deref()), ("mac-m4", None));
         // the offer handed to fileoffer::dial is the sender's, as it wrote it
         assert_eq!(jobparams::value(&*p.offer), job["params"]["offer"]);
         let got = FileFetchResult {
             path: Some("/Users/james/inbox/renders/cut-v2.mp4".into()),
-            size: Some(p.size),
+            size: p.size,
             sha256: Some(p.sha256.clone()),
-            via: via("direct"),
+            via: super::via("direct"),
             seconds: Some(PbDuration::from(Duration::from_millis(2500))).into(),
             mb_s: Some(28.5),
             fetched: Some(73_400_320),
@@ -1184,11 +1187,13 @@ mod tests {
         want["mb_s"] = json!(28.5);
         assert_eq!(jobparams::value(&got), want);
         for (word, way) in [("direct", Via::VIA_DIRECT), ("local", Via::VIA_LOCAL), ("relay", Via::VIA_RELAY)] {
-            assert_eq!(via(word), Some(way.into()));
+            assert_eq!(super::via(word), Some(way.into()));
         }
         for kind in KINDS {
             assert_eq!(refused(kind), json!({"relay": false}), "{kind}");
         }
+        // no size is none (a 0 is an empty file's), so the fetch says so
+        assert_eq!(read::<FileFetchParams>(&json!({"sha256": "ab", "name": "a"})).unwrap().size, None);
         let bad = read::<FileFetchParams>(&json!({"sha256": "ab", "size": "big"})).unwrap_err();
         assert_eq!(bad, Failure { message: r#"size: "big" isn't a number"#.into(), relay: false });
     }
