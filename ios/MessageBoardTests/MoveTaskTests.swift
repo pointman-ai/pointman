@@ -368,8 +368,8 @@ final class MoveCore: @unchecked Sendable {
         let parts = path.dropFirst(Typed.path("").count).split(separator: "/").map(String.init)   // tasks task_1[:move]
         guard parts.count == 2, ["tasks", "epics"].contains(parts[0]) else { return notFound }
         let level = parts[0] == "tasks" ? "task" : "epic"
-        let (name, verb) = parts[1].contains(":") ? (String(parts[1].split(separator: ":")[0]), parts[1].split(separator: ":").last.map(String.init))
-                                                    : (parts[1], nil)
+        let segment = parts[1].split(separator: ":").map(String.init)
+        let name = segment[0], verb: String? = segment.count > 1 ? segment[1] : nil
         guard let found = find(name, level: level) else { return notFound }
         let id = "item_\(found.n)"
         switch (method, verb) {
