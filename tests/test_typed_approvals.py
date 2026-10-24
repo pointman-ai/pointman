@@ -8,11 +8,12 @@ from messageboard.server import approvals
 from tests.test_agent_profiles import say
 from tests.test_approvals import ASK, ASKER, READ, james_device, signed
 from tests.test_dependencies import index, world  # noqa: F401  (fixtures)
-from tests.test_profile_upgrades import APPROVE, land, loupe
+from tests.test_profile_upgrades import land, loupe
 from tests.test_terminals import core, sign  # noqa: F401  (core: a fixture)
 
 V1 = "/v1/workspaces/ws_1"
 NEXT = "/v1/workspaces/ws_1"
+CARD = {**ASK, "routes": [{"method": "POST", "path": f"{V1}/mcp-servers"}]}    # its calls on CreateMcpServer
 
 
 def ok(r, status=200):
@@ -27,14 +28,14 @@ def at(text: str) -> datetime:
 def test_a_card_listed_read_approved_and_denied(core):  # noqa: F811
     c, mac, james = core["c"], core["mac"], core["james"]
     k, fp = james_device(core)
-    a = ok(c.post("/v1/node/approvals", headers=mac, json=ASK), 201)
+    a = ok(c.post("/v1/node/approvals", headers=mac, json=CARD), 201)
     got = ok(c.get(f"{NEXT}/approvals", params={"state": "pending"}, headers=james))
     [card] = got["approvals"]
     me = got["linked"]["members"][0]
     assert (me["handle"], me["kind"]) == ("james", "KIND_PERSON")
     assert card == {"id": {"value": a["id"]}, "kind": "KIND_COMMAND", "person": me["id"], "machine": "studio",
                     "askedBy": a["asked_by"], "command": "pm import-mcp", "summary": ASK["summary"],
-                    "routes": ASK["routes"], "limit": 2, "requestSha256": a["request_sha256"], "state": "STATE_PENDING",
+                    "routes": CARD["routes"], "limit": 2, "requestSha256": a["request_sha256"], "state": "STATE_PENDING",
                     "createdAt": card["createdAt"], "expiresAt": card["expiresAt"]}
     assert at(card["createdAt"]) == at(a["created_at"]) and at(card["expiresAt"]) == at(a["expires_at"])
     assert ok(c.get(f"{NEXT}/approvals/{a['id']}", headers=james))["approval"] == card
@@ -49,18 +50,19 @@ def test_a_card_listed_read_approved_and_denied(core):  # noqa: F811
     done = ok(c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)))["approval"]
     assert (done["state"], done["decidedByDevice"]) == ("STATE_APPROVED", fp) and done["endsAt"] and done["approvedAt"]
     assert c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 409
-    assert c.get(f"{V1}/approvals/{a['id']}", headers=james).json()["state"] == "approved"
+    assert ok(c.get(f"{NEXT}/approvals/{a['id']}", headers=james))["approval"]["state"] == "STATE_APPROVED"
     # its calls run as him, and show on the card
     r = c.post(f"/v1/node/approvals/{a['id']}/calls", headers=mac, json={
-        "machine": "studio", "method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear",
-        "body": {"kind": "mcp", "url": "https://mcp.linear.app/mcp"}})
-    assert r.status_code == 200 and r.json()["status"] == 200, r.text
+        "machine": "studio", "method": "POST", "path": f"{V1}/mcp-servers",
+        "body": {"name": "linear", "mcpServer": {"transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}})
+    assert r.status_code == 200 and r.json()["status"] == 201, r.text
     [call] = ok(c.get(f"{NEXT}/approvals/{a['id']}", headers=james))["approval"]["calls"]
-    assert (call["method"], call["path"], call["status"]) == ("PUT", "/v1/workspaces/ws_1/extensions/linear", 200)
+    assert (call["method"], call["path"], call["status"]) == ("POST", f"{V1}/mcp-servers", 201)
     # another, denied: no signature needed
     b = ok(c.post("/v1/node/approvals", headers=mac, json=ASK), 201)
     denied = ok(c.post(f"{NEXT}/approvals/{b['id']}:deny", headers=james))["approval"]
-    assert denied["state"] == "STATE_DENIED" and c.get(f"{V1}/approvals/{b['id']}", headers=james).json()["state"] == "denied"
+    assert denied["state"] == "STATE_DENIED"
+    assert ok(c.get(f"{NEXT}/approvals/{b['id']}", headers=james))["approval"]["state"] == "STATE_DENIED"
     assert [x["id"]["value"] for x in ok(c.get(f"{NEXT}/approvals", params={"state": "denied"}, headers=james))["approvals"]] \
         == [b["id"]]
     assert [x["id"]["value"] for x in ok(c.get(f"{NEXT}/approvals", headers=james))["approvals"]] == [b["id"], a["id"]]
@@ -99,10 +101,15 @@ def test_a_read_card_keeps_what_its_hash_covers(core):  # noqa: F811
                      json=signed(k, fp, a)))["approval"]["state"] == "STATE_APPROVED"
 
 
-def allow(w, a):
-    fields = {"op": "approval", "id": a["id"], "request_sha256": a["request_sha256"], "ws": "ws_1",
-              "machine": a["machine"]}
-    return w.c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=w.james, json={"signed": sign(w.key, w.fp, **fields)})
+def allow(w, card):
+    fields = {"op": "approval", "id": card["id"]["value"], "request_sha256": card["requestSha256"], "ws": "ws_1",
+              "machine": card["machine"]}
+    return w.c.post(f"{NEXT}/approvals/{card['id']['value']}:approve", headers=w.james,
+                    json={"signed": sign(w.key, w.fp, **fields)})
+
+
+def pending(w) -> list[dict]:
+    return ok(w.c.get(f"{NEXT}/approvals", params={"state": "pending"}, headers=w.james))["approvals"]
 
 
 def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa: F811
@@ -110,8 +117,8 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
     plan as the person on /v1 before it answers."""
     w = world
     say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe\nReview the settings screen.")
-    [a] = w.c.get(f"{V1}/approvals", params={"state": "pending"}, headers=w.james).json()["items"]
-    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']}", headers=w.james))["approval"]
+    [a] = pending(w)
+    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']['value']}", headers=w.james))["approval"]
     assert card["kind"] == "KIND_SETUP"
     assert card["setup"] == {
         "profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": {"value": "studio"},
@@ -123,14 +130,15 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
                   {"id": "karpathy", "kind": "NEED_KIND_NODE", "version": ">=0.3",
                    "state": "NEED_STATE_NOT_IN_CATALOGUE", "action": "NEED_ACTION_ADD"}],
         "rules": ["Bash(xcodebuild:*)"]}
-    assert card["plan"] == [{"method": "POST", "path": f"{V1}/extensions/opendesign/install",
-                             "body": {"nodes": ["studio"]}}]
-    got = ok(allow(w, a))["approval"]
+    assert card["plan"] == [{"method": "POST", "path": f"{V1}/extensions/opendesign:install",
+                             "body": {"nodes": [{"value": "studio"}]}}]       # InstallExtension, typed
+    got = ok(allow(w, card))["approval"]
     assert got["state"] == "STATE_DONE"
     assert [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
-        ("POST", f"{V1}/extensions/opendesign/install", 202)]
-    installs = w.c.get(f"{V1}/audit", headers=w.james).json()["items"]
-    assert next(x for x in installs if x["action"] == "extension.install")["by"] == "james"
+        ("POST", f"{V1}/extensions/opendesign:install", 200)]
+    audit = ok(w.c.get(f"{NEXT}/auditEvents", headers=w.james))
+    install = next(x for x in audit["auditEvents"] if x["action"] == "extension.install")
+    assert next(m["handle"] for m in audit["linked"]["members"] if m["id"] == install["by"]) == "james"
 
 
 def test_an_upgrade_card_approved_through_next(world):  # noqa: F811
@@ -138,17 +146,17 @@ def test_an_upgrade_card_approved_through_next(world):  # noqa: F811
     it through /next approves the version on /v1."""
     w = world
     land(w.data, loupe(rules='["Bash(xcodebuild:*)", "Bash(npm:*)"]'))
-    a = next(x for x in w.c.get(f"{V1}/approvals", params={"state": "pending"}, headers=w.james).json()["items"]
-             if x["kind"] == "upgrade")
-    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']}", headers=w.james))["approval"]
+    a = next(x for x in pending(w) if x["kind"] == "KIND_UPGRADE")
+    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']['value']}", headers=w.james))["approval"]
     assert card["kind"] == "KIND_UPGRADE"
     assert card["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
                                "added": {"rules": ["Bash(npm:*)"]}}
-    assert card["plan"] == [{"method": "POST", "path": APPROVE.format("0.4.0")}]   # no body, as the hash has it
-    got = ok(allow(w, a))["approval"]
-    assert got["state"] == "STATE_DONE" and [(x["path"], x["status"]) for x in got["calls"]] == [
-        (APPROVE.format("0.4.0"), 200)]
-    assert w.c.get("/v1/extensions/loupe/versions", headers=w.mac).json()["versions"][0] == "0.4.0"
+    approve = f"{V1}/extensions/loupe:approve"                                  # ApproveExtension, typed
+    assert card["plan"] == [{"method": "POST", "path": approve, "body": {"version": "0.4.0"}}]
+    got = ok(allow(w, card))["approval"]
+    assert got["state"] == "STATE_DONE" and [(x["path"], x["status"]) for x in got["calls"]] == [(approve, 200)]
+    newest = ok(w.c.get("/v1/packages/loupe/versions", headers=w.mac))["versions"][0]
+    assert (newest["version"], newest["state"]) == ("0.4.0", "STATE_APPROVED")
 
 
 def test_the_approvals_doors():

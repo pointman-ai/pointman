@@ -30,6 +30,20 @@ def new_post(c, who, thr, *words, **more) -> dict:
         "thread": {"value": thr}, "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["post"]
 
 
+def project_task(c, who) -> dict:
+    """Project MB and its first task, MB-1: the task."""
+    ok(c.post(f"{NEXT}/projects", headers=who, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
+    return ok(c.post(f"{NEXT}/tasks", headers=who, json={"project": {"key": "MB"}, "task": {"work": {"title": "Type it"}}}),
+              201)["task"]
+
+
+def file(c, who, name="loft.png") -> dict:
+    """A new file of one PNG, uploaded first."""
+    up = upload(c, who, png())
+    return ok(c.post(f"{NEXT}/files", headers=who, json={
+        "name": name, "renditions": [{"sha256": up["sha256"], "name": name}]}), 201)["file"]
+
+
 def linked_ids(body, kind) -> set[str]:
     return {s["id"]["value"] for s in body.get("linked", {}).get(kind, [])}
 
@@ -125,12 +139,9 @@ def test_threads(env):  # noqa: F811
 
 def test_a_projects_threads(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    ok(c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"},
-              headers=james), 201)
-    task = ok(c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Type it", "parent": "MB"},
-                     headers=james), 201)
+    task = project_task(c, james)
     thr = new_thread(c, james, "Elsewhere", "About MB-1", task={"ref": task["ref"]})
-    assert thr["item"] == {"task": {"value": f"task_{task['id'].split('_')[1]}"}}
+    assert thr["item"] == {"task": task["id"]}
     got = ok(c.get(f"{NEXT}/threads", headers=james, params={"project": "MB"}))
     assert thr["id"] in [t["id"] for t in got["threads"]]
     assert "page" not in got or "next" not in got["page"]
@@ -139,17 +150,14 @@ def test_a_projects_threads(env):  # noqa: F811
 
 def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    ok(c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"},
-              headers=james), 201)
-    task = ok(c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Type it", "parent": "MB"},
-                     headers=james), 201)
+    task = project_task(c, james)
     tid = new_thread(c, james, "Side threads", "Root")["id"]["value"]
     root = new_post(c, james, tid, "A question")
     side = new_post(c, scene, tid, "In its side thread", side_of=root["id"])
     assert side["sideOf"] == root["id"] and not side.get("alsoInThread")
     both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of=root["id"], also_in_thread=True,
                     request_id="side-2")
-    assert both["alsoInThread"] and both["about"] == [{"task": {"value": f"task_{task['id'].split('_')[1]}"}}]
+    assert both["alsoInThread"] and both["about"] == [{"task": task["id"]}]
     assert new_post(c, scene, tid, "again", side_of=root["id"], request_id="side-2")["id"] == both["id"]
     main = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid}))
     ids = [p["id"]["value"] for p in main["posts"]]
@@ -245,40 +253,37 @@ def test_tapping_an_extensions_button(tally):  # noqa: F811
     c, james = tally["client"], tally["iphone"]
     installed(tally)
     general_id = general(c, tally["james"])
-    tid = ok(c.post(f"/v1/workspaces/ws_1/channels/{general_id}/threads", headers=james,
-                    json={"title": "Counts", "text": "hi"}), 201)["id"]
-    p = ok(c.post(f"/v1/workspaces/ws_1/threads/{tid}/posts", json={"text": "/tally bump 3"}, headers=james), 201)
+    tid = new_thread(c, james, "Counts", "hi", channel=general_id)["id"]["value"]
+    p = new_post(c, james, tid, "/tally bump 3")
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3.", "blocks": [
         {"type": "chart", "spec": loss_spec()},
         {"type": "actions", "buttons": [{"title": "Again", "command": "tally.bump", "params": {"by": 1}},
                                         {"title": "Reset", "command": "tally.reset"}]}]})
-    r = ok(c.post(f"{NEXT}/posts/{p['id']}/actions/1:tap", headers=james))
-    assert r["post"]["id"] == {"value": p["id"]}
+    r = ok(c.post(f"{NEXT}/posts/{p['id']['value']}/actions/1:tap", headers=james))
+    assert r["post"]["id"] == p["id"]
     answer = r["post"]["blocks"][-1]["extensionAnswer"]                      # how it's going: running again
     assert answer["state"] == "STATE_RUNNING" and answer["tapped"] == "Reset"
-    assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=james).status_code == 400   # still busy
-    assert c.post(f"{NEXT}/posts/{p['id']}/actions/-1:tap", headers=james).status_code == 422
-    assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=tally["mac"]).status_code == 403
+    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/0:tap", headers=james).status_code == 400   # still busy
+    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/-1:tap", headers=james).status_code == 422
+    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/0:tap", headers=tally["mac"]).status_code == 403
 
 
 def test_a_threads_pins_and_files(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     tid = new_thread(c, james, "Media", "Root")["id"]["value"]
-    ok(c.post(f"/v1/workspaces/ws_1/threads/{tid}/posts", headers=james,
-              json={"text": "/pin https://example.com/spec The spec"}), 201)
+    new_post(c, james, tid, "/pin https://example.com/spec The spec")
     pins = ok(c.get(f"{NEXT}/threads/{tid}/pins", headers=scene))
     [pin] = pins["threadPins"]
     assert pin["url"] == "https://example.com/spec" and pin["title"] == "The spec" and pin["pinnedAt"].endswith("Z")
     assert pin["pinnedBy"]["value"] in linked_ids(pins, "members")
     got = ok(c.get(f"{NEXT}/threads/{tid}", headers=scene, params={"include_pins": "true"}))
     assert got["pins"] == pins["threadPins"] and "posts" not in got
-    up = upload(c, james, png())
-    f = ok(c.post("/v1/workspaces/ws_1/files", headers=james, json={
-        "name": "loft.png", "renditions": [{"sha256": up["sha256"], "name": "loft.png"}]}), 201)
-    ok(c.post(f"/v1/workspaces/ws_1/threads/{tid}/posts", headers=james, json={"text": "Look", "files": [f["id"]]}), 201)
+    f = file(c, james)
+    ok(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": tid}, "blocks": [
+        {"text": {"markdown": "Look"}}, {"files": {"files": [{"file": f["id"]}]}}]}), 201)
     files = ok(c.get(f"{NEXT}/threads/{tid}/files", headers=scene))
     [one] = files["threadFiles"]
-    assert one["file"] == {"value": f["id"]} and one["version"] == {"value": f["latest"]["id"]} and one["number"] == 1
+    assert one["file"] == f["id"] and one["version"] == f["latest"]["id"] and one["number"] == 1
     [summary] = files["linked"]["files"]
     assert summary["name"] == "loft.png" and summary["kind"] == "image" and summary["thumbUrl"]
     assert one["post"]["value"] in linked_ids(files, "posts")
@@ -375,9 +380,7 @@ def test_linked_names_only_what_the_reader_may_see(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     tid = new_thread(c, james, "Linked", "Root")["id"]["value"]
     wrote = new_post(c, scene, tid, "Before I left")
-    up = upload(c, james, png())
-    unposted = ok(c.post("/v1/workspaces/ws_1/files", headers=james, json={
-        "name": "draft.png", "renditions": [{"sha256": up["sha256"], "name": "draft.png"}]}), 201)["id"]
+    unposted = file(c, james, "draft.png")["id"]["value"]
     conn = db.connect(env["data"] / "board.db")
     try:
         stranger = db.ensure_member(conn, "stranger", "Stranger", "human", None)
