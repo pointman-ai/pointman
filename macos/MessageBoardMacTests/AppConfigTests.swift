@@ -19,13 +19,13 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(c.panesBlocked, ["scene", "cairn"])
         XCTAssertEqual(c.terminalOnExit, .retry)
 
-        // the generated type a config.updated event carries (/v1's until the stream is typed): the same settings
-        let core = try JSONDecoder().decode(OldComponents.Schemas.ConfigOut.self, from: Data(#"""
-        {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
-         "app.panes.terminal.on_exit": "retry"}, "set": ["app.panes.blocked"], "updated_at": "2026-10-10T04:00:00Z",
-         "updated_by": "james"}
-        """#.utf8))
-        XCTAssertEqual(AppConfig(core: core), c)
+        // a config.updated event carries the same settings, read the same way
+        let e = try typedEvent("evt_1", "config.updated", ["config": [
+            "version": 3, "values": ["app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"], "app.panes.terminal.on_exit": "retry"],
+            "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": ["value": "mem_5"]]])
+        var byLoupe = c
+        byLoupe.updatedBy = "loupe"
+        XCTAssertEqual(e.config, byLoupe)
     }
 
     /// Core sends only the keys you've set; the rest are the app's defaults (settings/app.toml's: AppSettingsTests).

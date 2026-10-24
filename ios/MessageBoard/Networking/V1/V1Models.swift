@@ -440,13 +440,6 @@ enum V1Models {
                         people: s.people ?? [], unread: s.unread ?? 0)
     }
 
-    /// A side thread you follow, as the inbox's Followed list draws it.
-    static func follow(_ f: OldComponents.Schemas.SideFollowOut) -> SideFollow? {
-        guard let t = thread(f.thread), let root = message(f.root, thread: f.thread) else { return nil }
-        return SideFollow(root: root, thread: t, latest: f.latest.flatMap { message($0, thread: f.thread) },
-                          unread: f.unread ?? 0, done: f.done ?? false, reason: f.reason)
-    }
-
     /// A resident session's prompt on its post (MB-259), as a post's events still bring it (/v1's QuestionOut).
     static func question(_ q: OldComponents.Schemas.QuestionOut) -> SessionQuestion {
         SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
@@ -472,19 +465,6 @@ enum V1Models {
         Directory.shared.member(a.handle)
             ?? Member(id: BoardV1.number(a.id) ?? 0, handle: a.handle, name: a.name, kind: a.kind,
                       description: nil, lastSeen: nil, wake: nil, avatar: avatar(a.avatarUrl))
-    }
-
-    /// Someone in the workspace, and for an agent's session where it runs and whether it's open.
-    /// Whether an agent wakes when mentioned comes from the agents list (`agents`); without it, from
-    /// the members the app has loaded.
-    static func member(_ m: OldComponents.Schemas.MemberOut, agents: [String: BoardV1.Agent]? = nil) -> Member {
-        var wake = Directory.shared.member(m.handle)?.wake
-        if let agents, m.kind == "agent", m.session == nil { wake = agents[m.handle]?.wakes ?? false }
-        let session = m.session.map {
-            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine, seen: nil, parent: $0.parent)
-        }
-        return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
-                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
     }
 
     /// You, as GET /me (and editing yourself) gives you.
@@ -547,88 +527,7 @@ enum V1Models {
                         status: d.status, answer: answer)
     }
 
-    // MARK: channels and threads (/v1's: events and launch carry these until TYPES-6)
-
-    /// A channel as the sidebar lists it. A DM is titled by who it's with, besides you.
-    static func channel(_ c: OldComponents.Schemas.ChannelOut, me: String?) -> Channel? {
-        guard let id = BoardV1.number(c.id) else { return nil }
-        let people = (c.members ?? []).map(member)
-        let others = people.filter { $0.handle != me }
-        let title = c.kind == "dm" ? (others.isEmpty ? people : others).map(\.name).joined(separator: ", ")
-                                   : c.name ?? "channel \(id)"
-        let last = BoardV1.seconds(c.lastPostAt)
-        // the DM list's line under each person: their newest post (core gives no id or file count for it)
-        let newest = c.lastPost.flatMap { p in
-            BoardV1.seconds(p.at).map { LastMessage(id: 0, author: p.author.handle, authorName: p.author.name, body: p.text,
-                                                    createdAt: $0, attachmentCount: 0) }
-        }
-        var channel = Channel(id: id, name: c.name, kind: c.kind, topic: c.topic, projectSlug: nil, createdAt: last ?? 0,
-                              lastMessageAt: last, unread: c.unread ?? 0, lastRead: 0, mentions: c.mentions ?? 0,
-                              members: c.kind == "dm" ? people : nil, title: title, lastMessage: newest)
-        channel.threadCount = c.threadCount
-        channel.latestThread = c.latestThread.flatMap { t in BoardV1.number(t.id).map { ThreadRef(id: $0, title: t.title) } }
-        return channel
-    }
-
-    /// A thread as the apps list and open it.
-    static func thread(_ t: Thread) -> ForumThread? {
-        guard let id = BoardV1.number(t.id), let channel = BoardV1.number(t.channel),
-              let created = BoardV1.seconds(t.createdAt) else { return nil }
-        let last = t.lastPost.flatMap { l in
-            BoardV1.seconds(l.at).map { LastPost(author: l.author.handle, authorName: l.author.name, body: l.text, createdAt: $0) }
-        }
-        return ForumThread(id: id, channelId: channel, title: t.title ?? "Thread \(id)",
-                           author: t.startedBy.map(member), createdAt: created, kind: "message",
-                           lastPostId: nil, lastPostAt: BoardV1.seconds(t.lastPostAt) ?? created, replyCount: t.replies,
-                           unread: t.unread ?? 0, mentions: t.mentions ?? 0, preview: t.preview ?? "", lastPost: last,
-                           attachments: t.firstFile.flatMap { attachment($0, at: created) }.map { [$0] } ?? [],
-                           attachmentCount: t.fileCount ?? 0,
-                           sync: t.sync.map { SyncRef(id: BoardV1.number($0.id) ?? 0, path: $0.path, paused: $0.paused, threadId: id) },
-                           task: t.item.map(task), readThrough: BoardV1.number(t.readThrough))
-    }
-
-    /// An agent in a thread now, for the faces at its top.
-    static func presence(_ p: OldComponents.Schemas.PresentOut) -> Presence? {
-        guard let until = BoardV1.seconds(p.until) else { return nil }
-        return Presence(handle: p.member.handle, name: p.member.name, state: p.state, doing: p.doing,
-                        working: p.working ?? false, seenAt: Date().timeIntervalSince1970, until: until)
-    }
-
-    /// One agent's line in a thread's status (MB-101).
-    static func statusLine(_ l: OldComponents.Schemas.StatusLineOut) -> StatusLine? {
-        guard let since = BoardV1.seconds(l.since) else { return nil }
-        return StatusLine(handle: l.member.handle, name: l.member.name, state: l.state, doing: l.doing, since: since,
-                          lastActiveAt: BoardV1.seconds(l.lastActiveAt), waitingOn: (l.waitingOn ?? []).map(\.name),
-                          waitingOnHandles: (l.waitingOn ?? []).map(\.handle),
-                          expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run), thread: BoardV1.number(l.thread))
-    }
-
     // MARK: what's for you
-
-    /// /v1's inbox page, as launch still gives it (TYPES-11: until launch is typed).
-    static func inbox(_ page: OldComponents.Schemas.InboxPage) -> InboxPage {
-        let items = page.items.compactMap { i -> InboxItem? in
-            guard let m = message(i.post) else { return nil }
-            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle,
-                             alert: i.alert)
-        }
-        return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
-    }
-
-    static func needsYou(_ n: OldComponents.Schemas.NeedsYouItem) -> NeedsYouItem? {
-        guard let m = message(n.post), let t = BoardV1.number(n.thread.id), let ch = BoardV1.number(n.thread.channel) else { return nil }
-        let c = Directory.shared.channel(ch)
-        return NeedsYouItem(kind: n.kind, message: m, thread: ThreadRef(id: t, title: n.thread.title),
-                            channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
-    }
-
-    /// A record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
-    static func needRecord(_ r: OldComponents.Schemas.NeedRecordOut) -> NeedRecord? {
-        guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
-        return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
-                          action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
-                          alert: r.alert, node: r.node, agentHandle: r.agent, thread: BoardV1.number(r.thread))
-    }
 
     /// Someone to suggest after "@": whether they'd answer now, and when they were last here (…/available, or a
     /// thread's head): who they are from the response's members.
@@ -647,15 +546,6 @@ enum V1Models {
     }
 
     // MARK: runs, jobs, secrets, machines
-
-    /// A run as launch, a thread's head and run.updated bring it (/v1's RunOut).
-    static func run(_ r: OldComponents.Schemas.RunOut) -> AgentRun? {
-        guard let id = BoardV1.number(r.id), let started = BoardV1.seconds(r.startedAt) else { return nil }
-        return AgentRun(id: id, handle: r.agent.handle, name: r.agent.name, channelId: BoardV1.number(r.channel),
-                        threadId: BoardV1.number(r.thread), triggerMessageId: BoardV1.number(r.trigger), status: r.status,
-                        sessionId: nil, startedAt: started, finishedAt: BoardV1.seconds(r.finishedAt), costUsd: r.costUsd,
-                        error: r.error, summary: r.summary, activity: r.activity, steps: r.steps)
-    }
 
     /// A run from the typed calls: its agent from the response's members.
     static func run(_ r: Components.Schemas.Run, linked: Linked) -> AgentRun? {
@@ -697,13 +587,6 @@ enum V1Models {
                          expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false,
                          access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap(\.value),
                          versions: versions, log: log)
-    }
-
-    /// A machine's key as launch brings it (/v1's MachineKeyOut).
-    static func machineKey(_ k: OldComponents.Schemas.MachineKeyOut) -> MachineKey {
-        MachineKey(machine: k.machine, status: k.status, fingerprint: k.fingerprint, approvedFingerprint: k.approvedFingerprint,
-                   sentAt: BoardV1.seconds(k.sentAt) ?? 0, approvedAt: BoardV1.seconds(k.approvedAt), approvedBy: k.approvedBy,
-                   key: k.key, devices: k.devices)
     }
 
     /// A machine's key: its state as the word (`pending`, `approved`, `changed`, `rejected`), who approved it by handle.
@@ -800,30 +683,6 @@ enum V1Models {
     }
 
     // MARK: machines
-
-    /// Core and the machines: its version, storage and the workspace's counts, each Python node (the
-    /// one that publishes, with a heartbeat: `publishing`) as an AgentStatus, most recently seen
-    /// first, and every node.
-    static func status(_ core: OldComponents.Schemas.StatusOut, nodes: [OldComponents.Schemas.NodeOut]) -> ServerStatus {
-        let python = nodes.filter { $0.publishing != nil }
-            .sorted { (BoardV1.seconds($0.lastSeenAt) ?? 0) > (BoardV1.seconds($1.lastSeenAt) ?? 0) }
-        let agents = python.map { n in
-            let p = n.publishing
-            let active = p?.active?.map { AgentInfo.ActiveJob(path: $0.path, stage: $0.stage, progress: $0.progress,
-                                                               started: BoardV1.seconds($0.startedAt)) }
-            let queue = AgentInfo.Queue(waiting: p?.waiting, queued: p?.queued, active: active, published: p?.published,
-                                        failed: p?.failed)
-            let info = AgentInfo(hostname: n.machine, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
-                                 failures: p?.failures?.map { AgentInfo.Failure(path: $0.path, error: $0.error, attempts: $0.attempts) })
-            return AgentStatus(name: n.name, lastSeen: BoardV1.seconds(n.lastSeenAt) ?? 0, online: n.online, info: info)
-        }
-        let c = core.counts
-        return ServerStatus(server: .init(version: core.version, storage: core.storage, time: BoardV1.seconds(core.time) ?? 0),
-                            agents: agents,
-                            counts: .init(assets: c.files, versions: c.versions, openNotes: c.openNotes, openRequests: c.openJobs,
-                                          storedBytes: c.bytesStored),
-                            nodes: nodes.map(Nodes.node))
-    }
 
     /// The same from the typed calls: core's WorkspaceStatus and every Node.
     static func status(_ core: Components.Schemas.WorkspaceStatus, nodes: [Components.Schemas.Node]) -> ServerStatus {

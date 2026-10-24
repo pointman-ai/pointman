@@ -884,16 +884,6 @@ extension BoardV1.Agent {
                   updatedBy: linked.member(a.updatedBy)?.handle, wakes: a.wakes)
     }
 
-    /// /v1's AgentOut, as launch and agent.updated still bring it.
-    init(_ a: OldComponents.Schemas.AgentOut) {
-        self.init(id: a.id, handle: a.handle, name: a.name, description: a.description, machine: a.machine, folder: a.folder,
-                  client: a.client, model: a.model, mcp: a.mcp, resident: a.resident,
-                  limits: a.limits.map { .init(maxBudgetUsd: $0.maxBudgetUsd, maxMinutes: $0.maxMinutes, maxRunsPerHour: $0.maxRunsPerHour) },
-                  behaviors: a.behaviors, mcpServers: a.mcpServers, permissions: a.permissions, profile: a.profile, notes: a.notes,
-                  voice: a.voice, voiceSpeed: a.voiceSpeed, source: a.source,
-                  updatedAt: BoardV1.seconds(a.updatedAt).map { Date(timeIntervalSince1970: $0) }, updatedBy: a.updatedBy,
-                  wakes: a.wakes)
-    }
 }
 
 extension BoardV1.AgentChanges {
@@ -931,7 +921,6 @@ extension BoardV1.Doc {
         self.init(source: d.source, pageUrl: page)
     }
 
-    init(_ d: OldComponents.Schemas.DocOut) { self.init(source: d.source, pageUrl: d.pageUrl) }
 }
 
 extension BoardV1 {

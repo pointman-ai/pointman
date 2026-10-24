@@ -39,12 +39,6 @@ struct AppConfig: Codable, Equatable {
         updatedBy = linked.member(c.updatedBy)?.handle
     }
 
-    /// The settings on a `config.updated` event and in launch's answer, /v1's until those are typed (TYPES-11).
-    init?(core: OldComponents.Schemas.ConfigOut) {
-        guard let data = try? JSONEncoder().encode(core), let c = try? JSONDecoder().decode(AppConfig.self, from: data) else { return nil }
-        self = c
-    }
-
     init(version: Int = 0, values: [String: JSONValue] = [:], device: String? = nil, from: [String: String] = [:],
          groups: [Group] = []) {
         self.version = version

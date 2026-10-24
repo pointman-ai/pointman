@@ -104,36 +104,4 @@ extension V1Models {
                         setup: setup, plan: plan, upgrade: upgrade)
     }
 
-    /// A card as approval.created and approval.updated still bring it (/v1's ApprovalOut).
-    static func approval(_ a: OldComponents.Schemas.ApprovalOut) -> Approval {
-        Approval(id: a.id, person: a.person, machine: a.machine, askedBy: a.askedBy, command: a.command, summary: a.summary,
-                 routes: a.routes.map { Approval.Route(method: $0.method, path: $0.path) }, limit: a.limit,
-                 requestSHA256: a.requestSha256, state: a.state, createdAt: a.createdAt, expiresAt: a.expiresAt,
-                 approvedAt: a.approvedAt, endsAt: a.endsAt, decidedByDevice: a.decidedByDevice,
-                 calls: (a.calls ?? []).map { Approval.Call(method: $0.method, path: $0.path, status: $0.status, at: $0.at) },
-                 kind: a.kind ?? "command", lasts: a.lasts,
-                 asker: a.asker.map { Approval.Asker(command: $0.command, tty: $0.tty, pid: $0.pid, at: $0.at) }, setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) },
-                 upgrade: a.upgrade.flatMap(upgrade))
-    }
-
-    /// An upgrade card's `upgrade` (a free object in the spec: AP6, upgrades.py), read as the app shows and signs it.
-    /// One it can't read is none, so the card's hash doesn't match and it can't be approved here.
-    static func upgrade(_ u: OldComponents.Schemas.ApprovalOut.UpgradePayload) -> Approval.Upgrade? {
-        guard let data = try? JSONEncoder().encode(u) else { return nil }
-        return try? JSONDecoder().decode(Approval.Upgrade.self, from: data)
-    }
-
-    /// One call of a setup card's plan (free objects in the spec: depcore, thread 7431 [13463]). One it can't read is
-    /// left out, so the card's hash doesn't match and it can't be approved here.
-    static func planCall(_ p: OldComponents.Schemas.ApprovalOut.PlanPayloadPayload) -> Approval.PlanCall? {
-        guard let data = try? JSONEncoder().encode(p) else { return nil }
-        return try? JSONDecoder().decode(Approval.PlanCall.self, from: data)
-    }
-
-    /// A setup card's `setup` (a free object in the spec: depcore, thread 7431 [13417]), read as the app shows and signs
-    /// it. One it can't read is none, so the card's hash doesn't match and it can't be approved here.
-    static func setup(_ s: OldComponents.Schemas.ApprovalOut.SetupPayload) -> Approval.Setup? {
-        guard let data = try? JSONEncoder().encode(s) else { return nil }
-        return try? JSONDecoder().decode(Approval.Setup.self, from: data)
-    }
 }

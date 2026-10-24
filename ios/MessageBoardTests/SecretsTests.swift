@@ -42,12 +42,16 @@ final class SecretsTests: XCTestCase {
         XCTAssertThrowsError(try VaultSeal.seal(payload, to: "not a key", secret: 1))
     }
 
-    /// An agent's request on its post (MB-68): read from core's plain object, and "Add it" answers
-    /// that post, for that name, in its thread.
+    /// An agent's request on its post (MB-68): read from its Ask block, and "Add it" answers that post, for that name,
+    /// in its thread.
     func testARequestAndItsDraft() throws {
-        let json = #"{"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene", "status": "stored", "stored_by": "james"}"#
-        let payload = try JSONDecoder().decode(OldComponents.Schemas.PostOut.SecretRequestPayload.self, from: Data(json.utf8))
-        let request = try XCTUnwrap(V1Models.secretRequest(payload))
+        let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
+        {"asker": {"value": "mem_4"}, "state": "STATE_ANSWERED", "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"},
+         "answer": {"by": {"value": "mem_1"}}}
+        """#.utf8))
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
+            Typed.member(1, "james", name: "James", kind: "person"), Typed.member(4, "scene")]))))
+        let request = V1Models.secretRequest(try XCTUnwrap(ask.secret), ask, linked: linked)
         XCTAssertEqual(request, SecretRequest(name: "GRAFANA_API_KEY", why: "to read the dashboards", by: "scene", status: "stored", storedBy: "james"))
         XCTAssertFalse(request.isOpen)
         let draft = SecretRequestCard.draft(for: request, post: 2902, thread: 2318)

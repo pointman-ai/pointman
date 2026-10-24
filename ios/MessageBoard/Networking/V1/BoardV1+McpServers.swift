@@ -87,10 +87,6 @@ enum McpScope: Hashable {
     case all
     case some([String])
 
-    init(_ scope: OldComponents.Schemas.WorkspaceExtensionOut.ScopePayload) {
-        self = scope.value1 != nil ? .all : .some(scope.value2 ?? [])
-    }
-
     func includes(_ name: String) -> Bool {
         switch self {
         case .all: true
@@ -283,41 +279,6 @@ extension BoardV1.Extension {
                   })
     }
 
-    /// /v1's WorkspaceExtensionOut, as launch still brings it: its `detail` read into the typed fields.
-    init(_ e: OldComponents.Schemas.WorkspaceExtensionOut) {
-        let detail = e.detail?.additionalProperties.value ?? [:]
-        let agent = detail["agent"] as? [String: Any]
-        func text(_ d: [String: Any]?, _ key: String) -> String? { (d?[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        let accounts = (detail["installations"] as? [[String: Any]] ?? []).compactMap { $0["account"] as? String }
-        let follows = (detail["follows"] as? [[String: Any]] ?? []).compactMap { $0["repo"] as? String }
-        let links = (detail["links"] as? [[String: Any]])?.compactMap { l -> Link? in
-            guard let kind = l["kind"] as? String, let match = l["match"] as? String else { return nil }
-            return Link(kind: kind, match: match, show: l["show"] as? [String] ?? [])
-        }
-        let source = e.source?.additionalProperties.value
-        self.init(id: e.id, name: e.name, version: e.version, kind: e.kind, summary: e.summary, state: e.state, runsIn: e.runsIn,
-                  adds: e.adds, agents: e.agents,
-                  commands: e.commands?.map { Command(cancellable: $0.cancellable, kind: $0.kind, outputs: $0.outputs, title: $0.title) },
-                  couldAdd: e.couldAdd,
-                  files: e.files?.map { Files(extensions: $0.extensions, openWith: $0.openWith, preview: $0.preview) },
-                  nodes: e.nodes?.map { n in
-                      OnNode(events: n.events.map { $0.additionalProperties.compactMapValues { V1Models.json($0.additionalProperties) } },
-                             machine: n.machine, node: n.node, state: n.state,
-                             status: n.status.flatMap { V1Models.json($0.additionalProperties) }, version: n.version, via: n.via)
-                  },
-                  outputs: e.outputs,
-                  panes: e.panes?.map { Pane(format: $0.format, id: $0.id, opens: $0.opens, targets: $0.targets, title: $0.title) },
-                  platforms: e.platforms, scope: e.scope.map(McpScope.init),
-                  signIn: e.signIn.map { SignIn(machines: $0.machines, per: $0.per, signedIn: $0.signedIn) },
-                  source: source.map { Source(repo: $0["repo"] as? String, tag: $0["tag"] as? String) }, tools: e.tools,
-                  url: e.url, command: e.command, args: e.args, headers: e.headers?.additionalProperties,
-                  env: e.env?.additionalProperties, oauth: e.oauth, signedIn: e.signedIn,
-                  profile: agent.map { Profile(description: text($0, "description"), clients: $0["clients"] as? [String] ?? [],
-                                               client: text($0, "client"), model: text($0, "model")) },
-                  github: e.id == "github" && (!accounts.isEmpty || !follows.isEmpty || detail["connected"] != nil)
-                      ? GitHub(accounts: accounts, follows: follows) : nil,
-                  links: links)
-    }
 }
 
 extension BoardV1 {

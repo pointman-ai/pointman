@@ -108,16 +108,6 @@ enum Nodes {
     /// The machine a Python node runs on: the name it reports (its config's name), else its token's.
     static func machine(of a: AgentStatus) -> String { a.info.hostname ?? a.name }
 
-    /// A node from API v1 (GET /v1/workspaces/{ws}/nodes). A node not on the stream does every job
-    /// the others haven't taken, so its `kinds` are left out.
-    static func node(_ n: OldComponents.Schemas.NodeOut) -> NodeInfo {
-        let stream = n.via == "stream"
-        return NodeInfo(node: n.name, machine: n.machine ?? n.name, version: n.version, via: n.via ?? "http",
-                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt),
-                        extensions: n.extensions?.compactMap { V1Models.decoded($0, as: NodeExtension.self) },
-                        usage: n.usage?.map(usage))
-    }
-
     /// The same from the typed …/nodes: kinds as their words; nil without a name.
     static func node(_ n: Components.Schemas.Node) -> NodeInfo? {
         guard let name = n.name else { return nil }
@@ -139,17 +129,6 @@ enum Nodes {
         return NodeInfo(node: name, machine: n.machine?.value ?? name, version: n.version, via: via,
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
                         extensions: extensions, usage: usage)
-    }
-
-    /// A session's usage from API v1; `top` comes as [name, MB] pairs.
-    static func usage(_ u: OldComponents.Schemas.SessionUsageOut) -> SessionUsage {
-        let top: [SessionUsage.Process] = (u.top ?? []).compactMap { pair in
-            guard case .array(let v)? = V1Models.json(pair), v.count == 2,
-                  case .string(let name) = v[0], case .number(let mb) = v[1] else { return nil }
-            return SessionUsage.Process(name: name, mb: mb)
-        }
-        return SessionUsage(who: u.who, agent: u.agent, ramMb: u.ramMb, procs: u.procs, top: top,
-                            scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
     }
 
     /// The Python node, from its heartbeat.

@@ -8,29 +8,8 @@ import XCTest
 /// that was shown.
 @MainActor
 final class NeedsRecordsTests: XCTestCase {
-    /// GET …/needs-you/records as core answers it: a program blocked in a terminal, an agent's session waiting on a
-    /// question, a failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
-    static let core = """
-    [
-     {"id": "mac-m4/terminals/term_42/id/build", "state": "blocked", "kind": "permission", "app": "terraform",
-      "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40,
-      "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": 7,
-      "updated_at": "2026-10-13T09:00:00.250000Z"},
-     {"id": "mac-m4/sessions/scene/question", "state": "blocked", "kind": "question", "app": "claude-code",
-      "title": "Bash", "msg": "rm -rf build?", "progress": null, "action": null, "version": 6,
-      "updated_at": "2026-10-13T08:59:00Z"},
-     {"id": "nixos/terminals/term_9/root", "state": "error", "kind": null, "app": "cargo", "title": "cargo test",
-      "msg": "3 tests failed", "action": {"label": "Run it again", "command": "rerun", "machine": "nixos", "params": {"n": 1}},
-      "version": 5, "updated_at": "2026-10-13T08:58:00Z"},
-     {"id": "agents/shipwright/deploy", "state": "done", "title": "Deploy", "msg": "core is on 09d26b1a",
-      "action": {"label": "See it", "open": "https://board.example.com/healthz"}, "version": 4,
-      "updated_at": "2026-10-13T08:57:00Z"},
-     {"id": "mac-m4/terminals/term_1/root", "state": "working", "version": 3, "updated_at": "2026-10-13T08:56:00Z"}
-    ]
-    """
-
-    /// The same records as the typed ListNeedRecords answers them (TYPES-11): what the GET answers. Events keep /v1's
-    /// shape (`core`) until TYPES-6.
+    /// ListNeedRecords as core answers it: a program blocked in a terminal, an agent's session waiting on a question, a
+    /// failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
     static let typed = """
     {"needRecords": [
      {"id": {"value": "mac-m4/terminals/term_42/id/build"}, "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40, "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": "7", "updatedAt": "2026-10-13T09:00:00.250000Z"},
@@ -41,8 +20,9 @@ final class NeedsRecordsTests: XCTestCase {
     ]}
     """
 
-    private func records(_ json: String = core) throws -> [NeedRecord] {
-        try JSONDecoder().decode([OldComponents.Schemas.NeedRecordOut].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
+    private func records(_ json: String = typed) throws -> [NeedRecord] {
+        let got = try BoardV1.decode(Components.Schemas.ListNeedRecordsResponse.self, from: Data(json.utf8))
+        return (got.needRecords ?? []).compactMap { V1Models.needRecord($0, linked: Linked(got.linked)) }
     }
 
     /// needs_you.changed as ListEvents sends it: these records (and no posts waiting).
@@ -121,7 +101,7 @@ final class NeedsRecordsTests: XCTestCase {
 
     func testBlockedKindsInWords() throws {
         let words = try ["permission", "question", "auth", "setup", "decision", "other"].map { kind in
-            try records(#"[{"id": "core/x", "state": "blocked", "kind": "\#(kind)", "version": 1, "updated_at": "2026-10-13T09:00:00Z"}]"#)[0].kindWords
+            try records(#"{"needRecords": [{"id": {"value": "core/x"}, "state": "STATE_BLOCKED", "kind": "KIND_\#(kind.uppercased())", "version": "1", "updatedAt": "2026-10-13T09:00:00Z"}]}"#)[0].kindWords
         }
         XCTAssertEqual(words, ["waiting for permission", "a question", "sign in", "setup", "a decision", nil])
     }

@@ -305,16 +305,21 @@ final class MacAppTests: XCTestCase {
     /// A thread's status (MB-103): core's lines as the apps read them, in words, and which go beside
     /// a run's own row rather than on a line of their own.
     func testThreadStatusLines() throws {
-        let json = #"{"member":{"id":"mem_4","handle":"loupe","name":"Loupe","kind":"agent"},"state":"waiting","since":"2026-10-05T06:28:00Z","waiting_on":[{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"}],"run":null}"#
-        let waiting = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(OldComponents.Schemas.StatusLineOut.self, from: Data(json.utf8))))
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
+        {"members": [{"id": {"value": "mem_4"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"},
+                     {"id": {"value": "mem_9"}, "handle": "gantt", "name": "Gantt", "kind": "KIND_AGENT"}]}
+        """#.utf8)))
+        func line(_ json: String) throws -> StatusLine? {
+            V1Models.statusLine(try BoardV1.decode(Components.Schemas.StatusLine.self, from: Data(json.utf8)), linked: linked)
+        }
+        let waiting = try XCTUnwrap(line(#"{"member": {"value": "mem_4"}, "state": "STATE_WAITING", "since": "2026-10-05T06:28:00Z", "waitingOn": [{"value": "mem_9"}]}"#))
         XCTAssertEqual(waiting.handle, "loupe")
         XCTAssertEqual(waiting.waitingOn, ["Gantt"])
         XCTAssertEqual(waiting.since, ISO8601DateFormatter().date(from: "2026-10-05T06:28:00Z")!.timeIntervalSince1970)
         XCTAssertNil(waiting.run)
         XCTAssertNil(waiting.thread)
         XCTAssertFalse(waiting.warm)
-        let away = #"{"member":{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"},"state":"working","doing":"running the iPad UI tests","since":"2026-10-05T06:30:00Z","run":"run_7","thread":"thr_2141"}"#
-        let elsewhere = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(OldComponents.Schemas.StatusLineOut.self, from: Data(away.utf8))))
+        let elsewhere = try XCTUnwrap(line(#"{"member": {"value": "mem_9"}, "state": "STATE_WORKING", "doing": "running the iPad UI tests", "since": "2026-10-05T06:30:00Z", "run": {"value": "run_7"}, "thread": {"value": "thr_2141"}}"#))
         XCTAssertEqual(elsewhere.thread, 2141)
         XCTAssertEqual(elsewhere.run, 7)
 
