@@ -1,18 +1,17 @@
-//! `pointman workflows list | show | edit | test | runs` (FLOW-5; docs/dev/workflows.md, "The API and CLI"): the
-//! workspace's workflows, each a TOML file core keeps with revisions and runs on a trigger. `list`, `show`, `test`
-//! and `runs` are `/workflows`'s twins; `edit` edits a file here (docs/dev/cli.md).
+//! `pointman workflows edit` (FLOW-5; docs/dev/workflows.md, "The API and CLI"): a workflow's TOML file, which core
+//! keeps with revisions and runs on a trigger, edited here (docs/dev/cli.md). The rest of `workflows` (`list`, `get`,
+//! `save`, `test`, …) and `workflow-runs list` are the commands from the .proto files (typed.rs).
 //!
 //! **Who saves** (patchbay, #security 18010 [18640]): a person's save switches a workflow on and runs it as them, so
-//! nothing here saves as a person by itself. `edit` and `test` take `--token` or `$POINTMAN_TOKEN` alone, never
-//! agent.toml's `projects_token`, which is a person's on their own Mac: from an agent's shell it would be a silent
-//! save as them. An agent's own token saves a draft beside what runs. Reads go as `--token`'s member, else as this
-//! machine, whose token only reads.
+//! nothing here saves as a person by itself. `edit` takes `--token` or `$POINTMAN_TOKEN` alone, never agent.toml's
+//! `projects_token`, which is a person's on their own Mac: from an agent's shell it would be a silent save as them.
+//! An agent's own token saves a draft beside what runs.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
-use clap::Args;
+use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use super::api::{self, Core};
@@ -20,50 +19,36 @@ use crate::config;
 
 #[derive(Args)]
 pub struct WorkflowsArgs {
-    #[arg(value_parser = ["list", "show", "edit", "test", "runs"])]
-    pub action: String,
-    #[arg(help = "show, edit, test, runs: the workflow's name (canary)")]
-    pub name: Option<String>,
-    #[arg(help = "edit: save this file (- for stdin) instead of opening your editor; runs: one run's number, for \
-                  its log")]
-    pub arg: Option<String>,
-    #[arg(long, help = "test: the event to try, a JSON file (default: the last its trigger saw, else a sample)")]
-    pub event: Option<PathBuf>,
-    #[arg(long, help = "test: try this file, unsaved, instead of the saved one")]
-    pub file: Option<PathBuf>,
-    #[arg(long, help = "edit: save even if it changed since you read it")]
-    pub force: bool,
-    #[arg(long, default_value_t = 20, help = "runs: how many, newest first (at most 200)")]
-    pub limit: u32,
-    #[arg(long, help = "list, test, runs: core's answer as JSON")]
-    pub json: bool,
-    #[arg(
-        long,
-        help = "a person's or agent's token (default $POINTMAN_TOKEN; reads: else this machine's own). An \
-                        agent's save is a draft; a person's switches it on and runs it as them"
-    )]
-    pub token: Option<String>,
-    #[arg(long, help = "core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")]
-    pub server: Option<String>,
+    #[command(subcommand)]
+    pub cmd: WorkflowsCmd,
+}
+
+#[derive(Subcommand)]
+pub enum WorkflowsCmd {
+    /// A workflow's file in your editor (or a file here), saved when you close it: a new name makes one
+    Edit {
+        #[arg(help = "the workflow's name (canary)")]
+        name: String,
+        #[arg(help = "save this file (- for stdin) instead of opening your editor")]
+        file: Option<String>,
+        #[arg(long, help = "save even if it changed since you read it")]
+        force: bool,
+        #[arg(
+            long,
+            help = "a person's or agent's token (default $POINTMAN_TOKEN). An agent's save is a draft; a person's \
+                    switches it on and runs it as them"
+        )]
+        token: Option<String>,
+        #[arg(long, help = "core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")]
+        server: Option<String>,
+    },
 }
 
 pub fn run(a: WorkflowsArgs) -> Result<()> {
-    let name = || -> Result<String> {
-        let Some(n) = a.name.as_deref() else { bail!("pointman workflows {} <name>", a.action) };
-        Ok(n.to_string())
-    };
-    match a.action.as_str() {
-        "list" => list(&Client::connect(&a, None)?, a.json),
-        "show" => show(&Client::connect(&a, None)?, &name()?),
-        "edit" => {
-            let name = name()?;
-            // a file is read and checked first, so one that's another workflow's never reaches core
-            let given = a.arg.as_deref().map(|f| given(f, &name)).transpose()?;
-            edit(&Client::connect(&a, Some("edit"))?, &name, given, a.force)
-        }
-        "test" => test(&Client::connect(&a, Some("test"))?, &name()?, a.event.as_deref(), a.file.as_deref(), a.json),
-        _ => runs(&Client::connect(&a, None)?, &name()?, a.arg.as_deref(), a.limit, a.json),
-    }
+    let WorkflowsCmd::Edit { name, file, force, token, server } = a.cmd;
+    // a file is read and checked first, so one that's another workflow's never reaches core
+    let given = file.as_deref().map(|f| given(f, &name)).transpose()?;
+    edit(&Client::connect(token, server)?, &name, given, force)
 }
 
 /// Core, as the member the token is, in their workspace.
@@ -75,24 +60,15 @@ struct Client {
 }
 
 impl Client {
-    /// `writes`: the verb, when it saves or tries something. It then needs a token of its own (see the module).
-    fn connect(a: &WorkflowsArgs, writes: Option<&str>) -> Result<Client> {
+    /// It saves, so it needs a token of its own (see the module).
+    fn connect(token: Option<String>, server: Option<String>) -> Result<Client> {
         let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
-        let given = a.token.clone().filter(|t| !t.is_empty()).or_else(|| from_env("TOKEN"));
-        let server = a.server.clone().filter(|s| !s.is_empty()).or_else(|| from_env("SERVER"));
-        let (server, token) = match (given, writes) {
-            (Some(t), _) => (
-                match server {
-                    Some(s) => s,
-                    None => super::board()?.server,
-                },
-                t,
-            ),
-            (None, Some(verb)) => bail!("{}", needs_token(verb)),
-            (None, None) => {
-                let b = super::board()?;
-                (server.unwrap_or(b.server), b.token)
-            }
+        let Some(token) = token.filter(|t| !t.is_empty()).or_else(|| from_env("TOKEN")) else {
+            bail!("{NEEDS_TOKEN}")
+        };
+        let server = match server.filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
+            Some(s) => s,
+            None => super::board()?.server,
         };
         let core = Core::new(&server, &token)?;
         let me = core.get("/v1/me")?;
@@ -117,44 +93,11 @@ impl Client {
     }
 }
 
-fn needs_token(verb: &str) -> String {
-    if verb == "test" {
-        return "pointman workflows test needs --token or $POINTMAN_TOKEN: this machine's own token only reads \
-                (agents: test_workflow does it as you)"
-            .into();
-    }
-    "pointman workflows edit saves as whoever's token it's given, and a person's save switches a workflow on and runs \
-     it as them, so it takes --token or $POINTMAN_TOKEN, never agent.toml's projects_token. An agent's own token saves \
-     a draft beside what runs (agents: save_workflow does the same)"
-        .into()
-}
+const NEEDS_TOKEN: &str = "pointman workflows edit saves as whoever's token it's given, and a person's save \
+    switches a workflow on and runs it as them, so it takes --token or $POINTMAN_TOKEN, never agent.toml's \
+    projects_token. An agent's own token saves a draft beside what runs (agents: save_workflow does the same)";
 
-// ---------------------------------------------------------------- list, show
-
-fn list(c: &Client, json: bool) -> Result<()> {
-    let out = c.core.get(&c.url(""))?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&out)?);
-        return Ok(());
-    }
-    let flows = out.as_array().cloned().unwrap_or_default();
-    if flows.is_empty() {
-        println!("no workflows yet: `pointman workflows edit <name>` makes one");
-    }
-    for f in &flows {
-        let last = match f["last_run"].as_str() {
-            Some(s) => format!("last run {s} {}", when(&f["last_run_at"])),
-            None => "no runs yet".into(),
-        };
-        println!(
-            "{:<20} {:<9} {}  {last}",
-            plain(&f["name"]),
-            plain(&f["trigger"]),
-            state(f["on"] == true, f["revision"].as_i64(), f["live_revision"].as_i64())
-        );
-    }
-    Ok(())
-}
+// ---------------------------------------------------------------- the file
 
 /// On, and which revision runs (a newer one beside it is an agent's draft), or off.
 fn state(on: bool, revision: Option<i64>, live: Option<i64>) -> String {
@@ -184,12 +127,6 @@ fn read_revision_line(text: &str) -> Option<(String, String, usize)> {
         regex::Regex::new(r"^# pointman: workflow ([a-z][a-z0-9-]*) revision (\d+)\b.*\n?").expect("valid")
     });
     re.captures(text).map(|c| (c[1].to_string(), c[2].to_string(), c.get(0).unwrap().end()))
-}
-
-fn show(c: &Client, name: &str) -> Result<()> {
-    let Some(f) = c.file(name)? else { bail!("no workflow {name} (`pointman workflows list` lists them)") };
-    print!("{}{}", revision_line(name, &f), f["text"].as_str().unwrap_or(""));
-    Ok(())
 }
 
 // ---------------------------------------------------------------- edit
@@ -272,7 +209,7 @@ fn edit(c: &Client, name: &str, given: Option<(Option<PathBuf>, String)>, force:
         409 => bail!(
             "{}",
             again(&format!(
-                "{name} changed since revision {} (it's at {} now): nothing was saved. `pointman workflows show \
+                "{name} changed since revision {} (it's at {} now): nothing was saved. `pointman workflows get \
                  {name}` has it; --force saves yours over it.",
                 tag.as_deref().unwrap_or("?"),
                 plain(&out["revision"])
@@ -349,123 +286,6 @@ fn in_editor(c: &Client, name: &str) -> Result<Option<(PathBuf, String)>> {
     Ok(Some((path, after)))
 }
 
-// ---------------------------------------------------------------- test, runs
-
-fn test(c: &Client, name: &str, event: Option<&Path>, file: Option<&Path>, json: bool) -> Result<()> {
-    let mut body = json!({});
-    if let Some(e) = event {
-        let text = std::fs::read_to_string(e).with_context(|| format!("reading {}", e.display()))?;
-        body["event"] = serde_json::from_str(&text).with_context(|| format!("{}: not JSON", e.display()))?;
-    }
-    if let Some(f) = file {
-        let text = std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
-        let start = read_revision_line(&text).map(|h| h.2).unwrap_or(0);
-        body["text"] = json!(text[start..]);
-    }
-    let (status, out) = c.core.request("POST", &c.url(&format!("/{}/test", api::part(name))), Some(&body), &[])?;
-    if status == 422 {
-        let probs: Vec<String> = out["problems"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|p| match p["at"].as_str().filter(|a| !a.is_empty()) {
-                Some(at) => format!("{at}: {}", plain(&p["message"])),
-                None => plain(&p["message"]),
-            })
-            .collect();
-        bail!("{}", if probs.is_empty() { plain(&out["message"]) } else { probs.join("\n") });
-    }
-    if status != 200 {
-        bail!("server: {}", plain(&out["message"]));
-    }
-    if json {
-        println!("{}", serde_json::to_string_pretty(&out)?);
-        return Ok(());
-    }
-    println!("Dry run of {name}, doing none of it, with the event {}", clipped(&out["event"], 300));
-    let steps = out["steps"].as_array().cloned().unwrap_or_default();
-    if steps.is_empty() {
-        println!("It has no steps.");
-    }
-    for (i, s) in steps.iter().enumerate() {
-        println!("{}. {} ({}): {}", i + 1, plain(&s["id"]), plain(&s["kind"]), plain(&s["would"]));
-    }
-    Ok(())
-}
-
-fn runs(c: &Client, name: &str, one: Option<&str>, limit: u32, json: bool) -> Result<()> {
-    let limit = (if one.is_some() { 200 } else { limit.clamp(1, 200) }).to_string();
-    let url = c.url(&format!("/{}/runs{}", api::part(name), api::query(&[("limit", &limit)])));
-    let (status, out) = c.core.request("GET", &url, None, &[])?;
-    if status != 200 {
-        bail!("server: {}", plain(&out["message"]));
-    }
-    let all = out.as_array().cloned().unwrap_or_default();
-    let Some(one) = one else {
-        if json {
-            println!("{}", serde_json::to_string_pretty(&out)?);
-        } else if all.is_empty() {
-            println!("{name} has no runs yet");
-        }
-        for r in all.iter().filter(|_| !json) {
-            println!(
-                "#{:<6} {:<8} {}  revision {}{}",
-                plain(&r["id"]),
-                plain(&r["state"]),
-                when(&r["started_at"]),
-                plain(&r["revision"]),
-                run_note(r)
-            );
-        }
-        return Ok(());
-    };
-    let Some(r) = all.iter().find(|r| plain(&r["id"]) == one.trim_start_matches('#')) else {
-        bail!("{name} has no run {one} in its last 200 (`pointman workflows runs {name}` lists them)");
-    };
-    if json {
-        println!("{}", serde_json::to_string_pretty(r)?);
-        return Ok(());
-    }
-    println!(
-        "Run {} of {name}: {}{}, revision {}, from {}",
-        plain(&r["id"]),
-        plain(&r["state"]),
-        run_note(r),
-        plain(&r["revision"]),
-        when(&r["started_at"])
-    );
-    println!("Its event: {}", clipped(&r["event"], 300));
-    let log = r["log"].as_array().cloned().unwrap_or_default();
-    if log.is_empty() {
-        println!("No steps yet.");
-    }
-    for (i, e) in log.iter().enumerate() {
-        let did = match e["error"].as_str() {
-            Some(err) => format!("failed: {err}"),
-            None => e["did"].as_str().unwrap_or("done").to_string(),
-        };
-        println!("{}. {} ({}) {}: {did}", i + 1, plain(&e["id"]), plain(&e["kind"]), at_epoch(&e["at"]));
-    }
-    Ok(())
-}
-
-/// What a run waits on, or why it failed, and the firings it skipped.
-fn run_note(r: &Value) -> String {
-    let mut note = String::new();
-    if r["state"] == "waiting" {
-        if let Some(step) = r["waiting"]["step"].as_str() {
-            note.push_str(&format!(" on {step}"));
-        }
-    }
-    if let Some(e) = r["error"].as_str().filter(|e| !e.is_empty()) {
-        note.push_str(&format!(": {e}"));
-    }
-    if r["skipped"].as_i64().unwrap_or(0) > 0 {
-        note.push_str(&format!(" ({} firings skipped)", plain(&r["skipped"])));
-    }
-    note
-}
-
 // ---------------------------------------------------------------- words
 
 fn plain(v: &Value) -> String {
@@ -473,37 +293,6 @@ fn plain(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
         v => v.to_string(),
-    }
-}
-
-/// `2026-10-22T13:05:00.123Z` as `22 Oct 13:05 UTC`.
-fn when(v: &Value) -> String {
-    let s = plain(v);
-    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    match (s.get(5..7).and_then(|m| m.parse::<usize>().ok()), s.get(8..10), s.get(11..16)) {
-        (Some(m @ 1..=12), Some(d), Some(t)) => format!("{} {} {t} UTC", d.trim_start_matches('0'), months[m - 1]),
-        _ => s,
-    }
-}
-
-/// A log entry's time (core's seconds since 1970) as `13:05:42 UTC`.
-fn at_epoch(v: &Value) -> String {
-    match v.as_f64() {
-        Some(t) if t >= 0.0 => {
-            let s = t as u64 % 86_400;
-            format!("{:02}:{:02}:{:02} UTC", s / 3600, s % 3600 / 60, s % 60)
-        }
-        _ => plain(v),
-    }
-}
-
-/// JSON on one line, at most `max` characters.
-fn clipped(v: &Value, max: usize) -> String {
-    let s = v.to_string();
-    if s.chars().count() <= max {
-        s
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
     }
 }
 
@@ -541,11 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn times_lines_and_clips() {
-        assert_eq!(when(&json!("2026-10-22T13:05:00.123Z")), "22 Oct 13:05 UTC");
-        assert_eq!(when(&json!(null)), "");
-        assert_eq!(at_epoch(&json!(1_792_674_342.5)), "13:05:42 UTC");
+    fn a_toml_errors_line_counts_the_revision_line() {
         assert_eq!(shifted("Expected ']' (at line 2, column 7)", 1), "Expected ']' (at line 3, column 7)");
-        assert_eq!(clipped(&json!({"memo": "abcdef"}), 8), "{\"memo\":…");
     }
 }

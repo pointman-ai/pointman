@@ -10,8 +10,9 @@ extensions/<id>/config.toml   each machine's, one per extension: node.extensions
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
 
-Like Ghostty's, every key is documented (`pointman config list --docs`, with `--default` for the defaults), set one with
-`pointman config set <key> <value>`, and an unknown key or a value it doesn't take is an error, not ignored.
+Like Ghostty's, every key is documented (in app.toml itself, each with what it does and its default), set one with
+`pointman config update --values <key>=<value>` or `pointman config edit`, and an unknown key or a value it doesn't
+take is an error, not ignored.
 
 ## App settings live in core
 
@@ -111,9 +112,10 @@ its own. The devices from before this got theirs once from their names.
   file's `on`. A group's or device's file holds only its layer's keys; it's taken away when its layer has gone
   from core, and a file named for no group or device is left alone (node/src/appconfig.rs; cli.md has the rest).
 - **The CLI:**
-  - `pointman config set <key> <value> --on <device|group>` writes to that layer (left out: every device);
-  - `pointman config get <key> --on <device>` prints the value that device ends up with and the file it came from;
-  - `pointman config list --on <device|group>` lists that view.
+  - `pointman config edit --on <device|group>` opens that layer's file (left out: app.toml, every device's), and
+    sends what you change;
+  - `pointman config update --values <key>=<value> --on <device|group>` writes one key to that layer;
+  - `pointman config get --on <device>` shows what that device ends up with, each key with the file it came from.
 - **An app** shows its own resolved values. Changing one in its Settings writes to **the layer the value comes
   from** (so it changes what the device sees), or to every device when it's at its default.
 
@@ -133,7 +135,7 @@ its own. The devices from before this got theirs once from their names.
 | `app.compose.vim` | true, false | false | Vim keys in the Mac's reply box: Esc for normal mode (motions, operators, counts, visual), `i` to type again, Return sends in either |
 | `app.mac.node` | true, false | true | Whether this Mac runs its node, so agents can work on it (James, thread 1018 [13711]). On at launch once you're signed in, unless a node is set up there already (agent.toml, as `pointman init` leaves it). Settings › Agents & Extensions › This Mac sets it for that Mac alone, in app.<device>.toml; iPad and iPhone run none |
 | `app.mac.updates` | true, false | true | Whether Pointman for Mac checks for a newer build of the download by itself (MB-548): a minute after launch and every four hours, fetching it and checking its sha-256, signature, team and Gatekeeper's assessment before offering it. Check for Updates… (⌃⌘U) asks either way. Settings › General › Updates sets it for that Mac alone, in app.<device>.toml; a build made on a Mac rather than downloaded never updates itself |
-| `app.today.sections` | Today's section ids, in order | `["rings", "needs_you", "todos", "done"]` | Today's sections in the order shown: core's `rings`, `needs_you`, `todos`, `done` and `pinned` (pins.md), and an extension's as `ext:<extension>/<id>` (today.md). One not listed isn't shown. Set it here or with `pointman config set`; `GET …/today?available=1` lists the ids you can use. Core reads it to build Today (`GET …/today`) |
+| `app.today.sections` | Today's section ids, in order | `["rings", "needs_you", "todos", "done"]` | Today's sections in the order shown: core's `rings`, `needs_you`, `todos`, `done` and `pinned` (pins.md), and an extension's as `ext:<extension>/<id>` (today.md). One not listed isn't shown. Set it here or with `pointman config update`; `GET …/today?available=1` lists the ids you can use. Core reads it to build Today (`GET …/today`) |
 | `app.sidebar.items` | any of `today`, `needs_you`, `inbox`, `extensions`, `board`, `projects`, `usage`, `machines`, in order, each once | `["today", "needs_you", "extensions", "board"]` | The sidebar's items in the order shown, and the iPhone's tabs (James, thread 9921 [12920]). `board` is your channels, their groups and your direct messages (what was Channels); `usage` is Telemetry. One not listed isn't shown, though its keys still go to it; with none, Today is shown alone. On the command line `today,needs_you,board` |
 | `app.sidebar.folded` | any of `projects`, `board`, in order, each once | `[]` | The sidebar's sections you've folded, showing only their heading. On the command line `projects,board`, `none` for none |
 | `app.sidebar.groups` | groups, in order: each a table of its `name` (1–64 characters, no two the same in any case), its `channels` (their ids, at most 64, a channel in one group only) and `folded` (true, false; left out is false), at most 64 | `[]` | Your groups of channels in the sidebar, in order; channels in no group are listed under Board after the groups. In app.toml `[[sidebar.groups]]` tables (the node writes them inline, `groups = [{ name = "Work", channels = [3, 5] }]`); on the command line JSON only. The Mac's sidebar sets it as you arrange it |
@@ -178,10 +180,9 @@ stop_agent = []                             # none: nothing does it from the key
 ```
 
 ```
-pointman config set app.keys.panels.new cmd+e
-pointman config set app.keys.panels.focus_left "ctrl+h,opt+cmd+left"
-pointman config set app.keys.thread.stop_agent none
-pointman config unset app.keys.panels.new             # the default again
+pointman config update --values app.keys.panels.new=cmd+e
+pointman config update --values app.keys.panels.focus_left="ctrl+h,opt+cmd+left"
+pointman config update --values app.keys.thread.stop_agent=none
 ```
 
 - **A key** is its modifiers, then the key, joined by `+`: `ctrl`, `opt`, `shift`, `cmd`, and a lowercase
@@ -220,8 +221,7 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 | `node.keep_awake` | true, false | false | Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake. The display still sleeps, and closing the lid still does. Only a Mac's node does it; elsewhere it does nothing and says so |
 
 - **In the file** the keys have no `node.` (`keep_awake = true`); on the command line they do: `pointman config
-  set node.keep_awake true`, `get`, `unset`, and `list node` (node.toml's keys, then the extensions'). They're
-  read and written there without core; `--on` is for app settings only.
+  set node.keep_awake true`, and `unset`. They're written there without core; `--on` is for app settings only.
 - **The node looks every 2 s** (the file's size and time first), so a change takes effect without a restart.
 - **A key it doesn't know is an error**, so a typo isn't quietly a Mac that sleeps: the node keeps the Mac
   awake only once the file reads, and node health's `node/awake` part says what's wrong.
@@ -252,7 +252,7 @@ James, thread 5827 ([6198]). Each extension's settings are a file of their own, 
   hasn't is taken out of the file before the new one starts, and the node logs it: `spacesheep 0.4.0 has no
   setting agents any more: taken out of ~/.config/pointman/extensions/spacesheep/config.toml`. A key no
   version had, like a typo, is still an error. `pointman config unset node.extensions.<id>.<key>` takes out
-  a key the file sets even when the extension has no such setting; `get` and `set` still need the key.
+  a key the file sets even when the extension has no such setting; `set` still needs the key.
 - **An edit restarts the extension**: the node looks every 2 s.
 - **The folder is the extension's.** `initialize` passes `config_dir`, so an extension can keep its own files
   there next to config.toml.
@@ -307,14 +307,12 @@ How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/exten
 
   | Command | What it does |
   |---|---|
-  | `pointman config list node.extensions.<id>` | each key and its value, `(default)` or `(not set)` for the rest; `node.extensions` for every extension installed here |
-  | `pointman config get node.extensions.<id>.<key>` | its value, or its default |
   | `pointman config set node.extensions.<id>.<key> <value>` | checked against the schema (`30`, `true`, `["a", "b"]`), then the file written again with every key |
   | `pointman config unset node.extensions.<id>.<key>` | back to its default |
   | `pointman config edit node.extensions.<id>` | the file in `$VISUAL`/`$EDITOR`, checked when it's closed |
 
-  `pointman config list` lists them after your app settings, and `list --docs` and `--default` take them
-  too. The rest of `node.*` waits for node.toml (MB-368).
+  The file lists every key with what it does, so it's where to read them. The rest of `node.*` waits for
+  node.toml (MB-368).
 - **The extension** gets `config_dir` in `initialize` (the Python SDK's `ext.config_dir`), and may keep
   files of its own there.
 

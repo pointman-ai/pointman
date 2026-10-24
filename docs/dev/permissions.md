@@ -1,8 +1,8 @@
 # Permission rules in ~/.claude/settings.json (MB-335, MB-336)
 
 James, thread 4841 [5103]/[5105]/[5113]: agents keep needing Claude Code permission rules, and asking a
-person to edit settings by hand doesn't scale. So: `pointman permissions request | add | remove`, reachable
-from MCP, writing the node user's own `~/.claude/settings.json` (not a repo's). Only `add` needs a
+person to edit settings by hand doesn't scale. So: `pointman permissions add | remove` (and the API's
+`permissions create`, which asks without waiting), reachable from MCP, writing the node user's own `~/.claude/settings.json` (not a repo's). Only `add` needs a
 device-key signature.
 
 Every verb names its list, allow or deny or one of the others (James, [5142]), and the apps can see
@@ -16,7 +16,7 @@ Code reads only from there.
 ## The flow
 
 1. **Request** (no signature, changes nothing). An agent calls `request_permission(rule, reason,
-   thread_id, list)` over MCP, or anyone runs `pointman permissions request <list> <rule> --why … --thread N`.
+   thread_id, list)` over MCP, or anyone runs `pointman permissions create <rule> --list <list> --why … --thread N`.
    Core posts a card in the thread: the exact rule, the list, the machine, the file, who asked and why.
 2. **Approve** (signed). An owner taps Approve on the card, in an app paired as a device. The app signs
    `permission.add` with its device key (behind Touch ID or Face ID, as for terminals). Core checks it, as
@@ -119,7 +119,7 @@ any other key of the file.
 
 | Verb | Does |
 |---|---|
-| `pointman permissions request <list> <rule> --why … --thread N` | posts the card; changes nothing |
-| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | request, then waits until it's added, declined or failed |
+| `pointman permissions create <rule> --list <list> --why … --thread N` (the API's) | posts the card; changes nothing |
+| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | posts the card, then waits until it's added, declined or failed |
 | `pointman permissions remove <list> <rule> [--thread N]` | takes it out, allow lists only; says so in the thread |
-| `pointman permissions list [--machine M]` | the rules in each list, here or on another machine |
+| `pointman permission-rules list --machine M` (the API's) | the rules in each list on a machine, which its node reads |

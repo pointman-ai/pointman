@@ -1,12 +1,11 @@
-//! `pointman themes list | new | check` (MB-382; docs/dev/themes.md): the built-in themes, built into this
-//! binary from the repo's themes/, and yours in `~/.config/pointman/themes/`, which the node keeps in step
-//! with core so every device of yours has them (themes.rs).
+//! `pointman themes new | check` (MB-382; docs/dev/themes.md): the built-in themes, built into this binary from the
+//! repo's themes/, and yours in `~/.config/pointman/themes/`, which the node keeps in step with core so every device
+//! of yours has them (themes.rs). `pointman themes list`, from the .proto files, lists yours as core has them.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Args, Subcommand};
-use serde_json::{json, Value};
 
 use crate::appconfig;
 use crate::themes::{self, Problem, Schema};
@@ -23,18 +22,11 @@ pub struct ThemesArgs {
 
 #[derive(Subcommand)]
 pub enum ThemesCmd {
-    /// The built-in themes and yours, with what's wrong with any of yours
-    List {
-        /// As JSON
-        #[arg(long)]
-        json: bool,
-    },
     /// A theme of yours to edit: a copy of another (built-in or yours) in your folder, under its own id
     New {
         /// Its id, and its file's name: a-z, 0-9 and -, starting with a letter
         id: String,
-        /// The theme to copy [default: the first built-in]
-        #[arg(long, value_name = "THEME")]
+        #[arg(long, value_name = "THEME", help = from_help())]
         from: Option<String>,
         /// Replace one of yours with this id
         #[arg(long)]
@@ -50,76 +42,19 @@ pub enum ThemesCmd {
 
 pub fn run(a: ThemesArgs) -> Result<()> {
     match a.cmd {
-        ThemesCmd::List { json } => list(&themes::folder(), json),
         ThemesCmd::New { id, from, force } => new(&themes::folder(), &id, from.as_deref(), force),
         ThemesCmd::Check { files } => check(&files),
     }
 }
 
-/// One theme as the list shows it.
-struct Row {
-    id: String,
-    name: String,
-    scheme: String,
-    family: String,
-    builtin: bool,
-    problems: Vec<Problem>,
+/// The built-in themes' ids, as this build has them.
+fn builtin_ids() -> String {
+    themes::BUILTIN.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ")
 }
 
-fn row(id: &str, text: &str, builtin: bool) -> Row {
-    let schema = Schema::builtin();
-    let problems = if builtin { themes::check(text, schema).1 } else { themes::check_theme(id, text, schema) };
-    let doc = themes::parse(text).ok().unwrap_or_default();
-    let said = |k: &str| doc.get("theme").and_then(|t| t[k].as_str()).unwrap_or_default().to_string();
-    Row { id: id.into(), name: said("name"), scheme: said("scheme"), family: said("family"), builtin, problems }
-}
-
-fn list(dir: &Path, as_json: bool) -> Result<()> {
-    let builtins: Vec<Row> = themes::BUILTIN.iter().map(|(id, text)| row(id, text, true)).collect();
-    let folder = themes::read_folder(dir).map_err(anyhow::Error::msg)?;
-    let yours: Vec<Row> = folder.files.iter().map(|(id, text)| row(id, text, false)).collect();
-    if as_json {
-        let out: Vec<Value> = builtins
-            .iter()
-            .chain(&yours)
-            .map(|r| {
-                json!({"id": r.id, "name": r.name, "scheme": r.scheme, "family": r.family, "builtin": r.builtin,
-                       "problems": r.problems.iter().map(|p| json!({"path": p.path, "line": p.line, "message": p.message}))
-                                             .collect::<Vec<_>>()})
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&out)?);
-        return Ok(());
-    }
-    let line = |r: &Row| {
-        let family = if r.family.is_empty() { String::new() } else { format!("  ({})", r.family) };
-        match r.problems.first() {
-            None => format!("  {:<22} {:<24} {:<5}{family}", r.id, r.name, r.scheme),
-            Some(p) => {
-                let more =
-                    if r.problems.len() > 1 { format!(" (and {} more)", r.problems.len() - 1) } else { String::new() };
-                format!("  {:<22} not a theme: {p}{more}", r.id)
-            }
-        }
-    };
-    println!("Built in ({})", builtins.len());
-    for r in &builtins {
-        println!("{}", line(r));
-    }
-    println!("\nYours, in {} ({})", dir.display(), yours.len());
-    if yours.is_empty() {
-        println!("  none yet: `pointman themes new <id> --from <theme>` makes one");
-    }
-    for r in &yours {
-        println!("{}", line(r));
-    }
-    for (id, why) in &folder.unreadable {
-        println!("  {id:<22} {id}.toml {why}: left be");
-    }
-    for name in themes::misnamed(dir) {
-        println!("  {name:<22} not a theme's name (a-z, 0-9 and -, starting with a letter): left be");
-    }
-    Ok(())
+/// `--from`'s help: what it copies, the built-in ones named.
+fn from_help() -> String {
+    format!("The theme to copy: one of yours, or built in ({}) [default: the first built-in]", builtin_ids())
 }
 
 /// "my-outrun" as a name: "My outrun", at most 24 characters.
@@ -177,7 +112,9 @@ fn new(dir: &Path, id: &str, from: Option<&str>, force: bool) -> Result<()> {
     let source = match themes::builtin(&from) {
         Some(t) => t.to_string(),
         None => std::fs::read_to_string(dir.join(format!("{from}.toml")))
-            .map_err(|_| anyhow!("no theme called {from}: `pointman themes list` lists them"))?,
+            .map_err(|_| {
+                anyhow!("no theme called {from}: the built-in ones are {}, and yours are in {}", builtin_ids(), dir.display())
+            })?,
     };
     let text = renamed(&source, id).map_err(|e| anyhow!("{from} can't be copied: {e}"))?;
     let problems = themes::check_theme(id, &text, Schema::builtin());

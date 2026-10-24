@@ -17,7 +17,6 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
 use super::api::{Card, Core};
-use super::health::encode;
 
 /// `pm add`'s options for an MCP server: any of them makes `<name>` one.
 #[derive(clap::Args, Default)]
@@ -63,7 +62,7 @@ impl McpShape {
 /// An extension in the workspace's catalogue, or the catalogue: `/v1/workspaces/{ws}/extensions[/{name}]`.
 pub(super) fn path(ws: &str, name: Option<&str>) -> String {
     match name {
-        Some(n) => format!("/v1/workspaces/{ws}/extensions/{}", encode(n)),
+        Some(n) => format!("/v1/workspaces/{ws}/extensions/{}", super::api::part(n)),
         None => format!("/v1/workspaces/{ws}/extensions"),
     }
 }

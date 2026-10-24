@@ -209,10 +209,9 @@ when it connects, on the frame, and when a file there is saved (it looks every 2
 
 The CLI works on the folder, offline; the node sends what it changes:
 
-- `pointman themes list [--json]`: the built-in ones (built into the binary from `themes/`), then yours,
-  each with what's wrong with it, if anything.
 - `pointman themes new <id> [--from <theme>]`: a copy of a built-in or one of yours (the first built-in by
   `order` without `--from`), its id and name changed, the rest as it was; `--force` replaces one of yours.
+  `--help` names the built-in ones. Yours as core has them are the API's `pointman themes list`.
 - `pointman themes check <file>…`: every problem as `file:line: key: what`. A file beside a `schema.toml`
   (the repo's `themes/`) is checked against that schema, as a built-in.
 
