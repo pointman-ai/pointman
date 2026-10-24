@@ -244,8 +244,10 @@ fn typed_answer(call: &Value, config: &Mutex<Value>) -> Option<(u16, Value)> {
     let (_, status, reply) = mock::config_answer(&node, config)?;
     Some(match status {
         200 => (200, json!({"config": typed_config(&reply), "linked": {}})),
-        409 => (409, json!({"error": {"code": "conflict", "message": "stale",
-                                      "current": typed_config(&reply["error"]["current"])}})),
+        409 => {
+            let current = typed_config(&reply["error"]["current"]);
+            (409, json!({"error": {"code": "conflict", "message": "stale", "current": current}}))
+        }
         _ => (status, reply),
     })
 }

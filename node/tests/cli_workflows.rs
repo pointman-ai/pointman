@@ -167,12 +167,7 @@ fn a_save_never_goes_out_on_agent_tomls_persons_token() {
 
 #[test]
 fn an_agents_edit_is_a_draft_and_says_so() {
-    let core = Core::start(vec![
-        me("pm-cli"),
-        saved(6, 4, true),
-        me("pm-cli"),
-        saved(7, 4, true),
-    ]);
+    let core = Core::start(vec![me("pm-cli"), saved(6, 4, true), me("pm-cli"), saved(7, 4, true)]);
     let home = home(&core);
     let file = home.join("canary.toml");
     let shown = "# pointman: workflow canary revision 5 · on, running revision 4; revision 5 is a draft (keep it)\n";
@@ -248,7 +243,8 @@ fn edit_in_your_editor_and_a_new_one_from_a_starter() {
     let home = home(&core);
     // an editor that changes the text (keeping what it was shown); then one that leaves a new workflow's starter
     let edits = home.join("edits.sh");
-    std::fs::write(&edits, "#!/bin/sh\ncp \"$1\" \"$HOME/shown.toml\"\nsed -i.bak 's/Decoy/A decoy/' \"$1\"\n").unwrap();
+    std::fs::write(&edits, "#!/bin/sh\ncp \"$1\" \"$HOME/shown.toml\"\nsed -i.bak 's/Decoy/A decoy/' \"$1\"\n")
+        .unwrap();
     let out = pointman(
         &home,
         &["workflows", "edit", "canary", "--token", PERSON],

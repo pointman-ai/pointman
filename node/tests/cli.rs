@@ -558,11 +558,9 @@ fn projects_export_and_apply_send_the_revision_back() {
     let out = run(&["projects", "apply", "mb.toml"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(
-        err.contains("MB-3 state: the file has 'Todo', the board now has 'Done' (was 'In progress')\nChanged on the \
-                      board since revision 7: export it again (pointman projects export MB)"),
-        "{err}"
-    );
+    let said = "MB-3 state: the file has 'Todo', the board now has 'Done' (was 'In progress')\nChanged on the board \
+                since revision 7: export it again (pointman projects export MB)";
+    assert!(err.contains(said), "{err}");
     assert_eq!(read(), exported, "a refused apply leaves the file");
 
     let out = run(&["projects", "apply", "mb.toml", "--force"]);
@@ -574,11 +572,8 @@ fn projects_export_and_apply_send_the_revision_back() {
     );
 
     let got = core.got();
-    let calls: Vec<(&str, &str, &Value)> = got
-        .iter()
-        .filter(|g| g.path != "/v1/me")
-        .map(|g| (g.method.as_str(), g.path.as_str(), &g.body))
-        .collect();
+    let calls: Vec<(&str, &str, &Value)> =
+        got.iter().filter(|g| g.path != "/v1/me").map(|g| (g.method.as_str(), g.path.as_str(), &g.body)).collect();
     let ws = json!({"value": "ws_1"});
     assert_eq!(
         calls,
