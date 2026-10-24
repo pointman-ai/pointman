@@ -14,18 +14,19 @@ use base64::Engine;
 use p256::ecdsa::SigningKey;
 use serde_json::{json, Value};
 
-use super::api::{self, Card};
+use super::api::Card;
+use super::typed;
 use crate::{config, signed};
 
 /// Each of the workspace's nodes (this machine's token) with its key's state (yours).
 pub fn list(board: &super::Board) -> Result<()> {
-    let core = board.core(None)?;
-    let ws = board.workspace()?;
-    let nodes = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
+    let ws = json!({"value": board.workspace()?});
+    let req = json!({"workspace": ws, "page": {"limit": 200}});
+    let nodes = typed::every(&board.core(None)?, "NodeService.ListNodes", req.clone(), "nodes")?;
     let card = Card::new("List the workspace's machines and their keys for secrets", 1)
         .route("GET", "/v1/workspaces/{ws}/machines");
-    let keys = board.as_person(card)?.get(&format!("/v1/workspaces/{ws}/machines"))?;
-    for line in list_lines(as_list(&nodes), as_list(&keys)) {
+    let keys = typed::every(&board.as_person(card)?, "MachineService.ListMachines", req, "machines")?;
+    for line in list_lines(&nodes, &keys) {
         println!("{line}");
     }
     Ok(())
@@ -36,11 +37,11 @@ fn list_lines(nodes: &[Value], keys: &[Value]) -> Vec<String> {
     let mut out = vec![];
     for n in nodes {
         let name = n["name"].as_str().unwrap_or("");
-        let k = keys.iter().position(|k| k["machine"] == name).map(|i| keys.remove(i));
+        let k = keys.iter().position(|k| k["name"]["value"] == name).map(|i| keys.remove(i));
         out.push(format!("{name:<24} {}{}", if n["online"] == true { "online" } else { "offline" }, key_line(k)));
     }
     for k in keys {
-        out.push(format!("{:<24} no node{}", k["machine"].as_str().unwrap_or(""), key_line(Some(k))));
+        out.push(format!("{:<24} no node{}", k["name"]["value"].as_str().unwrap_or(""), key_line(Some(k))));
     }
     out
 }
@@ -48,12 +49,12 @@ fn list_lines(nodes: &[Value], keys: &[Value]) -> Vec<String> {
 fn key_line(k: Option<&Value>) -> String {
     let Some(k) = k else { return String::new() };
     let fp = k["fingerprint"].as_str().unwrap_or("?");
-    match k["status"].as_str().unwrap_or("") {
-        "approved" => format!(", key {fp} approved"),
-        "pending" => format!(", key {fp} WAITING FOR APPROVAL"),
-        "changed" => format!(", sent a new key {fp} (approved: {})", k["approved_fingerprint"].as_str().unwrap_or("?")),
-        "rejected" => format!(", key {fp} turned down"),
-        other => format!(", key {fp} {other}"),
+    match k["state"].as_str().unwrap_or("") {
+        "STATE_APPROVED" => format!(", key {fp} approved"),
+        "STATE_PENDING" => format!(", key {fp} WAITING FOR APPROVAL"),
+        "STATE_CHANGED" => format!(", sent a new key {fp} (approved: {})", k["approvedFingerprint"].as_str().unwrap_or("?")),
+        "STATE_REJECTED" => format!(", key {fp} turned down"),
+        other => format!(", key {fp} {}", other.trim_start_matches("STATE_").to_lowercase()),
     }
 }
 
@@ -65,21 +66,20 @@ pub fn approve(name: &str, fingerprint: Option<&str>) -> Result<()> {
         )
     };
     let card = Card::new(format!("Approve {name}'s key {fp}, so secrets can be sealed to it"), 1)
-        .route("POST", "/v1/workspaces/{ws}/machines/{machine}/approve");
+        .route("POST", "/v1/workspaces/{ws}/machines/{machine}:approve");
     let core = super::board()?.as_person(card)?;
-    let ws = api::workspace(&core)?;
-    let k =
-        core.post(&format!("/v1/workspaces/{ws}/machines/{}/approve", api::part(name)), &json!({"fingerprint": fp}))?;
-    println!("Approved {name} ({}): secrets can be sealed to it now.", k["fingerprint"].as_str().unwrap_or(fp));
+    let req = json!({"machine": {"value": name}, "fingerprint": fp});
+    let k = typed::call(&core, "MachineService.ApproveMachine", req)?;
+    let fp = k["machine"]["fingerprint"].as_str().unwrap_or(fp);
+    println!("Approved {name} ({fp}): secrets can be sealed to it now.");
     Ok(())
 }
 
 pub fn reject(name: &str) -> Result<()> {
     let card = Card::new(format!("Turn down the key {name} sent"), 1)
-        .route("POST", "/v1/workspaces/{ws}/machines/{machine}/reject");
+        .route("POST", "/v1/workspaces/{ws}/machines/{machine}:reject");
     let core = super::board()?.as_person(card)?;
-    let ws = api::workspace(&core)?;
-    core.post(&format!("/v1/workspaces/{ws}/machines/{}/reject", api::part(name)), &json!({}))?;
+    typed::call(&core, "MachineService.RejectMachine", json!({"machine": {"value": name}}))?;
     println!("Turned down the key {name} sent: nothing is sealed to it.");
     Ok(())
 }
@@ -194,24 +194,21 @@ pub fn key(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn as_list(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn machines_and_their_keys() {
-        let nodes = json!([{"name": "studio", "online": true}, {"name": "laptop", "online": false}]);
-        let keys = json!([
-            {"machine": "studio", "status": "approved", "fingerprint": "AAAA-BBBB"},
-            {"machine": "nixos", "status": "pending", "fingerprint": "CCCC-DDDD"},
-            {"machine": "old", "status": "changed", "fingerprint": "EEEE", "approved_fingerprint": "FFFF"},
-            {"machine": "gone", "status": "rejected", "fingerprint": "9999"}
-        ]);
-        let got = list_lines(as_list(&nodes), as_list(&keys));
+        // ListNodes' nodes and ListMachines' machines
+        let nodes = [json!({"name": "studio", "online": true}), json!({"name": "laptop"})];
+        let keys = [
+            json!({"name": {"value": "studio"}, "state": "STATE_APPROVED", "fingerprint": "AAAA-BBBB"}),
+            json!({"name": {"value": "nixos"}, "state": "STATE_PENDING", "fingerprint": "CCCC-DDDD"}),
+            json!({"name": {"value": "old"}, "state": "STATE_CHANGED", "fingerprint": "EEEE", "approvedFingerprint": "FFFF"}),
+            json!({"name": {"value": "gone"}, "state": "STATE_REJECTED", "fingerprint": "9999"}),
+        ];
+        let got = list_lines(&nodes, &keys);
         assert_eq!(
             got,
             [

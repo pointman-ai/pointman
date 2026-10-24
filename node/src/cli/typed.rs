@@ -258,7 +258,8 @@ pub fn door_of(method: &str) -> Result<&'static Door> {
 }
 
 /// A list method's `list` across all its pages, as [`call`] gets each: its `page.next` asked for as `page.after`
-/// until there's none.
+/// until there's none. A call on a card asks for `"page": {"limit": 200}`, the most a page holds, so one call
+/// is all it takes.
 pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Vec<Value>> {
     let mut out = vec![];
     loop {
@@ -266,7 +267,7 @@ pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Ve
         out.extend(got[list].as_array().cloned().unwrap_or_default());
         match got["page"]["next"].as_str() {
             Some(next) if req["page"]["after"] == next => bail!("{method}: core gave page {next} twice"),
-            Some(next) => req["page"] = json!({"after": next}),
+            Some(next) => req["page"]["after"] = json!(next),
             None => return Ok(out),
         }
     }
