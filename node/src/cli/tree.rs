@@ -1,7 +1,7 @@
 //! The command tree as JSON (`pointman cli-tree`, hidden), for tests/cli_mirror.rs to check against the slash
 //! commands in docs/dev/commands.json (James, thread 7431 [13755]: "CLI and slash commands must always mirror each
 //! other"): each command by its path (`machine`, `core ext`), its verbs, whether it runs in a thread (`--thread`),
-//! and whether it's hidden (what Claude Code or the node runs, not a person).
+//! whether it's hidden (what Claude Code or the node runs, not a person), and whether it's a method's (typed.rs).
 
 use clap::Command;
 use serde_json::{json, Value};
@@ -19,7 +19,9 @@ fn shown(cmd: &Command) -> impl Iterator<Item = &Command> {
 fn walk(cmd: &Command, path: &str, out: &mut Vec<Value>) {
     for sub in cmd.get_subcommands().filter(|c| c.get_name() != "help") {
         let p = if path.is_empty() { sub.get_name().to_string() } else { format!("{path} {}", sub.get_name()) };
-        out.push(json!({"path": p, "verbs": verbs(sub), "thread": thread(sub, &p), "hidden": sub.is_hide_set()}));
+        let typed = !path.is_empty() && super::typed::is_method(path, sub.get_name());
+        out.push(json!({"path": p, "verbs": verbs(sub), "thread": thread(sub, &p), "hidden": sub.is_hide_set(),
+                        "typed": typed}));
         walk(sub, &p, out);
     }
 }
@@ -65,8 +67,14 @@ mod tests {
             paths,
             ["github", "github watch", "github watching", "health", "core", "core ext", "core ext list", "mcp"]
         );
-        assert_eq!(t[0], json!({"path": "github", "verbs": ["watch", "watching"], "thread": true, "hidden": false}));
-        assert_eq!(t[3], json!({"path": "health", "verbs": ["show", "check"], "thread": false, "hidden": false}));
+        assert_eq!(
+            t[0],
+            json!({"path": "github", "verbs": ["watch", "watching"], "thread": true, "hidden": false, "typed": false})
+        );
+        assert_eq!(
+            t[3],
+            json!({"path": "health", "verbs": ["show", "check"], "thread": false, "hidden": false, "typed": false})
+        );
         assert_eq!(t[5]["verbs"], json!(["list"]));
         assert_eq!(t[7]["hidden"], true);
     }

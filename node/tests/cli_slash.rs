@@ -309,8 +309,8 @@ fn an_extensions_verbs_from_cores_table() {
     let out = pointman(&dir, &["rota", "usage"]);
     assert!(text(&out.stderr).contains("pointman rota usage runs in a thread: --thread N"), "{}", text(&out.stderr));
     // a name no slash command can have isn't looked for
-    let out = pointman(&dir, &["mcp-servers", "list"]);
-    assert!(text(&out.stderr).contains("no command `mcp-servers`"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["no-such", "list"]);
+    assert!(text(&out.stderr).contains("no command `no-such`"), "{}", text(&out.stderr));
 
     let got = core.got();
     assert_eq!(

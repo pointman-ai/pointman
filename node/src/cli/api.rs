@@ -37,6 +37,7 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
+    ("POST", "/v1/workspaces/{ws}/health/fix"), // `upgrade`'s restarts (cli/extensions.rs)
     // P4
     ("GET", "/v1/workspaces/{ws}/secrets"),
     ("POST", "/v1/workspaces/{ws}/secrets"),

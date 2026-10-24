@@ -216,7 +216,11 @@ fn add_a_url_and_a_program() {
         ]
     );
     // every call this machine's node's, the changes too: nothing to approve (James, thread 649 [12177])
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")), "{:?}", got.iter().map(|g| &g.auth).collect::<Vec<_>>());
+    assert!(
+        got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")),
+        "{:?}",
+        got.iter().map(|g| &g.auth).collect::<Vec<_>>()
+    );
     assert!(node.cards().is_empty(), "{:?}", node.cards());
     assert_eq!(
         got[2].body,
@@ -573,8 +577,8 @@ fn the_old_commands_are_gone() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help has one MCP word for people, `add
-/// --url` (irohnix, thread 10562 [10850]).
+/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help never offers it to people, who add a
+/// server with `add --url` (irohnix, thread 10562 [10850]); `mcp-servers` is the API's own calls (TYPES-8).
 #[test]
 fn the_help_says_mcp_once() {
     let core = Core::start(vec![]);
@@ -582,7 +586,7 @@ fn the_help_says_mcp_once() {
     let help = text(&pointman(&home, &["--help"], &[]).stdout);
     let commands: Vec<&str> = help.lines().filter_map(|l| l.split_whitespace().next()).collect();
     assert!(commands.contains(&"add") && commands.contains(&"sign-in"), "{help}");
-    assert!(!commands.contains(&"mcp") && !commands.contains(&"mcp-servers"), "{help}");
+    assert!(!commands.contains(&"mcp"), "{help}");
     assert!(pointman(&home, &["mcp", "--help"], &[]).status.success(), "still there for Claude Code");
     std::fs::remove_dir_all(home).unwrap();
 }

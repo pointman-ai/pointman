@@ -25,7 +25,8 @@ use crate::types;
 
 /// clap's own groups that typed commands join (each keeps verbs no method has: `secrets run`). Named here so that
 /// `pointman mcp` and hooks start without deriving the doors; a test holds it to them.
-pub const SHARED: [&str; 8] = ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
+pub const SHARED: [&str; 8] =
+    ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
 
 /// Where core serves the routes from the .proto files until the switch (TYPES-12).
 pub const BASE: &str = "/next";
