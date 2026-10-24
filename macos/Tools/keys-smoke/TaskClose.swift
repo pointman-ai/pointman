@@ -46,8 +46,11 @@ final class TaskCloseCore: @unchecked Sendable {
     }
 
     static func answer(_ method: String, _ path: String, _ body: String) -> (Int, Data) {
-        if method != "GET" { changes.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) } }
         let bare = path.split(separator: "?").first.map(String.init) ?? path
+        // the tasks' changes only: a pane's layout and the app's timings go through the typed client too now
+        if method != "GET", bare.hasPrefix(TypedJSON.path("/tasks")) {
+            changes.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) }
+        }
         let named = bare.hasPrefix(TypedJSON.path("/tasks/")) ? String(bare.dropFirst(TypedJSON.path("/tasks/").count)) : nil
         let verb = named?.split(separator: ":").dropFirst().first.map(String.init)
         let n = named.flatMap { Int($0.split(separator: ":")[0].replacingOccurrences(of: "task_", with: "").replacingOccurrences(of: "PFE-", with: "")) }
