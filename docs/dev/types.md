@@ -646,7 +646,7 @@ Every program moves to the .proto's JSON in one release (thread 20439). What cha
 
 | Where | From the switch | Stays as it is |
 |---|---|---|
-| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
+| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node and /v1/admin, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
 | The stream | stream.proto's frames only, protocol 2; a hello in today's shape gets one old-shape error, then 4400 | |
 | Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
 | Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
