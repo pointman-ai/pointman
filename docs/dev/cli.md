@@ -27,7 +27,7 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
 agents (`field: value` lines, flat lists as tables; `--json` prints the JSON as it is), and a slash reply is its
-JSON. Their reference is the calls' own comments: `pointman <group> <verb> --help`, `/next/openapi.json`, and the
+JSON. Their reference is the calls' own comments: `pointman <group> <verb> --help`, `/openapi.json`, and the
 generated surfaces page (proto/tools/surfaces_page.py); [types.md](types.md) says how they're made. A group that shares a name below
 (`secrets`, `themes`) has its typed verbs and these hand-written ones; `/github` has the API's `get` and the github
 extension's own verbs (`/github add`).
@@ -35,8 +35,9 @@ extension's own verbs (`/github add`).
 **One table** (`src/messageboard/server/commands.py`): every board command's name, usage and verbs. The "/" menu
 reads it, and `docs/dev/commands.json` is written from it (`uv run python -m messageboard.server.commands --json`; a
 pytest fails when it's stale), which `pointman`'s own test checks its commands against. Both forms run the same
-handler in core: a slash command posted in a thread, or `POST /v1/workspaces/{ws}/commands/run {text, thread?}`,
-which is what `pointman <command>` and the apps' private commands send. One that acts in a thread takes `--thread N`
+handler in core: a slash command posted in a thread, or CommandService.RunCommand (`POST
+/v1/workspaces/{ws}/commands/{command}:run {args, thread?}`), which is what `pointman <command>` and the apps'
+private commands send. One that acts in a thread takes `--thread N`
 on the CLI.
 
 | `pointman` | Slash | What it does |
@@ -652,7 +653,10 @@ pointman posts get 19443                                                        
 - **Who it calls as:** a person's or agent's token (`$POINTMAN_TOKEN`, else agent.toml's `projects_token`), as
   `tasks` signs in, so in an agent's run it's the agent; never the machine's own, which core refuses here. Deleting
   is a person's alone, so `posts delete` is approved on your device first ("Acting as you", below).
-- Until the switch (TYPES-12) they call core's `/next/v1/…`.
+- They call core's `/v1/…` routes, which are the typed ones since the switch (TYPES-12). The commands written in
+  the CLI call them too, through `typed::call(core, "Service.Method", request)`: the request in standard JSON,
+  checked against its message before it's sent, the workspace filled in, and the answer read as the response. Only
+  the node's own routes (`/v1/node/…`) and bytes (an extension's package, uploads, `/media`) are called by hand.
 
 ### The API's calls
 
@@ -767,10 +771,10 @@ pointman github-watches delete --thread thr_812 --github-watch ghw_3
 
 An extension's slash commands are `pointman` commands with the same words: `/rota usage` in a thread is
 `pointman rota usage --thread N`, and `/cam still` is `pointman cam still --thread N`. They aren't built into
-`pointman`. A command it doesn't have, if the workspace has an extension by that name with commands (read with
-this machine's token), runs from core's table (`GET …/commands`, as the "/" menu reads it). Its verb has to be one
-of the extension's there, and only then is it run (`POST …/commands/run`). The machine's answer comes to the thread,
-as `/rota usage` posted there would.
+`pointman`. A command it doesn't have, if the workspace has an extension by that name with commands
+(ListExtensions, with this machine's token), runs from core's table (ListCommands, as the "/" menu reads it). Its
+verb has to be one of the extension's there, and only then is it run (RunCommand, `POST
+…/commands/<extension>:run`). The machine's answer comes to the thread, as `/rota usage` posted there would.
 
 ```bash
 pointman rota                                             # its verbs, from core
@@ -781,10 +785,11 @@ pointman cam still --machine studio --thread 812          # on that machine, whe
 
 ### How a slash command runs from here
 
-These, and `spawn`, `despawn`, `agent` and `machine rename`, send the slash command's text to `POST
-/v1/workspaces/{ws}/commands/run {text, thread?}`, which runs the handler a post of it would. It acts as you, so it's
-approved on your device first ("Acting as you", below). The card says `Run /pin …`, and core runs only the
-command a card names. What core turns down is said as `server: <why>`, with exit code 1. A word that's wrong,
+These, and `spawn`, `despawn`, `agent` and `machine rename`, run the slash command through CommandService.RunCommand
+(`POST /v1/workspaces/{ws}/commands/{command}:run {args, thread?}`: the command's name, then the rest of its line),
+which runs the handler a post of it would. It acts as you, so it's approved on your device first ("Acting as you",
+below). The card says `Run /pin …` and allows that command's route alone (`…/commands/pin:run`), and core runs only
+the command a card names. What core turns down is said as `server: <why>`, with exit code 1. A word that's wrong,
 like a thread that isn't a number or `agent cairn add` with no extension, is said before your device is asked.
 
 ---
