@@ -1,4 +1,4 @@
-"""A vault item's value shown in the app that asks (v1/secrets.py, POST …/secrets/{name}/reveal; thread 7431
+"""A vault item's value shown in the app that asks (RevealSecret, POST …/secrets/{secret}:reveal; thread 7431
 [13773], [13785]): the person's device signs `secret.reveal` with a key of the app's (`to`), core checks it and
 sends it, with its own seal, to a machine holding the current version whose node is on the stream; that node
 opens it and seals it again to `to`. Core passes the answer on as it came, and logs who, where and which device:
@@ -68,7 +68,12 @@ def signed(v, **over):
 
 
 def reveal(v, body, who=None, name=NAME):
-    return v["c"].post(f"/v1/workspaces/ws_1/secrets/{name}/reveal", headers=who or v["james"], json={"signed": body})
+    return v["c"].post(f"/v1/workspaces/ws_1/secrets/{name}:reveal", headers=who or v["james"], json={"signed": body})
+
+
+def came(machine: str) -> dict:
+    """RevealSecret's answer from `machine`'s node, its seal as it sent it."""
+    return {"sealed": "sealed-to-the-app", "machine": {"value": machine}}
 
 
 def in_background(fn):
@@ -99,11 +104,13 @@ def test_an_online_holder_opens_it_and_seals_it_to_the_app(vault):
         t.join(15)
         r = out["r"]
         assert r.status_code == 200, r.text
-        assert r.json() == {"sealed": "sealed-to-the-app", "machine": "laptop"}
+        assert r.json() == came("laptop")
         assert reveal(v, body).status_code == 400                       # the same signature again: its nonce is spent
-    log = c.get(f"/v1/workspaces/ws_1/secrets/{NAME}", headers=james).json()["log"]
-    assert {k: log[0][k] for k in ("action", "version", "by", "machine", "detail")} == {
-        "action": "revealed", "version": 1, "by": "james", "machine": "laptop", "detail": v["fp"]}
+    got = c.get(f"/v1/workspaces/ws_1/secrets/{NAME}", headers=james).json()
+    log, people = got["secret"]["log"], {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+    assert {k: log[0][k] for k in ("action", "version", "machine", "detail")} == {
+        "action": "ACTION_REVEALED", "version": 1, "machine": {"value": "laptop"}, "detail": v["fp"]}
+    assert people[log[0]["by"]["value"]] == "james"
     [a] = rows(v, "SELECT target, detail FROM audit WHERE action = 'secret.reveal'")
     assert a["target"] == NAME and json.loads(a["detail"]) == {"machine": "laptop", "version": 1, "device": v["fp"]}
     # what passed through isn't kept: the job keeps what it was for
@@ -122,7 +129,7 @@ def test_each_holder_gets_its_own_seal(vault):
         assert cmd["machine"] == "studio" and cmd["params"]["sealed"] == "sealed-for-studio"
         answer(studio, cmd, {"status": "done", "result": {"sealed": "from-studio"}})
         t.join(15)
-        assert out["r"].json() == {"sealed": "from-studio", "machine": "studio"}
+        assert out["r"].json() == {"sealed": "from-studio", "machine": {"value": "studio"}}
 
 
 def test_no_holder_online_is_a_conflict(vault):
@@ -146,7 +153,7 @@ def test_only_a_person_on_its_list_through_an_app(vault):
     assert r.status_code == 403 and "list" in r.json()["error"]["message"]
     assert reveal(v, signed(v), who=v["mac"]).status_code == 403        # a node
     assert reveal(v, signed(v, name="NOPE"), name="NOPE").status_code == 404
-    assert v["c"].post(f"/v1/workspaces/ws_1/secrets/{NAME}/revoke", headers=v["james"]).status_code == 200
+    assert v["c"].post(f"/v1/workspaces/ws_1/secrets/{NAME}:revoke", headers=v["james"]).status_code == 200
     assert reveal(v, signed(v)).status_code == 404                      # revoked
 
 
@@ -174,8 +181,8 @@ def test_a_bad_signature_or_a_device_thats_not_in(vault):
     r = reveal(v, body)
     assert r.status_code == 400 and "verify" in r.json()["error"]["message"]
     k, public = device_key()                                            # registered, but neither pinned nor joined
-    fp = c.post("/v1/me/devices", headers=v["james"], json={"name": "iPad", "key": public, "kind": "mobile"}
-                ).json()["fingerprint"]
+    fp = c.post("/v1/me/devices", headers=v["james"], json={"device": {"name": "iPad", "key": public,
+                                                                       "kind": "KIND_MOBILE"}}).json()["device"]["fingerprint"]
     r = reveal(v, sign(k, fp, op="secret.reveal", ws="ws_1", name=NAME, to=TO))
     assert r.status_code == 403 and "isn't in" in r.json()["error"]["message"]
 
@@ -219,7 +226,7 @@ def test_a_reveal_is_cores_own_job(vault):
     claimed over HTTP, and only the node that took it answers it (another node can't hand the app a seal of its
     own making)."""
     c, v, james, nixos = vault["c"], vault, vault["james"], vault["tokens"]["nixos"]
-    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "secret.reveal", "params": {}}
+    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"job": {"kind": "secret.reveal"}}
                   ).status_code == 400
     assert c.post("/api/requests", headers=james, json={"kind": "secret.reveal", "params": {}}).status_code == 400
     sql(v, """INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at, updated_at)
@@ -233,19 +240,20 @@ def test_a_reveal_is_cores_own_job(vault):
         for who in (james, nixos):
             assert not [r for r in c.get("/api/requests", headers=who).json() if r["kind"] == "secret.reveal"]
         assert all(j["kind"] != "secret.reveal"
-                   for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
+                   for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json().get("jobs", []))
         forged = c.patch(f"/v1/node/requests/{cmd['id']}", headers=nixos,
                          json={"status": "done", "result": {"sealed": "made-up"}})
         assert forged.status_code == 404
         answer(laptop, cmd, {"status": "done", "result": {"sealed": "sealed-to-the-app"}})
         t.join(15)
-        assert out["r"].json() == {"sealed": "sealed-to-the-app", "machine": "laptop"}
+        assert out["r"].json() == came("laptop")
 
 
 def test_the_spec_names_what_the_apps_generate_from(core):
     spec = core["c"].get("/v1/openapi.json").json()
     ops = {op["operationId"]: (method, path) for path, item in spec["paths"].items() for method, op in item.items()}
-    assert ops["revealSecret"] == ("post", "/workspaces/{ws}/secrets/{name}/reveal")
+    assert ops["revealSecret"] == ("post", "/v1/workspaces/{workspace}/secrets/{secret}:reveal")
     schemas = spec["components"]["schemas"]
-    assert schemas["SecretReveal"]["properties"]["signed"]["$ref"].endswith("/Signed")
-    assert set(schemas["SecretRevealed"]["required"]) == {"sealed", "machine"}
+    asked = schemas["RevealSecretRequest"]
+    assert asked["properties"]["signed"]["allOf"][0]["$ref"].endswith("/Signed") and asked["required"] == ["signed"]
+    assert set(schemas["RevealSecretResponse"]["properties"]) == {"sealed", "machine"}
