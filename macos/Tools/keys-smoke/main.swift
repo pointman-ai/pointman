@@ -3121,13 +3121,15 @@ struct TaskSmokeStub: ClientTransport {
         await settle(0.6)
         await shoot("project-settings", sheet)
         await press("space", window: sheet)
-        for _ in 0..<20 where bodies.withLock({ $0.isEmpty }) { await settle(0.25) }
+        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next)
+        @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":"#) } }
+        for _ in 0..<20 where changed().isEmpty { await settle(0.25) }
         let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix(TypedJSON.path("/projects/project_1")) }
         await settle(0.5)
         check("Space there turns Auto mode on: `auto` sent to the project, and the switch shows core's answer",
-              patched && bodies.withLock { $0 } == [#"{"changes":{"auto":true},"project":{"id":{"value":"project_1"}},"updateMask":"auto"}"#]
+              patched && changed() == [#"{"changes":{"auto":true},"project":{"id":{"value":"project_1"}},"updateMask":"auto"}"#]
               && model.projects.projects.first { $0.ref == "PFE" }?.auto == true,
-              "patched \(patched), bodies \(bodies.withLock { $0 }), auto \(String(describing: model.projects.projects.first?.auto))")
+              "patched \(patched), bodies \(changed()), auto \(String(describing: model.projects.projects.first?.auto))")
         await press("escape", window: sheet)
         for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
         check("Esc closes the project's settings", window.attachedSheet == nil)

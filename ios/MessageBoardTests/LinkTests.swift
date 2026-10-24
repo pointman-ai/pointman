@@ -650,11 +650,13 @@ final class TaskLinkTests: XCTestCase {
         try await settle { titles() == ["Message Board", "Extensions"] }
         XCTAssertEqual(titles(), ["Message Board", "Extensions"], "there without a relaunch")
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(lists.withLock { $0 }, 2, "one read for the page")
+        // one read for the page by each list that shows projects: the sidebar's and the connected boards' (one call,
+        // ListProjects, since /next; /v1 had a route for each)
+        XCTAssertEqual(lists.withLock { $0 }, 3, "one read for the page")
 
         model.apply([try event("item.updated", item: project("item_9", "EXT-1", "spacesheep 0.5.0", level: "task"))])
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(lists.withLock { $0 }, 2, "a task's change doesn't read the projects")
+        XCTAssertEqual(lists.withLock { $0 }, 3, "a task's change doesn't read the projects")
 
         renamed.withLock { $0 = true }                    // a project's own change does
         model.apply([try event("item.updated", item: project("item_2", "EXT", "Extensions work"))])
