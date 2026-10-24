@@ -82,6 +82,42 @@ def test_a_kind_an_op_or_a_field_it_doesnt_know_is_skipped():
     assert T.frame_dict(f) == {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 80, "rows": 24}
     op = T.loads('{"termCtl": {"id": {"value": "term_7"}, "tomorrow": {}}}')
     assert op.term_ctl.WhichOneof("op") is None and T.frame_dict(op) is None
+    # an enum's value of a later build's reads as unset: today's form says none, and the relay's rules drop it
+    later = T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW"}}}')
+    assert T.frame_dict(later)["format"] is None
+    driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"agent": {"handle": "scene"}}}}')
+    assert T.frame_dict(driver)["mode"] is None
+
+
+def test_every_kind_and_op_with_nothing_set_reads_without_raising():
+    """frame_dict runs in the stream's receive loop: one that raised there (a driver with no mode, KeyError) dropped
+    the node's whole stream. Each kind and op, with nothing else set, is today's frame or None."""
+    for kind in S.Frame.DESCRIPTOR.oneofs_by_name["kind"].fields:
+        ops = [o for oneof in kind.message_type.oneofs if not oneof.name.startswith("_") for o in oneof.fields]
+        for op in ops or [None]:
+            f = S.Frame()
+            m = getattr(f, kind.name)
+            m.SetInParent()
+            if op is not None and op.message_type is not None:
+                getattr(m, op.name).SetInParent()
+            elif op is not None:
+                setattr(m, op.name, op.default_value)
+            out = T.frame_dict(f)
+            assert out is None or isinstance(out, dict), (kind.name, op and op.name)
+
+
+def test_a_string_where_a_message_goes_or_a_bool_for_a_float_is_no_frame():
+    """protobuf's parser, skipping unknown fields, reads "opus" for a message as one with nothing set, and true for a
+    float as 1: loads refuses both, as the standard JSON has neither."""
+    assert T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_CALL", "call": "opus"}}}') \
+        is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "edit": {"edits": ["not one"]}}}') is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"value": "file_5"}, "width": true}]}}]}}}') is None
+    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"value": "file_5"}, "width": 640}]}}]}}}') is not None
+    assert T.loads('{"term": {"id": {"value": "term_7"}, "seq": "1", "data": "aGk="}}') is not None
+    assert T.loads('["not", "a", "frame"]') is None and T.loads("not JSON") is None
 
 
 def test_the_rules_refuse_what_core_or_the_node_refuses():

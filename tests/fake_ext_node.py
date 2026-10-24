@@ -163,11 +163,13 @@ class StreamNode:
 def stream_node(c, headers, *, node: str, machine: str, kinds: list[str], extensions: list[dict] | None = None,
                 clients: list[dict] | None = None):
     """The node's stream, open (core runs with MB_STREAM=1), after its hello (with the extensions it runs, and the
-    clients it has; None leaves them out, as a node from before them)."""
+    clients it has, as a protocol-2 node always says: by default both of core's, fake_waker.CLIENTS)."""
+    from tests.fake_waker import CLIENTS
+
+    said = clients if clients is not None else [{"id": n, "version": "", "how": "cask"} for n in CLIENTS]
     with opened(c, headers) as ws:
         ws.send_json({"t": "hello", "protocol": 2, "node": node, "machine": machine, "version": "0.1.0",
-                      "kinds": kinds, "extensions": extensions or [],
-                      **({"clients": clients} if clients is not None else {})})
+                      "kinds": kinds, "extensions": extensions or [], "clients": said})
         welcome = ws.receive_json()
         assert welcome["t"] == "welcome", welcome
         yield StreamNode(ws)

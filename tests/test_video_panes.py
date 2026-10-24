@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from messageboard.extensions.manifest import parse
 from messageboard.server import db, panes
 from messageboard.server.app import create_app
+from tests import stream_wire
 from tests.conftest import put_in_catalogue
 from tests.test_panes import claim
 from tests.test_server import make_token
@@ -49,9 +50,9 @@ opens = ["menu"]
 """
 CAM_RUNNING = {"id": "cam", "version": "0.1.0", "state": "running"}
 GITHUB = {"id": "github", "version": "0.1.0", "state": "running"}       # a pane the catalogue doesn't know
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open"], "extensions": [CAM_RUNNING, GITHUB]}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 VIDEO = {"codec": "mjpeg", "width": 1280, "height": 720, "fps": 15}
 DIRECT = {"port": 7744, "addrs": ["192.168.1.20"], "iroh": "k3vx9q", "relay": "https://relay.pointman.ai"}
 URL = "/v1/workspaces/ws_1/panes"
@@ -206,8 +207,7 @@ def test_a_video_panes_frames_never_go_through_core(core):
         assert [(p["id"]["value"], p["state"], p["format"]) for p in listed] == [(pid, "STATE_OPEN", "PANE_FORMAT_VIDEO")]
 
         # frames from the node, whatever they say, never reach the apps
-        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": [{"type": "text", "id": "t",
-                                                                                     "markdown": "a frame"}]})
+        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": [{"name": "t", "text": {"markdown": "a frame"}}]})
         node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "refused", "input": 0, "reason": "x"})
         node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "Desk camera"})
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "Desk camera"}
@@ -246,11 +246,13 @@ def test_a_video_panes_sound_passes_in_its_opened(core):
         body, asked = video_open(core)
         pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]["value"]
         next_of(node, "command")
+        frame = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera", "video": VIDEO}
+        # as they are on the wire, those no Frame holds too (a rate of 48000.5, channels true, "aac"): the standard
+        # JSON reads 48000.0 as 48000, so a whole rate written as a float is no bad one any more
         for bad in ({"codec": "AAC!", "rate": 48000, "channels": 1}, {"codec": "aac", "rate": 4000, "channels": 1},
-                    {"codec": "aac", "rate": 48000, "channels": 3}, {"codec": "aac", "rate": 48000.0, "channels": 1},
+                    {"codec": "aac", "rate": 48000, "channels": 3}, {"codec": "aac", "rate": 48000.5, "channels": 1},
                     {"codec": "aac", "rate": 48000, "channels": True}, "aac"):
-            node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera",
-                            "video": {**VIDEO, "audio": bad}})      # not well formed: dropped
+            node.send_text(stream_wire.text_with(frame, "paneCtl.opened.video.audio", bad))   # not well formed: dropped
         sound = {"codec": "aac", "rate": 48000, "channels": 1}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera",
                         "video": {**VIDEO, "audio": {**sound, "secret": "dropped"}}})

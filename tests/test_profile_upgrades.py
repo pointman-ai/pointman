@@ -353,7 +353,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert "has no notes from the workspace now" in said(agent_command(w, w.james, "/agent ux2 notes"))
     assert "notes" not in agent_of(w, "ux2")
     say(w.c, w.james, w.tid, "@ux2 again")
-    assert woke(w.node)["notes"] is None
+    assert woke(w.node).get("notes") is None                    # none: left out on the stream
     # at most 4000 characters; owners and admins only
     assert w.c.patch(url, json={"changes": {"notes": "x" * 4001}}, headers=w.james).status_code in (400, 422)
     assert w.c.patch(url, json={"changes": {"notes": "x" * 4000}}, headers=w.james).status_code == 200
@@ -402,7 +402,7 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     assert "profile" not in agent_of(w, "plain")
     assert "has profile: none; " in said(agent_command(w, w.james, "/agent plain"))
     say(w.c, w.james, w.tid, "@plain again")
-    assert woke(w.node)["profile"] is None
+    assert woke(w.node).get("profile") is None
     # "/" offers it, and after `profile`, the workspace's profiles
     agent = {c["name"]: c for c in w.c.get(f"{W}/commands", headers=w.james).json()["commands"]}["agent"]
     assert "/agent <name> profile <id|none>" in agent["usage"] and "profile" in agent["args"][1]["choices"]

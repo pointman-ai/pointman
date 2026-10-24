@@ -15,9 +15,9 @@ from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, event, next_of, rows, sign, stream  # noqa: F401  (core: a fixture)
 
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["permission.add", "permission.list"]}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 RULE = "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"
 FILE = "~/.claude/settings.json"
 NEXT = "/v1/workspaces/ws_1"
@@ -115,12 +115,13 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         assert perm == {"id": perm["id"], "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": {"value": "studio"},
                         "file": FILE, "why": "the Mac's key stops asking (cc @editor)", "askedBy": perm["askedBy"],
                         "state": "STATE_OPEN"}
-        card = event(app, "post.created")["data"]["post"]
-        assert card["kind"] == "permission" and card["author"]["handle"] == "scene"
-        assert made["post"] == {"value": card["id"]} and card["permission"]["id"] == perm["id"]["value"]
-        assert "james" in card["mentions"] and RULE in card["text"] and "studio" in card["text"]
+        created = event(app, "post.created")["event"]["postCreated"]          # the stream's EventFrame, as /v1 has it
+        card, refs = created["post"], created["activity"]["refs"]
+        [asked] = [b["ask"]["permission"] for b in card["blocks"]]
+        assert card["author"] == perm["askedBy"] and made["post"] == card["id"] and asked["id"] == perm["id"]
+        assert "@james" in [r["written"] for r in refs] and asked["rule"] == RULE and asked["machine"] == {"value": "studio"}
         # it asks James: in his Needs you
-        assert card["id"] in needs_you(core)
+        assert card["id"]["value"] in needs_you(core)
         assert ok(ask(core), 201)["permission"]["id"] == perm["id"]                            # the same card
         assert [p["permission"]["id"] for p in posts(core) if p["permission"]] == [perm["id"]]
         assert permission(core, perm, core["scene"]) == perm
@@ -136,14 +137,16 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio"
         assert cmd["params"] == {"request": perm["id"]["value"], "rule": RULE, "list": "permissions.allow",
                                  "file": FILE, "thread": core["n"], "handle": "scene", "signed": signed}      # unchanged
-        e = event(app, "permission.updated")["data"]
-        assert e["permission"]["state"] == "approved" and e["post_id"] == card["id"] and e["thread"] == core["thread"]
-        assert e["post"]["permission"]["state"] == "approved"
+        e = event(app, "permission.updated")["event"]
+        updated = e["permissionUpdated"]
+        assert updated["permission"]["state"] == "STATE_APPROVED" and updated["post"]["id"] == card["id"]
+        assert e["thread"] == {"value": core["thread"]}
+        assert [b["ask"]["state"] for b in updated["post"]["blocks"]] == ["STATE_ANSWERED"]   # the card, as it is now
         assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(signs(perm)))}).status_code == 409   # once
 
         finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
-        e = event(app, "permission.updated")["data"]
-        assert e["permission"]["state"] == "added" and "approved on iPhone" in e["permission"]["result"]
+        e = event(app, "permission.updated")["event"]["permissionUpdated"]
+        assert e["permission"]["state"] == "STATE_ADDED" and "approved on iPhone" in e["permission"]["result"]
     reply = posts(core)[-1]
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
     assert permission(core, perm)["state"] == "STATE_ADDED"
@@ -239,7 +242,7 @@ def test_not_now_declines_it_and_tells_whoever_asked(core):
         declined = r.json()["permission"]
         assert declined["state"] == "STATE_DECLINED" and handle(r.json(), declined["decidedBy"]) == "james"
         assert "device" not in declined
-        assert event(app, "permission.updated")["data"]["permission"]["state"] == "declined"
+        assert event(app, "permission.updated")["event"]["permissionUpdated"]["permission"]["state"] == "STATE_DECLINED"
     reply = posts(core)[-1]
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "not now" in reply["text"]
     assert c.post(url, headers=james, json={}).status_code == 409

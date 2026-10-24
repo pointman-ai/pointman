@@ -19,7 +19,7 @@ from tests.stream_wire import opened
 AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
          "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": ["karpathy"]}
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
-         "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
+         "kinds": ["agent.wake", "agent.prompt", "agent.stop"], "clients": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 @pytest.fixture

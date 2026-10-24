@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from messageboard.server import db, mcp_servers, vault
+from messageboard.typed import jobparams
 from tests.fake_waker import general, post, world  # noqa: F401  (world is a fixture)
 from tests.test_server import make_token
 from tests.test_v1 import app_token
@@ -221,7 +222,7 @@ def test_a_wake_carries_the_servers_that_apply_and_connectors_alone(world):
     wake = node.take("agent.wake")["params"]
     # its connector, not the name granted from before servers were the workspace's (no server has it yet)
     assert wake["mcp_servers"] == ["claude.ai Google Drive"]
-    assert [(s["name"], s["secrets"]) for s in wake["mcp_records"]] == [
+    assert [(s["name"], s.get("secrets", {})) for s in wake["mcp_records"]] == [
         ("everyone", {}), ("linear", {"LINEAR_KEY": {"secret_id": sid, "sealed": "sealed-for-studio"}})]
 
 
@@ -340,8 +341,9 @@ def test_what_core_sends_a_node_is_the_contract_its_tests_read(world):
     got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()
     said = {"wake": {k: wake[k] for k in ("mcp_servers", "mcp_records")}, "node": got}
     for s in said["wake"]["mcp_records"] + said["node"]["servers"]:
-        for sealed in filter(None, s["secrets"].values()):
+        for sealed in filter(None, s.get("secrets", {}).values()):
             sealed["secret_id"] = ids[sealed["secret_id"]]           # the database's ids, as the file has them
     want = json.loads(CONTRACT.read_text())
     want.pop("_about")
-    assert said == want
+    # the wake as the stream carries it, typed: what's null or empty is left out (jobparams.bare)
+    assert jobparams.bare(said.pop("wake")) == jobparams.bare(want.pop("wake")) and said == want

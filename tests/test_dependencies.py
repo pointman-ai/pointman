@@ -579,18 +579,18 @@ def test_an_optional_one_missing_reaches_the_wake(world):
     health(w.c, w.mac, "studio", ext_part("opendesign", "0.1.1"))
     say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe")
     w.node.take("spawn")
-    assert woke(w.node)["missing"] == [
-        {"id": "karpathy", "why": None, "how": "ask an owner to run `pointman add karpathy --nodes studio`"}]
+    assert woke(w.node)["missing"] == [                              # no why: left out on the stream
+        {"id": "karpathy", "how": "ask an owner to run `pointman add karpathy --nodes studio`"}]
     # in the catalogue and installed there: nothing missing
     put_in_catalogue(w.data / "board.db", {"extension.toml": NEEDY.format(deps="").replace(
         'id = "needy"', 'id = "karpathy"').replace('version = "0.1.0"', 'version = "0.3.1"'), "SKILL.md": "# Do"})
     health(w.c, w.mac, "studio", ext_part("opendesign"), ext_part("karpathy", "0.3.1", kind="behavior"))
     say(w.c, w.james, w.tid, "@ux2 again")
-    assert woke(w.node)["missing"] == []
+    assert woke(w.node).get("missing", []) == []                    # none: left out on the stream
     # a plain agent has none
     say(w.c, w.james, w.tid, "/spawn plain claude")
     w.node.take("spawn")
-    assert woke(w.node)["missing"] == []
+    assert woke(w.node).get("missing", []) == []
 
 
 def test_a_community_dependency_needs_the_warning(world, monkeypatch):

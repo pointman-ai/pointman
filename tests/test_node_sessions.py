@@ -22,7 +22,8 @@ from tests.stream_wire import opened
 
 LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
         "run `pointman agents move {}` on its machine to bring it in.")
-HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": [],
+         "clients": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 W = "/v1/workspaces/ws_1"

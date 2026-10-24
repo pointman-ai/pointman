@@ -375,8 +375,8 @@ def _call(value) -> dict | None:
 
 
 def typed(blocks: list) -> bool:
-    """A set's blocks as blocks.proto's, in protobuf's JSON (an extension on the typed protocol, TYPES-9), not today's
-    block dicts: none of them says its `type`."""
+    """A snapshot's blocks as blocks.proto's, in protobuf's JSON, not today's block dicts (none of them says its
+    `type`): every set is since the switch (protocol 2), and one kept from before it holds today's."""
     return bool(blocks) and all(isinstance(b, dict) and "type" not in b for b in blocks)
 
 
@@ -417,6 +417,25 @@ def typed_edits(edits: list) -> list | None:
     return out
 
 
+def _images_ok(typed) -> bool:
+    """Typed content or edits (None: they aren't) whose every image is 1 to 4096 px wide and high, as the apps draw
+    them: a width of 5e18 trapped in the apps' image cache (iobugs, thread 7376)."""
+    from pointman.v1 import blocks_pb2
+
+    if typed is None:
+        return False
+    todo = list(typed) if isinstance(typed, list) else [typed]
+    while todo:
+        m = todo.pop()
+        if isinstance(m, blocks_pb2.Files.FileRef) and not all(
+                1 <= getattr(m, k) <= IMAGE_SIDE for k in ("width", "height") if m.HasField(k)):
+            return False
+        for f, v in m.ListFields():
+            if f.message_type is not None and not f.message_type.GetOptions().map_entry:
+                todo.extend(v if f.is_repeated else [v])
+    return True
+
+
 def edited(content: dict, edits: list) -> dict:
     """A typed pane's content with its edits applied, all or none (typed/pane_edits.py, as the node and the apps apply
     them); ValueError if they don't apply."""
@@ -452,13 +471,13 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             fmt = next((f for f in KEPT if f in msg), None)
             if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH:
                 return None                   # blocks: a list of them; a board: its object; never too deep
-            if fmt == "blocks" and typed_content({"blocks": msg["blocks"]}) is None:
+            if fmt == "blocks" and not _images_ok(typed_content({"blocks": msg["blocks"]})):
                 return None                   # blocks.proto's, that read as them and keep their rules
             out[fmt] = msg[fmt]
         elif op == "edit":                    # a typed pane's changes (panes.proto's PaneEdit; TYPES-9)
             edits = msg.get("edits")
             if not isinstance(edits, list) or not 0 < len(edits) <= MAX_EDITS or depth(edits) > MAX_DEPTH \
-                    or typed_edits(edits) is None:
+                    or not _images_ok(typed_edits(edits)):
                 return None
             out["edits"] = edits
         elif op == "refused":

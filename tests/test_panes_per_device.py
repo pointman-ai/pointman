@@ -29,13 +29,18 @@ def windows(*threads):
 
 
 def threads_in(layout: dict) -> list[str]:
-    """A PaneLayout's threads; or a layout as the stream's frames say it, a split's children beside its "h"."""
+    """A PaneLayout's threads."""
     root = (layout.get("windows") or [{"tabs": [{"root": None}]}])[0]["tabs"][0]["root"]
     if root is None:
         return []
     if "split" not in root:
         return [root["pane"]["thread"]]
-    return [k["pane"]["thread"] for k in (root["split"] if isinstance(root["split"], dict) else root)["children"]]
+    return [k["pane"]["thread"] for k in root["split"]["children"]]
+
+
+def sent(e: dict) -> dict:
+    """The layout a layout.updated event carries: the stream's EventFrame, as /v1 has it."""
+    return e["event"]["layoutUpdated"]["layout"]
 
 
 def app_token(data, member: str, name: str) -> dict:
@@ -178,27 +183,27 @@ def test_a_layout_updated_reaches_only_the_apps_that_use_that_layout(core):
     with stream(c, core["mac"]) as mac, stream(c, core["phone"]) as phone, stream(c, core["cli"]) as cli:
         save(c, core["mac"], 0, "thr_1")
         e = next_of(mac, "event")
-        assert e["type"] == "layout.updated" and threads_in(e["data"]["layout"]) == ["thr_1"]
-        assert e["data"]["layout"]["device"]["id"] == core["mac_id"]
+        assert e["type"] == "layout.updated" and threads_in(sent(e)) == ["thr_1"]
+        assert sent(e)["device"]["id"] == {"value": core["mac_id"]}
         quiet(phone)
         quiet(cli)
         save(c, core["cli"], 0, "thr_2")                                       # the shared one: nobody shares yet
-        assert threads_in(next_of(cli, "event")["data"]["layout"]) == ["thr_2"]
+        assert threads_in(sent(next_of(cli, "event"))) == ["thr_2"]
         quiet(mac)
         quiet(phone)
         # the iPhone shares: it's told at once, and from then on the shared one's changes reach it
         share(c, core["phone"], core["phone_id"], True)
         e = next_of(phone, "event")
-        assert threads_in(e["data"]["layout"]) == ["thr_2"] and e["data"]["layout"]["device"]["shares"] is True
+        assert threads_in(sent(e)) == ["thr_2"] and sent(e)["device"]["shares"] is True
         next_of(cli, "event")
         save(c, core["cli"], 1, "thr_3")
-        assert threads_in(next_of(phone, "event")["data"]["layout"]) == ["thr_3"]
-        assert threads_in(next_of(cli, "event")["data"]["layout"]) == ["thr_3"]
+        assert threads_in(sent(next_of(phone, "event"))) == ["thr_3"]
+        assert threads_in(sent(next_of(cli, "event"))) == ["thr_3"]
         quiet(mac)
         # it stops: its own copy comes as one more, and the shared one's no longer reach it
         share(c, core["phone"], core["phone_id"], False)
         e = next_of(phone, "event")
-        assert threads_in(e["data"]["layout"]) == ["thr_3"] and e["data"]["layout"]["device"]["shares"] is False
+        assert threads_in(sent(e)) == ["thr_3"] and "shares" not in sent(e)["device"]
         save(c, core["cli"], 2, "thr_4")
         next_of(cli, "event")
         quiet(phone)

@@ -360,10 +360,6 @@ def test_a_spawn_for_a_client_its_node_hasnt_got_is_refused_with_pm_add(studio):
         post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
         assert post.status_code < 300 and post.json()["body"].startswith("⏳ Spawning **thumbs**: Codex CLI on studio")
         assert node.take("spawn")["params"]["type"] == "codex"
-    # a node that hasn't said which it has decides itself
-    with FakeNode(c, mac, data):
-        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex studio"}, headers=james)
-        assert post.status_code < 300, post.text
 
 
 def test_an_agent_whose_client_isnt_there_is_held_and_the_thread_is_told(monkeypatch):
@@ -421,7 +417,8 @@ def test_an_agent_whose_node_installs_its_client_is_woken_and_no_note_says_other
 
 
 def test_a_node_that_says_none_has_none(tmp_path, monkeypatch):
-    """An empty list is a node that has no client (refused), not one from before them (which decides)."""
+    """An empty list is a node that has no client (refused). Every node on protocol 2 says which it has; with none on
+    the stream, nothing's said (and the node that takes the spawn decides)."""
     from fastapi.testclient import TestClient
 
     from messageboard.server.app import create_app
@@ -431,6 +428,4 @@ def test_a_node_that_says_none_has_none(tmp_path, monkeypatch):
         mac = make_token(tmp_path, "mac", "agent")
         with stream_node(c, mac, node="bare", machine="bare", kinds=KINDS, clients=[]):
             assert spawning.missing_client("bare", "claude") == "Claude Code"
-        with stream_node(c, mac, node="bare", machine="bare", kinds=KINDS):
-            assert spawning.missing_client("bare", "claude") is None
         assert spawning.missing_client("bare", "claude") is None, "no node on the stream: nothing said"

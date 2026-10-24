@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from messageboard.extensions.manifest import parse
 from messageboard.server import db, panes
 from messageboard.server.app import create_app
+from tests import stream_wire
 from tests.conftest import put_in_catalogue
 from tests.test_panes import claim
 from tests.test_server import make_token
@@ -45,7 +46,7 @@ title = "Calls"
 format = "blocks"
 opens = ["menu"]
 """
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open"], "extensions": [CAM_RUNNING, GITHUB, {"id": "voice", "version": "0.1.0", "state": "running"}]}
 CALL = {"down": {"codec": "opus", "rate": 48000, "channels": 1}, "up": {"codec": "opus", "rate": 16000, "channels": 1}}
 
@@ -164,13 +165,15 @@ def test_a_call_panes_opened_says_its_sound_each_way(core):
         pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]["value"]
         next_of(node, "command")
         opus = CALL["down"]
+        frame = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "call", "title": "Call", "direct": DIRECT}
+        # as they are on the wire, those no Frame holds too ("opus", a rate of 16000.5, channels true): the standard
+        # JSON reads 16000.0 as 16000, so a whole rate written as a float is no bad one any more
         for bad in (None, "opus", {}, {"down": opus}, {"up": opus}, {"down": opus, "up": None},
                     {"down": opus, "up": {**opus, "codec": "OPUS!"}}, {"down": {**opus, "rate": 4000}, "up": opus},
-                    {"down": opus, "up": {**opus, "rate": 96001}}, {"down": opus, "up": {**opus, "rate": 16000.0}},
+                    {"down": opus, "up": {**opus, "rate": 96001}}, {"down": opus, "up": {**opus, "rate": 16000.5}},
                     {"down": {**opus, "channels": 3}, "up": opus}, {"down": opus, "up": {**opus, "channels": True}},
                     {"down": opus, "up": {"rate": 16000, "channels": 1}}):
-            node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "call", "title": "Call", "call": bad,
-                            "direct": DIRECT})                      # not well formed: dropped
+            node.send_text(stream_wire.text_with(frame, "paneCtl.opened.call", bad))   # not well formed: dropped
         # a video's shape is no call's
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "call", "title": "Call", "video": VIDEO})
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "call", "title": "Call in #board-eng",
@@ -188,8 +191,7 @@ def test_a_call_panes_frames_never_go_through_core(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         pid = opened(core, node, app)
-        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": [{"type": "text", "id": "t",
-                                                                                     "markdown": "a caption"}]})
+        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": [{"name": "t", "text": {"markdown": "a caption"}}]})
         node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "Call with loupe"})
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "Call with loupe"}
         app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "mute"}})
@@ -226,7 +228,9 @@ def test_a_call_pane_closed_by_its_app_records_the_counts_its_node_sends_after(c
                         "bytes_up": 1})                                                      # once
         assert c.delete(f"{URL}/{other}", headers=james).status_code == 200
         assert next_of(node, "pane_ctl")["id"] == other
-        node.send_json({"t": "pane_ctl", "id": other, "op": "closed", "reason": "closed", "bytes_down": -1,
+        closed = {"t": "pane_ctl", "id": other, "op": "closed", "reason": "closed", "bytes_up": 5}
+        node.send_text(stream_wire.text_with(closed, "paneCtl.closed.bytesDown", -1))   # no Frame: dropped whole
+        node.send_json({"t": "pane_ctl", "id": other, "op": "closed", "reason": "closed", "bytes_down": 1 << 62,
                         "bytes_up": 700})
         eventually(lambda: rows(core, "SELECT id, bytes_down, bytes_up FROM panes ORDER BY id")
                    == [{"id": int(pid[5:]), "bytes_down": 9000, "bytes_up": 3000},

@@ -1105,7 +1105,7 @@ def test_b_cant_open_a_terminal_on_as_machine(walls, a_machine):
     hello = {"t": "hello", "protocol": 2, "node": "alpha-rs", "machine": "alpha-mac", "version": "0.1.0",
              "kinds": ["terminal.open", "session.answer"]}
     key = sealing.seal_terminal_key(b"k" * 32, sealing.public_key(a_machine["key"]), "alpha-mac", "shell")
-    with walls["c"].websocket_connect("/v1/stream", headers=walls["anode"]) as ws:
+    with opened(walls["c"], walls["anode"]) as ws:
         ws.send_json(hello)
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")

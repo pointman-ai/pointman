@@ -78,7 +78,7 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine = 'studio'").fetchone()
     wake = world["node"].take("agent.wake")["params"]
     assert f"[{reply['id']['value'].replace('post_', '')}]" in wake["prompt"]
-    assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake["mcp_servers"] == []
+    assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake.get("mcp_servers", []) == []
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
