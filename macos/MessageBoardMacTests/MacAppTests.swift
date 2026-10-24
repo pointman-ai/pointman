@@ -3516,3 +3516,97 @@ final class PrivateCommandTests: XCTestCase {
         window.contentView = nil
     }
 }
+
+/// This Mac's node token through CreateMyMachine (ThisMacNode.newNode, typespeople [20203]): the name goes as a
+/// MachineId, a name core says is taken (409 `machine_exists`) is tried again as -2, -3 …, and any other no stops at
+/// once with core's words and code. Against a stand-in core: nothing reaches a board.
+final class ThisMacNodeTokenTests: XCTestCase {
+    /// core for these tests, over URLProtocol: each request noted with the name it asked for
+    final class MachineCore: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var taken: Set<String> = []
+        /// set: every ask is refused with this code and message (409)
+        nonisolated(unsafe) static var refuse: (code: String, message: String)?
+        struct Asked {
+            let line: String
+            let name: String?
+        }
+
+        nonisolated(unsafe) private static var log: [Asked] = []
+        static let lock = NSLock()
+        static var asked: [Asked] { lock.withLock { log } }
+
+        static func reset(taken: Set<String> = [], refuse: (code: String, message: String)? = nil) {
+            lock.withLock {
+                Self.taken = taken
+                Self.refuse = refuse
+                log = []
+            }
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "machines.invalid" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            var body = request.httpBody ?? Data()
+            if body.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buffer, maxLength: buffer.count)
+                    if n <= 0 { break }
+                    body.append(buffer, count: n)
+                }
+                stream.close()
+            }
+            let sent = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+            let name = ((sent?["myMachine"] as? [String: Any])?["machine"] as? [String: Any])?["value"] as? String
+            let line = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+            let (status, json): (Int, Any) = Self.lock.withLock {
+                Self.log.append(Asked(line: line, name: name))
+                if let refuse = Self.refuse { return (409, ["error": ["code": refuse.code, "message": refuse.message]]) }
+                if let name, Self.taken.contains(name) {
+                    return (409, ["error": ["code": "machine_exists", "message": "\(name) is one of your machines in this workspace already."]])
+                }
+                return (201, ["myMachine": ["machine": ["value": name ?? ""], "app": ["value": "app_3"]],
+                              "token": "mb_node_\(name ?? "")"] as [String: Any])
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    /// An app on the stand-in: its typed calls go through a Wire that only MachineCore answers.
+    private func api() -> API {
+        let api = API(baseURL: URL(string: "https://machines.invalid")!, token: "mb_node_tests_\(UUID().uuidString)")
+        BoardV1.answer(api, with: H3Transport(wire: Wire(timeout: 5, reads: 5) { $0.protocolClasses = [MachineCore.self] }))
+        return api
+    }
+
+    func testATakenNameIsTriedAgainNumbered() async throws {
+        MachineCore.reset(taken: ["studio", "studio-2"])
+        let (name, token) = try await ThisMacNode.newNode(named: "studio", api: api())
+        XCTAssertEqual(name, "studio-3")
+        XCTAssertEqual(token, "mb_node_studio-3")
+        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST /next/v1/me/machines", count: 3))
+        XCTAssertEqual(MachineCore.asked.map(\.name), ["studio", "studio-2", "studio-3"], "each name as the machine's id")
+    }
+
+    func testAnyOtherNoIsSaidAtOnce() async throws {
+        let limit = "You have five machines in this workspace: remove one in Settings › Machines first."
+        MachineCore.reset(refuse: ("machine_limit", limit))
+        do {
+            _ = try await ThisMacNode.newNode(named: "studio", api: api())
+            XCTFail("a sixth machine")
+        } catch let p as ThisMacNode.Problem {
+            XCTAssertEqual(p.code, "machine_limit")
+            XCTAssertEqual(p.errorDescription, limit, "core's words, as they come")
+        }
+        XCTAssertEqual(MachineCore.asked.map(\.name), ["studio"], "only a taken name is tried again")
+    }
+}

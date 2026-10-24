@@ -266,18 +266,6 @@ extension DeviceRegistration {
         return SignedRequest(device: fingerprint, payload: payload,
                              signature: try signer.sign(Data((DeviceKey.domain + payload).utf8)).base64EncodedString())
     }
-
-    /// One call to core with the app's token (ThisMacNode's node token).
-    static func request(_ method: String, _ path: String, _ body: [String: Any]?, api: API) throws -> URLRequest {
-        var req = URLRequest(url: api.baseURL.appending(path: path))
-        req.httpMethod = method
-        req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
-        if let body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        }
-        return req
-    }
 }
 
 extension BoardV1 {
