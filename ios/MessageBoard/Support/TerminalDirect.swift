@@ -66,17 +66,15 @@ struct DirectInfo: Equatable {
         self.relay = relay
     }
 
-    /// `direct` on an `opened` frame, beside its op or under it: the listener's port and addresses, iroh's ID
-    /// and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
-    init?(opened frame: [String: Any]) {
-        guard let d: [String: Any] = TermFrame.field(frame, "direct") else { return nil }
-        let port = (d["port"] as? NSNumber)?.intValue
-        if d["port"] != nil, !(1...65535).contains(port ?? 0) { return nil }
-        let iroh = (d["iroh"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    /// Where an `opened` or `direct` control says the node is (stream.proto's DirectPath): the listener's port and
+    /// addresses, iroh's ID and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
+    init?(_ d: Components.Schemas.DirectPath?) {
+        guard let d else { return nil }
+        let port = d.port.map(Int.init)
+        if let port, !(1...65535).contains(port) { return nil }
+        let iroh = d.iroh.flatMap { $0.isEmpty ? nil : $0 }
         guard port != nil || iroh != nil else { return nil }
-        self.init(port: port,
-                  addrs: ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 },
-                  iroh: iroh, relay: d["relay"] as? String)
+        self.init(port: port, addrs: (d.addrs ?? []).filter { $0.count <= 64 }.prefix(8).map { $0 }, iroh: iroh, relay: d.relay)
     }
 
     /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
