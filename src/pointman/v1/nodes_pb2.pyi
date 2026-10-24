@@ -4,6 +4,7 @@ from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import people_pb2 as _people_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -256,10 +257,10 @@ class Health(_message.Message):
         state: Health.Part.State
         needs: _containers.RepeatedScalarFieldContainer[Health.Action]
         why: str
-        person: _ids_pb2.MemberId
+        person: _people_pb2.MemberRef
         want: str
         pending: str
-        def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., parent: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., latest: _Optional[str] = ..., state: _Optional[_Union[Health.Part.State, str]] = ..., needs: _Optional[_Iterable[_Union[Health.Action, str]]] = ..., why: _Optional[str] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., want: _Optional[str] = ..., pending: _Optional[str] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., parent: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., latest: _Optional[str] = ..., state: _Optional[_Union[Health.Part.State, str]] = ..., needs: _Optional[_Iterable[_Union[Health.Action, str]]] = ..., why: _Optional[str] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., want: _Optional[str] = ..., pending: _Optional[str] = ...) -> None: ...
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     REPORTED_AT_FIELD_NUMBER: _ClassVar[int]
     STALE_FIELD_NUMBER: _ClassVar[int]

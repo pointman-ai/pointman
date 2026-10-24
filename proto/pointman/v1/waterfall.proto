@@ -23,6 +23,8 @@ message WaterfallView {
   // Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
   // its id.
   repeated Span spans = 7 [(buf.validate.field).repeated.max_items = 10000];
+  // Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
+  optional MachineId machine = 8;
 
   enum State {
     STATE_UNSPECIFIED = 0;

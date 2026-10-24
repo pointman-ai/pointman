@@ -110,7 +110,7 @@ def health_pb(c, n) -> nodes_pb2.Health:
         for f in ("parent", "name", "version", "latest", "why", "want", "pending"):
             put(part, f, getattr(q, f))
         if q.for_ and q.for_.lstrip("@").lower() in people:
-            part.person.value = people[q.for_.lstrip("@").lower()]
+            part.person.id.value = people[q.for_.lstrip("@").lower()]
     return out
 
 
