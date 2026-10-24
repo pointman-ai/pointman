@@ -488,7 +488,7 @@ final class McpServersTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/loupe") {
                 return (200, Data(#"{"agent": {"id": {"value": "mem_5"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}, "folder": "~/Documents/message-board", "client": "CLIENT_CLAUDE", "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"value": "mem_9"}}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
@@ -544,7 +544,7 @@ final class McpServersTests: XCTestCase {
 
 /// Core's typed extension routes (/next), on a port of 127.0.0.1: ListExtensions, Create, Update and DeleteMcpServer,
 /// Grant and RevokeAgentExtension, CreateSignIn, and Install and UninstallExtension, refusing what core refuses (a
-/// packaged extension's name, a header that isn't a secret's), and GET /v1/me for the workspace. Every request is
+/// packaged extension's name, a header that isn't a secret's), and GetMe for the workspace. Every request is
 /// kept, with its token.
 final class McpCore: @unchecked Sendable {
     struct Asked {
@@ -582,7 +582,7 @@ final class McpCore: @unchecked Sendable {
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var asked: [Asked] { lock.withLock { log } }
-    /// answer every request but /v1/me and the list 403, as core does a member's change
+    /// answer every request but GetMe and the list 403, as core does a member's change
     var refuse: Bool {
         get { lock.withLock { refusing } }
         set { lock.withLock { refusing = newValue } }
@@ -691,9 +691,8 @@ final class McpCore: @unchecked Sendable {
             func fail(_ status: Int, _ code: String, _ message: String) -> (Int, Any?) {
                 (status, ["error": ["code": code, "message": "stand-in: \(message)"]])
             }
-            if route == "/v1/me" {
-                return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
-                              "workspaces": [["id": "ws_7", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
+            if route == Typed.mePath {
+                return (200, Typed.me(ws: 7))
             }
             // /next/v1/workspaces/ws_7/<collection>/…, a custom verb after its last segment's colon
             let parts = route.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
@@ -796,7 +795,7 @@ final class ExtensionKindsTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_kinds")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -834,7 +833,7 @@ final class ExtensionKindsTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

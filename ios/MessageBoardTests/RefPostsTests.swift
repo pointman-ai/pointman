@@ -85,7 +85,7 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/threads?"), path.contains("channel=ch_4") { return (200, Data("{}".utf8)) }
             if path.contains("/threads?"), path.contains("channel=ch_3") {
@@ -138,7 +138,7 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],

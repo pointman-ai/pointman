@@ -491,8 +491,7 @@ enum V1Models {
     static func member(_ m: BoardV1.Me) -> Member {
         let known = Directory.shared.member(m.handle)
         return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
-                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: known?.wake, session: known?.session,
-                      avatar: avatar(m.avatarUrl))
+                      lastSeen: known?.lastSeen, wake: known?.wake, session: known?.session, avatar: avatar(m.avatarUrl))
     }
 
     /// A picture core links to (/media/<sha256>/avatar.webp?…, signed for a day) as a file the image

@@ -74,7 +74,7 @@ struct API {
 
     func me() async throws -> Me {
         let me = try await v1.me()
-        return Me(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member")
+        return Me(name: me.name, role: me.workspaces.first?.role ?? "member")
     }
 
     // MARK: the first screen
@@ -86,11 +86,12 @@ struct API {
     func launch(since: Date) async throws -> Launch {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
-        if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
+        let me = got.me.map(BoardV1.Me.init)
+        if let me { await v1.learn(me) }                  // first: channels are titled by who you are
         let agents = got.agents.map { Dictionary($0.map { ($0.handle, BoardV1.Agent($0)) }, uniquingKeysWith: { a, _ in a }) }
         return Launch(
             cursor: got.cursor,
-            me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
+            me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
             members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
             inbox: got.inbox.map(V1Models.inbox),
@@ -674,7 +675,7 @@ struct API {
     /// Who you are, with your picture and description.
     func whoami() async throws -> WhoAmI {
         let me = try await v1.me()
-        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member", member: V1Models.member(me))
+        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? "member", member: V1Models.member(me))
     }
 
     /// Everyone in the workspace, with their pictures and descriptions; which agents wake when

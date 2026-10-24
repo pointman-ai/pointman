@@ -314,7 +314,7 @@ final class AgentProfilesTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
                 return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"value": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))

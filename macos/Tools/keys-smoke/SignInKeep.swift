@@ -108,9 +108,8 @@ final class SignInCore: @unchecked Sendable {
             seen.append("\(method) \(path)")
             let ws = "/v1/workspaces/ws_1"
             switch (method, path) {
-            case ("GET", "/v1/me"):
-                return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
-                              "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
+            case ("GET", "/next/v1/me"):
+                return (200, TypedJSON.me)
             case ("POST", "/next\(ws)/signIns"):                              // CreateSignIn, a form's on its machine
                 let id = "sgn_\(7 + started)"
                 started += 1

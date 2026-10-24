@@ -436,7 +436,7 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_again")
         BoardV1.answer(api, with: BodyStub { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+                return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             if method == "GET", path == "/next/v1/workspaces/ws_1/extensions" {
                 reads.withLock { $0 += 1 }
@@ -490,7 +490,7 @@ final class MarketplaceTests: XCTestCase {
         BoardV1.answer(api, with: BodyStub { method, path, body in
             calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
             if path.hasSuffix("/me") {
-                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+                return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
             case ("POST", "/next/v1/workspaces/ws_1/extensions"):
@@ -548,7 +548,7 @@ final class MarketplaceTests: XCTestCase {
         BoardV1.answer(api, with: BodyStub { method, path, body in
             calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
             if path.hasSuffix("/me") {
-                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+                return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
             case ("POST", "/next/v1/workspaces/ws_1/extensions"):
@@ -614,7 +614,7 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_no")
         BoardV1.answer(api, with: BodyStub { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+                return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             if method == "POST" { return (403, #"{"error": {"code": "forbidden", "message": "Only pointman-ai's extensions install here."}}"#) }
             return (200, "{}")
@@ -687,7 +687,7 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/extensions") {
                 return (200, Data("""
@@ -758,7 +758,7 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_versions")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/extensions") {
                 return (200, Data("""

@@ -72,6 +72,15 @@ enum Typed {
         return l
     }
 
+    /// GetMe's answer: James (mem_9 unless `n`), in one workspace with `role`.
+    static func me(_ n: Int = 9, role: String = "owner", ws: Int = 1) -> [String: Any] {
+        ["me": ["id": id("mem", n), "handle": "james", "name": "James", "kind": "KIND_PERSON",
+                "workspaces": [["id": id("ws", ws), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\(role.uppercased())"]]]]
+    }
+
+    /// GetMe's path: `/next/v1/me` until the switch.
+    static let mePath = (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/me"
+
     static func json(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 
     /// The path a typed call goes to: `/next/v1/workspaces/ws_1/…` (BoardV1.typed until the switch).

@@ -318,6 +318,7 @@
 		8CECB6C8944E3957E1472002 /* TypedBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19A617EC8E647AD69E70B7E /* TypedBlocks.swift */; };
 		68E016F94144906C791F9FE9 /* TypedFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 497EE2C133FECDB64A96CFF4 /* TypedFixtures.swift */; };
 		BC76F9A1FFA2D7FB64297C76 /* BoardV1+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D522802F6F1E6B3AE68300D /* BoardV1+Events.swift */; };
+		A065FAFAA96A2E8CF0A5EDC1 /* MeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D262562F5999D7EAC2BB2539 /* MeTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -650,6 +651,7 @@
 		E19A617EC8E647AD69E70B7E /* TypedBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedBlocks.swift; sourceTree = "<group>"; };
 		497EE2C133FECDB64A96CFF4 /* TypedFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedFixtures.swift; sourceTree = "<group>"; };
 		2D522802F6F1E6B3AE68300D /* BoardV1+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Events.swift"; sourceTree = "<group>"; };
+		D262562F5999D7EAC2BB2539 /* MeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1151,6 +1153,7 @@
 				C75F46B9B3592591E34ED3DF /* Panes */,
 				9DCB2AFAAAF50E4BBCC41A13 /* Today */,
 				497EE2C133FECDB64A96CFF4 /* TypedFixtures.swift */,
+				D262562F5999D7EAC2BB2539 /* MeTests.swift */,
 			);
 			path = MessageBoardTests;
 			sourceTree = "<group>";
@@ -1610,6 +1613,7 @@
 				E1E325EC2461D7F8E3214972 /* RenderTests.swift in Sources */,
 				929744C68E8EA6FF964EA086 /* RepliesTests.swift in Sources */,
 				68E016F94144906C791F9FE9 /* TypedFixtures.swift in Sources */,
+				A065FAFAA96A2E8CF0A5EDC1 /* MeTests.swift in Sources */,
 				348E6A6F955CFDF7B0475CAF /* ReplyRenderTests.swift in Sources */,
 				6BE681C57A281A5E20E394D5 /* SceneKindsTests.swift in Sources */,
 				0C7F935ACBCA261C2908CC27 /* SecretHandlesTests.swift in Sources */,

@@ -79,7 +79,7 @@ final class ReplyRenderTests: XCTestCase {
     private func model(unread: Int = 0, reply: String? = nil, more: Int = 0) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         var head = threadOut
         head["unread"] = unread
         let thread: [String: Any] = ["thread": head, "posts": stream, "activity": streamActivity, "linked": linked()]
@@ -432,7 +432,7 @@ final class TaskRenderTests: XCTestCase {
         let james = author("james", "James", kind: "person"), loupe = author("loupe", "Loupe"), autoproj = author("autoproj", "Autoproj")
         let pfe12 = item("PFE-12", "Ship the Singapore relay", "In progress", "active")
         let pfe13 = item("PFE-13", "Relay costs on the dashboard", "Todo", "todo")
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let stream = [
             post(880, james, "Relays for the editors' Macs: where are we?", minute: 2),
             post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12),
@@ -618,7 +618,7 @@ final class ProjectTileRenderTests: XCTestCase {
     private func model(hold: Locked<Bool>) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://project-tiles-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let project = Typed.json(["projects": [Typed.project(1, key: "PFE", title: "Pointman for Editors")]])
         let cards = [Self.item(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
                      Self.item(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b", parent: 21, from: 4, to: 18),
@@ -706,7 +706,7 @@ final class ComponentsRenderTests: XCTestCase {
     private func model(_ answer: [String: Any]) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://components-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let ask = try PostFixture.typedPost(649, by: "james", "@shipwright where's release 18?", minute: 31)
         let thread: [String: Any] = [   // GetThread with its posts, as /next answers it
             "thread": Typed.thread(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",

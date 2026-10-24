@@ -274,7 +274,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     if let api = model.api {
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             for (handle, kind) in [("ux2", "agent"), ("james", "human")] where path.contains("/members/\(handle)") {
                 return (200, Data(#"{"member": {"id": "mem_1", "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
@@ -346,7 +346,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     let api = API(baseURL: URL(string: "https://voice.smoke")!, token: "keys-smoke-voice")
     BoardV1.answer(api, with: StubTransport { _, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if path.contains("/members/ux2") {                            // with ?limit=
             return (200, Data(#"{"member": {"id": "mem_12", "handle": "ux2", "name": "UX2", "kind": "agent", "description": "Designer and UI/UX engineer for the apps."}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))

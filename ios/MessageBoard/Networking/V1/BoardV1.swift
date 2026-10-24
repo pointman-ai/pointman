@@ -11,10 +11,29 @@ import OpenAPIURLSession
 // generated ones change. Shared with the Mac.
 
 struct BoardV1 {
-    typealias Me = OldComponents.Schemas.MeOut
-    typealias Workspace = OldComponents.Schemas.WorkspaceOut
     typealias Post = OldComponents.Schemas.PostOut
     typealias Launch = OldComponents.Schemas.LaunchOut
+
+    /// Who this app is signed in as (GetMe): you, and the workspaces you're in with your role in each.
+    struct Me: Hashable, Sendable {
+        let id: String
+        let handle: String
+        let name: String
+        /// `person` or `agent`
+        let kind: String
+        var description: String?
+        var avatarUrl: String?
+        var workspaces: [Workspace]
+    }
+
+    /// A workspace you're in, and your role there (`owner`, `admin`, `member`, `guest`, `agent`). Kept on this device
+    /// for its token (`workspace()`) in the JSON /v1 wrote, so one kept before the typed calls still reads.
+    struct Workspace: Codable, Hashable, Sendable {
+        let id: String
+        let name: String
+        let role: String
+        let slug: String
+    }
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
     /// this app fell too far behind to catch up from events (then it reloads what it shows).
@@ -127,10 +146,11 @@ struct BoardV1 {
     }
 
     /// Who this app is signed in as, their workspaces, and this app.
-    // TYPES-11: on /v1 until typesapps moves it (with workspace()) in one commit across the suite: every stand-in answers /v1/me
     func me() async throws -> Me {
-        switch try await old.me() {
-        case .ok(let ok): return try ok.body.json
+        switch try await client.getMe() {
+        case .ok(let ok):
+            guard let me = try ok.body.json.me else { throw Failure(status: 502, code: "bad_answer", message: "Core's answer didn't say who you are.") }
+            return Me(me)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -934,4 +954,23 @@ extension BoardV1 {
 
     /// Minutes as a protobuf Duration's JSON: `5400s`.
     static func duration(minutes: Double) -> String { duration(seconds: minutes * 60) }
+}
+
+extension BoardV1.Me {
+    init(_ m: Components.Schemas.Me) {
+        self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
+                  description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
+    }
+
+    /// GetLaunch's `me`, while launch is on /v1 (TYPES-11)
+    init(_ m: OldComponents.Schemas.MeOut) {
+        self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, avatarUrl: m.avatarUrl,
+                  workspaces: m.workspaces.map { BoardV1.Workspace(id: $0.id, name: $0.name, role: $0.role, slug: $0.slug) })
+    }
+}
+
+extension BoardV1.Workspace {
+    init(_ w: Components.Schemas.Workspace) {
+        self.init(id: w.id?.value ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
+    }
 }

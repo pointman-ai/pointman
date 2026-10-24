@@ -37,6 +37,10 @@ enum TypedJSON {
         ["post": id("post", root), "side": ["count": count, "lastAt": lastAt, "last": id("post", last), "people": people.map { id("mem", $0) }]]
     }
 
+    /// GetMe's answer: James, owner of ws_1.
+    static let me: [String: Any] = ["me": ["id": id("mem", 9), "handle": "james", "name": "James", "kind": "KIND_PERSON",
+                                           "workspaces": [["id": id("ws", 1), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"]]]]
+
     static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 }
 

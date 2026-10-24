@@ -289,7 +289,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
     /// how long an act's answer takes (seconds)
     private let actWait: Double
     /// the acts' requests (done, seen, dismiss), oldest first
-    var acts: [Sent] { lock.withLock { log.filter { !$0.path.hasSuffix("/needRecords") && $0.path != "/v1/me" } } }
+    var acts: [Sent] { lock.withLock { log.filter { !$0.path.hasSuffix("/needRecords") && $0.path != Typed.mePath } } }
     var records: String {
         get { lock.withLock { _records } }
         set { lock.withLock { _records = newValue } }
@@ -310,7 +310,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
         let act = path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:acknowledge") || path.hasSuffix("/needRecords:dismiss")
         if act, actWait > 0 { try await Task.sleep(for: .seconds(actWait)) }
         let (status, answer): (Int, String) = switch path {
-        case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        case Typed.mePath: (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/needRecords"): (200, records)
         case let p where p.hasSuffix(":dismiss") && !dismissRoute: (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
         case _ where act && actStatus == 204: (200, "{}")

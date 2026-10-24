@@ -277,8 +277,8 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
             (HTTPResponse(status: .ok, headerFields: [.contentType: "application/json"]), HTTPBody(Data(json.utf8)))
         }
         switch path {
-        case "/v1/me":
-            return ok(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        case Typed.mePath:
+            return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/launch"): return ok(#"{"cursor": "\#(name)_1"}"#)
         case let p where p.hasSuffix("/needRecords"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("{}")
@@ -330,8 +330,8 @@ private final class ReviewCore: ClientTransport, @unchecked Sendable {
             if recordsFail { throw URLError(.notConnectedToInternet) }
             return ok(200, records)
         }
-        if path == "/v1/me" {
-            return ok(200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        if path == Typed.mePath {
+            return ok(200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         return ok(404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
     }

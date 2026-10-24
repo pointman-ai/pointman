@@ -434,7 +434,7 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 }
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
-/// asks core. You (`/v1/me`), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
+/// asks core. You (GetMe), one project, your settings (GetConfig, and UpdateConfig applies the keys sent, in /next's
 /// JSON), and a channel renamed, deleted and brought back (chanedit's routes); anything else is a 404. Each request is
 /// noted as "METHOD /path", and each settings update's body kept. With a `device`, the settings say it's this device's
 /// (This Mac's checks).
@@ -525,9 +525,8 @@ final class SidebarCore: @unchecked Sendable {
             let channel = path.split(separator: "/").first { $0.hasPrefix("ch_") }
                 .flatMap { Int($0.dropFirst(3).prefix { $0.isNumber }) }
             switch (method, path) {
-            case ("GET", "/v1/me"):
-                return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
-                              "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
+            case ("GET", "/next/v1/me"):
+                return (200, TypedJSON.me)
             case ("GET", TypedJSON.path("/projects")):          // ListProjects (TYPES-11)
                 return (200, ["projects": [TypedJSON.project(1, key: "MB", title: "Message Board")]])
             case ("GET", "/next/v1/me/config"):
@@ -1944,7 +1943,7 @@ final class MarketSmoke: URLProtocol {
     BoardV1.answer(api, with: SmokeBodyStub(bodies: bodies) { method, path in
         sent.withLock { $0.append("\(method) \(path)") }
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
             guard pomodoroOn.withLock({ $0 }) else { return (200, Data("{}".utf8)) }
@@ -2219,7 +2218,7 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
                                   projects: [TypedJSON.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
     let bare = path.split(separator: "?").first.map(String.init) ?? path
     if path.hasSuffix("/me") {
-        return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
     }
     if method == "GET", bare == TypedJSON.path("/projects") {
         return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")], "linked": linked]))
@@ -3024,7 +3023,7 @@ struct TaskSmokeStub: ClientTransport {
     }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/threads/thr_120") { return (200, json(head120)) }
         if method == "GET", path.contains("/threads/thr_130") { return (200, json(head130)) }
@@ -3175,7 +3174,7 @@ struct TaskSmokeStub: ClientTransport {
     guard let api = model.api else { check("replies: an API", false); return }
     BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_107"), path.contains("side_of=post_1070") {
             let posts = [typedPost(1070, "Should the inbox show every post?", by: 5),
@@ -3308,7 +3307,7 @@ struct TaskSmokeStub: ClientTransport {
         let query = Dictionary((URLComponents(string: "http://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                                uniquingKeysWith: { a, _ in a })
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), query["thread"] == "thr_5000" {
             if query["side_of"] == "post_5255" { return (200, json(["posts": [typedPost(5255), typedPost(5400)], "linked": linked()])) }
@@ -4949,7 +4948,7 @@ Task { @MainActor in
         ])) ?? Data()
         BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/workspaces/ws_1/extensions") {
                 mcpLoaded.withLock { $0 += 1 }
@@ -5441,7 +5440,7 @@ Task { @MainActor in
         BoardV1.answer(smokeAPI, with: StubTransport { method, path, _ in
             approvalsSent.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/apr_1:approve") { return (200, out(grant, "approved")) }
             if path.hasSuffix("/apr_2:deny") { return (200, out(revoke, "denied")) }

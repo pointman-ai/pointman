@@ -772,8 +772,7 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
              HTTPBody(try JSONSerialization.data(withJSONObject: object)))
         }
         if path.hasSuffix("/me") {
-            return try ok(["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
-                           "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": role]]])
+            return try ok(Typed.me(role: role))
         }
         if path.contains("/approvals"), method == "GET", !path.contains("/approvals/") {
             return try ok(["approvals": pending, "linked": ApprovalsTests.linked])

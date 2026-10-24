@@ -239,7 +239,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
             "posts": [Typed.post(901, thread: 649, author: 6, text: "Build 412 is waiting for the App Store review.",
                                  at: "2026-10-22T08:58:00Z")],
             "linked": Typed.linked(members: [Typed.james, Typed.member(6, "loupe")], threads: [Typed.threadSummary(649, title: "Releases")])]
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
