@@ -231,8 +231,9 @@ def test_a_node_sets_up_mcp_servers_but_hands_out_no_secret_it_isnt_shared(gh): 
 
     r = c.post(ws, json={"name": "linear", "mcpServer": linear}, headers=studio)
     assert r.status_code == 201, r.text
-    assert "nodes" not in r.json()["mcpServer"]                              # on every node
-    spark = {"transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "spark-mcp"], "nodes": on("studio")}
+    assert r.json()["mcpServer"]["scope"] == {"all": True}                  # on every node
+    spark = {"transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "spark-mcp"],
+             "scope": {"machines": on("studio")}}
     r = c.post(ws, json={"name": "spark", "mcpServer": spark}, headers=studio)
     assert r.status_code == 201, r.text
     listed = catalogue(c, james)

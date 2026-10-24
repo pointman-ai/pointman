@@ -2,8 +2,6 @@
 them. The old integrations list (v1/integrations.py) went with today's /v1 at the switch (TYPES-12): what it said is
 read here through ListExtensions."""
 
-import pytest
-
 from messageboard.server import db
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import on_node
@@ -68,7 +66,9 @@ def test_the_list(env, monkeypatch):  # noqa: F811
         {"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["PART_TITLE"]}]
     assert "signIn" not in spacesheep and spacesheep["adds"] == ["ADDS_GUIDANCE", "ADDS_LINKS"]
     sheep = first["sheep"]
-    assert sheep["runsIn"] == "RUNS_IN_NODE" and "links" not in sheep and "mcpServer" not in sheep
+    assert sheep["runsIn"] == "RUNS_IN_NODE" and "links" not in sheep
+    assert sheep["mcpServer"] == {"name": {"value": "sheep"}, "transport": "TRANSPORT_HTTP",       # the server it serves
+                                  "url": "https://mcp.example/mcp"}
     assert sheep["signIn"] == {"per": "PER_PERSON"} and sheep["adds"] == ["ADDS_MCP"]       # each person's own
     assert "links" not in blender
 
@@ -99,12 +99,12 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert gh["github"]["follows"][0]["repo"] == "jamescalam/message-board"
 
 
-@pytest.mark.xfail(strict=True, reason="GAP (TYPES-12, thread 20439): an [mcp] extension's server address, today's "
-                                       "detail.server, has no field in the typed Extension")
 def test_an_mcp_extensions_entry_names_its_server(env):  # noqa: F811
+    """An extension that serves an MCP server (its [mcp]) says where, as today's detail.server did (92e1df2a)."""
     with_sheep(env)
     sheep = listed(env["client"], app_token(env["data"], "james", "iPhone"))["sheep"]
-    assert "https://mcp.example/mcp" in str(sheep)
+    assert (sheep["kind"], sheep["mcpServer"]["url"], sheep["mcpServer"]["transport"]) == (
+        "KIND_EXTENSION", "https://mcp.example/mcp", "TRANSPORT_HTTP")
 
 
 def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env):  # noqa: F811

@@ -82,7 +82,7 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
-    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"nodes": [{"value": "laptop"}]}}, headers=james)
+    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"value": "laptop"}]}}}, headers=james)
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "isn't on studio" in text

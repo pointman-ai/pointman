@@ -375,7 +375,7 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     two["pump"].__exit__(None, None, None)             # its jobs stay queued, to see where each went
     r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "notion", "mcpServer": {
         "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": True,
-        "nodes": [{"value": "studio"}, {"value": "laptop"}]}})
+        "scope": {"machines": [{"value": "studio"}, {"value": "laptop"}]}}})
     assert r.status_code == 201, r.text
 
     def on(nodes=(), ext="notion"):
@@ -399,11 +399,11 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     conn.execute(f"UPDATE agents SET last_seen = 0 WHERE {db.json_text('info', 'hostname')} = 'laptop'")
     assert on() == "studio"
     assert on(["nixos"]) == (400, "nodes: notion is on studio, laptop, not nixos")
-    # a server whose auth isn't oauth, and one on no machine (as a server made before the switch could be: the
-    # typed McpServer's unset nodes are every node)
+    # a server whose auth isn't oauth, and one on no machine
     r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "plain", "mcpServer": {
         "transport": "TRANSPORT_HTTP", "url": "https://plain.dev/mcp"}})
     assert r.status_code == 201, r.text
     assert on(ext="plain") == (400, "plain isn't signed in to: its auth is none")
-    conn.execute("UPDATE mcp_servers SET nodes = '[]' WHERE name = 'notion'")
+    r = c.patch(f"{WS}/mcp-servers/notion", headers=app, json={"updateMask": "scope", "changes": {"scope": {}}})
+    assert r.status_code == 200 and r.json()["mcpServer"]["scope"] == {}, r.text
     assert on() == (409, "notion is on no machine: give it nodes first")

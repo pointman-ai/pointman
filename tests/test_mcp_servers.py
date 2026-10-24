@@ -15,7 +15,7 @@ from tests.test_v1 import app_token
 WS = "/v1/workspaces/ws_1"
 LINEAR = {"url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_KEY"}}
 # what an update changes: every one of them replaces the server whole, what it leaves out back to its default
-WHOLE = "transport,url,command,args,oauth,headers,env,nodes"
+WHOLE = "transport,url,command,args,oauth,headers,env,scope"
 
 
 def connect(world):
@@ -54,11 +54,14 @@ def events(c, who, after: str) -> list[dict]:
 
 
 def server(nodes=None, **fields) -> dict:
-    """An McpServer of these fields: stdio with a command and no url, else http; `nodes` by machine name, or "all"."""
+    """An McpServer of these fields: stdio with a command and no url, else http; its scope `nodes`, by machine name
+    ([]: on no machine), or "all" (unset: every node too)."""
     out = {"transport": "TRANSPORT_STDIO" if "command" in fields and "url" not in fields else "TRANSPORT_HTTP",
            **fields}
-    if nodes and nodes != "all":
-        out["nodes"] = [{"value": m} for m in nodes]
+    if nodes == "all":
+        out["scope"] = {"all": True}
+    elif nodes is not None:
+        out["scope"] = {"machines": [{"value": m} for m in nodes]}
     return out
 
 
@@ -105,7 +108,8 @@ def test_owners_add_replace_grant_and_remove_a_server(world):
     r = add(c, james, "linear", **LINEAR)
     assert r.status_code == 201, r.text
     # on every node, for no agent, not OAuth, nobody signed in
-    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", **LINEAR}
+    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", **LINEAR,
+                                     "scope": {"all": True}}
     assert [x["name"]["value"] for x in servers(c, james)] == ["linear"]
     assert jobs(conn) == []                   # for no agent yet
     # granted: scene's node is told to write its config again and restart it when it's idle
@@ -126,7 +130,7 @@ def test_owners_add_replace_grant_and_remove_a_server(world):
     r = replace(c, james, "linear", url="https://mcp.linear.app/mcp", nodes=["studio"])
     assert r.status_code == 200, r.text
     got = r.json()["mcpServer"]
-    assert got["nodes"] == [{"value": "studio"}] and "headers" not in got
+    assert got["scope"] == {"machines": [{"value": "studio"}]} and "headers" not in got
     assert got["agents"] == [agent(c, james, "scene")["id"]] and servers(c, james)[0]["agents"] == ["scene"]
     assert jobs(conn)[-1] == ("studio", {"agents": ["scene"]})
     r = c.patch(f"{WS}/mcp-servers/linear", headers=james, json={"updateMask": "agents", "changes": {
