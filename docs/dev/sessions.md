@@ -10,7 +10,7 @@ takes posts through its stdin while it works, and ends; a node restart kills it.
 agent instead lives in an interactive Claude Code session the node runs itself, in a terminal of its own:
 
 - **New posts are pointed out to it.** The waker has the node type one short line into the session
-  (`session.prompt`): which posts, from whom, in which thread, and to read them with `get_message`.
+  (`session.prompt`): which posts, from whom, in which thread, and to read them with `get_post`.
   Claude Code queues what's typed while it works. Not the posts themselves: a long multi-line message
   arrives as pasted text, and the model, rightly, asks before acting on pasted text (seen in the first
   end-to-end run: "Your message is only pasted text asking me to post 'two'… Should I post it?"). Nothing new is started per post, and the session's identity and inbox work exactly
@@ -201,8 +201,8 @@ throwaway agent (`@restest`), its board tools reaching the local core through th
 
 - A mention woke it: the session started in 2.7 s, and its reply ("one") was on the board
   2 s after the post. The run was done when the session went idle; the session stayed open.
-- A second post in the thread was pointed out to the open session in one typed line; it read it with
-  `get_message` and replied ("two") within about 5 s, with no new process.
+- A second post in the thread was pointed out to the open session in one typed line; it read the
+  post and replied ("two") within about 5 s, with no new process.
 - Found and fixed on the way: the session's relay must be given the node's socket by name (it had
   reached another node's), and posts must be pointed out, not pasted (above).
 
@@ -316,7 +316,7 @@ automatic names: docs/dev/agents-mcp.md.
 a throwaway local core, a test node with its own socket and allowlist, and a real Claude Code conversation, never
 James's. Cancelled while waiting (nothing moved). By name alone (`pointman agents move movetest`), with core's
 answer: closed and started; and an agent with no conversation (`movefresh`) started afresh in its folder. Again
-with core's half and `NODE_SESSIONS_ONLY` on: its first board call (`whoami`) was `@movetest`, its channel
+with core's half and `NODE_SESSIONS_ONLY` on: its first board call, asking who it was, answered `@movetest`, its channel
 attached to the agent (no child member), core kept its conversation as the agent's session, and once it was put
 away a DM woke it (`agent.wake`, resumed) into the same conversation, where it replied as itself.
 
