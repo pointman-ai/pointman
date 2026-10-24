@@ -33,7 +33,7 @@ fn tools() -> Option<&'static str> {
     if !ok("ffmpeg", &["-version"]) {
         return None;
     }
-    ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists() && ok(p, &["-c", "import tomllib"]))
 }

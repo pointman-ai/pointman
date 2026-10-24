@@ -17,6 +17,7 @@ SDK = Path(__file__).resolve().parents[1] / "src" / "messageboard" / "extensions
 sys.path.insert(0, str(SDK))
 
 from pointman_extension_testing import ExtensionFailed, StandInNode  # noqa: E402
+import pointman_extension_types as types  # noqa: E402
 
 MANIFEST = """
 [extension]
@@ -45,6 +46,7 @@ params = {type = "object"}
 """
 
 MAIN = """
+import pointman_extension_types as types
 from pointman_extension import Extension, Retry
 
 ext = Extension()
@@ -70,7 +72,7 @@ def where(params):
 @ext.method("demo.ask")
 def ask(params):
     if params.get("what") == "list":
-        return ext.request("secret.list", {"prefix": params.get("prefix", "")})
+        return ext.request(types.SecretListRequest(prefix=params.get("prefix", ""))).to_json()
     return {"value": ext.secret(params["name"])}
 
 ext.run()
@@ -89,12 +91,14 @@ def demo(tmp_path: Path) -> Path:
 
 def test_a_command_runs_and_reports_as_on_a_node(demo, tmp_path):
     with StandInNode(demo, settings={"quality": "high"}, state_dir=tmp_path / "state") as node:
-        assert node.info == {"protocol": 1, "id": "demo", "version": "0.2.0"}
-        done = node.run("demo.render", {"frames": 10})
+        assert node.info == types.InitializeResponse(protocol=types.Protocol.PROTOCOL_TYPED, id="demo", version="0.2.0")
+        done = node.run("demo.render", {"frames": 10}, cid="req-412")
     assert done.result == {"frames": 10, "quality": "high"}
-    assert done.progress == [{"fraction": 0.5, "stage": "half", "detail": {"frames": 10}}]
+    assert done.progress == [types.ProgressRequest(id=types.CommandId(value="req-412"), fraction=0.5, stage="half",
+                                                   detail={"frames": 10})]
     assert done.checkpoints == [{"at": 5}]
-    assert [(Path(o["path"]).name, o["kind"], o["role"]) for o in done.outputs] == [("out.txt", "text", "main")]
+    assert [(Path(o.path).name, o.kind, o.role) for o in done.outputs] == \
+        [("out.txt", "text", types.OutputRequest.Role.ROLE_MAIN)]
     assert node.events == {"demo.status": {"rendered": True}}
 
 
@@ -125,12 +129,13 @@ def test_secrets_only_within_its_permissions(demo):
             node.call("demo.ask", {"name": "demo.spare"})
         assert node.call("demo.ask", {"what": "list", "prefix": "demo."}) == {"names": ["demo.work"]}
         assert node.call("demo.ask", {"what": "list", "prefix": ""}) == {"names": ["demo.work", "shared.key"]}
-        assert ("secret.get", {"name": "rota.work"}) in node.asked
+        assert ("secret.get", types.SecretGetRequest(name="rota.work")) in node.asked
 
 
-def test_settings_change_reaches_it(demo):
+def test_new_settings_start_it_again_with_them(demo):
+    # there's no settings.changed (TYPES-9): a node starts the extension again when its config.toml changes
     with StandInNode(demo, settings={"quality": "low"}) as node:
-        node.change_settings({"quality": "best"})
+        node.restart({"quality": "best"})
         assert node.run("demo.render", {"frames": 1}).result["quality"] == "best"
 
 
@@ -149,7 +154,7 @@ def test_the_wheel_ships_the_files_a_node_uses(tmp_path):
                    check=True, capture_output=True)
     wheel = next(tmp_path.glob("pointman_extension-*.whl"))
     with zipfile.ZipFile(wheel) as z:
-        for name in ("pointman_extension.py", "pointman_extension_testing.py"):
+        for name in ("pointman_extension.py", "pointman_extension_types.py", "pointman_extension_testing.py"):
             assert z.read(name) == (SDK / name).read_bytes()
 
 

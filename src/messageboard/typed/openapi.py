@@ -131,7 +131,7 @@ def spec(impls) -> dict:
         return out
 
     paths: dict[str, dict] = {}
-    services = {svc.name: svc for f in fds.file for svc in f.service}
+    services = {svc.name: svc for f in fds.file if f.package == "pointman.v1" for svc in f.service}
     for s in doors(fds)["services"]:
         for door in s["methods"]:
             if f"{s['service']}.{door['method']}" not in impls:

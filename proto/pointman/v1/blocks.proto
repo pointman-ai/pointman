@@ -11,6 +11,8 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
 
 // A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its
 // post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
@@ -457,14 +459,14 @@ message Input {
   }
 }
 
-// ---- View (panels only): a pane's own view. Each is typed in its own file in step 6.
+// ---- View (panels only): a pane's own view, each typed in its own file (TYPES-9). A review is still free-form.
 
 message View {
   option (pointman.v1.place) = BLOCK_PLACE_PANEL_ONLY;
   oneof kind {
     google.protobuf.Struct review = 1;     // review.md, EXT-15
-    google.protobuf.Struct waterfall = 2;  // EXT-54
-    google.protobuf.Struct traces = 3;     // EXT-70
+    WaterfallView waterfall = 2;           // EXT-54, waterfall.proto
+    TracesView traces = 3;                 // EXT-70, traces.proto
   }
 }
 

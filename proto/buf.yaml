@@ -11,6 +11,12 @@ lint:
   ignore:
     - google
     - buf
+  # A notification has no answer, so its rpc returns google.protobuf.Empty (extension/v1/protocol.proto's header).
+  ignore_only:
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - pointman/extension/v1/protocol.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - pointman/extension/v1/protocol.proto
 breaking:
   use:
     - WIRE_JSON

@@ -32,6 +32,10 @@ use tokio::process::Command;
 use tracing::{info, warn};
 
 use crate::clientspec::{ClientSpec, Event, LiveEvent, Outcome};
+use crate::extensions::wire::{
+    self, agents_left_request, agents_tool_request, session_ended_request, AgentsLeftRequest, AgentsTextRequest,
+    AgentsToolRequest, AgentsTurnRequest, SessionEndedRequest, SessionPrepareRequest,
+};
 use crate::jobs;
 use crate::stream::Stream;
 
@@ -178,12 +182,79 @@ pub struct Prepared {
     pub account: Option<String>,
 }
 
-/// The session hooks (patchbay's extension host, as the Python node's RunHooks): before each run, and after.
-/// info is the Python waker's: `{run, handle, client, folder, model, connectors}` before, and
-/// `{run, handle, client, account, status, error, limits}` after.
+/// The session hooks (patchbay's extension host, as the Python node's RunHooks): before each run, and after. What
+/// they hear is the extensions' `session.prepare` and `session.ended` as they go (TYPES-9).
 pub trait Hooks: Send + Sync {
-    fn prepare(&self, info: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Prepared> + Send + '_>>;
-    fn ended(&self, info: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>;
+    fn prepare(
+        &self,
+        info: SessionPrepareRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Prepared> + Send + '_>>;
+    fn ended(
+        &self,
+        info: SessionEndedRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>;
+}
+
+/// What the hooks hear before a run starts.
+fn preparing(
+    run_id: i64,
+    handle: &str,
+    client: &str,
+    folder: &Path,
+    model: Option<&str>,
+    connectors: &[String],
+) -> SessionPrepareRequest {
+    SessionPrepareRequest {
+        run: wire::run_id(run_id).into(),
+        handle: wire::member(handle).into(),
+        client: client.to_string(),
+        folder: folder.to_string_lossy().into_owned(),
+        model: model.map(str::to_string),
+        connectors: connectors.to_vec(),
+        ..Default::default()
+    }
+}
+
+/// What the hooks hear when a run ends: `status` is done, failed, cancelled or limited (it hit its account's limit).
+fn ended_with(
+    run_id: i64,
+    meta: &Meta,
+    status: &str,
+    error: Option<&str>,
+    limits: Option<Value>,
+) -> SessionEndedRequest {
+    use session_ended_request::Status;
+    SessionEndedRequest {
+        run: wire::run_id(run_id).into(),
+        handle: wire::member(&meta.handle).into(),
+        client: meta.client.clone(),
+        account: meta.account.clone(),
+        status: match status {
+            "done" => Status::STATUS_DONE,
+            "failed" => Status::STATUS_FAILED,
+            "cancelled" => Status::STATUS_CANCELLED,
+            "limited" => Status::STATUS_LIMITED,
+            _ => Status::STATUS_UNSPECIFIED,
+        }
+        .into(),
+        error: error.map(str::to_string),
+        limits: limits.as_ref().map(wire::to_struct).into(),
+        ..Default::default()
+    }
+}
+
+fn tool_note(live: &wire::RunId, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
+    AgentsToolRequest { live: live.clone().into(), seq, name, state: state.into(), ..Default::default() }
+}
+
+/// What a live session says to the extension that joined it (`agents.text`, `agents.tool`, `agents.turn` and, last,
+/// `agents.left`).
+#[derive(Debug)]
+pub enum LiveNote {
+    Text(AgentsTextRequest),
+    Tool(AgentsToolRequest),
+    Turn(AgentsTurnRequest),
+    Left(AgentsLeftRequest),
 }
 
 /// A run's own files in the logs folder: `run-<id>.<ext>`.
@@ -204,9 +275,9 @@ fn file(logs: &Path, run_id: i64, ext: &str) -> PathBuf {
 /// What a run's keeper is told to end its session with: its input closes, as at a `result`.
 const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
 
-/// Where a live session's events go (the extension that joined it): a method and its params. False once nothing
-/// takes them (the extension stopped), and the session leaves.
-pub type LiveOut = Arc<dyn Fn(&'static str, Value) -> bool + Send + Sync>;
+/// Where a live session's events go (the extension that joined it). False once nothing takes them (the extension
+/// stopped), and the session leaves.
+pub type LiveOut = Arc<dyn Fn(LiveNote) -> bool + Send + Sync>;
 /// How often a live session's output is read (a run's otherwise): its words go on to be spoken.
 const LIVE_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
 const RUN_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
@@ -483,21 +554,20 @@ impl Out {
         self.interrupted.lock().unwrap().take().is_some_and(|at| at.elapsed() < INTERRUPT_ENDS_WITHIN)
     }
 
-    /// The next event, numbered: false once nothing takes them.
-    fn emit(&self, run_id: i64, method: &'static str, mut params: Value) -> bool {
-        params["live"] = json!(run_id);
-        params["seq"] = json!(self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-        (self.send)(method, params)
+    /// The next event, numbered (`seq`): false once nothing takes them.
+    fn emit(&self, make: impl FnOnce(i64) -> LiveNote) -> bool {
+        (self.send)(make(self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as i64))
     }
 
     /// Why it ended, for `agents.left`: the leave's reason, else how the run ended.
-    fn reason(&self, stopped: bool, status: &str, limited: bool) -> &'static str {
+    fn reason(&self, stopped: bool, status: &str, limited: bool) -> agents_left_request::Reason {
+        use agents_left_request::Reason;
         match () {
-            _ if self.leaving.lock().unwrap().is_some() => "left",
-            _ if stopped => "stopped",
-            _ if limited => "limit",
-            _ if status == "failed" => "error",
-            _ => "ended",
+            _ if self.leaving.lock().unwrap().is_some() => Reason::REASON_LEFT,
+            _ if stopped => Reason::REASON_STOPPED,
+            _ if limited => Reason::REASON_LIMIT,
+            _ if status == "failed" => Reason::REASON_ERROR,
+            _ => Reason::REASON_ENDED,
         }
     }
 }
@@ -669,7 +739,12 @@ impl Runs {
     /// and account. None while there are no hooks.
     pub async fn prepare(&self, info: Value) -> Option<Prepared> {
         let hooks = self.hooks.lock().unwrap().clone()?;
-        Some(hooks.prepare(info).await)
+        let text = |k: &str| info[k].as_str().unwrap_or("").to_string();
+        let connectors: Vec<String> =
+            info["connectors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        let run = info["run"].as_i64().unwrap_or(0);
+        let ask = preparing(run, &text("handle"), &text("client"), Path::new(&text("folder")), info["model"].as_str(), &connectors);
+        Some(hooks.prepare(ask).await)
     }
 
     /// The runs going on, for the heartbeat: `[{handle, run_id, thread}]`.
@@ -733,9 +808,7 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let prepared = match &hooks {
             Some(h) => {
-                h.prepare(json!({"run": s.run_id, "handle": s.handle, "client": s.client,
-                                 "folder": s.folder.to_string_lossy(), "model": s.model, "connectors": s.connectors}))
-                    .await
+                h.prepare(preparing(s.run_id, s.handle, s.client, s.folder, s.model.as_deref(), &s.connectors)).await
             }
             None => Prepared::default(),
         };
@@ -943,9 +1016,7 @@ impl Runs {
             let cost = me.run_cost(session.as_deref(), total, meta.cost_before);
             let hooks = me.hooks.lock().unwrap().clone();
             if let Some(h) = hooks {
-                h.ended(json!({"run": run_id, "handle": meta.handle, "client": meta.client, "account": meta.account,
-                               "status": status, "error": error, "limits": spec.last_limits(&p("json"))}))
-                    .await;
+                h.ended(ended_with(run_id, &meta, status, error.as_deref(), spec.last_limits(&p("json")))).await;
             }
             me.ended_now(run_id);
             me.live.lock().unwrap().remove(&run_id);
@@ -954,8 +1025,16 @@ impl Runs {
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
                 let limited = hit_limit(spec.last_limits(&p("json")).as_ref(), error.as_deref());
                 let reason = out.reason(stopped, status, limited);
-                out.emit(run_id, "agents.left", json!({"reason": reason, "error": error}));
-                info!("run {run_id}: live session of @{} left ({reason})", meta.handle);
+                out.emit(|seq| {
+                    LiveNote::Left(AgentsLeftRequest {
+                        live: wire::run_id(run_id).into(),
+                        seq,
+                        reason: reason.into(),
+                        error: error.clone(),
+                        ..Default::default()
+                    })
+                });
+                info!("run {run_id}: live session of @{} left ({reason:?})", meta.handle);
             }
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
@@ -1129,9 +1208,8 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
             Some(h) => {
-                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
-                                 "folder": launch.folder.to_string_lossy(), "model": launch.model,
-                                 "connectors": launch.connectors}))
+                let (handle, client) = (&meta.handle, &meta.client);
+                h.prepare(preparing(run_id, handle, client, &launch.folder, launch.model.as_deref(), &launch.connectors))
                     .await
             }
             None => Prepared::default(),
@@ -1176,14 +1254,16 @@ impl Runs {
         let argv = spec.resumed(&launch.argv)?;
         let hooks = self.hooks.lock().unwrap().clone()?;
         let run_id = meta.run_id;
-        hooks
-            .ended(json!({"run": run_id, "handle": meta.handle, "client": meta.client, "account": meta.account,
-                          "status": "limited", "error": error, "limits": limits}))
-            .await;
+        hooks.ended(ended_with(run_id, meta, "limited", error, limits)).await;
         let got = hooks
-            .prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
-                            "folder": launch.folder.to_string_lossy(), "model": launch.model,
-                            "connectors": launch.connectors}))
+            .prepare(preparing(
+                run_id,
+                &meta.handle,
+                &meta.client,
+                &launch.folder,
+                launch.model.as_deref(),
+                &launch.connectors,
+            ))
             .await;
         if got.account.is_none() || got.account == meta.account {
             return None;
@@ -1233,9 +1313,8 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
             Some(h) => {
-                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
-                                 "folder": launch.folder.to_string_lossy(), "model": launch.model,
-                                 "connectors": launch.connectors}))
+                let (handle, client) = (&meta.handle, &meta.client);
+                h.prepare(preparing(run_id, handle, client, &launch.folder, launch.model.as_deref(), &launch.connectors))
                     .await
             }
             None => Prepared::default(),
@@ -1480,20 +1559,31 @@ impl Runs {
         if out.leaving.lock().unwrap().is_some() {
             return true; // it's leaving: what it says on its way out isn't the call's
         }
+        let live = wire::run_id(run_id);
         for e in said {
-            let (method, params) = match e {
-                LiveEvent::Text(text) => ("agents.text", json!({"text": text})),
+            let sent = match e {
+                LiveEvent::Text(text) => out.emit(|seq| {
+                    LiveNote::Text(AgentsTextRequest { live: live.clone().into(), seq, text, ..Default::default() })
+                }),
                 LiveEvent::ToolStart { id, name } => {
                     tools.insert(id, name.clone());
-                    ("agents.tool", json!({"name": name, "state": "start"}))
+                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, name, agents_tool_request::State::STATE_START)))
                 }
                 LiveEvent::ToolEnd { id } => {
                     let name = tools.remove(&id).unwrap_or_default();
-                    ("agents.tool", json!({"name": name, "state": "end"}))
+                    out.emit(|seq| LiveNote::Tool(tool_note(&live, seq, name, agents_tool_request::State::STATE_END)))
                 }
-                LiveEvent::Turn { text, .. } => ("agents.turn", json!({"text": text, "interrupted": interrupted})),
+                LiveEvent::Turn { text, .. } => out.emit(|seq| {
+                    LiveNote::Turn(AgentsTurnRequest {
+                        live: live.clone().into(),
+                        seq,
+                        text,
+                        interrupted,
+                        ..Default::default()
+                    })
+                }),
             };
-            if !out.emit(run_id, method, params) {
+            if !sent {
                 return false;
             }
         }

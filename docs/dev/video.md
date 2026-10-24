@@ -194,7 +194,7 @@ says whether there is any, and the app can turn it off.
     last path going: `pane.viewers {attached: 0}` says that. Sound is sealed only while a path wants it, so
     no seq is spent meanwhile. A hint may carry `audio` with `max_fps` and `max_width`, or alone.
   - **On a path,** text goes first (the attach's), then sound in order, then the newest picture.
-- **Between the extension and the node:** a notification `pane.audio {pane, captured_ms, aac}` (`aac`
+- **Between the extension and the node:** a notification `pane.audio {pane, capturedMs, aac}` (`aac`
   base64, at most 64 KiB). The extension sends one about every 20 to 100 ms.
 - **Known answer** (node/src/video.rs's test, checked against Python's `cryptography`): key `00 01 … 1f`,
   seq `3`, captured_ms `1760576400123`, AAC `ff f1 50 80 01 1f fc 21` → on the wire (52 bytes, hex)
@@ -210,9 +210,9 @@ says whether there is any, and the app can turn it off.
 | Method | From | Params | Answer |
 |---|---|---|---|
 | `pane.open` | node | as for every pane | `{format: "video", title, video: {codec, width, height, fps, audio?}}` |
-| `pane.frame` | extension (notification) | `{pane, captured_ms, width, height, jpeg}` (`jpeg` base64) | — |
+| `pane.frame` | extension (notification) | `{pane, capturedMs, width, height, jpeg}` (`jpeg` base64) | — |
 | `pane.viewers` | node (notification) | `{pane, attached}`: how many paths are attached now | — |
-| `pane.audio` | extension (notification) | `{pane, captured_ms, aac}` (`aac` base64: whole ADTS frames, at most 64 KiB) | — |
+| `pane.audio` | extension (notification) | `{pane, capturedMs, aac}` (`aac` base64: whole ADTS frames, at most 64 KiB) | — |
 | `pane.input` | node | `{pane, seq, event: {kind: "hint", max_fps, max_width, audio}}` | `{}` |
 | `pane.close` | node | `{pane, reason}` | nothing |
 
@@ -240,3 +240,7 @@ need for media. Rust, `runtime = "binary"`, released like rota.
   `-q:v`, 5).
 - **macOS camera permission:** the node's processes can read the camera (checked 16 Oct, 01:2x UTC on
   mac-m4, from a process under the node).
+
+**On the typed protocol (TYPES-9)** these are `PaneFrameRequest` and `PaneAudioRequest` (extension/v1/protocol.proto): ids
+are `{"value": "pane_12"}`, `capturedMs` a string, and `jpeg`, `aac` and `opus` base64 `bytes`. The node's limits are the
+same, kept in video.rs and call.rs.
