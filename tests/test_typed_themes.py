@@ -34,7 +34,7 @@ def test_themes_through_the_typed_routes(env, builtins):  # noqa: F811
     assert r.status_code == 200 and r.json() == {"version": 3}, r.text
     assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 2}).status_code == 409
     assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 3}).status_code == 404
-    assert [t["id"] for t in c.get("/v1/me/themes", headers=james).json()["themes"]] == ["ours"]   # today's /v1
+    assert [t["id"]["value"] for t in c.get("/v1/me/themes", headers=james).json()["themes"]] == ["ours"]
 
 
 def test_what_the_typed_themes_routes_refuse(env, builtins):  # noqa: F811

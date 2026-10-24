@@ -121,8 +121,8 @@ def test_calls_through_the_tools(env):  # noqa: F811
     """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
     YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
-    text, err = call(c, scene, "create_thread", channel=chans["general"]["id"], title="Types",
+    chans = {ch.get("name"): ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]}
+    text, err = call(c, scene, "create_thread", channel=chans["general"]["id"]["value"], title="Types",
                      blocks=["Step 4: every tool."])
     assert not err, text
     thread = line(text, "id")
