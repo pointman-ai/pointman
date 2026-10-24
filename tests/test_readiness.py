@@ -24,7 +24,7 @@ def handles(got: dict) -> dict[str, str]:
     return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
 
 
-def available(c, who) -> dict[str, dict]:
+def availability(c, who) -> dict[str, dict]:
     """ListAvailable's rows by handle."""
     got = ok(c.get(f"{W}/available", headers=who))
     named = handles(got)
@@ -181,10 +181,10 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     (jid,) = ids(conn, "james")
     a_named_session(conn, general, jid, status="closed")
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=env["mac"])     # its machine is up: still not
-    rows = available(c, james)
+    rows = availability(c, james)
     assert "status" not in rows["shipwright"] and rows["shipwright"]["registered"] is False
     olive = make_token(env["data"], "olive", "member", "human")
-    rows = available(c, olive)
+    rows = availability(c, olive)
     assert rows["scene"]["registered"] is False and "registered" not in rows["james"]
     text, err = call(c, env["editor"], "who_is_available")
     assert not err and "@shipwright (not registered · " in text, text
@@ -193,13 +193,13 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     ok(register(c, james, "shipwright", {"machine": "studio", "folder": "/Users/j/message-board"}))
     monkeypatch.setenv("MB_CORE_WAKES", "1")
     monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
-    rows = available(c, james)
+    rows = availability(c, james)
     assert rows["shipwright"]["status"] == "STATUS_WAKES" and rows["shipwright"]["registered"] is True
     text, _ = call(c, env["editor"], "who_is_available")
     assert "@shipwright · wakes when mentioned" in text, text
     # its node gone from the stream: nothing wakes it now
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
-    rows = available(c, james)
+    rows = availability(c, james)
     assert "status" not in rows["shipwright"] and rows["shipwright"]["registered"] is True
 
 
@@ -213,17 +213,17 @@ def test_a_session_nothing_hears_isnt_online_however_open_it_last_said_it_was(en
     (jid,) = ids(conn, "james")
     ship = a_named_session(conn, general, jid, status="idle")
     conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now() - 4 * 86400, ship))
-    rows = available(c, james)
+    rows = availability(c, james)
     assert "status" not in rows["shipwright"]
     text, _ = call(c, env["editor"], "who_is_available")
     assert "@shipwright · online" not in text and "@shipwright (not registered · " in text, text
     # its channel attached: it hears, so it's online
     conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (db.now() + 60, ship))
-    rows = available(c, james)
+    rows = availability(c, james)
     assert rows["shipwright"]["status"] == "STATUS_LIVE"
     # or using the board now
     conn.execute("UPDATE members SET channel_until = NULL, last_seen = ? WHERE id = ?", (db.now(), ship))
-    rows = available(c, james)
+    rows = availability(c, james)
     assert rows["shipwright"]["status"] == "STATUS_LIVE"
 
 
