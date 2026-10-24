@@ -169,12 +169,23 @@ def test_apps_and_a_new_devices_sign_in(core):  # noqa: F811
     assert c.delete(f"{ME}/apps/12", headers=james).status_code == 422
     assert c.get(f"{ME}/apps", headers=scene).status_code == 403
 
-    # a new device signs in with no token (a code or a grant): typed, but not served until that's reviewed
+    # a new device signs in with no token, trading a pairing code through /v1's own call
     from messageboard.typed.doors import descriptors, doors
 
     door = next(m for s in doors(descriptors())["services"] for m in s["methods"] if m["method"] == "CreateApp")
-    assert door["callers"] == ["anyone"] and (door["http"], door["path"]) == ("POST", "/v1/me/apps")
-    assert c.post(f"{ME}/apps", json={"pairingCode": "x" * 20}).status_code in (401, 405)
+    assert door["callers"] == ["anyone"] and (door["http"], door["path"]) == ("POST", "/v1/me/apps") and not door["mcp"]
+    code = c.post(f"{ME}/pairings", headers=james, json={"pairing": {"name": "Spare Mac"}}).json()["pairing"]["code"]
+    r = c.post(f"{ME}/apps", json={"pairingCode": code, "app": {"name": "Spare Mac"}})
+    assert r.status_code == 201, r.text
+    made = r.json()
+    assert made["member"]["handle"] == "james" and made["app"]["name"] == "Spare Mac" and made["app"]["current"]
+    assert c.get("/v1/me", headers={"Authorization": f"Bearer {made['token']}"}).json()["handle"] == "james"
+    # a code works once, and a wrong one is refused as /v1 refuses it
+    again = c.post(f"{ME}/apps", json={"pairingCode": code})
+    assert again.status_code == 400 and again.json()["error"]["code"] == "invalid_request"
+    r = c.post(f"{ME}/apps", json={"pairingCode": code, "deviceKind": "KIND_MOBILE"})
+    assert r.status_code == 422 and "grant" in r.text
+    assert c.post(f"{ME}/apps", json={}).status_code == 422   # a code or a grant, one
 
 
 def test_devices_join_and_leave(core):  # noqa: F811

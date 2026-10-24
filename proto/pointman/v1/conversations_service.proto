@@ -90,6 +90,18 @@ service ThreadFileService {
   }
 }
 
+// A thread's watches of PRs' CI (/github watch, unwatch, watching), each a person's or an agent's.
+service GithubWatchService {
+  // Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for
+  // you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's
+  // owner for this workspace.
+  rpc CreateGithubWatch(CreateGithubWatchRequest) returns (CreateGithubWatchResponse);
+  // The PRs this thread is watching, first first.
+  rpc ListGithubWatches(ListGithubWatchesRequest) returns (ListGithubWatchesResponse);
+  // Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+  rpc DeleteGithubWatch(DeleteGithubWatchRequest) returns (DeleteGithubWatchResponse);
+}
+
 service CommandService {
   // What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
   rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse) {
@@ -253,6 +265,40 @@ message ListThreadFilesRequest {
 message ListThreadFilesResponse {
   repeated ThreadFile thread_files = 1;
   Linked linked = 2;   // each file's name, kind and picture
+}
+message CreateGithubWatchRequest {
+  WorkspaceId workspace = 1;
+  // The thread the result comes to.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
+  string pr = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300, pattern: "^\\S+$"}];
+}
+message CreateGithubWatchResponse {
+  // The watch; unset when the PR's CI had already finished, and the note says how.
+  optional GithubWatch github_watch = 1;
+  // The note it posted in the thread.
+  PostId post = 2;
+  Linked linked = 3;
+}
+message ListGithubWatchesRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+message ListGithubWatchesResponse {
+  repeated GithubWatch github_watches = 1;
+  Linked linked = 2;   // who asked
+}
+message DeleteGithubWatchRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // The watch.
+  GithubWatchId github_watch = 3 [(buf.validate.field).required = true];
+}
+message DeleteGithubWatchResponse {
+  // The note it posted in the thread.
+  PostId post = 1;
 }
 message ListCommandsRequest {
   WorkspaceId workspace = 1;

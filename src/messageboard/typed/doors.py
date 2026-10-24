@@ -196,7 +196,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
 
     services = []
     for f in fds.file:
-        if not f.package.startswith("pointman"):
+        if f.package != "pointman.v1":   # the web API's; other surfaces' calls (pointman.extension.v1, pointman.node.v1) aren't doors
             continue
         notes = comments(f)
         for si, svc in enumerate(f.service):

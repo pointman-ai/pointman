@@ -195,20 +195,6 @@ pub enum Order {
     Cancel(i64),
 }
 
-/// One line a session's MCP server writes to the local socket.
-#[derive(Deserialize)]
-pub struct LocalRequest {
-    #[serde(default)]
-    pub id: Option<Box<RawValue>>,
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
-    #[serde(default)]
-    pub body: Option<Box<RawValue>>,
-    /// Not a call: change what the node takes (`pointman-node update`), sent to core as `update`.
-    #[serde(default)]
-    pub update: Option<OfferChange>,
-}
-
 /// A change to what the node takes; a field left out stays as it is.
 #[derive(Deserialize, Serialize, Debug, Default)]
 pub struct OfferChange {
@@ -219,17 +205,6 @@ pub struct OfferChange {
     /// The node's own look at its clients (clients.rs), never a socket's word.
     #[serde(skip)]
     pub clients: Option<Vec<crate::clients::Installed>>,
-}
-
-/// The node's answer to one socket line. `error` is set when the node itself couldn't get an
-/// answer from core (the stream was down, or dropped mid-call); `status` is then 5xx.
-#[derive(Serialize, Deserialize, Debug)]
-pub struct LocalReply<I, B> {
-    pub id: I,
-    pub status: u16,
-    pub body: Option<B>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub error: Option<String>,
 }
 
 #[cfg(test)]
@@ -361,23 +336,5 @@ mod tests {
     fn incoming_cancel() {
         let f: Incoming = serde_json::from_str(r#"{"t": "cancel", "id": 412}"#).unwrap();
         assert_eq!((f.t.as_str(), f.id), ("cancel", Some(412)));
-    }
-
-    #[test]
-    fn local_update_line() {
-        let r: LocalRequest =
-            serde_json::from_str(r#"{"id": 1, "update": {"kinds": ["node_ping", "rescan"]}}"#).unwrap();
-        let u = r.update.unwrap();
-        assert_eq!(u.kinds.unwrap(), ["node_ping", "rescan"]);
-        assert!(u.extensions.is_none());
-    }
-
-    #[test]
-    fn local_request_echoes_any_id() {
-        let r: LocalRequest =
-            serde_json::from_str(r#"{"id": "abc", "headers": {"X-MB-Session": "s"}, "body": {"jsonrpc": "2.0"}}"#)
-                .unwrap();
-        assert_eq!(r.id.unwrap().get(), r#""abc""#);
-        assert_eq!(r.body.unwrap().get(), r#"{"jsonrpc": "2.0"}"#);
     }
 }

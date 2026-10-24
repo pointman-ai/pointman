@@ -350,7 +350,8 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
   agents, named and described by its doors, its inputs the door's (each put where its `at` says in the request:
   `title` in a task's `work`, `after` in its `page`). People-only calls aren't tools. Ids are taken as their text or
   number, refs as an id or a name, kinds as the words people type, dates as YYYY-MM-DD, times as RFC 3339, durations
-  as people write them (45m, 1h30m, 90s), any other message as its JSON. Each input's description is its field's comment, its type and its limits.
+  as people write them (45m, 1h30m, 90s), any other message as its JSON. Each input's description is its field's
+  comment, its type and its limits.
 - **Served at /next/mcp until the switch**, a server of its own, so /mcp keeps today's 65 hand-written tools
   (shipwright, 5918 [19885]): on one server, a typed tool with a hand-written one's name (list_channels and 8 more)
   would be dropped without a word, and every agent would get 170 more tools.
@@ -379,6 +380,22 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
   through its node and wait for its answer), share_file (the agent's machine reads the file and makes its proxies)
   and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
   store_secret, use_secret).
+
+## Step 7 as built (TYPES-10, on `typessocket/step7`)
+
+- **Where:** proto/pointman/node/v1/node_socket.proto, package `pointman.node.v1` (the node's own, apart from the
+  API's `pointman.v1`: the doors serve only `pointman.v1`). gen.sh and the node's build.rs take both.
+- **Both sides:** the node reads each request and writes each answer as the message (sessions.rs, moves.rs,
+  restarts.rs, health, reports.rs' gc, extensions/local.rs, approvals.rs, status.rs, socket.rs), and the CLI sends
+  and reads them (cli/agents.rs, cli/api.rs, hooks.rs, relay.rs, main.rs' `update`). `sessions::Request` and `LocalRequest`
+  / `LocalReply` are gone; the waker asks the sessions through typed methods.
+- **The same wire:** node/src/socketwire.rs writes a message in today's shape (the .proto names, every field of an
+  answer, `null` where the caller says, 64-bit numbers as numbers) and reads either name; socketwire's goldens hold
+  each op's line to what it was. A `Value`, `Struct` or `ListValue` writes a whole number within 2^53 as an integer
+  and its keys in order, so free-form JSON (core's body, an extension's result) comes out the same value, not the
+  same key order.
+- **Not typed:** `update` (the stream's offer, typed with the stream) and the extensions' status and parts, which
+  core's own report shares (extensions/mod.rs).
 
 ## Posts' blocks in their own table (TYPES-13)
 
@@ -417,6 +434,26 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 - **At the switch:** every post moves in, its text becoming its first text block, its files a files block and each
   of its v1 blocks the matching family (typed/blocks.py's `block_pb`), tested first on a copy of production's posts.
   Then the meta's blocks are dropped.
+
+## Events (TYPES-6)
+
+/v1's one wide EventOut (36 optional fields, its kind a free string) becomes `Event` (events.proto): its EventId,
+time, workspace, and the channel and thread it's in, with a oneof `payload`, one message per kind (40: the
+inventory's 38 and pins' two). Each payload holds what changed as it is now, as step 2's resources (Post with its
+PostActivity, Task, Member, Run…), with the summaries of what they link in the Linked beside it.
+
+| | /v1 | /next |
+|---|---|---|
+| Kind | `"type": "post.created"` | the payload that's set: `postCreated` |
+| Cursor | `after=evt_9` | `after=evt_9`, an EventId; `next` likewise |
+| Left out, gathered | `except=work.updated`, `batch=…` | `skip=work_updated`, `batch=…`, by payload name |
+| Waits | seconds | Durations (`wait=10s`, `batchWait=20s`) |
+| A member, node or device gone | `null` | its id, the resource unset |
+
+- **Served:** EventService.ListEvents (typed/events.py) answers over /v1's long poll, so who sees what stays its rule.
+  The stream's `event` frame carries the same Event (stream.proto's EventFrame), made by the same `event_pb`.
+- **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
+  a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
 
 ## Later
 

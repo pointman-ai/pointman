@@ -291,3 +291,11 @@ message UploadId {
 message ThemeId {
   string value = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$"];
 }
+
+// Conversations (typesconv, TYPES-5).
+
+// A thread's watch of a PR's CI (/github watch): github_watches' number.
+message GithubWatchId {
+  option (pointman.v1.id_prefix) = "ghw";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
+}

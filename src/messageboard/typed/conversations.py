@@ -7,6 +7,7 @@ from __future__ import annotations
 from pointman.v1 import conversations_pb2, conversations_service_pb2 as cs, ids_pb2
 from pointman.v1 import posts_service_pb2 as ps
 
+from ..server import db as core_db
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
@@ -266,6 +267,58 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
     return out
 
 
+# ---------------------------------------------------------------- a thread's watches of PRs' CI
+
+
+def watch_pb(r) -> conversations_pb2.GithubWatch:
+    out = conversations_pb2.GithubWatch(
+        id=ids_pb2.GithubWatchId(value=f"ghw_{r['id']}"), thread=ids_pb2.ThreadId(value=f"thr_{r['thread_id']}"),
+        repo=r["repo"], number=r["number"], sha=r["sha"] or "", asked_by=convert.member(r["member_id"]),
+        created_at=stamp(r["created_at"]))
+    if r["checked_at"]:
+        out.checked_at.CopyFrom(stamp(r["checked_at"]))
+    return out
+
+
+def watching(x: Call, thread: str, *also: str, args=()) -> list:
+    """The thread's open watches (github_watches), once the reader may see the thread."""
+    root = v1_conv.thread_row(x.c, x.w, x.p, thread)
+    return x.c.execute(f"SELECT * FROM github_watches WHERE thread_id = ? AND done_at IS NULL {' '.join(also)} ORDER BY id",
+                       (root["id"], *args)).fetchall()
+
+
+def CreateGithubWatch(req: cs.CreateGithubWatchRequest, x: Call) -> cs.CreateGithubWatchResponse:
+    """`/github watch <pr>` in the thread, as /v1 runs it (commands.run_command: GitHub asked first, then the note)."""
+    r = v1_commands.run_command(CommandRun(text=f"/github watch {req.pr}", thread=req.thread.value), x.request,
+                                w=x.w, p=x.p, c=x.c)
+    out = cs.CreateGithubWatchResponse(post=ids_pb2.PostId(value=r.post))
+    asked = (core_db.loads(x.c.execute("SELECT meta FROM messages WHERE id = ?", (decode("post", r.post),))
+                           .fetchone()["meta"], {}) or {}).get("github_watch") or {}
+    made = watching(x, req.thread.value, "AND member_id = ? AND LOWER(repo) = LOWER(?) AND number = ?",
+                    args=(x.p.member_id, asked.get("repo") or "", asked.get("number") or 0))
+    if made:            # (none when its CI had already finished: the note says how)
+        out.github_watch.CopyFrom(watch_pb(made[-1]))
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
+
+
+def ListGithubWatches(req: cs.ListGithubWatchesRequest, x: Call) -> cs.ListGithubWatchesResponse:
+    out = cs.ListGithubWatchesResponse(github_watches=[watch_pb(r) for r in watching(x, req.thread.value)])
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
+
+
+def DeleteGithubWatch(req: cs.DeleteGithubWatchRequest, x: Call) -> cs.DeleteGithubWatchResponse:
+    """`/github unwatch <its PR>` in the thread, as /v1 runs it: the thread stops watching that PR, for everyone."""
+    found = watching(x, req.thread.value, "AND id = ?", args=(number(req.github_watch.value),))
+    if not found:
+        raise not_found("github watch")
+    w = found[0]
+    r = v1_commands.run_command(CommandRun(text=f"/github unwatch {w['repo']}#{w['number']}", thread=req.thread.value),
+                                x.request, w=x.w, p=x.p, c=x.c)
+    return cs.DeleteGithubWatchResponse(post=ids_pb2.PostId(value=r.post))
+
+
 # ---------------------------------------------------------------- a post's edits, reactions, decisions, buttons
 
 
@@ -329,6 +382,9 @@ IMPLS = {
     "ThreadFileService.ListThreadFiles": ListThreadFiles,
     "CommandService.ListCommands": ListCommands,
     "CommandService.RunCommand": RunCommand,
+    "GithubWatchService.CreateGithubWatch": CreateGithubWatch,
+    "GithubWatchService.ListGithubWatches": ListGithubWatches,
+    "GithubWatchService.DeleteGithubWatch": DeleteGithubWatch,
     "PostService.UpdatePost": UpdatePost,
     "PostService.SearchPosts": SearchPosts,
     "ReactionService.CreateReaction": CreateReaction,

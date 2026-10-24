@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -31,7 +31,9 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 
 use crate::config;
-use crate::proto::{LocalReply, VERSION};
+use crate::proto::VERSION;
+use crate::socketwire;
+use crate::types::pointman::node::v1::{SocketCallAnswer, SocketCallRequest};
 
 /// The stdio revisions Claude Code negotiates, newest first (as `mb mcp`'s VERSIONS).
 pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -177,12 +179,6 @@ impl Waiting {
     }
 }
 
-#[derive(Serialize)]
-struct Out<'a> {
-    id: u64,
-    headers: &'a BTreeMap<String, String>,
-    body: &'a RawValue,
-}
 
 /// A JSON-RPC error for a request core never answered.
 fn rpc_error(id: Option<&RawValue>, code: i64, message: &str) -> String {
@@ -367,7 +363,13 @@ impl Relay {
         }
         self.next += 1;
         let id = self.next;
-        let out = serde_json::to_string(&Out { id, headers: &self.headers, body: &body })? + "\n";
+        let call = SocketCallRequest {
+            id: Some(socketwire::pb_value(&Value::from(id))).into(),
+            headers: self.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            body: Some(body.get().to_string()),
+            ..Default::default()
+        };
+        let out = socketwire::request(None, None, &call).to_json() + "\n";
         if self.conn.is_none() {
             match UnixStream::connect(&self.socket).await {
                 Ok(s) => self.attach(s),
@@ -434,15 +436,21 @@ impl Relay {
     fn on_node(&mut self, gen: u64, msg: FromNode) {
         match msg {
             FromNode::Line(line) => {
-                let reply: LocalReply<Option<u64>, Box<RawValue>> = match serde_json::from_str(&line) {
+                let reply: SocketCallAnswer = match socketwire::read(&line) {
                     Ok(r) => r,
                     Err(e) => {
                         warn!("a line from the node that isn't an answer ({e})");
                         return;
                     }
                 };
-                let Some((_, w)) = reply.id.and_then(|id| self.waiting.remove(&id)) else { return };
-                let body = reply.body.as_deref();
+                let id = reply.id.as_option().map(socketwire::json_of).and_then(|id| id.as_u64());
+                let Some((_, w)) = id.and_then(|id| self.waiting.remove(&id)) else { return };
+                let raw = reply
+                    .body
+                    .as_deref()
+                    .filter(|b| *b != "null")
+                    .and_then(|b| RawValue::from_string(b.to_string()).ok());
+                let body = raw.as_deref();
                 if let Some(result) = rpc_result(body) {
                     // core's answer: kept for a session that starts when core can't be reached
                     if w.is("initialize") {
@@ -463,7 +471,7 @@ impl Relay {
                     return;
                 }
                 let line = if is_rpc(body) { None } else { self.cached_answer(&w) };
-                if let Some(out) = line.or_else(|| stdout_line(&w, reply.status, body, reply.error.as_deref())) {
+                if let Some(out) = line.or_else(|| stdout_line(&w, reply.status as u16, body, reply.error.as_deref())) {
                     self.write(&out);
                 }
             }
