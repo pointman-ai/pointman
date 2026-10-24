@@ -13,7 +13,7 @@ from ..server.v1.common import ApiError, decode, not_found
 from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
                                 ThreadChanges, ThreadOut)
 from . import blockrows, convert
-from .agents import available_pb, run_pb
+from .agents import available_pb, out_of_usage, run_pb
 from .v1bits import checked
 from .convert import number, stamp
 from .posts import extras, item_key, posts_pb
@@ -147,7 +147,8 @@ def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
     if req.include_pins:
         out.pins.extend(pins_pb(x.c, t.pins or []))
     out.runs.extend(run_pb(x.c, r) for r in t.runs or [])
-    out.available.extend(available_pb(a) for a in t.available or [])
+    held = out_of_usage(x.c) if t.available else {}
+    out.available.extend(available_pb(a, held) for a in t.available or [])
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 

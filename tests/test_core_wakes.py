@@ -529,12 +529,13 @@ LIMIT = {"client": "claude", "resets_at": float(RESETS),
          "message": "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit "
                     "claude.ai/admin-settings/usage · your weekly limit resets Oct 17, 8am (Europe/Rome)"}
 UNTIL = time.strftime("until %a %-d %b 06:00 UTC", time.gmtime(RESETS))      # "until Sat 17 Oct 06:00 UTC"
+AT = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(RESETS))                # as list_available says it
 
 
 def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
     """thread 11406: sr-nixos was silent for 3.5 h while every run its node started failed at once on Claude's spend
     limit. A run that ends at its account's limit (its node says so, and when it resets) gets a 🔇 note in its
-    thread, once; a mention of it in another thread meanwhile gets one at once; who_is_available has it out of
+    thread, once; a mention of it in another thread meanwhile gets one at once; list_available has it out of
     usage until then. A run that works clears it, and a limit after that is told again."""
     from messageboard.server import db, unheard
     from tests.test_board import call
@@ -580,10 +581,10 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
         limited(wake["params"]["run_id"])
         assert said(loft["id"]) == [note]
-        # out of usage: who_is_available and the apps' list have it away, and until when
-        text, _ = call(c, james, "who_is_available")
-        assert f"@scene (out of usage {UNTIL} · " in text, text
-        assert "@scene · wakes when mentioned" not in text
+        # out of usage: list_available and the apps' list have it away, and until when
+        text, _ = call(c, james, "list_available")
+        assert "out_of_usage: true" in who(text, "scene") and f"out_of_usage_until: {AT}" in who(text, "scene"), text
+        assert "status: wakes" not in who(text, "scene")
         rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
         assert rows["scene"]["status"] is None
         # the same thread again: not told twice
@@ -603,8 +604,8 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         conn = db.connect(core["data"] / "board.db")
         assert unheard.limits(conn, db.now()) == {}
         conn.close()
-        text, _ = call(c, james, "who_is_available")
-        assert "- @scene · " in text and "out of usage" not in text, text     # (online now: it just posted)
+        text, _ = call(c, james, "list_available")
+        assert "status: live" in who(text, "scene") and "out_of_usage" not in text, text     # (online now: it just posted)
         # and a limit after that is told again
         limited(run_of("@scene and the attic", loft["id"]))
         assert said(loft["id"]) == [note, note]
@@ -616,7 +617,7 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
 
 def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_anyone(core):
     """shipwright's review (thread 11406 [11465]): a reset time from a node goes into gmtime for every
-    who_is_available, so one out of bounds (a misread, 1e15) is kept as "didn't say"; one that didn't say lapses
+    list_available, so one out of bounds (a misread, 1e15) is kept as "didn't say"; one that didn't say lapses
     after a day; and only plain words of the client's go into @board's post."""
     from messageboard.server import db, unheard
 
@@ -628,7 +629,7 @@ def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_
         unheard.limited(conn, run, {**LIMIT, "resets_at": wild})
         assert unheard.limits(conn, now)[scene]["resets_at"] is None, wild
     text, _ = call_who(core)
-    assert "@scene (out of usage until it resets (it didn't say when) · " in text, text
+    assert "out_of_usage: true" in who(text, "scene") and "out_of_usage_until" not in text, text     # (didn't say when)
     # one that didn't say lapses after a day
     conn.execute("UPDATE agent_limits SET at = ?", (now - 86400 - 1,))
     assert unheard.limits(conn, now) == {}
@@ -645,7 +646,12 @@ def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_
 def call_who(core):
     from tests.test_board import call
 
-    return call(core["c"], core["james"], "who_is_available")
+    return call(core["c"], core["james"], "list_available")
+
+
+def who(text: str, handle: str) -> str:
+    """One member's entry in list_available's answer (typed/text.py: its items a blank line apart)."""
+    return next((b for b in text.split("\n\n") if f"member: @{handle} (" in b), "")
 
 
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
