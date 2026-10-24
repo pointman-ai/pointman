@@ -14,7 +14,7 @@ from tests.conftest import FIXTURES
 from tests.fake_ext_node import fetch_package
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_binary import FakeBuilds, builds, source
-from tests.test_extension_releases import catalogue, other_workspace, rota_files
+from tests.test_extension_releases import approved, catalogue, other_workspace, rota_files, versions
 from tests.test_github_app import CONVERSION, connect
 from tests.test_v1 import app_token
 
@@ -132,7 +132,8 @@ def test_the_index_decides_for_repos_outside_the_owners(m):
     # verified: added, by an owner or by one of the workspace's nodes
     r = m.add("acme/pointman-tickets", who=m.mac)
     assert r.status_code == 201, r.text
-    assert r.json()["version"] == "0.1.0" and r.json()["source"]["repo"] == "acme/pointman-tickets"
+    assert r.json()["extension"]["version"] == "0.1.0" and r.json()["extension"]["source"]["repo"] == \
+        "acme/pointman-tickets"
     assert m.index.asked == ["acme/pointman-tickets"]
 
     # community: a 409 the caller can tell apart, from a person or a node alike, until an owner confirms it
@@ -142,27 +143,27 @@ def test_the_index_decides_for_repos_outside_the_owners(m):
         assert {k: error(r)[k] for k in ("publisher", "repo", "tier")} == \
             {"publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}
         assert "unverified publisher" in error(r)["message"]
-    r = m.add("someone/pointman-notes", who=m.mac, allow_unverified=True)       # a node's token can't confirm it
+    r = m.add("someone/pointman-notes", who=m.mac, allowUnverified=True)       # a node's token can't confirm it
     assert r.status_code == 409 and error(r)["code"] == "unverified_publisher"
-    assert m.add("someone/pointman-notes", who=m.scene, allow_unverified=True).status_code == 403   # nor an agent
+    assert m.add("someone/pointman-notes", who=m.scene, allowUnverified=True).status_code == 403   # nor an agent
     assert "notes" not in catalogue(m.c, m.james)
     assert not any("pointman-notes" in p for p in m.gh.anonymous)               # GitHub wasn't asked
     assert m.audit("extension.unverified_added") == []
 
-    r = m.add("someone/pointman-notes", allow_unverified=True)
-    assert r.status_code == 201 and r.json()["version"] == "0.1.0"
+    r = m.add("someone/pointman-notes", allowUnverified=True)
+    assert r.status_code == 201 and r.json()["extension"]["version"] == "0.1.0"
     assert m.audit("extension.unverified_added") == [
-        ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": r.json()["source"]["commit"],
+        ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": r.json()["extension"]["source"]["commit"],
                    "tier": "community"})]
     # once in the catalogue, its other versions come in as its later releases do: a node pins one by its name
     m.gh.publish("someone/pointman-notes", "v0.0.9", rota_files("0.0.9", "notes"))
     r = m.add("notes", "v0.0.9", who=m.mac)
-    assert r.status_code == 201 and r.json()["version"] == "0.1.0"
-    assert m.c.get("/v1/extensions/notes/versions", headers=m.mac).json()["versions"] == ["0.1.0", "0.0.9"]
+    assert r.status_code == 201 and r.json()["extension"]["version"] == "0.1.0"
+    assert versions(m.c, m.mac, "notes") == approved("0.1.0", "0.0.9")
     assert len(m.audit("extension.unverified_added")) == 1
 
     # not listed (or blocked: the index lists neither): MB_EXTENSION_OWNERS, as before
-    r = m.add("spammer/pointman-spam", allow_unverified=True)
+    r = m.add("spammer/pointman-spam", allowUnverified=True)
     assert r.status_code == 403 and error(r)["message"] == \
         "core serves no extensions from spammer's repos (MB_EXTENSION_OWNERS)"
     assert not any("pointman-spam" in p for p in m.gh.anonymous)
@@ -177,7 +178,8 @@ def test_official_ones_and_the_owners_own(m, monkeypatch):
     m.index.list("pointman-ai/pointman-rota", "official", "0.7.0")
     monkeypatch.setenv("MB_EXTENSION_OWNERS", "")
     r = m.add("pointman-ai/pointman-rota", "v0.7.0", who=m.mac)
-    assert r.status_code == 201 and r.json()["version"] == "0.7.0" and m.index.asked == ["pointman-ai/pointman-rota"]
+    assert r.status_code == 201 and r.json()["extension"]["version"] == "0.7.0"
+    assert m.index.asked == ["pointman-ai/pointman-rota"]
 
 
 def test_the_index_down_leaves_the_old_rule_saying_so(m, monkeypatch):
@@ -212,10 +214,10 @@ def test_the_index_down_leaves_the_old_rule_saying_so(m, monkeypatch):
 def test_a_public_repo_comes_without_the_app(m):
     # no App on pointman-ai for this workspace: GitHub's public API, with no token
     r = m.add("pointman-ai/pointman-rota")
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-rota"
     assert m.gh.anonymous == ["/repos/pointman-ai/pointman-rota/releases/latest",
                               "/repos/pointman-ai/pointman-rota/commits/v0.6.0",
-                              f"/repos/pointman-ai/pointman-rota/tarball/{r.json()['source']['commit']}"]
+                              f"/repos/pointman-ai/pointman-rota/tarball/{r.json()['extension']['source']['commit']}"]
     assert m.c.get("/v1/extensions/rota/package", headers=m.mac).headers["x-mb-version"] == "0.6.0"
 
     # a compiled one: each platform's build from its download link, not the API
@@ -223,7 +225,7 @@ def test_a_public_repo_comes_without_the_app(m):
     m.index.list("acme/pointman-tick", "verified")
     r = m.add("acme/pointman-tick")
     assert r.status_code == 201, r.text
-    assert set(r.json()["source"]["builds"]) == {"macos-arm64", "linux-x86_64"}
+    assert set(r.json()["extension"]["source"]["builds"]) == {"macos-arm64", "linux-x86_64"}
     assert [p for p in m.gh.anonymous if "/releases/download/" in p] == [
         "/acme/pointman-tick/releases/download/v0.1.0/tick-0.1.0-macos-arm64.tar.gz",
         "/acme/pointman-tick/releases/download/v0.1.0/tick-0.1.0-linux-x86_64.tar.gz"]
@@ -233,7 +235,7 @@ def test_a_public_repo_comes_without_the_app(m):
     # by its name: pointman-ai's (MB_EXTENSION_OWNERS) public repo; one that isn't there says where it looked
     m.c.delete("/v1/workspaces/ws_1/extensions/rota", headers=m.james)
     r = m.add("rota", who=m.mac)
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-rota"
     r = m.add("nothing")
     assert r.status_code == 404 and error(r)["message"] == "no public pointman-ai/pointman-nothing"
 
@@ -265,7 +267,7 @@ def test_later_releases_of_public_repos_are_polled(m):
         m.index.list(e["source"]["repo"], "official", e["version"])
     assert m.add("acme/pointman-tickets").status_code == 201               # listed: the index has its newest
     assert m.add("pointman-ai/pointman-rota").status_code == 201           # not listed, pointman-ai's: GitHub's
-    assert m.add("someone/pointman-notes", allow_unverified=True).status_code == 201
+    assert m.add("someone/pointman-notes", allowUnverified=True).status_code == 201
     asked = len(m.gh.anonymous)
     assert m.poll() == 0
     assert m.gh.anonymous[asked:] == ["/repos/pointman-ai/pointman-rota/releases/latest"]   # nothing new: no more
@@ -338,20 +340,22 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
         assert got["spacesheep"]["source"]["repo"] == "pointman-ai/pointman-spacesheep"
 
     # what was installed and granted carries over by its id
-    listed = {e["id"]: e for e in m.c.get("/v1/workspaces/ws_1/extensions", headers=m.james).json()}
-    assert listed["spacesheep"]["kind"] == "behaviour" and listed["spacesheep"]["scope"] == "all"
-    assert listed["spacesheep"]["agents"] == ["scene"] and listed["spacesheep"]["state"] == "ready"
-    assert listed["codex"]["kind"] == "client" and listed["codex"]["scope"] == "all"
+    r = m.c.get("/v1/workspaces/ws_1/extensions", headers=m.james)
+    listed = {e["id"]["value"]: e for e in r.json()["extensions"]}
+    scene = {p["handle"]: p["id"]["value"] for p in r.json()["linked"]["members"]}["scene"]
+    assert listed["spacesheep"]["kind"] == "KIND_BEHAVIOUR" and listed["spacesheep"]["scope"] == {"all": True}
+    assert listed["spacesheep"]["agents"] == [{"value": scene}] and listed["spacesheep"]["state"] == "STATE_READY"
+    assert listed["codex"]["kind"] == "KIND_CLIENT" and listed["codex"]["scope"] == {"all": True}
     # and `pointman upgrade` on a node with 0.2.0 moves it to 0.2.1: the newest version, its package and node health
-    assert m.c.get("/v1/extensions/spacesheep/versions", headers=m.mac).json() == {"id": "spacesheep",
-                                                                                  "versions": ["0.2.1"], "pending": []}
+    assert versions(m.c, m.mac, "spacesheep") == approved("0.2.1")
     got, dest = fetch_package(m.c, m.mac, "spacesheep", tmp_path / "installed")
     assert dest == tmp_path / "installed" / "spacesheep" / "0.2.1" and got.behavior is not None
     assert (dest / "SKILL.md").read_text() == (FIXTURES / "spacesheep" / "SKILL.md").read_text()
     part = {"id": "extension/spacesheep", "kind": "extension", "version": "0.2.0", "state": "ok"}
     assert m.c.post("/v1/node/health", json={"machine": "studio", "parts": [part]}, headers=m.mac).status_code == 200
-    health = {p["id"]: p for p in m.c.get("/v1/workspaces/ws_1/health", headers=m.james).json()[0]["parts"]}
-    assert health["extension/spacesheep"]["latest"] == "0.2.1" and health["extension/spacesheep"]["needs"] == ["update"]
+    health = {p["id"]: p for p in m.c.get("/v1/workspaces/ws_1/health", headers=m.james).json()["health"][0]["parts"]}
+    assert health["extension/spacesheep"]["latest"] == "0.2.1" and \
+        health["extension/spacesheep"]["needs"] == ["ACTION_UPDATE"]
     # a client is npm's, on each node: core has no package for it
     r = m.c.get("/v1/extensions/codex/package", headers=m.mac)
     assert r.status_code == 400 and "is a client" in error(r)["message"]

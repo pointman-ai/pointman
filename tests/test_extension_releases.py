@@ -123,6 +123,18 @@ def catalogue(c, headers) -> dict:
     return {p["id"]["value"]: p for p in r.json().get("packages", [])}
 
 
+def versions(c, headers, ext: str) -> list[dict]:
+    """A package's versions, newest first (ListPackageVersions, one page of all): each {version, state}."""
+    r = c.get(f"/v1/packages/{ext}/versions", headers=headers)
+    assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
+    return r.json().get("versions", [])
+
+
+def approved(*numbers: str) -> list[dict]:
+    """These versions, each approved: what `versions` answers when none waits for an owner's OK."""
+    return [{"version": v, "state": "STATE_APPROVED"} for v in numbers]
+
+
 def until(fn, seconds: float = 5.0):
     """The release is fetched on its own thread: wait for what it should have done."""
     end = time.monotonic() + seconds
