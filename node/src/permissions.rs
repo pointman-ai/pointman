@@ -209,21 +209,6 @@ pub fn lists(path: &Path) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// Each list's rules, in [`LISTS`]' order (empty lists left out).
-pub fn rules(path: &Path) -> Result<Vec<(&'static str, Vec<String>)>, String> {
-    let settings = read(path)?;
-    let mut out = vec![];
-    for list in LISTS {
-        let have: Vec<String> = list_in(&settings, list)?
-            .map(|a| a.iter().map(|r| r.as_str().map(str::to_string).unwrap_or_else(|| r.to_string())).collect())
-            .unwrap_or_default();
-        if !have.is_empty() {
-            out.push((list, have));
-        }
-    }
-    Ok(out)
-}
-
 // ------------------------------------------------------------------------------- the record
 
 /// One line appended to the node's permissions log (owner-only JSON lines): what changed, and who said so.
@@ -523,14 +508,8 @@ mod tests {
         assert!(!remove(&f, "permissions.allow", "A").unwrap());
         assert!(remove(&f, "permissions.deny", "C").is_err());
         assert!(remove(&f, "permissions.ask", "D").is_err());
-        assert_eq!(
-            rules(&f).unwrap(),
-            vec![
-                ("permissions.allow", vec!["B".to_string()]),
-                ("permissions.ask", vec!["D".to_string()]),
-                ("permissions.deny", vec!["C".to_string()])
-            ]
-        );
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(left["permissions"], json!({"allow": ["B"], "deny": ["C"], "ask": ["D"]}));
     }
 
     struct Fixture {

@@ -224,7 +224,7 @@ impl<'a> Node<'a> {
             if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| j["id"] == job)) {
                 return Ok(j.clone());
             }
-            let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(job));
+            let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(job));
             self.call("GET", &path, None)
         };
         let mut out = std::io::stdout();
@@ -238,8 +238,7 @@ impl<'a> Node<'a> {
         let asked = json!({"machine": machine});
         let jobs = self.call("POST", "/v1/workspaces/{ws}/health/check", Some(&asked)).map_err(|e| format!("{e:#}"))?;
         let job = items(&jobs).iter().find(|j| j["machine"] == machine).map(|j| py(&j["job"]));
-        let path =
-            format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(&job.ok_or("core sent it no check")?));
+        let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::api::part(&job.ok_or("core sent it no check")?));
         let until = Instant::now() + CHECK_WAIT;
         loop {
             let j = self.call("GET", &path, None).map_err(|e| format!("{e:#}"))?;
@@ -266,13 +265,13 @@ impl<'a> Node<'a> {
         if let Some(w) = want {
             body["want"] = json!(w);
         }
-        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::health::encode(ext));
+        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::api::part(ext));
         self.call("POST", &path, Some(&body))
     }
 
     /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Node::install`].
     fn uninstall(&self, ext: &str, nodes: &Value) -> Result<Vec<(String, String)>> {
-        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(ext));
+        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::api::part(ext));
         Ok(jobs_of(&self.call("POST", &path, Some(&json!({"nodes": nodes})))?))
     }
 
@@ -1228,16 +1227,6 @@ pub(crate) fn installed_manifest(id: &str) -> Result<Manifest> {
     Manifest::load(&find(&dir, id, &outside(&dir, &state, id))?)
 }
 
-/// The extensions installed on this machine that run here, by id.
-pub(crate) fn installed_ids() -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(config::extensions_dir(None))
-        .map(|d| d.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
-        .unwrap_or_default();
-    ids.retain(|id| installed_manifest(id).is_ok_and(|m| m.runs_here()));
-    ids.sort();
-    ids
-}
-
 /// When what was just installed takes effect, by its kind (as the apps' install says it). The node starts
 /// every kind with a process the same way, Resolve's and MCP servers too (there's no built-in bridge since
 /// the Python node went, MB-283).
@@ -1249,7 +1238,7 @@ pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
     } else if upgrade {
         "the node starts it within 10 s, and stops the old version once it's running"
     } else {
-        "the node starts it within 10 s (`pointman nodes` says when it's running)"
+        "the node starts it within 10 s (`pointman nodes list` says when it's running)"
     }
 }
 
@@ -1646,7 +1635,7 @@ fn sign_in_in_core(board: &Board, ext: &Value) -> Result<()> {
     let card = Card::new(format!("Sign {name} in, for the whole workspace"), 1)
         .route("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in");
     let (core, ws) = as_you(board, card, "signing it in")?;
-    let path = format!("/v1/workspaces/{ws}/extensions/{}/sign-in", super::health::encode(s(&ext["id"])));
+    let path = format!("/v1/workspaces/{ws}/extensions/{}/sign-in", super::api::part(s(&ext["id"])));
     let got = core.call("POST", &path, Some(&json!({}))).map_err(|e| said(server_said(&e, "POST", &path)))?;
     match got["url"].as_str().filter(|u| !u.is_empty()) {
         Some(url) => println!("{name} runs in core, for the whole workspace. Sign it in: {url}"),
@@ -1913,7 +1902,7 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
     }
     // whether its node is behind is the node's own call, so it's asked again now
     let fresh = core.check(node);
-    let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::health::encode(node));
+    let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::api::part(node));
     let health: Vec<Value> =
         items(&core.call("GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
     let part = health.iter().flat_map(|n| items(&n["parts"])).find(|p| p["id"] == "node");
@@ -2801,7 +2790,7 @@ mod tests {
         let resolve = Manifest::load(&h.extensions_dir.join("resolve")).unwrap();
         assert_eq!(
             when_it_runs(&resolve, false),
-            "the node starts it within 10 s (`pointman nodes` says when it's running)"
+            "the node starts it within 10 s (`pointman nodes list` says when it's running)"
         );
         let entry = |v: &str| ("Blender".to_string(), v.to_string());
         let latest = BTreeMap::from([("blender".to_string(), entry("0.2.0")), ("karpathy".into(), entry("0.2.0"))]);

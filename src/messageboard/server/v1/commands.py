@@ -1,14 +1,17 @@
 """Every board command, run as whoever sends it (James, thread 7431 [13755], [13773]: the CLI and slash commands
 mirror each other). `pointman <command> …` and a private command in the apps' composer both come here as the
-command's text; a command that's posted in a thread (/pin, /github watch, an extension's verb) runs as a post of it
+command's text; a command that's posted in a thread (/pin, /secrets share, an extension's verb) runs as a post of it
 would, through v1/conversations.py's `command`, in the thread the call names.
 
-- **Who may:** the role the command's own route needs: /add as POST …/extensions/{ext}/install, /config as PUT
-  /me/config. The owners' and admins' own (/member, /token, /machine, /pair) only from an app, as ever. A node never
+- **The .proto's:** a typed group's verb (`/tasks list`, `/secrets get`: TYPES-8) runs as its /next route does
+  (typed/slash.py); a group's hand-written verbs (`/secrets add`) run here.
+- **Who may:** the role the command's own route needs: /add as POST …/extensions/{ext}/install, a typed one its call's
+  callers. The owners' and admins' own (/member, /token, /machine, /pair) only from an app, as ever. A node never
   runs one (`actor`).
 - **Under a card:** `pointman` acting as you calls this route inside an approval (approvals.py), whose card names the
   command (`Run /pin …`). Since this one route runs every command, such a call runs only the command its card names,
-  as a route would bound it, and never one that makes a token or a pairing (/token, /member, /pair: approvals.NEVER).
+  as a route would bound it, and never one that makes a token or a pairing (/token, /member, /pair, and a typed one
+  whose route approvals.NEVER names: /pairings create).
 - **The answer:** `reply`, markdown for whoever ran it only; `post` when it posted in the thread; `setup` for a spawn
   that waits on its setup card.
 - **Secrets:** core never holds a value (vault.py). `/secrets add NAME pointman://secret/NAME` is what a client sends
@@ -18,7 +21,6 @@ would, through v1/conversations.py's `command`, in the thread the call names.
 
 from __future__ import annotations
 
-import json
 import re
 import shlex
 import sqlite3
@@ -27,16 +29,12 @@ import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
-                github_watch, permissions as core_permissions, secret_access, spawning, terminals, themes as core_themes)
-from . import config as v1_config, extensions, health as v1_health, items as v1_items, people, permissions
-from . import project_files as v1_project_files
-from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes, workflows as v1_workflows
-from .common import ApiError, Workspace, conn, encode, iso, not_found, person, workspace
-from . import conversations as v1_conv
+                secret_access, spawning, terminals, themes as core_themes)
+from . import extensions, health as v1_health, people, themes as v1_themes
+from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
-from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ConfigIn, ExtensionInstallIn,
-                     ExtensionNodesIn, ExtensionSignInStart, HealthCheck, HealthFix, HealthFixItem, McpExtensionIn,
-                     NewPermission, NewPost, ThemeIn, WorkflowTestIn)
+from .models import (CommandArgOut, CommandOut, CommandResult, CommandRun, ExtensionInstallIn, ExtensionNodesIn,
+                     ExtensionSignInStart, HealthFix, HealthFixItem, McpExtensionIn, ThemeIn)
 
 router = APIRouter()
 
@@ -66,16 +64,21 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
 def run_command(body: CommandRun, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
-    in a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and
+    in a thread (/pin, /unpin, /secrets share, an extension's verb, a /spawn's card) needs `thread`, and
     posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
     /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
     token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
     answers its setup card in `setup` (approvals.py)."""
+    from ...typed import slash   # (here, not above: typed.routes imports this module through server.v1)
+
     text = body.text.strip()
     name = text.split(maxsplit=1)[0][1:].lower() if text.startswith("/") else ""
     under_card(c, p, name)
     root = in_thread(c, w, p, body.thread) if body.thread is not None else None
     try:
+        given = words(text)[1:] if name in table.TYPED else []
+        if given and slash.door(name, given[0].lower()) is not None:     # the .proto's (TYPES-8)
+            return CommandResult(reply=slash.run(name, given[0].lower(), given[1:], request, c, w, p, root))
         if name in admin_commands.NAMES:
             if p.token_kind != "app" or not admin_commands.may(w.role, p.kind):
                 raise ApiError(403, "forbidden", "a workspace's owners and admins run these, from an app")
@@ -92,8 +95,10 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
             return secrets(request, c, w, p, text, root)
         if name in RUN:
             return CommandResult(reply=RUN[name](Call(request, c, w, p, root), words(text)[1:]))
-        if name in table.BY_NAME or extension_verbs(request, c, w, name):
+        if name in table.HAND or extension_verbs(request, c, w, name):
             return posted(request, c, w, p, text, root, name)
+        if name in table.BY_NAME:                   # a typed group, with none of its verbs
+            raise Usage(f"usage: {table.BY_NAME[name]['usage']}")
     except Usage as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     except PermissionError as e:
@@ -135,9 +140,8 @@ def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, 
     """A command that posts in a thread, as posting it there would (conversations.command)."""
     if root is None:
         raise Usage(f"/{name} acts in a thread: say which (`thread`; `--thread N` on the CLI)")
-    asked = github_watch.ask(c, text, thread_id=root["id"]) if github_watch.parse(text) is not None else None
     with core_db.transaction(c):
-        mid = command(c, p, text, root["id"], root["channel_id"], asked, registry=_registry(request),
+        mid = command(c, p, text, root["id"], root["channel_id"], registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx)
     if mid is None:
         raise Usage(f"/{name} takes one of: {', '.join(table.BY_NAME.get(name, {}).get('verbs') or [])}")
@@ -442,111 +446,20 @@ def ext(x: Call, given: list[str]) -> str:
 
 
 def secrets(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, root) -> CommandResult:
-    """/secrets: allow, disallow, a sealed add and get post in a thread when there is one (secret_access.run), and the
-    rest answer you; get only goes in one. A value is never taken (secret_access.parse refuses it)."""
-    action, name, rest = secret_access.parse(text)
-    if action in ("allow", "disallow", "add", "get") and root is not None:
+    """/secrets add and share, the vault's hand-written verbs (the rest are typed: typed/slash.py). In a thread each
+    posts there (secret_access.run); a sealed add answers you without one, and share only goes in one. A value is
+    never taken (secret_access.parse refuses it)."""
+    action, name, _ = secret_access.parse(text)     # (add or share, else its usage)
+    if root is not None:
         return posted(request, c, w, p, text, root, "secrets")
-    if action == "get":
+    if action == "share":
         raise Usage(secret_access.IN_A_THREAD)
-    if action == "list":
-        rows = [f"- **{s.name}** v{s.version or '?'} · for {', '.join('@' + a for a in s.access) or 'nobody'}"
-                + (f" · on {', '.join(s.machines)}" if s.machines else "") + (" · expired" if s.expired else "")
-                for s in v1_secrets.list_secrets(w, p, c)]
-        return CommandResult(reply=lines(rows, "The vault is empty: `pointman secrets add NAME`, or the apps' form."))
-    if action == "remove":
-        saved = v1_secrets.revoke_secret(name, w, p, c)
-        return CommandResult(reply=f"Revoked **{name}**: nothing can use it any more."
-                             + (f" It was saved as files at: {', '.join(saved)}." if saved else ""))
-    if action == "add":
-        with core_db.transaction(c):
-            s = secret_access.pointed(c, w.id, name, p.member_id)
-        return CommandResult(reply=f"**{name}** v{s['version']} is in the vault: `pointman://secret/{name}`.")
-    for h in rest:
-        (v1_secrets.give_access if action == "allow" else v1_secrets.remove_access)(name, h, w, p, c)
-    who = ", ".join(f"@{h}" for h in rest)
-    return CommandResult(reply=f"{who} may use **{name}** now." if action == "allow" else
-                         f"{who} can't use **{name}** any more.")
+    with core_db.transaction(c):
+        s = secret_access.pointed(c, w.id, name, p.member_id)
+    return CommandResult(reply=f"**{name}** v{s['version']} is in the vault: `pointman://secret/{name}`.")
 
 
-# ---------------------------------------------------------------- /permissions /config /themes
-
-
-LISTS = {"allow": "permissions.allow", "ask": "permissions.ask", "deny": "permissions.deny",
-         "autoMode.allow": "autoMode.allow", "autoMode.environment": "autoMode.environment"}
-
-
-def permission_rules(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["permissions"]["usage"]
-    pos, opts = options(given, usage, values=("machine", "why"))
-    me = board.member(x.c, x.p.member_id)
-    machine = opts.get("machine") or (core_permissions.machine_of(me) if me["kind"] == "agent" else None)
-    if pos[:1] == ["list"] and len(pos) == 1:
-        if not machine:
-            raise Usage("which machine's? /permissions list --machine <machine>")
-        got = x.wait(permissions.list_permissions, machine, x.request, x.w, x.p)
-        rows = [f"**{got.machine}** ({got.file})"]
-        for name, rules in got.lists.items():
-            rows.append(f"- {name}: " + (", ".join(f"`{r}`" for r in rules) if rules else "none"))
-        return "\n".join(rows)
-    if pos[:1] == ["request"] and len(pos) == 3:
-        if pos[1] not in LISTS and pos[1] not in LISTS.values():
-            raise Usage(f"which list: {', '.join(LISTS)}")
-        if not opts.get("why"):
-            raise Usage("--why: what it's for, in a line")
-        if x.root is None:
-            raise Usage("/permissions request puts a card in a thread: say which (`thread`; `--thread N` on the CLI)")
-        got = permissions.request_permission(NewPermission(rule=pos[2], list=LISTS.get(pos[1], pos[1]), why=opts["why"],
-                                                           thread=x.root["id"], machine=machine), Response(),
-                                             x.w, x.p, x.c)
-        return f"Asked for `{got.rule}` in {got.machine}'s {got.list} ({got.id}): a card in the thread for a person " \
-               "to approve. Nothing changes until one does."
-    raise Usage(f"usage: {usage}")
-
-
-def scalar(value: str):
-    """A setting's value as typed: true/false, a number, or words (the apps check it against what each takes)."""
-    low = value.lower()
-    if low in ("true", "false"):
-        return low == "true"
-    try:
-        return int(value)
-    except ValueError:
-        pass
-    try:
-        return float(value)
-    except ValueError:
-        return value
-
-
-def shown(value) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
-def config(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["config"]["usage"]
-    pos, opts = options(given, usage, values=("on",))
-    person(x.p)
-    on = opts.get("on")
-    got = v1_config.get_config(x.p, x.c, on, False)
-    verb, rest = (pos[0], pos[1:]) if pos else ("list", [])
-    if verb == "list" and len(rest) <= 1:
-        keys = [k for k in sorted(got.values) if not rest or k == rest[0] or k.startswith(rest[0] + ".")]
-        return lines([f"- `{k}` = `{shown(got.values[k])}`" + (f" ({got.from_[k]})" if k in got.from_ else "")
-                      for k in keys], "Nothing set" + (f" under {rest[0]}" if rest else "")
-                     + ": every setting is at its default.")
-    if verb == "get" and len(rest) == 1:
-        if rest[0] not in got.values:
-            return f"`{rest[0]}` isn't set" + (f" on {on}" if on else "") + ": it's at its default."
-        return f"`{rest[0]}` = `{shown(got.values[rest[0]])}` ({got.from_.get(rest[0], 'app.toml')})"
-    if verb in ("set", "unset") and len(rest) == (2 if verb == "set" else 1):
-        value = scalar(" ".join(rest[1:])) if verb == "set" else None
-        x.wait(v1_config.put_config, ConfigIn(version=got.version, values={rest[0]: value}, on=on), x.request, x.p,
-               x.c)
-        where = f" on {on}" if on else ""
-        return f"`{rest[0]}` = `{shown(value)}`{where}." if verb == "set" else \
-            f"`{rest[0]}` is back to " + (f"what's under {on}." if on else "its default.")
-    raise Usage(f"usage: {usage}")
+# ---------------------------------------------------------------- /themes
 
 
 THEME_ID = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -575,16 +488,12 @@ def theme_files(x: Call) -> tuple[dict[str, str], dict]:
 
 
 def themes(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["themes"]["usage"]
+    """/themes new, hand-written beside the typed list, update and delete (typed/slash.py)."""
+    usage = table.HAND["themes"]["usage"]
     pos, opts = options(given, usage, values=("from",), switches=("force",))
     person(x.p)
     builtin, yours = theme_files(x)
     mine = {t.id: t.toml for t in yours.themes}
-    if pos == ["list"]:
-        rows = [f"- {i} (built in)" for i in builtin]
-        rows += [f"- {i} (yours)" + (f": {core_themes.check_theme(i, t)[0].message}"
-                                     if core_themes.check_theme(i, t) else "") for i, t in mine.items()]
-        return lines(rows, "No themes here.")
     if pos[:1] == ["new"] and len(pos) == 2:
         theme_id = pos[1]
         if not THEME_ID.match(theme_id):
@@ -605,40 +514,7 @@ def themes(x: Call, given: list[str]) -> str:
     raise Usage(f"usage: {usage}")
 
 
-# ---------------------------------------------------------------- /health /nodes /status /devices
-
-
-def health(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["health"]["usage"]
-    pos, opts = options(given, usage, values=("what",), switches=("force", "all"))
-    action = pos.pop(0) if pos and pos[0] in ("show", "check", "fix") else "show"
-    machine = pos.pop(0) if pos else None
-    part = pos.pop(0) if pos and action == "fix" else None
-    if pos:
-        raise Usage(f"usage: {usage}")
-    if action == "check":
-        jobs = v1_health.health_check(HealthCheck(machine=machine), x.w, x.p, x.c)
-        return lines([f"- {j.machine}: checking again ({j.job})" for j in jobs], "No node has reported to check.") + \
-            "\n\nEach reports within a minute: `/health` then."
-    nodes = v1_health.health(x.request, machine, bool(opts.get("all")) or action == "fix", x.w, x.p, x.c)
-    if action == "show":
-        rows = []
-        for n in nodes:
-            rows.append(f"**{n.machine}** (reported {hhmm(n.reported_at)}{', stale' if n.stale else ''}): {n.summary}")
-            rows += [f"- {pt.id}: {pt.version or ''}" + (f" → {pt.latest}" if pt.latest else "")
-                     + (f" · needs {', '.join(pt.needs)}" if pt.needs else "") + (f" ({pt.why})" if pt.why else "")
-                     for pt in n.parts if opts.get("all") or pt.needs or pt.state == "failing"]
-        return lines(rows, "Every node is up to date, signed in and running." if not machine else
-                     f"{machine} hasn't reported its health.")
-    if opts.get("what") not in (None, "update", "auth", "restart"):
-        raise Usage("--what: update, auth or restart")
-    items = [HealthFixItem(machine=n.machine, part=pt.id, action=need, force=bool(opts.get("force")))
-             for n in nodes for pt in n.parts if part in (None, pt.id)
-             for need in pt.needs if opts.get("what") in (None, need)]
-    if not items:
-        return "Nothing to fix" + (f" on {machine}" if machine else "") + "."
-    jobs = v1_health.health_fix(HealthFix(items=items), x.request, x.w, x.p, x.c)
-    return "\n".join(f"- {j.machine}: {j.action} {j.part} ({j.job})" for j in jobs)
+# ---------------------------------------------------------------- /status
 
 
 def node_lines(n) -> list[str]:
@@ -649,12 +525,6 @@ def node_lines(n) -> list[str]:
     if n.sessions:
         rows.append("  sessions: " + ", ".join(f"{s.handle} ({s.state})" for s in n.sessions))
     return rows
-
-
-def nodes(x: Call, given: list[str]) -> str:
-    if given:
-        raise Usage("usage: /nodes")
-    return lines([r for n in people.nodes_out(x.c, x.ctx, x.w.id) for r in node_lines(n)], "No nodes yet.")
 
 
 def status(x: Call, given: list[str]) -> str:
@@ -676,145 +546,7 @@ def status(x: Call, given: list[str]) -> str:
     return lines(rows, "No nodes yet.")
 
 
-def devices(x: Call, given: list[str]) -> str:
-    if given not in ([], ["list"]):
-        raise Usage("usage: /devices [list] (adding and removing one is `pointman devices add|remove`, on a machine)")
-    person(x.p)
-    rows = []
-    for d in v1_terminals.list_devices(x.p, x.c):
-        state = {"root": f"in (pinned on {', '.join(d.roots_on) or 'a machine'})", "joined": "in",
-                 "waiting": "waiting"}[d.state]
-        rows.append(f"- **{d.name}** · {d.kind} · {state} · {d.fingerprint}" + (" · this one" if d.current else ""))
-    return lines(rows, "No devices yet.")
-
-
-# ---------------------------------------------------------------- /tasks /projects
-
-
-def tasks(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["tasks"]["usage"]
-    pos, opts = options(given, usage, values=("project", "limit"), switches=("all", "mine"))
-    if pos[:1] != ["search"] or len(pos) < 2:
-        raise Usage(f"usage: {usage}")
-    try:
-        limit = int(opts.get("limit", 20))
-    except ValueError:
-        raise Usage("--limit: a number") from None
-    page = v1_items.list_items(project=(opts.get("project") or "").upper() or None, level=None, kind=None,
-                               category=None, owner=None, doer=None, sprint=None, milestone=None, parent=None,
-                               ready=None, mine=bool(opts.get("mine")), open=not opts.get("all"),
-                               q=" ".join(pos[1:]), closed_since=None, after=None, limit=max(1, min(limit, 500)),
-                               w=x.w, p=x.p, c=x.c)
-    rows = [f"- {it.ref or it.id} · {it.state} · {'@' + it.owner if getattr(it, 'owner', None) else '-'} · {it.title}"
-            for it in page.items]
-    return lines(rows, "No tasks match" + ("." if opts.get("all") else " (--all looks in done ones too)."))
-
-
-def projects(x: Call, given: list[str]) -> str:
-    usage = table.BY_NAME["projects"]["usage"]
-    if len(given) == 2 and given[0] in ("archive", "restore"):
-        verb, key = given[0], given[1].upper()
-        fn = v1_project_files.archive_project if verb == "archive" else v1_project_files.restore_project
-        out = fn(key, x.w, x.p, x.c)
-        return (f"Archived **{out.key}**: it's out of the project lists, task search and auto mode, and still opens "
-                f"by its key. `/projects restore {out.key}` brings it back." if verb == "archive" else
-                f"Restored **{out.key}**: it's back in the project lists, task search and auto mode.")
-    if given != ["list"]:
-        raise Usage(f"usage: {usage} (export, apply and check read files: `pointman projects …`)")
-    page = v1_items.list_items(project=None, level="project", kind=None, category=None, owner=None, doer=None,
-                               sprint=None, milestone=None, parent=None, ready=None, mine=False, open=False, q=None,
-                               closed_since=None, after=None, limit=500, w=x.w, p=x.p, c=x.c)
-    return lines([f"- {it.ref} · {it.state} · {it.title}" for it in page.items], "No projects yet.")
-
-
-# ---------------------------------------------------------------- /posts (TYPES-4)
-
-
-def posts(x: Call, given: list[str]) -> str:
-    """/posts create, list, get and delete: posts_service.proto's PostService, each as its route gives it to the caller.
-    create's words after the verb are its blocks, one text block each; the thread is the one it's run in unless
-    --thread names another. Deleting is a person's, as the route has it."""
-    usage = table.BY_NAME["posts"]["usage"]
-    verb, rest = (given[0], given[1:]) if given else ("", [])
-    if verb in ("create", "list"):
-        pos, opts = options(rest, usage, values=("thread", "reply-to"))
-        thread = opts.get("thread") or (encode("thread", x.root["id"]) if x.root else None)
-        if thread is None:
-            raise Usage(f"/posts {verb} needs a thread: run it in one, or give --thread")
-        if verb == "create":
-            if not pos:
-                raise Usage("/posts create needs its blocks: the words to post")
-            body = NewPost(text="\n\n".join(pos), reply_to=opts.get("reply-to"))
-            out = v1_conv.reply(thread, body, x.request, None, w=x.w, p=x.p, c=x.c, x=x.ctx)
-            return f"Posted {out['id'] if isinstance(out, dict) else out.id} in {thread}."   # (the route answers a dict)
-        if pos or opts.get("reply-to"):
-            raise Usage(f"usage: {usage}")
-        page = v1_conv.list_posts(thread, None, 50, "newest", None, w=x.w, p=x.p, c=x.c, x=x.ctx)
-        return lines([f"- {q.id} · @{q.author.handle} · {hhmm(q.created_at)} · {q.text[:80]}" for q in page.items],
-                     "No posts yet.")
-    if verb in ("get", "delete") and len(rest) == 1:
-        if verb == "delete":
-            v1_conv.delete_post(rest[0], w=x.w, p=x.p, c=x.c)
-            return f"Deleted {rest[0]}."
-        q = v1_conv.get_post(rest[0], w=x.w, p=x.p, c=x.c, x=x.ctx).post
-        return f"{q.id} · @{q.author.handle} · {hhmm(q.created_at)}\n{q.text}"
-    raise Usage(f"usage: {usage}")
-
-
-# ---------------------------------------------------------------- /workflows (FLOW-5)
-
-
-def workflows(x: Call, given: list[str]) -> str:
-    """/workflows list, show, test (a dry run) and runs, each what its route gives the caller (docs/dev/workflows.md).
-    `edit` edits a file, so it's `pointman workflows edit`'s alone."""
-    usage = table.BY_NAME["workflows"]["usage"]
-    verb, rest = (given[0], given[1:]) if given else ("", [])
-    if verb == "list" and not rest:
-        return lines([f"- **{f.name}** · {flow_state(f.on, f.revision, f.live_revision)} · {f.trigger or '?'} · "
-                      + (f"last run {f.last_run} {hhmm(f.last_run_at)}" if f.last_run else "no runs yet")
-                      for f in v1_workflows.list_workflows(w=x.w, p=x.p, c=x.c)], "No workflows yet.")
-    if verb == "show" and len(rest) == 1:
-        f = v1_workflows.get_workflow_file(rest[0], Response(), w=x.w, p=x.p, c=x.c)
-        by = f" · saved by @{f.saved_by}" if f.saved_by else ""
-        return (f"**{f.name}** · revision {f.revision}{by} · {flow_state(f.on, f.revision, f.live_revision)}\n"
-                f"```toml\n{f.text.rstrip()}\n```")
-    if verb == "test" and len(rest) == 1:
-        out = v1_workflows.test_workflow(rest[0], WorkflowTestIn(), w=x.w, p=x.p, c=x.c)
-        steps = [f"{i}. `{s['id']}` ({s['kind']}): {s['would']}" for i, s in enumerate(out["steps"], 1)]
-        event = json.dumps(out["event"], ensure_ascii=False)
-        return (f"Dry run of **{rest[0]}**, doing none of it, with this event:\n```json\n{event[:1500]}\n```\n"
-                + lines(steps, "It has no steps."))
-    if verb == "runs" and len(rest) in (1, 2):
-        runs = v1_workflows.workflow_runs(rest[0], limit=50, w=x.w, p=x.p, c=x.c)
-        if len(rest) == 1:
-            return lines([f"- run {r.id} · {run_state(r)} · {hhmm(r.started_at)} · revision {r.revision}"
-                          for r in runs], "No runs yet.")
-        r = next((r for r in runs if str(r.id) == rest[1].removeprefix("#")), None)
-        if r is None:
-            raise Usage(f"{rest[0]} has no run {rest[1]} in its last 50")
-        log = [f"{i}. `{e.get('id')}` ({e.get('kind')}) {hhmm(iso(e.get('at')))}: "
-               + (f"failed: {e['error']}" if e.get("error") else e.get("did") or "done")
-               for i, e in enumerate(r.log, 1)]
-        return f"Run {r.id} of **{rest[0]}** · {run_state(r)} · revision {r.revision}\n" + lines(log, "No steps yet.")
-    raise Usage(f"usage: {usage} (edit edits a file: `pointman workflows edit <name>`)")
-
-
-def flow_state(on: bool, revision: int, live: int | None) -> str:
-    """On, and which revision runs (a newer one beside it is an agent's draft), or off."""
-    if not on:
-        return "off"
-    return "on" if live == revision else f"on, running revision {live}; revision {revision} is a draft"
-
-
-def run_state(r) -> str:
-    """Its state, with what it waits on or why it failed."""
-    on = (r.waiting or {}).get("step") if r.state == "waiting" else None
-    return r.state + (f" on `{on}`" if on else "") + (f": {r.error}" if r.error else "")
-
-
 # each run command: (call, the words after its name) -> its reply
 RUN = {"add": add, "remove": remove, "upgrade": upgrade, "list": listing, "sign-in": sign_in, "ext": ext,
-       "permissions": permission_rules, "config": config, "themes": themes, "health": health, "nodes": nodes,
-       "status": status, "devices": devices, "tasks": tasks, "projects": projects, "workflows": workflows,
-       "posts": posts}
-assert set(RUN) | {"secrets"} | set(admin_commands.NAMES) == {c["name"] for c in table.COMMANDS if c.get("private")}
+       "themes": themes, "status": status}
+assert set(RUN) | {"secrets"} | set(admin_commands.NAMES) == {c["name"] for c in table.HAND_WRITTEN if c.get("private")}

@@ -381,6 +381,36 @@ in proto/draft (proto/tools/from_openapi.py), and gets core's implementation bes
   and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
   store_secret, use_secret).
 
+## Step 5 as built (TYPES-8, on `shipwright/types`)
+
+- **Every method is a command** (node/src/cli/typed.rs): 262 methods in 106 groups (11 of them an app's alone, below),
+  `pointman <group> <verb>`, built
+  when the CLI starts from the doors (doors.rs), so its arguments, flags and help are the .proto's. A list field
+  changes by its `--x-add` and `--x-remove` (each given as often as there are items), a map's entries are `key=value`,
+  and a page is `--after` and `--limit`. They aren't built when the first word is clap's alone (`pointman mcp`, hooks).
+- **Beside clap's own:** a group clap has too (`typed::SHARED`: agents, config, github, permissions, projects,
+  secrets, themes, workflows) keeps only what no method does: a machine's own work (`secrets run`, `config edit`,
+  `config set|unset` for node.* keys, `projects export|apply|check`, `workflows edit`, `agents
+  restart|export|add|remove`, `permissions add|remove`, `themes check`), an extension's verbs (`github add`) and what
+  isn't typed yet (`secrets add|share`, `themes new`). A hand-written verb a method does went, with no alias
+  (shipwright, 5918 [19887]): `tasks search` is `tasks list --query`, `health show` is `health list`, `nodes` is
+  `nodes list`, `workflows show` is `workflows get`, `workflows runs` is `workflow-runs list`, `secrets
+  allow|disallow` is `secrets update --access-add|--access-remove`, `secrets remove` is `secrets revoke`,
+  `permissions request` is `permissions create`, `permissions list` is `permission-rules list`, and `github
+  watch|unwatch|watching` is `github-watches create|delete|list`.
+- **What only an app does has no command:** a method only people may call, at a route an approval card never carries
+  (approvals.NEVER: a pairing, a device's key, an approval itself), is made in an app alone (James, 7431 [13870]).
+  Core's table marks those groups `app` (approvals, pairings, devices); `pointman devices list` stays the machine's own
+  read (/v1/node/devices, and whether this machine trusts each), beside the local `devices add|remove`.
+- **Who calls:** a method only people may call goes through the person's approval card on their device, as
+  `posts delete` did in step 1; the rest sign in with the caller's token, as before.
+- **What it prints** (node/src/cli/printer.rs): the same text core's MCP tools answer with (step 4), but for its paging
+  line (`more: --after <next>`); `--json` prints core's answer as it is. A test holds the two equal over sample answers,
+  through proto/tools/text.py.
+- **Slash commands from the same doors:** core's table (server/commands.py) has a command per group, docs/dev/commands.json
+  is written from it, and `/<group> <verb>` runs the method as the caller (typed/slash.py), so tests/cli_mirror.rs checks
+  the CLI against a table nobody writes by hand.
+
 ## Step 7 as built (TYPES-10, on `typessocket/step7`)
 
 - **Where:** proto/pointman/node/v1/node_socket.proto, package `pointman.node.v1` (the node's own, apart from the

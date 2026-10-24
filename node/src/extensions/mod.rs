@@ -2250,7 +2250,7 @@ impl NodeMethods for Extensions {
                     let text = Some(r.text.as_str()).filter(|t| !t.trim().is_empty());
                     let text = text.ok_or("board.post needs the text to post")?;
                     if text.trim_start().starts_with('/') {
-                        // core would run one (`/pin`, `/github watch`) as the machine
+                        // core would run one (`/pin`, `/agent`) as the machine
                         return Err("board.post posts text, never a slash command".into());
                     }
                     // stats, tables, charts… under the text, as agents' posts have (James, thread 649 [16650])

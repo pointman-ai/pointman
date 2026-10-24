@@ -2,7 +2,7 @@
 a second path beside request_permission's per-agent grants (mcp_access.py), for rules every Claude Code
 session of the node's user there gets, autoMode's included.
 
-**Request.** An agent (request_permission with a `list`) or anyone (`pointman permissions request`) asks
+**Request.** An agent (request_permission with a `list`) or anyone (`pointman permissions create`) asks
 for one rule in one list on one machine. Core posts a card by them in the thread, mentioning the
 workspace's owners: the post's `permission`. Nothing changes yet.
 
