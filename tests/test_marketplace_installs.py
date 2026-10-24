@@ -152,8 +152,9 @@ def test_the_index_decides_for_repos_outside_the_owners(m):
 
     r = m.add("someone/pointman-notes", allowUnverified=True)
     assert r.status_code == 201 and r.json()["extension"]["version"] == "0.1.0"
+    commit = r.json()["extension"]["source"]["commit"]
     assert m.audit("extension.unverified_added") == [
-        ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": r.json()["extension"]["source"]["commit"],
+        ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": commit,
                    "tier": "community"})]
     # once in the catalogue, its other versions come in as its later releases do: a node pins one by its name
     m.gh.publish("someone/pointman-notes", "v0.0.9", rota_files("0.0.9", "notes"))

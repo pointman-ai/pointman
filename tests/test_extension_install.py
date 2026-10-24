@@ -58,8 +58,8 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
 
     # only owners, through an app, and only for a machine with a node in the workspace
     ask = {"nodes": [{"value": "studio"}]}
-    r = c.post(f"{WS}/extensions/blender:install", json=ask, headers=scene)
-    assert r.status_code == 404 and "no node on studio" in r.text, r.text   # an agent may (MB-586), but studio has no node yet
+    r = c.post(f"{WS}/extensions/blender:install", json=ask, headers=scene)    # an agent may (MB-586),
+    assert r.status_code == 404 and "no node on studio" in r.text, r.text      # but studio has no node yet
     r = c.post(f"{WS}/extensions/blender:install", json={"nodes": [{"value": "nowhere"}]}, headers=james)
     assert r.status_code == 404 and "no node on nowhere" in r.text
     hb = {"info": {"hostname": "studio", "detected": ["blender"]}}
@@ -98,7 +98,8 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
             (int(r.json()["jobs"][0]["job"]["value"].removeprefix("job_")), "extension.remove", "blender")
         n.report(cmd["id"], "done", "blender is off on studio")
         got = job(c, james, f"job_{cmd['id']}")
-        assert (got["kind"], got["state"], got["message"]) == ("extension.remove", "STATE_DONE", "blender is off on studio")
+        assert (got["kind"], got["state"], got["message"]) == \
+            ("extension.remove", "STATE_DONE", "blender is off on studio")
 
 
 def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # noqa: F811
