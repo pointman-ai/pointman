@@ -47,7 +47,7 @@ def _avatar(c, headers, handle):
 
 def test_an_agent_has_its_face_drawn(env, openai):
     c, scene, james = env["client"], env["scene"], env["james"]
-    assert not call(c, scene, "create_thread", channel=channel_id(c, james, "general"), title="Loft",
+    assert not call(c, scene, "create_thread", channel="#general", title="Loft",
                     blocks=["Render done"])[1]
     assert _avatar(c, james, "scene") is None
     text, err = call(c, scene, "generate_avatar", description="a cheerful robot set designer, teal and orange")
