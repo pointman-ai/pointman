@@ -4,8 +4,8 @@
 //! its `local` list of what only a machine does for itself, and every one in the table is in clap's tree with the
 //! same verbs; one the table says runs in a thread takes `--thread`. What the table marks `app` (/token, /member,
 //! /pair: they make a token or a pairing) runs only in the apps, so it has no `pointman` form (James, thread 7431
-//! [13870]), but for what the machine reads with its own token and what's local (`devices add`). An extension's own commands are in neither: the CLI
-//! reads them from core at run time (src/cli/slash.rs).
+//! [13870]), but for what the machine reads with its own token and what's local (`devices add`). An extension's own
+//! commands are in neither: the CLI reads them from core at run time (src/cli/slash.rs).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
