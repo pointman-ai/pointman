@@ -73,7 +73,7 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": f"thr_{root['id']}"}})
     assert r.status_code == 201, r.text
     assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
-    taken = c.post("/api/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
+    taken = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
     assert taken["id"] == int(r.json()["job"]["id"]["value"].removeprefix("job_"))
     assert taken["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}         # as run_on_machine sends it
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": "thr_999999"}})
