@@ -138,7 +138,7 @@ final class CallPaneTests: XCTestCase {
         room.take(["kind": "speaking", "handle": "loupe"])                                 // no `on`
         room.take(["handle": "loupe"])
         XCTAssertEqual(room, before, "a kind it doesn't know, or one missing what it needs, changes nothing")
-        XCTAssertNil(room.take(["kind": "joined", "handle": "x"]), "only flush answers")
+        XCTAssertNil(room.take(["kind": "speaking", "handle": "loupe", "on": false]), "only flush answers")
         XCTAssertEqual(room.take(["kind": "flush", "through": 41]), CallRoom.Flush(through: 41))
         XCTAssertEqual(room.take(["kind": "flush"]), CallRoom.Flush(through: nil), "no sound had gone down")
         XCTAssertEqual(room, before, "a flush is the sound's")
