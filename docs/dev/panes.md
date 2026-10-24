@@ -22,7 +22,7 @@ spec; keep the two in step.
 
   | Format | What it is | For |
   |---|---|---|
-  | `blocks` | A tree of native blocks (below), updated by patches | Most panes: GitHub's diffs and conversation, rota's accounts, CI |
+  | `blocks` | A tree of native blocks (below), updated by edits | Most panes: GitHub's diffs and conversation, rota's accounts, CI |
 | `board` | Items in core's projects shape ([projects.md](projects.md)), drawn by the native board | Linear, GitHub Projects and Jira boards (James, 4815 [4826]) |
   | `terminal` | The encrypted byte stream terminals already use | Neovim, shells, agents' sessions |
   | `page` | HTML the node serves, in a sandboxed web view | What blocks can't do yet: a Spacesheep page, a Blender preview |
@@ -120,42 +120,43 @@ A button's tap works the same, on the tapper's device.
 
 ## Frames
 
-On the stream ([stream.md](stream.md)). `blocks` and `board` panes use them; terminals keep their
-own `term` frames. Core relays them by id, from the node to the opener's apps and
-back, exactly like `term` frames.
+On the stream ([stream.md](stream.md)), as stream.proto's `PaneFrame` and `PaneCtlFrame` in protobuf's standard JSON
+(protocol 2). `blocks` and `board` panes use them; terminals keep their own `term` frames. Core relays them by id,
+from the node to the opener's apps and back, exactly like `term` frames. Each frame kind has its cases, both ways, in
+`proto/fixtures/stream/pane.json` and `pane_ctl.json`.
 
 ```json
-{"t": "pane", "id": "pane_12", "seq": 3, "op": "set",   "blocks": [ … ]}                // node → app
-{"t": "pane", "id": "pane_12", "seq": 4, "op": "patch", "patch": [ {"op": "replace", "path": "/b/files/2/status", "value": "merged"} ]}
-{"t": "pane", "id": "pane_12", "seq": 5, "op": "input", "event": {"kind": "tap", "block": "approve", "value": null}}   // app → node
-{"t": "pane", "id": "pane_12", "seq": 6, "op": "refused", "input": 5, "reason": "Linear decides when parents close"}  // node → app
-{"t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks", "title": "PR 42 · Fix the keeper"}
-{"t": "pane_ctl", "id": "pane_12", "op": "context", "context": {"thread": "thr_4159"}}  // app → node
-{"t": "pane_ctl", "id": "pane_12", "op": "close", "reason": "closed"}
+{"pane": {"id": {"value": "pane_12"}, "seq": "3", "set": {"blocks": [{"name": "h", "text": {"markdown": "PR 42"}}]}}}   // node → app
+{"pane": {"id": {"value": "pane_12"}, "seq": "4", "edit": {"edits": [{"replace": {"block": {"name": "h", "text": {"markdown": "PR 42 · merged"}}}}]}}}
+{"pane": {"id": {"value": "pane_12"}, "seq": "5", "input": {"kind": "tap", "fields": {"block": "approve", "value": null}}}}   // app → node
+{"pane": {"id": {"value": "pane_12"}, "seq": "6", "refused": {"input": "5", "reason": "Linear decides when parents close"}}}  // node → app
+{"paneCtl": {"id": {"value": "pane_12"}, "opened": {"format": "PANE_FORMAT_BLOCKS", "title": "PR 42 · Fix the keeper"}}}
+{"paneCtl": {"id": {"value": "pane_12"}, "context": {"context": {"thread": {"value": "thr_4159"}}}}}  // app → node
+{"paneCtl": {"id": {"value": "pane_12"}, "close": {"reason": "closed"}}}
 ```
+
+The rest of this file writes a frame as the relays check it, `{"t": "pane", "op": "set", …}`: typed/stream.py's
+`frame_dict` and `frame_pb` turn one into the other.
 
 - **`seq`:** each side counts its own from 0. A receiver drops a frame whose `seq` isn't higher than the
   last it took. Core renumbers app → node inputs per pane, so two apps on one pane (the Mac and the
   iPad) make one count for the node; `refused.input` is that number (loupe, 5179 [5250]).
-- **`set`:** the whole content: `blocks`, a list of blocks, or `board`, an object. **`patch`:** RFC 6902
-  `add`, `replace` and `remove` on it; a patch with any other op is dropped whole (panenode, 5179
-  [5249]). `/b/<id>` alone is the block itself (replace swaps it, remove takes it out, add inserts before
-  it), and `/i/<id>` alone the item. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
-  tree, and `/i/<id>/…` a board's item, so a patch doesn't break when a list above it grows. A plain
-  pointer from the top (`/board/items/-`) is allowed too, for adding to a top-level list. `add` on an
-  object member sets it whether or not it was there (a first `tone`), as RFC 6902 says (patchbay, 5179
-  [5234]).
+- **`set`:** the whole content, panes.proto's `PaneContent`: `blocks`, blocks.proto's blocks, or `board`, an object.
+  **`edit`:** panes.proto's `PaneEdit`s, applied in order, all or none: a block by its `name` (insert, replace,
+  remove, move), or a block's items by their ids ([Extensions' edits](#extensions-edits-types-9)). Core passes an
+  edit it can't apply to its snapshot on, and keeps no snapshot until the next `set`. Protocol 1's `patch` (RFC 6902)
+  is gone: PaneFrame's field 4 is reserved.
 - **Size:** at most 1 MiB a frame, which is the stream's limit. A bigger `set` is refused, and a pane
   that needs more uses a `page`.
 - **Numbers:** finite and within ±2^53, as everything on the stream. `seq`, `req` and `part` are whole
-  numbers from 0 to 2^53, and an image block is 1 to 4096 px wide and high. Core drops a frame that
-  breaks one, whether a `set`, a patch's value or a patch of the size alone (`/b/<id>/width`).
+  numbers from 0 to 2^53, and an image (a `files` block's file) is 1 to 4096 px wide and high. Core drops a frame
+  that breaks one, a `set` or an `edit`.
 - **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
-  (a card snaps back) and shows the reason. An input that worked needs no answer: its patch is the
+  (a card snaps back) and shows the reason. An input that worked needs no answer: its edit is the
   answer.
 - **`resend`** (`pane_ctl`, app → node): send the whole content again, as a `set`. An app sends it when
-  a patch doesn't apply on its side, rather than reopening the pane (loupe, 5179 [5231]).
-- **`panes_held`** (app → core, `{"t": "panes_held", "ids": ["pane_159", …]}`): the panes the app shows now,
+  an edit doesn't apply on its side, rather than reopening the pane (loupe, 5179 [5231]).
+- **`panes_held`** (app → core, `{"panesHeld": {"ids": [{"value": "pane_159"}, …]}}`): the panes the app shows now,
   sent once per stream connection when no open is under way, an empty list if none (loupe, 5179 [6170]).
   Core closes the panes that app's token opened that aren't listed, reason `app let go`, except any opened in
   the last 5 s. That clears panes a force-quit or a lost open answer left behind, which the 30 s
@@ -293,15 +294,15 @@ has one is refused.
 | A span's `state` | `running`, `ok` or `error` |
 | `input`, `output` | At most 300 characters each, and only once asked for (below) |
 
-- **Spans only append,** sorted by start, each after its parent, so a span's index never changes. The patches are
-  `add /b/tr/spans/-`, then `replace` of `/b/tr/spans/<n>/end_ms`, `…/state` and `…/cost_usd`, `/b/tr/totals` and
-  `/b/tr/state`.
+- **Spans only append,** sorted by start, each after its parent, so a span's index never changes. The edits are
+  `putItems` on the block's spans (a new span, then the same span again with its `end_ms`, `state` and `cost_usd`),
+  and `replace` with `keepItems` for its `totals` and `state`.
 - **The Live pane** (`/trace live`, EXT-55) is a list of compact waterfalls: running ones first, then those that
   finished in the last 2 h. The extension adds a block when a trace starts, replaces its `state` when it ends, and
   removes the block after 2 h. A [`traces` block](#the-traces-block) follows them, listing the last 7 days.
 - **Input and output come when asked for.** A `set` carries none, which keeps a trace inside a pane's 1 MiB. ↩ on a
-  span sends `{kind: "open", block, span}`, and the extension patches `spans/<n>/input` and `output`.
-- **What the node checks** (node/src/extensions/panes.rs), on a `set` and on the result of every patch:
+  span sends `{kind: "open", block, span}`, and the extension puts that span again with its `input` and `output`.
+- **What the node checks** (node/src/extensions/panes.rs), on a `set` and on the result of every edit:
   - a `title`, and a `state` of `live` or `done`; `compact` true or false, and `thread` a thread's id, when given;
   - `totals`' numbers aren't below 0;
   - at most 10,000 spans, each with an `id` unique among them;
@@ -310,7 +311,7 @@ has one is refused.
   - `start_ms` is a number, 0 or more; `end_ms`, costs and tokens are null or a number, 0 or more;
   - `input` and `output` are at most 300 characters.
 
-  A patch that breaks any of these is dropped whole, as any pane's is. The node doesn't check that spans are in start
+  An edit that breaks any of these is dropped whole, as any pane's is. The node doesn't check that spans are in start
   order, or that a span ends after it starts. A live trace can break either, and a refused append would put every
   later span's index out by one. So the apps draw by `start_ms`, and clamp a bar that ends before it starts.
 
@@ -620,14 +621,14 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | Method | From | Params | Answer |
 |---|---|---|---|
 | `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`), or `{format: "page", title, path, folder?}`: `path` the first file, under `folder` (inside the extension's package, its state folder or a folder its permissions list; the package without one) |
-| `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its patch follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
+| `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its edit follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
 | `pane.set` / `pane.edit` / `pane.title` | extension (notification) | `{pane, content: PaneContent}` / `{pane, edits: [PaneEdit]}` / `{pane, title}` | — |
 | `pane.closed` | extension (notification) | `{pane, reason}` | — |
 
-- The node checks every `set` and `patch` against blocks v2 (or the board's shape) and the size limits before it sends it, so
-  a broken extension can't send the apps something they can't draw.
+- The node checks every `set` and `edit` against blocks.proto's rules (or the board's shape) and the size limits before
+  it sends it, so a broken extension can't send the apps something they can't draw.
 - `page` panes: a page's files come through the pane's own frames (5179 [5267], [5268]). The app loads
   the page in a web view through its own scheme (`pointman-pane://pane_12/index.html`); for each file
   it sends `pane_ctl {op: "get", path, req}`, and the node answers `pane {op: "file", req, path, status,
@@ -636,7 +637,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   413 for one over 64 MiB; the node sends 704 KiB of data a part, so a frame stays under 1 MiB. Core numbers the `req`s itself,
   so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
   reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
-- SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
+- SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `edit`, `on_input`.
 - **In Today:** a `blocks` pane can also be a section of Today, with `[[today]]` naming it
   ([today.md](today.md#extensions-sections)). It opens as any pane does, on the section's `target`, and
   Today shows its first screen.
@@ -731,6 +732,6 @@ move) or a block's items by their ids (a list's items, a table's rows, a waterfa
 board's items). The node applies them in order, all or none (node/src/extensions/pane_edits.rs, the same rules as
 core's messageboard/typed/pane_edits.py; both read `proto/fixtures/panes/edits.json`), checks the result as it checks a
 `set` (node/src/extensions/content.rs: names unique, depth, size, each block's limits), and sends the apps the stream's
-`edit` op (`{"op": "edit", "edits": [...]}`) in place of `patch`, which core still reads until the switch. A list that
-can't apply is dropped whole and logged: `demo's edit dropped: edit 2: no block "x"`. Where this file's earlier
-sections say patch, read edit; the `/b/<id>/…` paths are block names now.
+`edit` op (`{"op": "edit", "edits": [...]}`). A list that can't apply is dropped whole and logged: `demo's edit
+dropped: edit 2: no block "x"`. Since the switch (protocol 2) `edit` is the only way to change a pane's content
+short of a `set`.

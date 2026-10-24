@@ -35,8 +35,37 @@ def env(tmp_path, monkeypatch):
                "scene": make_token(tmp_path, "scene", "member", "agent")}
 
 
-def put(env, who, name, text, **headers):
-    return env["c"].put(f"{URL}/{name}/toml", headers={**env[who], **headers}, json={"text": text})
+def put(env, who, name, text, **more):
+    """SaveWorkflow: its file, from the revision read (`revision`), or only checked (`dryRun`)."""
+    return env["c"].post(f"{URL}/{name}:save", headers=env[who], json={"text": text, **more})
+
+
+def get(env, who, name, **params) -> dict:
+    """GetWorkflow: the workflow, its file (a revision's) and who saved it."""
+    r = env["c"].get(f"{URL}/{name}", headers=env[who], params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def saved_by(got: dict) -> str:
+    """The handle of who saved the file read, from Linked."""
+    return {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}[got["file"]["savedBy"]["value"]]
+
+
+def said(r) -> dict:
+    """SaveWorkflow's answer as the checks read it (standard JSON leaves out a false and a missing revision)."""
+    assert r.status_code == 200, r.text
+    out = r.json()
+    w = out["workflow"]
+    return {"name": w["name"], "revision": w["revision"], "on": w.get("on", False), "draft": out.get("draft", False),
+            "live_revision": w.get("liveRevision"), "saved": out.get("saved", False)}
+
+
+def rekey(env, who, name) -> dict:
+    """RekeyWorkflow: a new secret and the address it makes."""
+    r = env["c"].post(f"{URL}/{name}:rekey", headers=env[who], json={})
+    assert r.status_code == 200, r.text
+    return r.json()["workflowSecret"]
 
 
 def rows(env, sql, args=()):
@@ -49,38 +78,37 @@ def rows(env, sql, args=()):
 
 def test_a_persons_save_switches_it_on_and_an_agents_is_a_draft(env):
     c = env["c"]
-    r = put(env, "scene", "canary", CANARY)
-    assert r.status_code == 200 and r.json() == {"name": "canary", "revision": 1, "on": False, "draft": True,
-                                                 "live_revision": None, "saved": True}
-    r = put(env, "james", "canary", CANARY, **{"If-Match": "1"})
-    assert r.json() == {"name": "canary", "revision": 2, "on": True, "draft": False, "live_revision": 2, "saved": True}
-    assert r.headers["ETag"] == "2"
+    assert said(put(env, "scene", "canary", CANARY)) == {"name": "canary", "revision": 1, "on": False, "draft": True,
+                                                         "live_revision": None, "saved": True}
+    assert said(put(env, "james", "canary", CANARY, revision=1)) == {
+        "name": "canary", "revision": 2, "on": True, "draft": False, "live_revision": 2, "saved": True}
     # an agent's edit of one that's on is a draft beside it: revision 2 still runs, and its person hears
-    out = put(env, "scene", "canary", CANARY.replace("Canary fired", "Canary!")).json()
+    out = said(put(env, "scene", "canary", CANARY.replace("Canary fired", "Canary!")))
     assert (out["on"], out["draft"], out["live_revision"]) == (True, True, 2)
-    got = c.get(f"{URL}/canary/toml", headers=env["james"]).json()
-    assert (got["revision"], got["on"], got["live_revision"], "Canary!" in got["text"]) == (3, True, 2, True)
+    got = get(env, "james", "canary")
+    assert (got["file"]["revision"], got["workflow"]["on"], got["workflow"]["liveRevision"],
+            "Canary!" in got["file"]["text"]) == (3, True, 2, True)
     [need] = rows(env, "SELECT * FROM needs_records WHERE id = 'workflows/canary/draft'")
     assert "revision 2 still runs" in need["msg"]
     # the live revision beside the draft, for the editor's diff, each with who saved it
-    live = c.get(f"{URL}/canary/toml", headers=env["james"], params={"revision": 2}).json()
-    assert (live["revision"], live["saved_by"], "Canary!" in live["text"]) == (2, "james", False)
-    assert got["saved_by"] == "scene"
-    assert c.get(f"{URL}/canary/toml", headers=env["james"], params={"revision": 99}).status_code == 404
+    live = get(env, "james", "canary", revision=2)
+    assert (live["file"]["revision"], saved_by(live), "Canary!" in live["file"]["text"]) == (2, "james", False)
+    assert saved_by(got) == "scene"
+    assert c.get(f"{URL}/canary", headers=env["james"], params={"revision": 99}).status_code == 404
     # nor can an agent switch it off
-    assert put(env, "scene", "canary", CANARY.replace("on = true", "on = false")).json()["on"] is True
+    assert said(put(env, "scene", "canary", CANARY.replace("on = true", "on = false")))["on"] is True
     # stale: refused, with the revision now
-    r = put(env, "james", "canary", CANARY, **{"If-Match": "2"})
+    r = put(env, "james", "canary", CANARY, revision=2)
     assert r.status_code == 409 and r.json()["error"]["revision"] == 4
     # a dry run checks it and saves nothing
-    r = c.put(f"{URL}/canary/toml?dry_run=true", headers=env["james"], json={"text": CANARY})
-    assert r.json()["saved"] is False and c.get(f"{URL}/canary/toml", headers=env["james"]).json()["revision"] == 4
+    assert said(put(env, "james", "canary", CANARY, dryRun=True))["saved"] is False
+    assert get(env, "james", "canary")["workflow"]["revision"] == 4
     # a person's save runs the draft, and the notice goes
-    assert put(env, "james", "canary", CANARY.replace("Canary fired", "Canary!")).json()["live_revision"] == 5
+    assert said(put(env, "james", "canary", CANARY.replace("Canary fired", "Canary!")))["live_revision"] == 5
     assert rows(env, "SELECT * FROM needs_records WHERE id = 'workflows/canary/draft'") == []
-    listed = c.get(URL, headers=env["scene"]).json()
-    assert [(w["name"], w["title"], w["on"], w["trigger"], w["revision"], w["live_revision"]) for w in listed] == [
-        ("canary", "Canary!", True, "canary", 5, 5)]
+    listed = c.get(URL, headers=env["scene"]).json()["workflows"]
+    assert [(w["name"], w["title"], w["on"], w["trigger"], w["revision"], w["liveRevision"]) for w in listed] == [
+        ("canary", "Canary!", True, "WORKFLOW_TRIGGER_KIND_CANARY", 5, 5)]
     assert len(rows(env, "SELECT * FROM workflow_revisions")) == 5
 
 
@@ -103,8 +131,9 @@ def test_a_guest_cannot_save_delete_or_rotate(env):
     cx.close()
     assert put(env, "guest", "canary", CANARY).status_code == 403
     assert env["c"].delete(f"{URL}/canary", headers=env["guest"]).status_code == 403
-    assert env["c"].post(f"{URL}/canary/secret", headers=env["guest"]).status_code == 403
-    assert env["c"].put(f"{URL}/canary/sender-key", headers=env["guest"], json={"key": "whsec_abcdefgh"}).status_code == 403
+    assert env["c"].post(f"{URL}/canary:rekey", headers=env["guest"], json={}).status_code == 403
+    assert env["c"].patch(f"{URL}/canary/senderKey", headers=env["guest"],
+                          json={"senderKey": {"key": "whsec_abcdefgh"}}).status_code == 403
 
 
 def test_a_file_with_mistakes_is_a_422_listing_them(env):
@@ -112,16 +141,17 @@ def test_a_file_with_mistakes_is_a_422_listing_them(env):
     assert r.status_code == 422
     assert {"at": "trigger.kind", "message": "one of webhook, canary, schedule, event"} in r.json()["error"]["problems"]
     assert put(env, "james", "Bad Name", CANARY).status_code == 422
-    assert env["c"].get(f"{URL}/nope/toml", headers=env["james"]).status_code == 404
-    schema = env["c"].get(f"{URL}/schema", headers=env["scene"]).json()
-    assert schema["steps"]["ask"]["gives"] == ["choice", "answer", "by", "post"]
+    assert env["c"].get(f"{URL}/nope", headers=env["james"]).status_code == 404
+    schema = env["c"].get("/v1/workspaces/ws_1/workflowSchema", headers=env["scene"]).json()["workflowSchema"]
+    [ask] = [s for s in schema["steps"] if s["kind"] == "WORKFLOW_STEP_KIND_ASK"]
+    assert ask["gives"] == ["choice", "answer", "by", "post"]
 
 
 def test_a_webhook_at_its_secret_address_queues_a_run_when_it_matches(env):
     c = env["c"]
     put(env, "james", "ci", HOOK.replace("VERIFY", "secret-url"))
-    made = c.post(f"{URL}/ci/secret", headers=env["james"]).json()
-    assert c.post(f"{URL}/ci/secret", headers=env["scene"]).status_code == 403       # a new one is a member's
+    made = rekey(env, "james", "ci")
+    assert c.post(f"{URL}/ci:rekey", headers=env["scene"], json={}).status_code == 403       # a new one is a member's
     url = made["url"].split("testserver", 1)[1]
     wid = rows(env, "SELECT id FROM workflows")[0]["id"]
     assert url == f"/v1/hooks/w/{wid}/{made['secret']}"
@@ -131,19 +161,19 @@ def test_a_webhook_at_its_secret_address_queues_a_run_when_it_matches(env):
     r = c.post(url, json={"status": "failed", "branch": "main"})
     assert r.status_code == 202 and r.json()["run"]
     assert c.post(url, json={"status": "passed"}).json() == {"run": None}            # its where doesn't hold
-    seen = c.get(f"{URL}/ci/events", headers=env["james"]).json()
-    assert [(e["matched"], e["event"].get("status")) for e in seen] == [(False, "passed"), (True, "failed")]
-    [run] = c.get(f"{URL}/ci/runs", headers=env["james"]).json()
-    assert (run["state"], run["event"]["branch"], run["revision"]) == ("queued", "main", 1)
+    seen = c.get(f"{URL}/ci/events", headers=env["james"]).json()["events"]
+    assert [(e.get("matched", False), e["event"].get("status")) for e in seen] == [(False, "passed"), (True, "failed")]
+    [run] = c.get(f"{URL}/ci/runs", headers=env["james"]).json()["runs"]
+    assert (run["state"], run["event"]["branch"], run["revision"]) == ("STATE_QUEUED", "main", 1)
 
     # five a minute: more are counted on the newest run, not started
     for _ in range(6):
         c.post(url, json={"status": "failed"})
-    runs = c.get(f"{URL}/ci/runs", headers=env["james"]).json()
+    runs = c.get(f"{URL}/ci/runs", headers=env["james"]).json()["runs"]
     assert len(runs) == 5 and runs[0]["skipped"] == 2
 
     # a new secret: the old address stops working
-    again = c.post(f"{URL}/ci/secret", headers=env["james"]).json()
+    again = rekey(env, "james", "ci")
     assert c.post(url, json={"status": "failed"}).status_code == 404
     assert again["secret"] != made["secret"]
 
@@ -151,7 +181,7 @@ def test_a_webhook_at_its_secret_address_queues_a_run_when_it_matches(env):
 def test_signed_deliveries_are_checked_with_the_workflows_secret(env):
     c = env["c"]
     put(env, "james", "gh", HOOK.replace("VERIFY", "github"))
-    made = c.post(f"{URL}/gh/secret", headers=env["james"]).json()
+    made = rekey(env, "james", "gh")
     url = made["url"].split("testserver", 1)[1]
     body = json.dumps({"status": "failed", "branch": "main"}).encode()
     sig = "sha256=" + hmac.new(made["secret"].encode(), body, hashlib.sha256).hexdigest()
@@ -160,10 +190,12 @@ def test_signed_deliveries_are_checked_with_the_workflows_secret(env):
 
     # Stripe makes its endpoint's key: a person gives it, and it's kept encrypted
     put(env, "james", "stripe", HOOK.replace("VERIFY", "stripe"))
-    made = c.post(f"{URL}/stripe/secret", headers=env["james"]).json()
+    made = rekey(env, "james", "stripe")
     url = made["url"].split("testserver", 1)[1]
-    assert c.put(f"{URL}/stripe/sender-key", headers=env["scene"], json={"key": "whsec_x1y2z3w4"}).status_code == 403
-    assert c.put(f"{URL}/stripe/sender-key", headers=env["james"], json={"key": "whsec_x1y2z3w4"}).status_code == 204
+    key = f"{URL}/stripe/senderKey"
+    assert c.patch(key, headers=env["scene"], json={"senderKey": {"key": "whsec_x1y2z3w4"}}).status_code == 403
+    r = c.patch(key, headers=env["james"], json={"senderKey": {"key": "whsec_x1y2z3w4"}})
+    assert r.status_code == 200 and r.json() == {"senderKey": {"set": True}}, r.text
     assert "whsec_x1y2z3w4" not in json.dumps(rows(env, "SELECT * FROM workflows WHERE name = 'stripe'"))
     now = int(time.time())
 
@@ -181,7 +213,7 @@ def test_signed_deliveries_are_checked_with_the_workflows_secret(env):
     assert c.post(url, content=body, headers={"Stripe-Signature": f"t={old},v1={stripe('whsec_x1y2z3w4', old)}"}
                   ).status_code == 401
     # taken away: the workflow's own secret again
-    assert c.put(f"{URL}/stripe/sender-key", headers=env["james"], json={"key": None}).status_code == 204
+    assert c.patch(key, headers=env["james"], json={}).json() == {"senderKey": {}}
     assert c.post(url, content=body, headers={"Stripe-Signature": f"t={now},v1={stripe(made['secret'], now)}"}
                   ).status_code == 202
 
@@ -189,7 +221,7 @@ def test_signed_deliveries_are_checked_with_the_workflows_secret(env):
 def test_hook_intake_is_capped_and_wrong_addresses_are_limited(env):
     c = env["c"]
     put(env, "james", "ci", HOOK.replace("VERIFY", "secret-url"))
-    made = c.post(f"{URL}/ci/secret", headers=env["james"]).json()
+    made = rekey(env, "james", "ci")
     url = made["url"].split("testserver", 1)[1]
     big = b'{"x": "' + b"a" * (64 * 1024) + b'"}'
     assert c.post(url, content=big).status_code == 413
@@ -201,14 +233,14 @@ def test_hook_intake_is_capped_and_wrong_addresses_are_limited(env):
 def test_only_a_person_deletes_one(env):
     put(env, "james", "canary", CANARY)
     assert env["c"].delete(f"{URL}/canary", headers=env["scene"]).status_code == 403
-    assert env["c"].delete(f"{URL}/canary", headers=env["james"]).status_code == 204
+    assert env["c"].delete(f"{URL}/canary", headers=env["james"]).json() == {}
     assert rows(env, "SELECT * FROM workflows") == [] and rows(env, "SELECT * FROM workflow_revisions") == []
 
 
 def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
     c = env["c"]
     put(env, "james", "canary", CANARY)
-    got = c.post(f"{URL}/canary/test", headers=env["scene"], json={}).json()
+    got = c.post(f"{URL}/canary:test", headers=env["scene"], json={}).json()
     assert got["event"]["memo"] == "aws keys on mac-m4"                     # a sample: nothing's fired yet
     assert [s["would"] for s in got["steps"]] == [
         "post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7",
@@ -218,7 +250,7 @@ def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
         "names"]
     # an unsaved file, with its own event; an if that doesn't hold is skipped
     text = HOOK.replace("VERIFY", "secret-url") + '[[step]]\nif = [{ field = "event.branch", is = "main" }]\nstop = {}\n'
-    got = c.post(f"{URL}/canary/test", headers=env["james"], json={"text": text, "event": {"branch": "dev"}}).json()
+    got = c.post(f"{URL}/canary:test", headers=env["james"], json={"text": text, "event": {"branch": "dev"}}).json()
     assert [s["would"] for s in got["steps"]] == ["post in #general: CI failed on dev", "skipped: its if doesn't hold"]
     assert rows(env, "SELECT * FROM workflow_runs") == [] and rows(env, "SELECT * FROM messages WHERE body LIKE '%Decoy%'") == []
 
@@ -249,9 +281,8 @@ def test_agents_use_workflows_through_mcp(env):
 def test_an_agent_makes_only_a_workflows_first_secret(env):
     c = env["c"]
     put(env, "scene", "canary", CANARY)
-    assert c.get(f"{URL}/canary/toml", headers=env["james"]).json()["has_secret"] is False
-    first = c.post(f"{URL}/canary/secret", headers=env["scene"])
-    assert first.status_code == 200 and first.json()["secret"]
-    assert c.get(f"{URL}/canary/toml", headers=env["james"]).json()["has_secret"] is True
-    assert c.post(f"{URL}/canary/secret", headers=env["scene"]).status_code == 403    # it'd cut the sender off
-    assert c.post(f"{URL}/canary/secret", headers=env["james"]).status_code == 200
+    assert "hasSecret" not in get(env, "james", "canary")["workflow"]
+    assert rekey(env, "scene", "canary")["secret"]
+    assert get(env, "james", "canary")["workflow"]["hasSecret"] is True
+    assert c.post(f"{URL}/canary:rekey", headers=env["scene"], json={}).status_code == 403    # it'd cut the sender off
+    assert rekey(env, "james", "canary")["secret"]

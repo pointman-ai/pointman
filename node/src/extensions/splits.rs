@@ -368,7 +368,7 @@ mod tests {
     fn the_fixtures_join() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/render.join.json");
         let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let p: RenderJoinParams = jobparams::params(&job["params"]).unwrap();
+        let p: RenderJoinParams = jobparams::params(&crate::jobs::fixture_params("render.join")).unwrap();
         assert_eq!((p.render.value.as_str(), p.name.as_deref(), p.parts.len()), ("job_8800", Some("scene.blend"), 2));
         let frames: Vec<i64> =
             p.parts.iter().flat_map(|x| frames_of(x.frames.as_deref().unwrap_or_default())).collect();

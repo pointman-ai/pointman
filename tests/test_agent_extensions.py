@@ -1,15 +1,19 @@
-"""An agent's own extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]): PUT and DELETE
-…/extensions/{name}/agents/{handle} (`pm grant`, `pm revoke`), or `/agent <name> add|remove <extension>` in a thread,
-put a behaviour on its list, it on one of the workspace's MCP servers, or a claude.ai connector on its list. Owners
-and admins only; anything for a whole node is pointed at `pm add`."""
+"""An agent's own extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]):
+GrantAgentExtension and RevokeAgentExtension (`pm grant`, `pm revoke`), or `/agent <name> add|remove <extension>` in a
+thread, put a behaviour on its list, it on one of the workspace's MCP servers, or a claude.ai connector on its list.
+Owners and admins only; anything for a whole node is pointed at `pm add`."""
 
 import pytest
 
 from tests.conftest import put_in_catalogue
-from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
-from tests.test_integrations import SHEEP
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_integrations import SHEEP, listed
+from tests.test_mcp_access import linear
 from tests.test_server import make_token
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, new_thread, ok, text_of
+
+WS = "/v1/workspaces/ws_1"
+
 
 @pytest.fixture
 def catalogue(env):  # noqa: F811
@@ -23,42 +27,47 @@ def catalogue(env):  # noqa: F811
 
 
 def settings(c, who, handle):
-    a = c.get(f"/v1/workspaces/ws_1/agents/{handle}", headers=who).json()
-    return a["behaviors"], a["mcp_servers"]
+    """An agent's behaviours and MCP servers (GetAgent)."""
+    a = ok(c.get(f"{WS}/agents/{handle}", headers=who))["agent"]
+    return [b["value"] for b in a.get("behaviors", [])], a.get("mcpServers", [])
 
 
 def agents_of(c, who, ext: str) -> list[str]:
-    return next(e for e in c.get("/v1/workspaces/ws_1/extensions", headers=who).json() if e["id"] == ext)["agents"]
+    return listed(c, who)[ext]["agents"]
+
+
+def commands(c, who) -> dict:
+    return {x["name"]: x for x in ok(c.get(f"{WS}/commands", headers=who))["commands"]}     # ListCommands
 
 
 def test_in_a_thread(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    general = channel_id(c, catalogue["james"], "general")
-    root = c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", json={"title": "Scene", "text": "hi"}, headers=james).json()
-    thr = root["id"]
+    thr = new_thread(c, james, "Scene", "hi")["id"]["value"]
 
     def post(text, who=james):
-        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=who)
+        return c.post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+                      headers=who)
+
+    def said(text) -> str:
+        return text_of(ok(post(text), 201)["post"])
 
     r = post("/agent scene add terse")
     assert r.status_code == 201, r.text
-    assert r.json()["text"].startswith("🧩 **scene** has terse now")
-    assert "@scene" not in r.json()["text"]                       # a note, not a mention: nothing wakes
+    assert text_of(r.json()["post"]).startswith("🧩 **scene** has terse now")
+    assert "@scene" not in text_of(r.json()["post"])              # a note, not a mention: nothing wakes
     # an `[mcp]` extension serves every agent on its node: not one agent's to add
     assert "pm add sheep" in post("/agent scene add sheep").json()["error"]["message"]
     # one of the workspace's MCP servers: the agent goes on its agents, as Allow does
-    assert c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
-                 headers=james).status_code == 200
-    r = post("/agent scene add linear")
-    assert r.json()["text"].startswith("🧩 **scene** has the linear MCP server now"), r.text
+    linear(c, james)
+    assert said("/agent scene add linear").startswith("🧩 **scene** has the linear MCP server now")
     assert agents_of(c, james, "linear") == ["scene"]
-    assert "already has" in post("/agent scene add linear").json()["text"]
+    assert "already has" in said("/agent scene add linear")
     assert settings(c, james, "scene") == (["terse"], [])
-    assert "already has" in post("/agent scene add terse").json()["text"]
-    assert post("/agent scene remove terse").json()["text"].startswith("🧩 **scene** no longer has terse")
-    listed = post("/agent scene").json()["text"]
-    assert "behaviours: none" in listed and "MCP servers: linear" in listed
-    assert post("/agent scene remove linear").json()["text"].startswith("🧩 **scene** no longer has linear")
+    assert "already has" in said("/agent scene add terse")
+    assert said("/agent scene remove terse").startswith("🧩 **scene** no longer has terse")
+    shown = said("/agent scene")
+    assert "behaviours: none" in shown and "MCP servers: linear" in shown
+    assert said("/agent scene remove linear").startswith("🧩 **scene** no longer has linear")
     assert agents_of(c, james, "linear") == []
     # for a whole node, not one agent; unknown; bad usage; nobody's agent
     assert "pm add blender" in post("/agent scene add blender").json()["error"]["message"]
@@ -69,39 +78,40 @@ def test_in_a_thread(catalogue):
     assert post("/agent scene add terse", catalogue["scene"]).status_code == 400
     olive = make_token(catalogue["data"], "olive", "member", "human")
     assert post("/agent scene add terse", olive).status_code in (400, 403)
-    audit = [a["action"] for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]]
+    audit = [a["action"] for a in ok(c.get(f"{WS}/auditEvents", params={"limit": 200}, headers=james))["auditEvents"]]
     assert "mcp_server.add" in audit and "agent.extension" in audit
 
 
 def test_the_menu(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
-    agent = menu["agent"]
-    assert not agent["private"] and "scene" in agent["args"][0]["choices"]
+    agent = commands(c, james)["agent"]
+    assert not agent.get("private") and "scene" in agent["args"][0]["choices"]
     # an agent's own only (sheep is its node's): terse, and the workspace's default behaviours
     assert agent["args"][2]["choices"] == ["spacesheep", "terse", "walkthrough"]
-    c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
-          headers=james)
-    menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
-    assert menu["agent"]["args"][2]["choices"] == ["linear", "spacesheep", "terse", "walkthrough"]
-    assert "agent" not in {x["name"] for x in c.get("/v1/workspaces/ws_1/commands", headers=catalogue["scene"]).json()}
+    linear(c, james)
+    assert commands(c, james)["agent"]["args"][2]["choices"] == ["linear", "spacesheep", "terse", "walkthrough"]
+    assert "agent" not in commands(c, catalogue["scene"])
 
 
 def test_grants_by_route(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    entry = next(e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if e["id"] == "terse")
-    assert (entry["kind"], entry["agents"]) == ("behaviour", [])
-    kinds = {e["id"]: e["kind"] for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
-    assert kinds["sheep"] == kinds["blender"] == kinds["github"] == "extension"
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
-    assert c.put("/v1/workspaces/ws_1/extensions/terse/agents/scene", headers=james).status_code == 204
+    entry = listed(c, james)["terse"]
+    assert (entry["kind"], entry["agents"]) == ("KIND_BEHAVIOUR", [])
+    kinds = {e: x["kind"] for e, x in listed(c, james).items()}
+    assert kinds["sheep"] == kinds["blender"] == kinds["github"] == "KIND_EXTENSION"
+    after = ok(c.get(f"{WS}/events", headers=james))["next"]["value"]
+    r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "terse"}, headers=james)
+    assert r.status_code == 200 and r.json()["extension"] == {"name": "terse", "kind": "KIND_BEHAVIOUR"}, r.text
     assert agents_of(c, james, "terse") == ["scene"] and settings(c, james, "scene") == (["terse"], [])
-    assert c.delete("/v1/workspaces/ws_1/extensions/terse/agents/@scene", headers=james).status_code == 204
+    r = c.post(f"{WS}/agents/@scene/extensions:revoke", json={"name": "terse"}, headers=james)
+    assert r.status_code == 200, r.text
     assert agents_of(c, james, "terse") == [] and settings(c, james, "scene") == ([], [])
-    got = [e["extension"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": cursor},
-                                         headers=james).json()["items"] if e["type"] == "extension.updated"]
-    assert got == [{"id": "terse", "change": "granted", "by": None}, {"id": "terse", "change": "revoked", "by": None}]
+    got = [e["extensionUpdated"] for e in ok(c.get(f"{WS}/events", params={"after": after}, headers=james)).get(
+        "events", []) if "extensionUpdated" in e]
+    assert got == [{"extension": {"value": "terse"}, "change": "CHANGE_GRANTED"},
+                   {"extension": {"value": "terse"}, "change": "CHANGE_REVOKED"}]
     # an `[mcp]` extension serves every agent on its node; an agent can't grant itself anything
-    r = c.put("/v1/workspaces/ws_1/extensions/sheep/agents/scene", headers=james)
+    r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "sheep"}, headers=james)
     assert r.status_code == 400 and "pm add sheep" in r.text
-    assert c.put("/v1/workspaces/ws_1/extensions/terse/agents/scene", headers=catalogue["scene"]).status_code == 403
+    assert c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "terse"},
+                  headers=catalogue["scene"]).status_code == 403

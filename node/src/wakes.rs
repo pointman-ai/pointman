@@ -60,7 +60,7 @@ use crate::sessions::{self, Sessions, State};
 use crate::stream::Stream;
 use crate::types::pointman::node::v1::SocketSessionStartAnswer;
 use crate::types::pointman::v1::{
-    __buffa::oneof::job_params, agent, agent_wake_params, AgentPromptParams, AgentPromptResult, AgentStopParams,
+    agent, agent_wake_params, AgentPromptParams, AgentPromptResult, AgentStopParams,
     AgentStopResult, AgentWakeParams, AgentWakeResult, RunId,
 };
 
@@ -436,7 +436,7 @@ pub fn valid_model(s: &str) -> bool {
 /// message, then checked field by field.
 #[cfg(test)]
 pub fn parse_wake(p: &Value) -> Result<Wake, String> {
-    wake_of(jobparams::params(p)?)
+    wake_of(jobparams::v1(p)?)
 }
 
 /// A run's number, as core gives it.
@@ -519,7 +519,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
 /// What core's live route answers (an `agent.wake`'s params, docs/dev/call.md "Live sessions"; VOICE-6), as a wake:
 /// given no first message, never resident.
 fn parse_live(answer: &Value) -> Result<Wake, String> {
-    let mut p: AgentWakeParams = jobparams::params(answer)?;
+    let mut p: AgentWakeParams = jobparams::v1(answer)?;
     p.prompt = "a voice call".into(); // a wake's must have one; a live session's is none
     let mut wake = wake_of(p)?;
     wake.prompt = String::new();
@@ -1683,11 +1683,7 @@ impl Waker {
             Ok(Job::Wake(p)) => run_number(p.run_id.as_option()),
             Ok(Job::Prompt(p)) => run_number(p.run_id.as_option()),
             Ok(Job::Stop(_)) => None,
-            Err(_) => match jobparams::params_pb(&cmd.kind, &cmd.params).ok().and_then(|p| p.kind) {
-                Some(job_params::Kind::AgentWake(p)) => run_number(p.run_id.as_option()),
-                Some(job_params::Kind::AgentPrompt(p)) => run_number(p.run_id.as_option()),
-                _ => None,
-            },
+            Err(_) => run_number(jobparams::params::<RunId>(&cmd.params["runId"]).ok().as_ref()),
         };
         let handle = match &job {
             Ok(Job::Wake(p)) => p.handle.clone(),
@@ -3556,7 +3552,7 @@ mod tests {
         let cmd = |kind: &str| Command {
             id: 7,
             kind: kind.into(),
-            params: job(kind)["params"].clone(),
+            params: crate::jobs::fixture_params(kind),
             machine: None,
             created_at: None,
             created_by: None,
@@ -3579,11 +3575,12 @@ mod tests {
         let out = waker.perform(&Command { machine: Some("laptop".into()), ..cmd("agent.stop") }).await;
         assert_eq!(out.message, "this command is for machine laptop; this node is on studio");
         let out = waker.perform(&Command { params: json!({"handle": 7}), ..cmd("agent.stop") }).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", "agent.stop's params: handle: 7 isn't text"));
-        let mut bad = job("agent.wake")["params"].clone();
-        bad["mcp"] = json!("none");
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("agent.stop's params: AgentStopParams: "), "{}", out.message);
+        let mut bad = crate::jobs::fixture_params("agent.wake");
+        bad["mcp"] = json!("TOOLS_NONE");
         let out = waker.perform(&Command { params: bad, ..cmd("agent.wake") }).await;
-        assert_eq!(out.message, "agent.wake's params: mcp: \"none\" isn't one of board, all");
+        assert!(out.message.starts_with("agent.wake's params: AgentWakeParams: "), "{}", out.message);
         std::fs::remove_dir_all(&d).ok();
     }
 

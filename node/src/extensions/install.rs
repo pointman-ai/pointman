@@ -216,20 +216,16 @@ mod tests {
 
     use super::*;
 
-    fn job_fixture(kind: &str) -> Value {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    }
-
     #[test]
     fn the_fixtures_jobs() {
-        let install = manage_params("extension.install", &job_fixture("extension.install")["params"]).unwrap();
+        let install = manage_params("extension.install", &crate::jobs::fixture_params("extension.install")).unwrap();
         assert_eq!(install, ("elevenlabs".to_string(), Some(String::new())), "\"\": the newest");
-        let remove = manage_params("extension.remove", &job_fixture("extension.remove")["params"]).unwrap();
+        let remove = manage_params("extension.remove", &crate::jobs::fixture_params("extension.remove")).unwrap();
         assert_eq!(remove, ("elevenlabs".to_string(), None));
         // no want: the range it kept to before
-        assert_eq!(manage_params("extension.install", &json!({"id": "rota", "want": null})).unwrap().1, None);
+        let rota = crate::jobs::wire("extension.install", &json!({"id": "rota", "want": null}));
+        assert_eq!(manage_params("extension.install", &rota).unwrap().1, None);
         let e = manage_params("extension.install", &json!({"id": ["rota"]})).unwrap_err();
-        assert_eq!(e, r#"id: ["rota"] isn't text"#);
+        assert!(e.starts_with("ExtensionInstallParams: "), "{e}");
     }
 }

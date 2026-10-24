@@ -22,6 +22,7 @@ from messageboard.server import db, github_app
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
+NEXT = "/v1/workspaces/ws_1"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                         serialization.NoEncryption()).decode()
@@ -119,10 +120,11 @@ def state_of(url: str) -> str:
 
 def test_the_owner_makes_the_app_once_from_a_one_time_link(env, fake):  # noqa: F811
     c, james = env["client"], app_token(env["data"], "james", "iPhone")
-    assert c.get("/v1/github", headers=james).json()["app"] is None
-    r = c.post("/v1/workspaces/ws_1/github/app", json={"org": "pointman-ai"}, headers=james)
-    assert r.status_code == 202, r.text
-    assert r.json()["sent_to"] == "@james"
+    assert "app" not in c.get("/v1/github", headers=james).json()["github"]                        # GetGithub
+    r = c.post(f"{NEXT}/github/apps:offer", json={"org": "pointman-ai"}, headers=james)             # OfferGithubApp
+    assert r.status_code == 200, r.text
+    handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
+    assert handles[r.json()["sentTo"]["value"]] == "james"
 
     # only the owner gets the link, in a DM from GitHub
     text = latest_dm_text(env["data"])
@@ -143,22 +145,22 @@ def test_the_owner_makes_the_app_once_from_a_one_time_link(env, fake):  # noqa: 
     path = env["data"] / "github-app.json"
     assert os.stat(path).st_mode & 0o777 == 0o600
     assert json.loads(path.read_text())["pem"] == PEM
-    status = c.get("/v1/github", headers=james).json()
+    status = c.get("/v1/github", headers=james).json()["github"]
     assert status["app"] == {"slug": "message-board", "owner": "pointman-ai", "url": "https://github.com/apps/message-board"}
     assert status["connected"] is True
 
     # each link works once, and there's only ever one App
     again = c.get("/v1/github/app/created", params={"code": "c0de", "state": state_of(action)})
     assert again.status_code == 400
-    assert c.post("/v1/workspaces/ws_1/github/app", headers=james).status_code == 409
+    assert c.post(f"{NEXT}/github/apps:offer", json={}, headers=james).status_code == 409
 
 
 def test_the_owner_gets_one_link_at_a_time(env, fake):  # noqa: F811
     c, james = env["client"], app_token(env["data"], "james", "iPhone")
-    assert c.post("/v1/workspaces/ws_1/github/app", json={"org": "pointman-ai"}, headers=james).status_code == 202
-    r = c.post("/v1/workspaces/ws_1/github/app", json={"org": "pointman-ai"}, headers=james)
+    assert c.post(f"{NEXT}/github/apps:offer", json={"org": "pointman-ai"}, headers=james).status_code == 200
+    r = c.post(f"{NEXT}/github/apps:offer", json={"org": "pointman-ai"}, headers=james)
     assert r.status_code == 409 and "already" in r.json()["error"]["message"]
-    assert c.post("/v1/workspaces/ws_1/github/app", headers=james).status_code == 429     # and asking is limited
+    assert c.post(f"{NEXT}/github/apps:offer", json={}, headers=james).status_code == 429     # and asking is limited
     conn = db.connect(env["data"] / "board.db")
     try:
         with pytest.raises(github_app.GitHubError, match="organisation"):
@@ -190,47 +192,54 @@ def connect(made) -> None:
 def test_signing_in_to_github_is_installing_the_app(env, fake):  # noqa: F811
     """GitHub as an extension (MB-237): its sign-in is the workspace's App install, from the one route."""
     c, james = env["client"], app_token(env["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/extensions/github/sign-in", json={}, headers=james)
+    sign_in = {"extension": {"value": "github"}}                                                     # CreateSignIn
+    r = c.post(f"{NEXT}/signIns", json=sign_in, headers=james)
     assert r.status_code == 503 and "no GitHub App" in r.text
     github_app.save(CONVERSION)
-    r = c.post("/v1/workspaces/ws_1/extensions/github/sign-in", json={}, headers=james)
+    r = c.post(f"{NEXT}/signIns", json=sign_in, headers=james)
     assert r.status_code == 201, r.text
-    got = r.json()
-    assert got["state"] == "open" and got["id"] is None and got["job"] is None
+    got = r.json()["signIn"]
+    assert got["state"] == "STATE_OPEN" and "id" not in got and "job" not in got
     assert got["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
 
-    def github() -> dict:
-        return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "github")
+    def github() -> dict:                                                                            # ListExtensions
+        return next(e for e in c.get(f"{NEXT}/extensions", headers=james).json()["extensions"]
+                    if e["id"] == {"value": "github"})
 
-    assert github()["sign_in"] == {"per": "workspace", "signed_in": False, "machines": []}
-    assert github()["state"] == "needs_sign_in"
+    assert github()["signIn"] == {"per": "PER_WORKSPACE"}               # not signed in, on no machines
+    assert github()["state"] == "STATE_NEEDS_SIGN_IN"
     r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 77, "setup_action": "install",
                                               "state": state_of(got["url"])})
     assert r.status_code == 200, r.text
-    assert github()["sign_in"]["signed_in"] and github()["state"] == "ready"
-    assert github()["detail"]["installations"][0]["account"]
+    assert github()["signIn"]["signedIn"] and github()["state"] == "STATE_READY"
+    assert github()["github"]["installations"][0]["account"]
 
 
 def test_installing_connects_only_what_the_person_can_see(made):
     c, fake = made["client"], made["fake"]
-    links = c.post("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json()
-    assert "client_id=Iv1.abc" in links["connect_url"]
+    r = c.post(f"{NEXT}/github/installations:connect", headers=made["james"])        # ConnectGithubInstallations
+    assert r.status_code == 200, r.text
+    links = r.json()["links"]
+    assert "client_id=Iv1.abc" in links["connectUrl"]
 
     # someone else's installation id: their own GitHub token doesn't list it, so nothing is linked
-    r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 999, "state": state_of(links["url"])})
+    r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 999,
+                                              "state": state_of(links["installUrl"])})
     assert r.status_code == 403
     assert fake.revoked == ["user-token"]          # the person's token is revoked either way
-    assert c.get("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json() == []
+    assert "installations" not in c.get(f"{NEXT}/github/installations", headers=made["james"]).json()
 
     connect(made)
-    got = c.get("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json()
-    assert [(i["id"], i["account"], i["repos"]) for i in got] == [("ghi_77", "pointman-ai", "selected")]
+    got = c.get(f"{NEXT}/github/installations", headers=made["james"]).json()["installations"]  # ListGithubInstallations
+    assert [(i["id"], i["account"], i["repos"]) for i in got] == [
+        ({"value": "ghi_77"}, "pointman-ai", "REPOS_SELECTED")]
     assert fake.revoked == ["user-token", "user-token"]
 
     # a plain sign-in (connect_url) links what the person can see; a used state never works again
-    r = c.get("/v1/github/installed", params={"code": "good-code", "state": state_of(links["connect_url"])})
+    r = c.get("/v1/github/installed", params={"code": "good-code", "state": state_of(links["connectUrl"])})
     assert r.status_code == 200 and "pointman-ai" in r.text
-    assert c.get("/v1/github/installed", params={"code": "good-code", "state": state_of(links["url"])}).status_code == 400
+    assert c.get("/v1/github/installed", params={"code": "good-code",
+                                                 "state": state_of(links["installUrl"])}).status_code == 400
     # GitHub's own page, with no state from the board: says where to connect it
     assert c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 77}).status_code == 400
 
@@ -246,17 +255,17 @@ def signed(c, event, payload, secret=HOOK_SECRET, delivery=None):
 def test_deliveries_post_only_where_their_installation_was_connected(made):
     c, env = made["client"], made["env"]
     ch = channel_id(c, env["james"], "general")
-    follow = {"repo": "pointman-ai/message-board", "channel": f"ch_{ch}"}
+    follow = {"repo": "pointman-ai/message-board", "channel": {"value": f"ch_{ch}"}}
 
     # before it's installed for this workspace, a channel can't follow the org's repos
-    r = c.post("/v1/workspaces/ws_1/github/follows", json=follow, headers=made["james"])
-    assert r.status_code == 400 and "install it first" in r.json()["error"]["message"]
+    r = c.post(f"{NEXT}/github/follows", json={"follow": follow}, headers=made["james"])          # CreateGithubFollow
+    assert r.status_code == 400 and "install it first" in r.json()["error"]["message"], r.text
 
     connect(made)
-    r = c.post("/v1/workspaces/ws_1/github/follows", json={"repo": "pointman-ai/other", "channel": f"ch_{ch}"},
+    r = c.post(f"{NEXT}/github/follows", json={"follow": {**follow, "repo": "pointman-ai/other"}},
                headers=made["james"])
-    assert r.status_code == 400 and "add it on GitHub" in r.json()["error"]["message"]
-    assert c.post("/v1/workspaces/ws_1/github/follows", json=follow, headers=made["james"]).status_code == 201
+    assert r.status_code == 400 and "add it on GitHub" in r.json()["error"]["message"], r.text
+    assert c.post(f"{NEXT}/github/follows", json={"follow": follow}, headers=made["james"]).status_code == 201
 
     opened = {"action": "opened", "pull_request": PR}
     assert signed(c, "pull_request", {**opened, "installation": {"id": 77}}).json() == {"ok": True, "posted": 1}
@@ -271,54 +280,57 @@ def test_deliveries_post_only_where_their_installation_was_connected(made):
     assert signed(c, "pull_request", {**opened, "installation": {"id": 77}}).json()["posted"] == 0
     signed(c, "installation", {"action": "unsuspend", "installation": {"id": 77}})
     signed(c, "installation", {"action": "deleted", "installation": {"id": 77}})
-    assert c.get("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json() == []
+    assert "installations" not in c.get(f"{NEXT}/github/installations", headers=made["james"]).json()
     assert signed(c, "pull_request", {**opened, "installation": {"id": 77}}).json()["posted"] == 0
 
 
 def test_repos_and_live_link_state(made):
     c, fake = made["client"], made["fake"]
     connect(made)
-    repos = c.get("/v1/workspaces/ws_1/github/repos", headers=made["james"]).json()
-    assert repos == [{"repo": "pointman-ai/message-board", "private": True, "account": "pointman-ai", "followed_in": []}]
+    repos = c.get(f"{NEXT}/github/repos", headers=made["james"]).json()["repos"]                  # ListGithubRepos
+    assert repos == [{"repo": "pointman-ai/message-board", "private": True, "account": "pointman-ai"}]  # followed nowhere
+
+    def link(url: str) -> dict:                                                                      # GetGithubLink
+        r = c.get(f"{NEXT}/github/link", params={"url": url}, headers=made["james"])
+        assert r.status_code == 200, r.text
+        return r.json()["link"]
 
     url = "https://github.com/pointman-ai/message-board/pull/42/files"
-    got = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
-    assert got == {"repo": "pointman-ai/message-board", "kind": "pull", "state": "open", "title": "Install the App",
-                   "number": 42, "checks": "failing", "sha": None, "additions": 120, "deletions": 30,
-                   "changed_files": 4, "show": ["state", "number", "checks", "lines"]}
+    got = link(url)
+    assert got == {"repo": "pointman-ai/message-board", "kind": "KIND_PULL", "state": "STATE_OPEN",      # no sha
+                   "title": "Install the App", "number": 42, "checks": "CHECKS_FAILING", "additions": 120,
+                   "deletions": 30, "changedFiles": 4,
+                   "show": ["PART_STATE", "PART_NUMBER", "PART_CHECKS", "PART_LINES"]}
     asked = len(fake.calls)
     fake.checks = [{"status": "completed", "conclusion": "success"}]
-    again = c.get("/v1/workspaces/ws_1/github/link", params={"url": url + "#discussion"}, headers=made["james"]).json()
-    assert again["checks"] == "failing" and len(fake.calls) == asked        # kept for a minute
+    again = link(url + "#discussion")
+    assert again["checks"] == "CHECKS_FAILING" and len(fake.calls) == asked        # kept for a minute
     # after the minute the kept answer comes at once, and GitHub is asked again behind it (optimisation
     # sprint, thread 6216: every pill waited 0.8-2 s for GitHub as its minute ran out)
     for k, (fetched, out) in list(github_app._links.items()):
         github_app._links[k] = (fetched - github_app.LINK_SECONDS - 1, out)
-    stale = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
-    assert stale["checks"] == "failing"                                     # the kept one, at once
+    stale = link(url)
+    assert stale["checks"] == "CHECKS_FAILING"                              # the kept one, at once
     import time as _time
     deadline = _time.time() + 5
     while _time.time() < deadline and not any(o["checks"] == "passing" for _, o in github_app._links.values()):
         _time.sleep(0.05)
-    fresh = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
-    assert fresh["checks"] == "passing"                                     # the refreshed one, next time
+    fresh = link(url)
+    assert fresh["checks"] == "CHECKS_PASSING"                              # the refreshed one, next time
 
     # a merged PR keeps its CI; a commit shows its short hash, CI and lines, in the toml's order
-    merged = c.get("/v1/workspaces/ws_1/github/link", params={"url": url.replace("/42/files", "/43")},
-                   headers=made["james"]).json()
-    assert (merged["state"], merged["checks"], merged["additions"]) == ("merged", "passing", 5)
-    commit = c.get("/v1/workspaces/ws_1/github/link", headers=made["james"],
-                   params={"url": "https://github.com/pointman-ai/message-board/commit/abc1234"}).json()
+    merged = link(url.replace("/42/files", "/43"))
+    assert (merged["state"], merged["checks"], merged["additions"]) == ("STATE_MERGED", "CHECKS_PASSING", 5)
+    commit = link("https://github.com/pointman-ai/message-board/commit/abc1234")
     assert (commit["kind"], commit["sha"], commit["title"], commit["additions"], commit["deletions"]) == (
-        "commit", "abc1234", "Pills", 7, 2)
-    assert commit["show"] == ["sha", "checks", "lines"] and commit["changed_files"] == 2
+        "KIND_COMMIT", "abc1234", "Pills", 7, 2)
+    assert commit["show"] == ["PART_SHA", "PART_CHECKS", "PART_LINES"] and commit["changedFiles"] == 2
 
-    # a repo whose owner the workspace never installed it on, and links that aren't GitHub's
-    r = c.get("/v1/workspaces/ws_1/github/link", params={"url": "https://github.com/torvalds/linux/pull/1"},
-              headers=made["james"])
+    # a repo whose owner the workspace never installed it on, and links that aren't GitHub's (its url's own rule)
+    r = c.get(f"{NEXT}/github/link", params={"url": "https://github.com/torvalds/linux/pull/1"}, headers=made["james"])
     assert r.status_code == 404
-    r = c.get("/v1/workspaces/ws_1/github/link", params={"url": "https://evil.example/a/b/pull/1"}, headers=made["james"])
-    assert r.status_code == 400
+    r = c.get(f"{NEXT}/github/link", params={"url": "https://evil.example/a/b/pull/1"}, headers=made["james"])
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "url", r.text
 
 
 def test_guests_cant_connect_and_only_owners_disconnect(made):
@@ -331,10 +343,10 @@ def test_guests_cant_connect_and_only_owners_disconnect(made):
     finally:
         conn.close()
     guest = app_token(made["env"]["data"], "scene", "Scene's app")
-    assert c.post("/v1/workspaces/ws_1/github/installations", headers=guest).status_code == 403
-    assert c.delete("/v1/workspaces/ws_1/github/installations/ghi_77", headers=guest).status_code == 403
-    assert c.delete("/v1/workspaces/ws_1/github/installations/ghi_77", headers=made["james"]).status_code == 204
-    assert c.get("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json() == []
+    assert c.post(f"{NEXT}/github/installations:connect", headers=guest).status_code == 403
+    assert c.delete(f"{NEXT}/github/installations/ghi_77", headers=guest).status_code == 403  # DeleteGithubInstallation
+    assert c.delete(f"{NEXT}/github/installations/ghi_77", headers=made["james"]).status_code == 200
+    assert "installations" not in c.get(f"{NEXT}/github/installations", headers=made["james"]).json()
 
 
 def test_the_app_from_the_environment_wins(env, monkeypatch, tmp_path):  # noqa: F811
@@ -404,12 +416,13 @@ show = ["number", "lines", "state"]
     v1 = next(r.app for r in made["env"]["app"].routes if getattr(r, "path", "") == "/v1")
     v1.state.ctx.registry = made["env"]["app"].state.ctx.registry
     url = "https://github.com/pointman-ai/message-board/pull/42"
-    assert c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()["show"] == [
-        "number", "lines", "state"]
+    assert c.get(f"{NEXT}/github/link", params={"url": url}, headers=made["james"]).json()["link"]["show"] == [
+        "PART_NUMBER", "PART_LINES", "PART_STATE"]                                                   # GetGithubLink
     # a kind the toml leaves out: today's parts
     commit = "https://github.com/pointman-ai/message-board/commit/abc1234"
-    assert c.get("/v1/workspaces/ws_1/github/link", params={"url": commit}, headers=made["james"]).json()["show"] == [
-        "sha", "checks", "lines"]
-    gh = next(i for i in c.get("/v1/workspaces/ws_1/integrations", headers=made["james"]).json() if i["id"] == "github")
-    assert gh["detail"]["links"] == [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}",
-                                      "show": ["number", "lines", "state"]}]
+    assert c.get(f"{NEXT}/github/link", params={"url": commit}, headers=made["james"]).json()["link"]["show"] == [
+        "PART_SHA", "PART_CHECKS", "PART_LINES"]
+    gh = next(e for e in c.get(f"{NEXT}/extensions", headers=made["james"]).json()["extensions"]   # ListExtensions
+              if e["id"] == {"value": "github"})
+    assert gh["links"] == [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}",
+                            "show": ["PART_NUMBER", "PART_LINES", "PART_STATE"]}]

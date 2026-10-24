@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from google.protobuf import json_format
 
 from messageboard.typed.panes import Layout, windows_dict
+from tests import stream_wire
 from tests.test_board import call
 from tests.test_terminals import (APP, NODE, TERMS, core, next_of, pair_from, rows, sealed_key, shell,  # noqa: F401
                                   stream, terminal)  # (core: a fixture)
@@ -107,7 +108,8 @@ def test_the_node_says_who_may_drive_and_core_routes_by_it(core):
     with stream(core["c"], core["mac"], DRIVER_NODE) as node, stream(core["c"], core["james"], APP) as app:
         tid, _ = open_shell(core, node)
         # James takes it back (a sealed control the node obeys); the node says so, and his apps hear it
-        node.send_json({"t": "term_ctl", "id": tid, "op": "driver", "handle": "scene", "until": 5})   # no mode: dropped
+        node.send_text(stream_wire.text_with({"t": "term_ctl", "id": tid, "op": "driver", "handle": "scene", "until": 5,
+                                              "mode": "type"}, "termCtl.driver.mode", None))      # no mode: dropped
         node.send_json({"t": "term_ctl", "id": tid, "op": "driver", "handle": None})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "driver", "handle": None, "until": None,
                                             "mode": None}

@@ -28,8 +28,8 @@ use crate::types;
 pub const SHARED: [&str; 8] =
     ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "workflows"];
 
-/// Where core serves the routes from the .proto files until the switch (TYPES-12).
-pub const BASE: &str = "/next";
+/// Where core serves the routes from the .proto files: at their own paths since the switch (TYPES-12), /next before.
+pub const BASE: &str = "";
 
 /// Every service's doors, derived once.
 pub fn services() -> &'static [Service] {
@@ -72,7 +72,7 @@ pub fn groups() -> Vec<Group> {
 /// Routes an approval card never carries (core's approvals.NEVER, under /v1): a token, a pairing, a device's key, an
 /// approval itself. What only people may call there is made in an app alone, never from a machine (James, thread 7431
 /// [13870]), so it has no command here; core's table marks its group `app`, and cli_mirror.rs holds the two equal.
-const NEVER: [&str; 10] = [
+const NEVER: [&str; 11] = [
     "/v1/node",
     "/v1/auth",
     "/v1/admin",
@@ -81,6 +81,7 @@ const NEVER: [&str; 10] = [
     "/v1/me/devices",
     "/v1/me/tokens",
     "/v1/me/nodes",
+    "/v1/me/machines",
     "/v1/workspaces/*/tokens",
     "/v1/workspaces/*/approvals",
 ];
@@ -197,6 +198,80 @@ pub fn run(d: &Door, m: &ArgMatches) -> Result<()> {
         println!("{}", super::printer::readable(&d.output, &out)?);
     }
     Ok(())
+}
+
+/// One method's call from the CLI's own commands (TYPES-12: every call core answers is a typed one), by its full name
+/// (`HealthService.CheckHealth`): `req` in protobuf's standard JSON, checked against its message; the workspace is
+/// the caller's when the request has one and doesn't say. The answer is read as the method's response message.
+pub fn call(core: &Core, method: &str, req: Value) -> Result<Value> {
+    let (status, out) = send(core, method, req)?;
+    if status >= 400 {
+        bail!("server: {}", out["message"].as_str().unwrap_or("no reason given"));
+    }
+    Ok(out)
+}
+
+/// [`call`] with core's status, for a caller that reads what an error holds (a file's `problems`, a conflict's
+/// `current`): the answer read as the method's response, else core's error as /v1 gives it (`{"code", "message",
+/// …}`).
+pub fn send(core: &Core, method: &str, mut req: Value) -> Result<(u16, Value)> {
+    let d = door_of(method)?;
+    let pool = types::pool();
+    if in_workspace(d)? && req.get("workspace").is_none() {
+        req["workspace"] = json!({"value": api::workspace(core)?});
+    }
+    let idx = pool.message_index(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
+    DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
+        .with_context(|| format!("{method}: not a {}: {req}", d.input))?;
+    // the fields the request has, as route() reads them from it (a page's, its query)
+    let given: Vec<(&Field, Vec<String>)> = d
+        .fields
+        .iter()
+        .map(|f| {
+            let has = leaf(pool, &d.input, &f.at).is_ok_and(|(names, _)| {
+                let mut v = &req;
+                names.iter().all(|n| {
+                    v = &v[n.as_str()];
+                    !v.is_null()
+                })
+            });
+            (f, if has { vec![String::new()] } else { vec![] })
+        })
+        .collect();
+    let (path, query) = route(d, &req, &given)?;
+    let body = (d.place == "body").then_some(&req);
+    let (status, out) = core.request(&d.http, &format!("{path}{query}"), body, &[])?;
+    if status >= 400 {
+        return Ok((status, out));
+    }
+    Ok((status, answer(d, &out)?))
+}
+
+/// A method's door by its full name (`PostService.CreatePost`).
+pub fn door_of(method: &str) -> Result<&'static Door> {
+    let (service, name) = method.split_once('.').with_context(|| format!("{method}: Service.Method"))?;
+    services()
+        .iter()
+        .filter(|s| s.service == service)
+        .flat_map(|s| &s.methods)
+        .find(|d| d.method == name)
+        .with_context(|| format!("no {method} in the API's descriptors"))
+}
+
+/// A list method's `list` across all its pages, as [`call`] gets each: its `page.next` asked for as `page.after`
+/// until there's none. A call on a card asks for `"page": {"limit": 200}`, the most a page holds, so one call
+/// is all it takes.
+pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Vec<Value>> {
+    let mut out = vec![];
+    loop {
+        let got = call(core, method, req.clone())?;
+        out.extend(got[list].as_array().cloned().unwrap_or_default());
+        match got["page"]["next"].as_str() {
+            Some(next) if req["page"]["after"] == next => bail!("{method}: core gave page {next} twice"),
+            Some(next) => req["page"]["after"] = json!(next),
+            None => return Ok(out),
+        }
+    }
 }
 
 /// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
@@ -456,13 +531,14 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
     Ok((path, api::query(&pairs)))
 }
 
-/// A value as one word: text, a number, true or false, or an id (`{"value": "post_1"}`) as its text.
+/// A value as one word: text, a number, true or false, an id (`{"value": "post_1"}`) as its text, or a ref as the one
+/// it was given as (`{"key": "MB"}`, `{"id": {"value": "project_5"}}`), which core reads back by its pattern.
 fn plain(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
-        Value::Object(o) if o.len() == 1 => o.get("value").and_then(plain),
+        Value::Object(o) if o.len() == 1 => o.values().next().and_then(plain),
         _ => None,
     }
 }
@@ -515,7 +591,7 @@ mod tests {
                    "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
                    "replyTo": {"value": "post_19443"}, "task": {"ref": "TYPES-4"}})
         );
-        assert_eq!(route(d, &req, &a).unwrap(), ("/next/v1/workspaces/ws_1/posts".into(), String::new()));
+        assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts".into(), String::new()));
         // a task by its id, or its number
         for t in ["task_412", "412"] {
             let req = request(d, Some("ws_1"), &args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &[t])]))
@@ -553,20 +629,29 @@ mod tests {
         );
         assert_eq!(
             route(d, &req, &a).unwrap(),
-            ("/next/v1/workspaces/ws_1/posts".into(), "?thread=thr_868&after=c2&limit=20".into())
+            ("/v1/workspaces/ws_1/posts".into(), "?thread=thr_868&after=c2&limit=20".into())
         );
         for (cli, method) in [("pointman posts get", "GET"), ("pointman posts delete", "DELETE")] {
             let d = door(cli);
             assert_eq!(d.http, method);
             let a = args(d, &[("post", &["19443"])]);
             let req = request(d, Some("ws_1"), &a).unwrap();
-            assert_eq!(
-                route(d, &req, &a).unwrap(),
-                ("/next/v1/workspaces/ws_1/posts/post_19443".into(), String::new())
-            );
+            assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts/post_19443".into(), String::new()));
         }
         let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");
+        // a ref in the path: as it was given, its key, name or ref, or its id
+        for (cli, field, given, path) in [
+            ("pointman project-files get", "project", "MB", "/v1/workspaces/ws_1/projects/MB/file"),
+            ("pointman project-files get", "project", "project_5", "/v1/workspaces/ws_1/projects/project_5/file"),
+            ("pointman workflows get", "workflow", "canary", "/v1/workspaces/ws_1/workflows/canary"),
+            ("pointman tasks get", "task", "MB-12", "/v1/workspaces/ws_1/tasks/MB-12"),
+        ] {
+            let d = door(cli);
+            let a = args(d, &[(field, &[given])]);
+            let req = request(d, Some("ws_1"), &a).unwrap();
+            assert_eq!(route(d, &req, &a).unwrap(), (path.into(), String::new()), "{cli} {given}");
+        }
     }
 
     #[test]
@@ -575,9 +660,9 @@ mod tests {
             let path = format!("{BASE}{}", d.path.as_deref().unwrap()).replace("{workspace}", "{ws}");
             assert!(routed(&d.http, &path), "{} {path}", d.http);
         }
-        assert!(routed("GET", "/next/v1/workspaces/ws_1/posts/post_19443"));
-        assert!(!routed("PUT", "/next/v1/workspaces/ws_1/posts/post_19443"));
-        assert!(!routed("GET", "/next/v1/workspaces/ws_1/nothing"));
+        assert!(routed("GET", "/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("PUT", "/v1/workspaces/ws_1/posts/post_19443"));
+        assert!(!routed("GET", "/v1/workspaces/ws_1/nothing"));
     }
 
     /// What only an app can do has no command: a pairing, a device's key, an approval.

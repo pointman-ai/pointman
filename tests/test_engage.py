@@ -37,18 +37,34 @@ def nav(env, key=""):
             if r["query_key"] == key}
 
 
-def visit(env, clock, subject, dwell, source="list", query=None, read_to_end=False, post=None, who="james"):
+def start(env, subject, source, query=None, who="james"):
+    """CreateEngagement: a thread by its id, a task by its ref; the source as its enum."""
     c, h = env["client"], env[who] if isinstance(who, str) else who
-    body = {"subject": subject, "source": source} | ({"query": query} if query else {})
-    r = c.post(f"{V1}/engagements", json=body, headers=h)
+    on = {"thread": {"value": subject}} if subject.startswith("thr_") else {"task": {"ref": subject}}
+    body = on | {"source": f"SOURCE_{source.upper()}"} | ({"query": query} if query else {})
+    return c.post(f"{V1}/engagements", json=body, headers=h)
+
+
+def close(env, eid, dwell, read_to_end=False, who="james"):
+    c, h = env["client"], env[who] if isinstance(who, str) else who
+    return c.post(f"{V1}/engagements/{eid}:close", json={"dwell": f"{dwell}s", "readToEnd": read_to_end}, headers=h)
+
+
+def done(env, t, who="james"):
+    """Swiped Done in Needs you (ClearNeedsYou) on the thread's first post."""
+    return env["client"].post(f"{V1}/needsYou:clear", json={"post": {"value": f"post_{t}"}}, headers=env[who])
+
+
+def visit(env, clock, subject, dwell, source="list", query=None, read_to_end=False, post=None, who="james"):
+    r = start(env, subject, source, query, who)
     assert r.status_code == 201, r.text
-    eid = r.json()["id"]
+    eid = r.json()["engagement"]["id"]["value"]
     assert eid.startswith("eng_")
     if post:
         post()
     clock["now"] += dwell
-    assert c.post(f"{V1}/engagements/{eid}/close", json={"dwell": dwell, "read_to_end": read_to_end},
-                  headers=h).status_code == 204
+    r = close(env, eid, dwell, read_to_end, who)
+    assert r.status_code == 200 and r.json() == {}, r.text
     return eid
 
 
@@ -73,7 +89,7 @@ def test_good_and_bad_visits_count_on_close(env, clock):
 def test_a_quick_look_at_a_read_thread_from_a_list_isnt_bad(env, clock):
     c, james = env["client"], env["james"]
     t = thread(env)["id"]
-    assert c.post(f"{V1}/threads/thr_{t}/read", headers=james).status_code == 204
+    assert c.patch(f"{V1}/threads/thr_{t}/readState", json={}, headers=james).status_code == 200
     visit(env, clock, f"thr_{t}", 1)                           # checking the latest: nothing
     visit(env, clock, f"thr_{t}", 1, source="link")
     assert nav(env) == {}
@@ -131,33 +147,33 @@ def test_counts_decay_with_the_nav_half_life(env, clock):
 
 
 def test_closing_twice_counts_once_and_dwell_is_capped_at_the_time_open(env, clock):
-    c, james = env["client"], env["james"]
     t = thread(env)["id"]
-    eid = c.post(f"{V1}/engagements", json={"subject": f"thr_{t}", "source": "push"}, headers=james).json()["id"]
+    eid = start(env, f"thr_{t}", "push").json()["engagement"]["id"]["value"]
     clock["now"] += 3
     for _ in range(2):
-        assert c.post(f"{V1}/engagements/{eid}/close", json={"dwell": 600}, headers=james).status_code == 204
+        assert close(env, eid, 600).status_code == 200
     assert rows(env, "engagement")[0]["dwell"] == 3
     assert nav(env)[("thread", t)] == (0.0, 1.0)
     # someone else's visit, or none: not found
-    assert c.post(f"{V1}/engagements/{eid}/close", json={"dwell": 1}, headers=env["scene"]).status_code in (403, 404)
-    assert c.post(f"{V1}/engagements/eng_999/close", json={"dwell": 1}, headers=james).status_code == 404
+    assert close(env, eid, 1, who="scene").status_code in (403, 404)
+    assert close(env, "eng_999", 1).status_code == 404
 
 
 def test_agents_arent_logged(env, clock):
     c, scene = env["client"], env["scene"]
     t = thread(env, "for the agents @editor", who="james")["id"]
-    assert c.post(f"{V1}/engagements", json={"subject": f"thr_{t}", "source": "list"}, headers=scene).status_code == 403
+    assert start(env, f"thr_{t}", "list", who="scene").status_code == 403
     assert c.post("/api/engagements", json={"subject_kind": "thread", "subject_id": t, "source": "list"},
                   headers=scene).status_code == 403
-    assert c.post(f"{V1}/needs-you/post_{t}/done", headers=env["editor"]).status_code == 204
+    assert done(env, t, who="editor").status_code == 200
     assert rows(env, "engagement") == [] and nav(env) == {}
 
 
 def test_a_task_and_the_api_routes(env, clock):
     c, james = env["client"], env["james"]
-    c.post(f"{V1}/items", json={"level": "project", "title": "Engage", "key": "EN"}, headers=james)
-    task = c.post(f"{V1}/items", json={"level": "task", "title": "Log it", "parent": "EN"}, headers=james).json()
+    c.post(f"{V1}/projects", json={"project": {"key": "EN", "work": {"title": "Engage"}}}, headers=james)
+    task = c.post(f"{V1}/tasks", json={"project": {"key": "EN"}, "task": {"work": {"title": "Log it"}}},
+                  headers=james).json()["task"]
     visit(env, clock, task["ref"], 40)
     item_id = rows(env, "engagement")[0]["subject_id"]
     assert nav(env)[("item", item_id)] == (1.0, 0.0)
@@ -176,15 +192,14 @@ def test_a_task_and_the_api_routes(env, clock):
 
 
 def test_a_mention_swiped_done_without_opening_its_thread_is_bad(env, clock):
-    c, james = env["client"], env["james"]
     quick, later, opened = thread(env)["id"], thread(env)["id"], thread(env)["id"]
     clock["now"] += 10
-    c.post(f"{V1}/engagements", json={"subject": f"thr_{opened}", "source": "mention"}, headers=james)
-    assert c.post(f"{V1}/needs-you/post_{quick}/done", headers=james).status_code == 204
-    assert c.post(f"{V1}/needs-you/post_{quick}/done", headers=james).status_code == 204      # once
-    c.post(f"{V1}/needs-you/post_{opened}/done", headers=james)
+    start(env, f"thr_{opened}", "mention")
+    assert done(env, quick).status_code == 200
+    assert done(env, quick).status_code == 200      # once
+    done(env, opened)
     clock["now"] += 3 * 86400                                   # however long after: no clock
-    c.post(f"{V1}/needs-you/post_{later}/done", headers=james)
+    done(env, later)
     got = nav(env)
     assert set(got) == {("thread", quick), ("thread", later)} and got[("thread", later)] == (0.0, 1.0)
 
@@ -194,10 +209,10 @@ def test_opens_never_closed_are_swept(env, clock):
     posted, idle, recent = thread(env)["id"], thread(env)["id"], thread(env)["id"]
     general = channel_id(c, james, "general")
     for t in (posted, idle):
-        c.post(f"{V1}/engagements", json={"subject": f"thr_{t}", "source": "list"}, headers=james)
+        start(env, f"thr_{t}", "list")
     c.post(f"/api/channels/{general}/messages", json={"body": "done", "thread_id": posted}, headers=james)
     clock["now"] += engage.STILL_OPEN + 1
-    c.post(f"{V1}/engagements", json={"subject": f"thr_{recent}", "source": "list"}, headers=james)
+    start(env, f"thr_{recent}", "list")
     conn = db.connect(env["data"] / "board.db")
     try:
         assert engage.sweep(conn) == 2 and engage.sweep(conn) == 0
@@ -221,8 +236,7 @@ def test_verdict_thresholds():
 
 
 def test_a_done_counts_nothing_from_someone_whose_app_logs_no_visits(env, clock):
-    c, james = env["client"], env["james"]
     t = thread(env)["id"]
     clock["now"] += 10
-    assert c.post(f"{V1}/needs-you/post_{t}/done", headers=james).status_code == 204
+    assert done(env, t).status_code == 200
     assert nav(env) == {}

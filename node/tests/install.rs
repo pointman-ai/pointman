@@ -298,7 +298,9 @@ async fn installed_from_the_apps_started_and_removed() {
     let mut core = Mock::start(Opts::default()).await;
     let front = Front::start(core.addr).await;
     front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
-    front.set("GET /v1/extensions/demo/versions", answer(json!({"id": "demo", "versions": ["0.2.0", "0.1.0"]})));
+    // ListPackageVersions, in protobuf's standard JSON (TYPES-12)
+    let approved = |v: &str| json!({"version": v, "state": "STATE_APPROVED"});
+    front.set("GET /v1/packages/demo/versions", answer(json!({"versions": [approved("0.2.0"), approved("0.1.0")]})));
     let node = start(&dir, &front);
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
 
@@ -330,7 +332,7 @@ async fn installed_from_the_apps_started_and_removed() {
     let got = job(&mut core, &ctl, &node, 804, "extension.install", json!({"id": "demo", "want": "==0.2.0"})).await;
     assert_eq!(got, ("done".into(), "Demo 0.2.0 is running on studio".into()));
     let calls = front.calls();
-    assert_eq!(calls[0], "GET /v1/extensions/demo/versions", "{calls:?}");
+    assert_eq!(calls[0], "GET /v1/packages/demo/versions", "{calls:?}");
     assert!(calls[1].contains("/package?platform=") && calls[1].ends_with("&version=0.2.0"), "{calls:?}");
     assert_eq!(state(&dir, "requirements.json"), json!({"demo": "==0.2.0"}));
     assert_eq!(state(&dir, "enabled.json"), json!({"on": ["demo"], "off": []}));

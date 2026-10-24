@@ -11,10 +11,11 @@ from messageboard.projects import Ref
 from messageboard.server import db, project_auto, project_evidence
 from messageboard.server import projects as pj
 from messageboard.server.project_evidence import apply
-from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_core_wakes import general, node, queue, thread  # noqa: F401
 from tests.test_core_wakes import core  # noqa: F401  (a fixture)
 from tests.test_server import make_token
+from tests.test_typed_projects import ok
 from tests.test_wake_events import done, said, wakes, warm, woken
 
 BASE = "/v1/workspaces/ws_1"
@@ -27,23 +28,79 @@ def no_cooldown(monkeypatch):
 
 
 def project(c, who, key="PFE", auto=True) -> dict:
-    r = c.post(f"{BASE}/items", headers=who, json={"level": "project", "title": "Projects first", "key": key,
-                                                   "auto": auto})
+    r = c.post(f"{BASE}/projects", headers=who, json={"project": {"key": key, "work": {"title": "Projects first"},
+                                                                  "auto": auto}})
     assert r.status_code == 201, r.text
-    return r.json()
+    return r.json()["project"]
 
 
-def task(c, who, title, key="PFE", **fields) -> str:
-    """A task, in Todo unless `state` says otherwise: Todo is what auto mode announces (MB-534)."""
-    r = c.post(f"{BASE}/items", headers=who, json={"level": "task", "title": title, "parent": key, "state": "Todo",
-                                                   **fields})
+def mid(c, who, handle) -> dict:
+    """A member's id, by handle (GetMember)."""
+    r = c.get(f"{BASE}/members/@{handle}", headers=who)
+    assert r.status_code == 200, r.text
+    return r.json()["member"]["id"]
+
+
+def item_id(c, who, ref) -> dict:
+    """What a need names: a task's or an epic's ItemRef, by its ref."""
+    r = c.get(f"{BASE}/tasks/{ref}", headers=who)
+    if r.status_code == 404:
+        return {"epic": ok(c.get(f"{BASE}/epics/{ref}", headers=who))["epic"]["id"]}
+    return {"task": ok(r)["task"]["id"]}
+
+
+def task(c, who, title, key="PFE", state="Todo", parent=None, milestone=None, priority=None, start=None,
+         **work) -> str:
+    """A task, in Todo unless `state` says otherwise: Todo is what auto mode announces (MB-534). People by handle,
+    needs and the epic it's under (`parent`) by ref, its milestone by slug, as the tests name them."""
+    for people in ("doers", "reviewers"):
+        if people in work:
+            work[people] = [mid(c, who, h) for h in work[people]]
+    if "owner" in work:
+        work["owner"] = mid(c, who, work["owner"])
+    if "needs" in work:
+        work["needs"] = [item_id(c, who, ref) for ref in work["needs"]]
+    if start:
+        y, m, d = (int(x) for x in start.split("-"))
+        work["start"] = {"year": y, "month": m, "day": d}
+    own = {}
+    if parent:
+        own["epic"] = ok(c.get(f"{BASE}/epics/{parent}", headers=who))["epic"]["id"]
+    if milestone:
+        own["milestone"] = next(m["id"] for m in ok(c.get(f"{BASE}/milestones", headers=who, params={
+            "project": key}))["milestones"] if m["slug"] == milestone)
+    if priority:
+        own["priority"] = f"PRIORITY_{priority.upper()}"
+    r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"key": key}, "state": state,
+                                                   "task": {"work": {"title": title, **work}, **own}})
     assert r.status_code == 201, r.text
-    return r.json()["ref"]
+    return r.json()["task"]["ref"]
+
+
+def epic(c, who, title, key="PFE", owner=None) -> str:
+    return ok(c.post(f"{BASE}/epics", headers=who, json={"project": {"key": key}, "epic": {"work": {
+        "title": title, **({"owner": mid(c, who, owner)} if owner else {})}}}), 201)["epic"]["ref"]
 
 
 def move(c, who, ref, to):
-    r = c.post(f"{BASE}/items/{ref}/moves", headers=who, json={"to": to})
-    assert r.status_code == 201, r.text
+    """The item's transition: a project's by its key, else a task's, else an epic's."""
+    if "-" not in ref:
+        r = c.post(f"{BASE}/projects/{ref}:transition", headers=who, json={"to": to})
+    else:
+        r = c.post(f"{BASE}/tasks/{ref}:transition", headers=who, json={"to": to})
+        if r.status_code == 404:
+            r = c.post(f"{BASE}/epics/{ref}:transition", headers=who, json={"to": to})
+    assert r.status_code == 200, r.text
+
+
+def auto(c, who, on: bool, key="PFE"):
+    """UpdateProject's auto: off is cleared by its mask (false isn't a field given)."""
+    return c.patch(f"{BASE}/projects/{key}", headers=who,
+                   json={"changes": {"auto": True}} if on else {"updateMask": "auto"})
+
+
+def get(c, who, ref, level="task") -> dict:
+    return ok(c.get(f"{BASE}/{level}s/{ref}", headers=who))[level]
 
 
 def sql(data, query, args=()):
@@ -82,11 +139,15 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     assert alerts(env) == []
     move(c, scene, a, "Done")
     assert alerts(env) == [(b, ["scene"], "board", f"@scene {said_ready(b, f'{a} is done')}")]
-    item = c.get(f"{BASE}/items/{b}", headers=james).json()
-    posts = c.get(f"{BASE}/threads/{item['thread']}/posts", headers=james).json()["items"]
-    assert len(posts) == 1 and posts[0]["author"]["handle"] == "board" and posts[0]["mentions"] == ["scene"]
-    assert posts[0]["item"] == {"id": item["id"], "ref": b, "title": "Grade it", "state": "Todo",
-                                 "category": "todo"}
+    item = get(c, james, b)
+    listed = ok(c.get(f"{BASE}/posts", headers=james, params={"thread": item["work"]["thread"]["value"]}))
+    posts = listed["posts"]
+    assert len(posts) == 1 and posts[0]["author"] == mid(c, james, "board")
+    assert [r["object"] for r in listed["activity"][0]["refs"] if r["written"] == "@scene"] == [
+        {"member": mid(c, james, "scene")}]
+    assert posts[0]["item"] == {"task": item["id"]} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
+        {"id": item["id"], "ref": b, "title": "Grade it", "state": {"kind": "task", "name": "Todo",
+                                                                     "category": "CATEGORY_TODO"}}]
     text, _ = call(c, scene, "check_inbox")
     assert f"**{b}** is ready" in text
 
@@ -103,10 +164,10 @@ def test_a_commit_that_fixes_the_blocker_tells_the_next_tasks_agent(env):
     finishes, which can be a need itself."""
     c, james = env["client"], env["james"]
     project(c, james)
-    epic = c.post(f"{BASE}/items", headers=james, json={"level": "epic", "title": "Core", "parent": "PFE"}).json()
-    a = task(c, james, "The fix", kind="bug", doers=["editor"], parent=epic["ref"])
+    core = epic(c, james, "Core")
+    a = task(c, james, "The fix", kind="bug", doers=["editor"], parent=core)
     b = task(c, james, "Needs the fix", doers=["scene"], needs=[a])
-    after = task(c, james, "Needs the epic", doers=["editor"], needs=[epic["ref"]])
+    after = task(c, james, "Needs the epic", doers=["editor"], needs=[core])
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
@@ -145,14 +206,13 @@ def test_an_active_project_or_epic_it_owns_doesnt_keep_it_busy(env):
     that's Building is the same."""
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james)
-    assert c.patch(f"{BASE}/items/PFE", headers=james, json={"owner": "scene"}).status_code == 200
+    ok(c.patch(f"{BASE}/projects/PFE", headers=james, json={"changes": {"work": {"owner": mid(c, james, "scene")}}}))
     move(c, james, "PFE", "Active")
-    epic = c.post(f"{BASE}/items", headers=james, json={"level": "epic", "title": "Core", "parent": "PFE",
-                                                        "owner": "scene"}).json()["ref"]
-    move(c, james, epic, "Building")
-    holder = task(c, james, "Holder", owner="scene", parent=epic)
-    a = task(c, james, "Step 1", owner="scene", parent=epic)
-    b = task(c, james, "Step 2", owner="scene", parent=epic, needs=[a])
+    core = epic(c, james, "Core", owner="scene")
+    move(c, james, core, "Building")
+    holder = task(c, james, "Holder", owner="scene", parent=core)
+    a = task(c, james, "Step 1", owner="scene", parent=core)
+    b = task(c, james, "Step 2", owner="scene", parent=core, needs=[a])
     move(c, scene, holder, "In progress")
     move(c, scene, a, "Done")
     assert alerts(env) == []                         # the holder's in progress
@@ -226,14 +286,14 @@ def test_people_are_never_alerted(env):
 
 def test_auto_off_changes_nothing(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert project(c, james, auto=False)["auto"] is False
+    assert "auto" not in project(c, james, auto=False)                 # (false: left out)
     a = task(c, james, "Blocker", doers=["scene"])
     b = task(c, james, "Next", doers=["scene"], needs=[a])
     move(c, scene, a, "In progress")
     move(c, scene, a, "Done")
     assert alerts(env) == []
     assert sql(env["data"], "SELECT COUNT(*) FROM items WHERE ready_at IS NOT NULL")[0][0] == 0
-    assert c.get(f"{BASE}/items/{b}", headers=james).json()["ready"] is True       # (as it was before)
+    assert get(c, james, b)["work"]["ready"] is True                             # (as it was before)
 
 
 def test_switching_auto_on_tells_what_is_ready_already(env):
@@ -256,11 +316,11 @@ def test_switching_auto_on_tells_what_is_ready_already(env):
     move(c, james, a2, "Done")
     move(c, editor, busy, "In progress")
     assert alerts(env) == []
-    r = c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True})
+    r = auto(c, james, True)
     assert r.status_code == 200, r.text
     assert [(x, w) for x, w, _, _ in alerts(env)] == [(first, ["scene"])]
-    c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": False})
-    c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True})
+    ok(auto(c, james, False))
+    ok(auto(c, james, True))
     assert [(x, w) for x, w, _, _ in alerts(env)] == [(first, ["scene"])]
     move(c, editor, busy, "Done")                    # free now: its own ready task
     move(c, scene, first, "In progress")
@@ -336,23 +396,23 @@ def test_auto_mode_is_set_on_the_project_in_the_api_and_its_file(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james, auto=False)
     t = task(c, james, "A task")
-    r = c.patch(f"{BASE}/items/{t}", headers=james, json={"auto": True})
-    assert r.status_code == 400 and "a project's" in r.json()["error"]["message"]
-    assert c.post(f"{BASE}/items", headers=james, json={"level": "task", "title": "x", "parent": "PFE",
-                                                        "auto": True}).status_code == 400
-    assert c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True}).json()["auto"] is True
+    r = c.patch(f"{BASE}/tasks/{t}", headers=james, json={"changes": {"auto": True}})   # (a task has no auto)
+    assert r.status_code == 400 and '"auto"' in r.json()["error"]["message"]
+    assert c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "PFE"}, "task": {
+        "work": {"title": "x"}, "auto": True}}).status_code == 400
+    assert ok(auto(c, james, True))["project"]["auto"] is True
     text, err = call(c, scene, "read_project", key="PFE")
     assert not err and "\nauto = true\n" in text
     revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
     text, err = call(c, scene, "edit_project", key="PFE", text=text.replace("auto = true", "auto = false"),
                      revision=revision)
     assert not err and "auto =" not in text
-    assert c.get(f"{BASE}/items/PFE", headers=james).json()["auto"] is False
+    assert "auto" not in get(c, james, "PFE", "project")
     text, err = call(c, scene, "read_project", key="PFE")
     revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
     text, err = call(c, scene, "edit_project", key="PFE", revision=revision,
                      text=text.replace('title = "Projects first"', 'title = "Projects first"\nauto = true'))
-    assert not err and c.get(f"{BASE}/items/PFE", headers=james).json()["auto"] is True
+    assert not err and get(c, james, "PFE", "project")["auto"] is True
     text, err = call(c, scene, "edit_project", key="PFE", text=text.split("\n", 1)[1].replace("auto = true",
                                                                                          'auto = "yes"'))
     assert err and "auto should be true or false" in text
@@ -376,13 +436,11 @@ def test_an_unknown_task_id_is_refused(env):
         text, err = call(c, scene, "post_message", channel="#general", title="About it", text="hi", task_id=bad)
         assert err and (f"Not posted: no task {bad} in this workspace: give a ref like MB-12 (find_items finds one "
                         "by its words or number)") in text, text
-    ch = c.get(f"{BASE}/channels", headers=james).json()
-    general_id = next(x["id"] for x in ch if x["name"] == "general")
-    r = c.post(f"{BASE}/channels/{general_id}/threads", headers=james, json={"title": "t", "text": "x",
-                                                                            "item": "ZZ-1"})
-    assert r.status_code == 400 and r.json()["error"]["message"].startswith("no task ZZ-1 in this workspace")
-    cid = int(general_id.split("_")[1])
-    r = c.post(f"/v1/node/channels/{cid}/messages", headers=mac, json={"body": "x", "item": "PFE-999"})
+    general_id = channel_id(c, james, "general")
+    r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"value": f"ch_{general_id}"}, "title": "t",
+                                                       "blocks": [{"text": {"markdown": "x"}}], "task": {"ref": "ZZ-1"}})
+    assert r.status_code == 400 and r.json()["error"]["message"].startswith("no task ZZ-1 in this workspace"), r.text
+    r = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac, json={"body": "x", "item": "PFE-999"})
     assert r.status_code == 400 and "no task PFE-999 in this workspace" in r.text
     assert sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0] == before
 
@@ -394,44 +452,51 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     project(c, james, auto=False)
     t = task(c, james, "Grade it", doers=["scene"])
-    own = c.post(f"{BASE}/items/{t}/thread", headers=james).json()["thread"]
-    reply = c.post(f"{BASE}/threads/{own}/posts", headers=james, json={"text": "how's the grade?"}).json()
-    assert reply["item"]["ref"] == t and reply["item"]["category"] == "todo"
-    thread_out = c.get(f"{BASE}/threads/{own}", headers=james).json()
-    assert thread_out["item"]["ref"] == t
+    tid = get(c, james, t)["id"]
+    own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["thread"]["value"]
+    reply = ok(c.post(f"{BASE}/posts", headers=james, json={"thread": {"value": own}, "blocks": [
+        {"text": {"markdown": "how's the grade?"}}]}), 201)
+    assert reply["post"]["item"] == {"task": tid}
+    assert [x["state"]["category"] for x in reply["linked"]["tasks"] if x["id"] == tid] == ["CATEGORY_TODO"]
+    assert ok(c.get(f"{BASE}/threads/{own}", headers=james))["thread"]["item"] == {"task": tid}
     text, err = call(c, scene, "post_message", thread_id=int(own.split("_")[1]), text="halfway")
     assert not err
 
-    # elsewhere: a new thread with task_id, a reply with `item`, the CLI's --task (by ref, id or number)
+    # elsewhere: a new thread with task_id, a reply with its task, the CLI's --task (by ref, id or number)
     text, err = call(c, scene, "post_message", channel="#general", title="Grading notes", text="LUT picked",
                      task_id=t)
     assert not err
     root = int(text.split("[")[1].split("]")[0])
-    reply2 = c.post(f"{BASE}/threads/thr_{root}/posts", headers=james, json={"text": "nice", "item": t.lower()})
-    assert reply2.json()["item"]["ref"] == t
-    plain = c.post(f"{BASE}/threads/thr_{root}/posts", headers=james, json={"text": "not about it"}).json()
-    assert plain["item"] is None                     # (only the item's own thread links by default)
-    general_id = int(c.get(f"{BASE}/threads/thr_{root}", headers=james).json()["channel"].split("_")[1])
-    iid = c.get(f"{BASE}/items/{t}", headers=james).json()["id"]
+    post = lambda words, **more: c.post(f"{BASE}/posts", headers=james, json={  # noqa: E731
+        "thread": {"value": f"thr_{root}"}, "blocks": [{"text": {"markdown": words}}], **more})
+    assert post("nice", task={"ref": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
+    reply2 = ok(post("nice", task={"ref": t}), 201)
+    assert reply2["post"]["item"] == {"task": tid}
+    plain = ok(post("not about it"), 201)["post"]
+    assert "item" not in plain                       # (only the item's own thread links by default)
+    general_id = int(ok(c.get(f"{BASE}/threads/thr_{root}", headers=james))["thread"]["channel"]["value"][3:])
+    n = int(tid["value"].split("_")[1])
     cli = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac,
-                 json={"body": "render done", "thread_id": root, "item": iid}).json()
+                 json={"body": "render done", "thread_id": root, "item": f"item_{n}"}).json()
     assert cli["item"]["ref"] == t
     text, err = call(c, scene, "post_message", channel="@james", title="Psst", text="about the grade", task_id=t)
     assert not err
     dm = int(text.split("[")[1].split("]")[0])
-    assert sql(env["data"], "SELECT item_id FROM messages WHERE id = ?", (dm,))[0][0] == int(iid[5:])
+    assert sql(env["data"], "SELECT item_id FROM messages WHERE id = ?", (dm,))[0][0] == n
 
-    item = c.get(f"{BASE}/items/{t}", headers=james).json()
-    assert item["post_count"] == 3                   # the new thread's root, its reply, the CLI's; not the DM's
-    every = c.get(f"{BASE}/items/{t}/posts", headers=james).json()
-    assert [p["post"]["text"] for p in every["items"]] == [
+    item = get(c, james, t)
+    assert item["work"]["postCount"] == 3            # the new thread's root, its reply, the CLI's; not the DM's
+    words = lambda p: "".join(b["text"]["markdown"] for b in p["blocks"] if "text" in b)  # noqa: E731
+    every = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t}))
+    assert [words(p) for p in every["posts"]] == [
         "render done", "nice", "LUT picked", "halfway", "how's the grade?", "Talk about " + t + " here."]
-    assert every["items"][0]["thread"]["title"] == "Grading notes" and every["next"] is None
-    elsewhere = c.get(f"{BASE}/items/{t}/posts", headers=james, params={"elsewhere": True, "limit": 2}).json()
-    assert [p["post"]["text"] for p in elsewhere["items"]] == ["render done", "nice"] and elsewhere["next"]
-    rest = c.get(f"{BASE}/items/{t}/posts", headers=james,
-                 params={"elsewhere": True, "limit": 2, "after": elsewhere["next"]}).json()
-    assert [p["post"]["text"] for p in rest["items"]] == ["LUT picked"] and rest["next"] is None
+    assert [x["title"] for x in every["linked"]["threads"] if x["id"] == every["posts"][0]["thread"]] == \
+        ["Grading notes"] and not every.get("page", {}).get("next")
+    elsewhere = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t, "elsewhere": True, "limit": 2}))
+    assert [words(p) for p in elsewhere["posts"]] == ["render done", "nice"] and elsewhere["page"]["next"]
+    rest = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t, "elsewhere": True, "limit": 2,
+                                                            "after": elsewhere["page"]["next"]}))
+    assert [words(p) for p in rest["posts"]] == ["LUT picked"] and not rest.get("page", {}).get("next")
 
     # agents see it: the task on posts outside its thread, and the count in find_items and read_project
     text, _ = call(c, scene, "read_thread", thread_id=root)
@@ -472,7 +537,9 @@ def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
 
 
 def milestone(c, who, slug, target, key="PFE"):
-    r = c.post(f"{BASE}/milestones", headers=who, json={"project": key, "slug": slug, "title": slug, "target": target})
+    y, m, d = (int(x) for x in target.split("-"))
+    r = c.post(f"{BASE}/milestones", headers=who, json={"project": {"key": key}, "milestone": {
+        "slug": slug, "title": slug, "target": {"year": y, "month": m, "day": d}}})
     assert r.status_code == 201, r.text
 
 
@@ -592,12 +659,12 @@ def test_a_change_to_its_needs_or_assignees_in_the_cooldown_makes_it_wait(env, m
     blocker = task(c, james, "Turns out it needs this", doers=["editor"], state="Backlog")
     t = task(c, james, "Ready, or so it seemed", doers=["scene"])
     age(env, t, 200)
-    assert c.patch(f"{BASE}/items/{t}", headers=james, json={"needs": [blocker]}).status_code == 200
+    ok(c.patch(f"{BASE}/tasks/{t}", headers=james, json={"changes": {"work": {"needs": [item_id(c, james, blocker)]}}}))
     age(env, t, 3600)
     assert tick(env) == []                           # its need is open
     u = task(c, james, "Someone else's after all", doers=["scene"])
     age(env, u, 200)
-    assert c.patch(f"{BASE}/items/{u}", headers=james, json={"doers": ["editor"]}).status_code == 200
+    ok(c.patch(f"{BASE}/tasks/{u}", headers=james, json={"changes": {"work": {"doers": [mid(c, james, "editor")]}}}))
     age(env, u, 200)                                 # 400 s in Todo, 200 since the change
     assert tick(env) == []
     age(env, u, 101)
@@ -623,7 +690,7 @@ def test_switching_auto_on_announces_the_cooled_down_todo_tasks(env, monkeypatch
     fresh = task(c, james, "Just put in Todo", doers=["editor"])
     task(c, james, "In Backlog", doers=["editor"], state="Backlog")
     age(env, t, 3600)
-    assert c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True}).status_code == 200
+    ok(auto(c, james, True))
     assert [r for r, *_ in alerts(env)] == [t]
     age(env, fresh, 301)
     tick(env)

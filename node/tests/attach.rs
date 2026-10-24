@@ -96,7 +96,8 @@ fn open_shell(dir: &Scratch, job: i64, id: &str, key: &[u8; 32], phone: Option<&
     json!({"t": "command", "id": job, "kind": "terminal.open", "params": params})
 }
 
-/// The app's side once attach is connected: frames from the node go to attach, attach's go to the node.
+/// The app's side once attach is connected: frames from the node go to attach, attach's go to the node, each line a
+/// Frame as the stream has it (TYPES-12); `up` keeps attach's as today's objects.
 struct Relay {
     id: String,
     to_attach: OwnedWriteHalf,
@@ -117,6 +118,7 @@ impl Relay {
         done: impl Fn(&[Value], &str) -> bool,
     ) -> bool {
         let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        let frames = core.frames.clone();
         while tokio::time::Instant::now() < deadline {
             if done(&self.up, &screen.lock().unwrap()) {
                 return true;
@@ -128,14 +130,13 @@ impl Relay {
                     _ => None,
                 }) => {
                     if let Some(f) = f {
-                        let mut line = serde_json::to_vec(&f).unwrap();
-                        line.push(b'\n');
-                        let _ = self.to_attach.write_all(&line).await;
+                        let line = format!("{}\n", frames.wire(&f));
+                        let _ = self.to_attach.write_all(line.as_bytes()).await;
                     }
                 }
                 l = self.from_attach.next_line(), if !self.attach_gone => match l {
                     Ok(Some(l)) => {
-                        let f: Value = serde_json::from_str(&l).unwrap();
+                        let f = frames.today(&l);
                         assert_eq!(f["id"], self.id.as_str(), "attach speaks only for its own terminal: {f}");
                         self.ctl.send(Ctl::Send(f.clone())).unwrap();
                         self.up.push(f);
@@ -183,7 +184,7 @@ async fn shell_through_attach(tag: &str, signed: bool) {
     let mut core = Mock::start(Opts::default()).await;
     let phone = signed.then(|| Phone::new(21));
     let node = node(&dir, &core, phone.as_ref());
-    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let Some((_, _, _, ctl)) = core.hello(5.0).await else { panic!("no hello; the node's log:\n{}", node.log_text()) };
 
     // the app makes the socket and starts attach in the terminal app
     let socket = dir.path("a");
@@ -196,14 +197,14 @@ async fn shell_through_attach(tag: &str, signed: bool) {
 
     // attach says hello first: its pid, as the app checks against the socket's peer
     let hello: Value = serde_json::from_str(&from_attach.next_line().await.unwrap().unwrap()).unwrap();
-    assert_eq!(hello["v"], 1);
+    assert_eq!(hello["v"], 2);
     assert_eq!(hello["pid"], child.id().unwrap());
     assert!(hello.get("ticket").is_none(), "{hello}");
 
     // the app opens the shell as always, then hands attach the key; attach types before it's open
     let key = [9u8; 32];
     ctl.send(Ctl::Send(open_shell(&dir, 601, "term_a1", &key, phone.as_ref()))).unwrap();
-    let first = json!({"v": 1, "terminal": "term_a1", "key": B64.encode(key), "signed": signed, "seq_up": 0,
+    let first = json!({"v": 2, "terminal": "term_a1", "key": B64.encode(key), "signed": signed, "seq_up": 0,
                        "cols": 120, "rows": 40});
     to_attach.write_all(format!("{first}\n").as_bytes()).await.unwrap();
     let mut stdin = child.stdin.take().unwrap();

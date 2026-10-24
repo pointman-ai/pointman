@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 
+import anyio
 import protovalidate
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -207,11 +208,21 @@ def endpoint(desc, door: dict, fn: Callable):
         except protovalidate.ValidationError as e:
             raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                            more={"violations": violations(e)}) from None
-        # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field: Call.w is None
-        w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
-        out = fn(req, Call(request, c, w, p))
-        if inspect.isawaitable(out):   # an implementation may be async (a long poll)
-            out = await out
+        def call():
+            # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field:
+            # Call.w is None
+            w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
+            return fn(req, Call(request, c, w, p))
+
+        if inspect.iscoroutinefunction(fn):   # an async implementation (a long poll), on the event loop
+            out = await call()
+        else:
+            # a sync one in a worker thread, as FastAPI ran /v1's sync routes: its reads never hold up the loop (the
+            # stream, every other call), and one that waits on the loop can (RunCommand's /config update, /themes
+            # new: v1people, thread 20439 [20905])
+            out = await anyio.to_thread.run_sync(call)
+            if inspect.isawaitable(out):
+                out = await out
         answer = JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
         for k, v in response.headers.items():   # what its dependencies set, as on /v1: caller's RateLimit-Limit, -Remaining
             if k not in ("content-length", "content-type"):

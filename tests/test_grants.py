@@ -104,6 +104,21 @@ def error(r) -> str:
     return r.json()["error"]["code"]
 
 
+def me(c, headers) -> dict:
+    return c.get("/v1/me", headers=headers).json()["me"]
+
+
+def audit(c, headers, action: str) -> list[dict]:
+    """The workspace's audit events of `action`, newest first, each `by` as its handle."""
+    got = c.get("/v1/workspaces/ws_1/auditEvents", headers=headers, params={"limit": 200}).json()
+    return [a for a in got.get("auditEvents", []) if a["action"] == action]
+
+
+def handles(c, headers) -> set[str]:
+    return {m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=headers,
+                                       params={"limit": 200}).json()["members"]}
+
+
 def test_a_new_member_signs_in_and_their_device_is_in(core, issuer):
     r = trade(core, issuer.grant())
     assert r.status_code == 200, r.text
@@ -111,15 +126,15 @@ def test_a_new_member_signs_in_and_their_device_is_in(core, issuer):
     assert out["member"]["handle"] == "sam-rivers" and out["member"]["id"].startswith("mem_")
     assert out["workspace"] == "ws_1" and out["token"].startswith("mb_")
     sam = {"Authorization": f"Bearer {out['token']}"}
-    me = core["client"].get("/v1/me", headers=sam).json()
-    assert me["handle"] == "sam-rivers" and me["name"] == "Sam Rivers" and me["kind"] == "human"
-    assert me["id"] == out["member"]["id"]
-    assert me["workspaces"] == [{"id": "ws_1", "slug": "james", "name": "James's board", "role": "member"}]
+    you = me(core["client"], sam)
+    assert you["handle"] == "sam-rivers" and you["name"] == "Sam Rivers" and you["kind"] == "KIND_PERSON"
+    assert you["id"] == {"value": out["member"]["id"]}
+    assert you["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
+                                  "role": "ROLE_MEMBER"}]
     # already a device's (no Let in), named after it, and audited
-    assert me["app"]["name"] == "Sam's iPhone" and me["app"]["device"] is True
-    audit = core["client"].get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
-    granted = [a for a in audit if a["action"] == "auth.grant"]
-    assert len(granted) == 1 and granted[0]["target"] == me["app"]["id"]
+    assert you["app"]["name"] == "Sam's iPhone" and you["app"]["device"] is True
+    granted = audit(core["client"], core["james"], "auth.grant")
+    assert len(granted) == 1 and granted[0]["target"] == you["app"]["id"]["value"]
     # their WorkOS user is who they are here from now on
     conn = db.connect(core["data"] / "board.db")
     row = conn.execute("SELECT * FROM identities WHERE tool = 'workos'").fetchone()
@@ -139,13 +154,13 @@ def test_a_returning_member_takes_the_grants_role(core, issuer):
     assert again.status_code == 200, again.text
     assert again.json()["member"] == first["member"]        # the same member, not a new one
     mac = {"Authorization": f"Bearer {again.json()['token']}"}
-    assert core["client"].get("/v1/me", headers=mac).json()["workspaces"][0]["role"] == "admin"
+    assert me(core["client"], mac)["workspaces"][0]["role"] == "ROLE_ADMIN"
     assert trade(core, issuer.grant(role="member")).status_code == 200
-    assert core["client"].get("/v1/me", headers=mac).json()["workspaces"][0]["role"] == "member"
+    assert me(core["client"], mac)["workspaces"][0]["role"] == "ROLE_MEMBER"
     # both devices are Sam's own apps; James is still the owner
-    apps = {a["name"] for a in core["client"].get("/v1/apps", headers=mac).json()}
+    apps = {a["name"] for a in core["client"].get("/v1/me/apps", headers=mac).json()["apps"]}
     assert {"Sam's iPhone", "Sam's Mac"} <= apps
-    assert core["client"].get("/v1/me", headers=core["james"]).json()["workspaces"][0]["role"] == "owner"
+    assert me(core["client"], core["james"])["workspaces"][0]["role"] == "ROLE_OWNER"
 
 
 def test_expired_and_used_grants(core, issuer):
@@ -223,11 +238,14 @@ def test_off_unless_the_issuer_is_set(core, issuer, monkeypatch):
     assert issuer.fetches == 0
 
 
-def test_the_route_is_in_the_spec(core):
+def test_the_route_is_served_plain_beside_the_typed_spec(core, issuer):
+    """/v1/auth/grant stays a plain route (server/v1/__init__.py's PLAIN), served with no token; the spec at
+    /v1/openapi.json is the typed calls only, so it's served, not described there."""
+    r = trade(core, issuer.grant())
+    assert r.status_code == 200 and r.json()["token"].startswith("mb_"), r.text
+    assert core["client"].post("/v1/auth/grant", json={}).status_code in (400, 422)        # its own checks, not a 404
     spec = core["client"].get("/v1/openapi.json").json()
-    op = spec["paths"]["/auth/grant"]["post"]
-    assert op["operationId"] == "redeemGrant" and "security" not in op
-    assert {"Grant", "GrantDevice", "Granted", "GrantedMember"} <= set(spec["components"]["schemas"])
+    assert not [p for p in spec["paths"] if "/auth/" in p]
 
 
 def test_cors_lets_the_console_call_v1(core):
@@ -277,17 +295,17 @@ def test_a_hosted_workspace_is_named_before_anyone_joins(tmp_path, monkeypatch, 
                                            "device": {"name": "Sam's Mac", "kind": "desktop"}})
         assert r.status_code == 200, r.text
         sam = {"Authorization": f"Bearer {r.json()['token']}"}
-        assert c.get("/v1/me", headers=sam).json()["workspaces"] == [
-            {"id": "ws_1", "slug": "acme", "name": "acme", "role": "owner"}]
+        assert me(c, sam)["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "acme", "name": "acme",
+                                             "role": "ROLE_OWNER"}]
         # a second person, and a start again: still acme
         assert c.post("/v1/auth/grant", json={"grant": issuer.grant(ws="acme", sub="user_02", name="Ana"),
                                               "device": {"name": "Ana's iPhone", "kind": "mobile"}}).status_code == 200
     with TestClient(create_app(tmp_path)) as c:
-        assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["slug"] == "acme"
+        assert me(c, sam)["workspaces"][0]["slug"] == "acme"
     # a board already named keeps its name
     monkeypatch.setenv("MB_WORKSPACE_SLUG", "other")
     with TestClient(create_app(tmp_path)) as c:
-        assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["slug"] == "acme"
+        assert me(c, sam)["workspaces"][0]["slug"] == "acme"
 
 
 def test_without_the_setting_a_new_board_is_still_named_after_its_first_person(tmp_path, monkeypatch, issuer):
@@ -338,8 +356,7 @@ def test_a_removal_shuts_someone_out(core, issuer):
     mac = trade(core, issuer.grant(), name="Sam's Mac", kind="desktop").json()
     sam = {"Authorization": f"Bearer {phone['token']}"}
     assert c.get("/v1/me", headers=sam).status_code == 200
-    handles = lambda: {m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=core["james"]).json()}  # noqa: E731
-    assert "sam-rivers" in handles()
+    assert "sam-rivers" in handles(c, core["james"])
 
     r = revoke(core, issuer.removal())
     assert r.status_code == 200, r.text
@@ -347,37 +364,35 @@ def test_a_removal_shuts_someone_out(core, issuer):
     # both devices stop at once, and they're out of the workspace
     for token in (phone["token"], mac["token"]):
         assert c.get("/v1/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
-    assert "sam-rivers" not in handles()
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
-    removed = [a for a in audit if a["action"] == "auth.remove"]
+    assert "sam-rivers" not in handles(c, core["james"])
+    removed = audit(c, core["james"], "auth.remove")
     assert len(removed) == 1 and removed[0]["target"] == "@sam-rivers"
     # core starting again doesn't put them back (db._migrate_data joins everyone only on a board from before
     # workspaces)
     with TestClient(create_app(core["data"])) as again:
-        assert "sam-rivers" not in {m["handle"] for m in again.get("/v1/workspaces/ws_1/members",
-                                                                    headers=core["james"]).json()}
+        assert "sam-rivers" not in handles(again, core["james"])
     # James is untouched
-    assert c.get("/v1/me", headers=core["james"]).json()["workspaces"][0]["role"] == "owner"
+    assert me(c, core["james"])["workspaces"][0]["role"] == "ROLE_OWNER"
 
     # invited back, they're the same member again
     back = trade(core, issuer.grant())
     assert back.status_code == 200 and back.json()["member"] == phone["member"]
-    assert "sam-rivers" in handles()
+    assert "sam-rivers" in handles(c, core["james"])
 
 
 def test_a_removal_takes_the_machines_they_added_too(core, issuer):
-    """A machine a person added from a device (POST /v1/me/nodes) has its node's own token: it goes with them."""
+    """A machine a person added from a device (CreateMyMachine) has its node's own token: it goes with them."""
     c = core["client"]
     phone = trade(core, issuer.grant(), name="Sam's Mac", kind="desktop").json()
-    r = c.post("/v1/me/nodes", headers={"Authorization": f"Bearer {phone['token']}"}, json={"name": "sams-mbp"})
+    r = c.post("/v1/me/machines", headers={"Authorization": f"Bearer {phone['token']}"},
+               json={"myMachine": {"machine": {"value": "sams-mbp"}}})
     assert r.status_code == 201, r.text
     node = {"Authorization": f"Bearer {r.json()['token']}"}
     assert c.get("/v1/me", headers=node).status_code == 200
     r = revoke(core, issuer.removal())
     assert r.status_code == 200 and r.json()["tokens"] == 2, r.text
     assert c.get("/v1/me", headers=node).status_code == 401
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
-    assert [a["detail"]["machines"] for a in audit if a["action"] == "auth.remove"] == [["sams-mbp"]]
+    assert [a["detail"]["machines"] for a in audit(c, core["james"], "auth.remove")] == [["sams-mbp"]]
 
 
 def test_a_removal_for_someone_who_never_signed_in(core, issuer):
@@ -457,15 +472,14 @@ def test_a_new_role_reaches_devices_already_in(core, issuer):
     c = core["client"]
     phone = trade(core, issuer.grant(role="admin")).json()
     sam = {"Authorization": f"Bearer {phone['token']}"}
-    assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["role"] == "admin"
+    assert me(c, sam)["workspaces"][0]["role"] == "ROLE_ADMIN"
 
     r = change(core, role_change(issuer, role="member"))
     assert r.status_code == 200, r.text
     assert r.json() == {"changed": True, "member": "sam-rivers", "role": "member", "was": "admin"}
     # the same device, no new sign-in: a member now
-    assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["role"] == "member"
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
-    assert [a["target"] for a in audit if a["action"] == "auth.role"] == ["@sam-rivers"]
+    assert me(c, sam)["workspaces"][0]["role"] == "ROLE_MEMBER"
+    assert [a["target"] for a in audit(c, core["james"], "auth.role")] == ["@sam-rivers"]
 
 
 def test_a_role_change_for_someone_not_here(core, issuer):

@@ -19,10 +19,12 @@ from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_waker import open_run
 from tests.test_server import make_token
+from tests import stream_wire
+from tests.stream_wire import opened
 
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["terminal.open", "session.answer"]}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 OPTIONS = [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"}, {"key": "3", "label": "No"}]
 W = "/v1/workspaces/ws_1"
 TERMS = f"{W}/terminals"
@@ -77,7 +79,7 @@ def fast(monkeypatch):
 
 @contextmanager
 def stream(c, headers, hello):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         welcome = ws.receive_json()
         assert welcome["t"] == "welcome"
@@ -188,14 +190,15 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert r.status_code == 200, r.text
         made = r.json()
         assert made["id"].startswith("q_") and made["post"].startswith("post_") and made["state"] == "open"
-        card = event(app, "post.created")["data"]["post"]
-        assert card["id"] == made["post"] and card["kind"] == "question" and card["author"]["handle"] == "scene"
-        assert card["question"] == {"id": made["id"], "text": "Bash command\n  rm -rf build\nDo you want to proceed? "
-                                    "(cc @editor)", "kind": "permission", "options": OPTIONS, "state": "open",
-                                    "answered_by": None, "answer": None, "answered_at": None, "machine": "studio",
-                                    "pane": "w1:p2"}
-        assert card["mentions"] == []                      # the pane's words mention no one
-        assert "rm -rf build" in card["text"] and "3. No" in card["text"]
+        created = event(app, "post.created")             # the stream's EventFrame, as /v1 has it
+        card, handles = created["event"]["postCreated"]["post"], {m["id"]["value"]: m["handle"]
+                                                                   for m in created["linked"]["members"]}
+        assert card["id"] == {"value": made["post"]} and handles[card["author"]["value"]] == "scene"
+        [ask_block] = [b["ask"] for b in card["blocks"]]
+        assert ask_block["state"] == "STATE_OPEN" and ask_block["question"] == {
+            "id": {"value": made["id"]}, "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)",
+            "kind": "KIND_PERMISSION", "options": OPTIONS, "machine": {"value": "studio"}, "pane": "w1:p2"}
+        assert "mentions" not in card                      # the pane's words mention no one
         assert ask(core).json()["id"] == made["id"]        # the same again (a reconnect): the same card
         posts = c.get(f"{W}/posts", params={"thread": core["thread"]}, headers=james).json()["posts"]
         assert [b["ask"]["question"]["id"]["value"] for p in posts for b in p.get("blocks", [])
@@ -213,10 +216,11 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert q["state"] == "STATE_ANSWERED" and q["answered_by"] == "james" and q["answer"] == "1" and q["answeredAt"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "session.answer" and cmd["machine"] == "studio"
-        assert cmd["params"] == {"question": made["id"], "handle": "scene", "key": "1", "signed": None}
-        e = event(app, "question.updated")
-        assert e["data"]["question"]["state"] == "answered" and e["data"]["post_id"] == made["post"]
-        assert e["data"]["thread"] == core["thread"] and e["data"]["post"]["question"]["answer"] == "1"
+        assert cmd["params"] == {"question": made["id"], "handle": "scene", "key": "1"}     # no signed: unset
+        e = event(app, "question.updated")["event"]
+        updated = e["questionUpdated"]
+        assert updated["question"]["state"] == "STATE_ANSWERED" and updated["post"]["id"] == {"value": made["post"]}
+        assert e["thread"] == {"value": core["thread"]} and updated["question"]["answer"] == "1"
         assert c.post(url, headers=james, json={"key": "1"}).status_code == 409       # once
         # the pane moves on once the key's typed: it stays answered
         r = c.patch(f"/v1/node/questions/{made['id']}", headers=core["mac"], json={"state": "gone"})
@@ -248,9 +252,9 @@ def test_a_failed_answer_reopens_the_card_and_a_moved_on_pane_ends_it(core):
         r = c.patch(f"/v1/node/questions/{other}", headers=core["mac"], json={"state": "gone"})
         assert r.json()["state"] == "gone"
         # each change is an event, with the question as it is when the app reads it
-        while (e := event(app, "question.updated")["data"]["question"])["id"] != other:
+        while (e := event(app, "question.updated")["event"]["questionUpdated"]["question"])["id"] != {"value": other}:
             pass
-        assert e["state"] == "gone"
+        assert e["state"] == "STATE_GONE"
         assert c.post(answer_url(other), headers=james, json={"key": "a"}).status_code == 409
 
 
@@ -351,9 +355,8 @@ def frames_relayed(core, caplog):
         assert term["folder"] == "~/Documents" and "agent" not in term and term["openedAt"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "terminal.open" and cmd["machine"] == "studio"
-        assert cmd["params"] == {"terminal": tid, "kind": "shell", "handle": None,
-                                 "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key, "keys": True,
-                                 "open_id": None, "signed": None}
+        assert cmd["params"] == {"terminal": tid, "kind": "shell", "folder": "~/Documents", "cols": 80, "rows": 24,
+                                 "sealed_key": key, "keys": True}     # handle, open_id and signed: none, so unset
 
         node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "extra": "dropped"})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24}
@@ -406,7 +409,8 @@ def test_a_session_opens_read_only_until_the_keys_are_taken(core):
         cmd = next_of(node, "command")
         assert cmd["params"]["keys"] is False and cmd["params"]["handle"] == "scene"
         assert "thread" not in cmd["params"] and cmd["params"]["kind"] == "session"
-        app.send_json({"t": "term_ctl", "id": term["id"], "op": "keys", "on": "yes"})      # not a bool: dropped
+        app.send_text(stream_wire.text_with({"t": "term_ctl", "id": term["id"], "op": "keys", "on": False},
+                                            "termCtl.keys.on", "yes"))                  # not a bool: no Frame
         app.send_json({"t": "term_ctl", "id": term["id"], "op": "keys", "on": True})
         assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": term["id"], "op": "keys", "on": True}
         node.send_json({"t": "term_ctl", "id": term["id"], "op": "closed", "reason": "pane gone"})
@@ -532,9 +536,11 @@ def test_a_terminal_on_a_path_of_its_own_says_where_and_isnt_idle_here(fast, cor
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24,
                                             "direct": direct}
         for bad in ({"port": 0}, {"port": 7744, "addrs": ["a" * 65]}, {"port": 7744, "addrs": ["1.2.3.4"] * 9},
-                    {"port": 7744, "relay": "http://plain"}, {"port": 7744, "iroh": "Not-An-Id!"}, "7744"):
+                    {"port": 7744, "relay": "http://plain"}, {"port": 7744, "iroh": "Not-An-Id!"}):
             node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "direct": bad})
             assert "direct" not in next_of(app, "term_ctl")              # not well formed: left out
+        node.send_text(stream_wire.text_with({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24},
+                                             "termCtl.opened.direct", "7744"))   # no object: no Frame, dropped whole
         # iroh alone (the listener off, or its port taken): no port, no addresses
         node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24,
                         "direct": {"iroh": "k3vx9q", "relay": "https://relay.pointman.ai"}})
@@ -733,7 +739,7 @@ def test_frames_go_only_to_the_app_that_opened_it(core):
         assert next_of(phone, "term")["data"] == "CCCC"
         other.send_json({"t": "call", "id": 7, "method": "GET", "path": "/v1/me"})
         assert next_of(other, "reply", "term")["t"] == "reply"                     # alive, and sent no frame
-        node.send_json({"t": "term", "id": "term_\u00b2", "seq": 1, "data": "x"})
+        node.send_json({"t": "term", "id": "term_\u00b2", "seq": 1, "data": "eA=="})
         node.send_json({"t": "call", "id": 8, "method": "GET", "path": "/v1/node/me"})
         assert next_of(node, "reply")["id"] == 8                                   # the node's stream too
 
@@ -1038,12 +1044,17 @@ def test_a_shell_stays_while_no_app_looks_and_its_app_reattaches(fast, core):
             assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "reattach"}
             app.send_json({"t": "term_ctl", "id": sid, "op": "reattach"})              # closed: gone
             assert next_of(app, "term_ctl") == {**GONE, "id": sid}
-            for bad in (0, 1 << 32, "2", None, True):
-                node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": bad})   # dropped
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 0})   # none (as unset): dropped
+            # (an epoch of "2" is 2 in the standard JSON)
+            for bad in (1 << 32, True):
+                node.send_text(stream_wire.text_with({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1},
+                                                     "termCtl.resumed.epoch", bad))           # no Frame: dropped
             node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1, "screen": True, "key": "x"})
             assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1, "screen": True}
             node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1})      # never back: dropped
-            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2, "screen": "yes"})
+            node.send_text(stream_wire.text_with({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2},
+                                                 "termCtl.resumed.screen", "yes"))    # not a bool: no Frame, dropped
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2})
             assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2}
             node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})            # the screen, epoch 2's
             assert next_of(app, "term") == {"t": "term", "id": tid, "seq": 0, "data": "AAAA"}

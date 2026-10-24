@@ -570,31 +570,33 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
 | A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
 | A page file's `last` | `true` when missing | `more`, so the default is the last part |
 
-- **Beside today's:** core's typed/stream.py and the node's frames.rs read today's frames as Frames and write them
-  back, the same as they came. proto/fixtures/stream/ holds 63 frames, one file per kind, which both sides' tests read
-  both ways. The node types proto.rs's Hello, Update, Call, Incoming and Command too.
-- **Live:** with `MB_STREAM_TYPED=<file>`, core makes every frame it sends or takes through the classes as well, and
-  notes in that file whether it came back the same and what the rules found. Sent frames must come back exactly; taken
-  ones as core reads them (an app's call leaves out `query` and `headers`, which core reads as empty). It never
-  touches the wire.
+- **The wire from the switch (protocol 2, TYPES-12):** every frame both ways is a Frame in the standard JSON.
+  Inside, core's relays and the node's still check a frame as a dict of its fields (`today` in the fixtures), made
+  from and into the Frame at the edge: typed/stream.py's `frame_dict` and `frame_pb`, the node's frames.rs.
+  proto/fixtures/stream/ holds each kind both ways; both sides' tests read it. A hello in protocol 1's `{"t": …}`
+  gets one `{"t": "error"}` in that shape, saying to update, and a close: the one frame core writes in today's JSON.
+- **Still today's JSON after the switch, on purpose:** the node's direct paths (LAN and iroh: the attach handshakes
+  and their lines, not in any .proto), the sealed controls inside a signed terminal's ciphertext, /v1/node's routes
+  (a job's result through `PATCH /v1/node/requests/{id}`), and a job's params as core keeps them in `requests`
+  (typed/jobparams.py maps them to JobParams for the command frame and back).
 - **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
   it's a `string` kept byte for byte, as node_socket.proto's are; a Value's stock writers would make an MCP request's
-  `"id": 3` into `3.0`. Free-form JSON core reads itself (a call's query, a board, a patch's values, a pane input's
-  fields, an extension's target) stays a Struct or Value, written with whole numbers as ints (typed/jsonout.py).
+  `"id": 3` into `3.0`. Core checks a body's numbers as it checks the frame's. Free-form JSON core reads itself (a
+  call's query, a board, a pane input's fields, an extension's target) stays a Struct or Value, written with whole
+  numbers as ints (typed/jsonout.py).
 - **The node's Any registry** holds the well-known types (types.rs's `install_registry`, first thing in `main`), so a
   Custom block's value reads; an extension's own kinds join it with their .proto.
 - **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
-  TYPES-9), beside today's JSON Patch (`patch`) until the switch. Core's relay takes a typed `set` and `edit` from a
-  node on the typed protocol, checked as those messages, passes them on as they are, and keeps the snapshot with the
-  edits applied all or none (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't
-  know is passed on, but leaves no snapshot until the next `set`. A `set` of today's block dicts is read one way.
-- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs).
+  TYPES-9); JSON Patch is gone (PaneFrame's field 4 reserved). Core's relay takes a `set` and an `edit`, checked as
+  those messages, passes them on as they are, and keeps the snapshot with the edits applied all or none
+  (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't know is passed on, but
+  leaves no snapshot until the next `set`. A snapshot kept before the switch in today's block dicts still reads.
+- **A command's params** are jobs.proto's `JobParams`; the node reads them as the kind's message.
 
 **What the apps need (TYPES-11, loupe):**
 
-1. **Codable types for Frame.** Frames aren't calls, so they aren't in /next/openapi.json. Adding stream.proto's
-   messages to its `components` lets the same generator make them (the inventory's trial: frame schemas alone gave
-   Codable structs). That's a change in typed/openapi.py.
+1. **Codable types for Frame.** Frames aren't calls, but the generated OpenAPI lists `Frame` and all it holds in its
+   `components` (TYPES-12), so the same generator makes them.
 2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
    PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
    the app reads `event` and `gap`.

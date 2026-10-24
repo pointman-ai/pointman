@@ -21,7 +21,7 @@ from tests.test_panes_per_device import app_token
 from tests.test_server import make_token
 from tests.test_terminals import device_key
 
-STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 SIN = "https://sin1.relay.pointman.network"
 NODE_ID, APP_ID, CELL_ID, STRANGER = "5e" * 32, "a7" * 32, "c3" * 32, "99" * 32
 SECRET = "cells-secret-for-tests-0123456789"

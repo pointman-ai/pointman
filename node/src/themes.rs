@@ -1426,7 +1426,7 @@ mod tests {
         let answer = json!({"person": "james", "version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "x"}]});
         let call = tokio::time::timeout(Duration::from_millis(1500), async {
             loop {
-                let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+                let f: Value = crate::stream::Stream::today_for_test(&frames.recv().await.unwrap());
                 if f["t"] == "call" {
                     return f;
                 }
@@ -1457,7 +1457,7 @@ mod tests {
         tokio::spawn(async move {
             let mut answers = answers.into_iter();
             while let Some(frame) = frames.recv().await {
-                let f: Value = serde_json::from_str(&frame).unwrap();
+                let f: Value = crate::stream::Stream::today_for_test(&frame);
                 if f["t"] != "call" {
                     continue;
                 }

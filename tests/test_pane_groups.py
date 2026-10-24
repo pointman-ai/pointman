@@ -17,6 +17,7 @@ from tests.conftest import put_in_catalogue
 from tests.test_extensions import MINIMAL
 from tests.test_server import make_token
 from tests.test_terminals import eventually, next_of, rows
+from tests.stream_wire import opened
 
 TRACE = """
 [extension]
@@ -46,20 +47,16 @@ format = "blocks"
 opens = ["menu"]
 """
 RUNNING = [{"id": "trace", "version": "0.1.0", "state": "running"}]
-STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
           "kinds": ["pane.open"], "extensions": RUNNING}
 AIR = {**STUDIO, "node": "air-rs", "machine": "air"}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 URL = "/v1/workspaces/ws_1/panes"
 LIVE = {"extension": "trace", "open": "live", "target": {}}
 
 
 def blocks(machine: str) -> list[dict]:
-    return [{"type": "heading", "id": "h", "text": f"Live on {machine}"}]
-
-
-def shown(machine: str) -> list[dict]:
-    """blocks(machine) in a typed snapshot: blocks.proto's, a heading a Text."""
+    """A member's content, blocks.proto's as a set has them: a heading is a Text."""
     return [{"name": "h", "text": {"markdown": f"Live on {machine}", "heading": {}}}]
 
 
@@ -75,7 +72,7 @@ def core(tmp_path, monkeypatch):
 
 @contextmanager
 def stream(c, headers, hello):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         assert ws.receive_json()["t"] == "welcome"
         yield ws
@@ -178,7 +175,7 @@ def test_a_named_machine_opens_just_that_one(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         assert out["machine"] == {"value": "studio"} and out["state"] == "STATE_OPENING" and "group" not in out
-        assert out["snapshot"]["blocks"] == shown("studio")              # that machine's own, drawn at once
+        assert out["snapshot"]["blocks"] == blocks("studio")              # that machine's own, drawn at once
         assert next_of(studio, "command")["params"]["pane"] == out["id"]["value"]
         # a pane that isn't declared all opens on one machine, as ever
         one = c.post(URL, headers=james, json={**LIVE, "open": "runs"}).json()["pane"]
@@ -215,14 +212,14 @@ def test_an_away_node_with_a_snapshot_joins_as_away(soon, core):
             assert [(g["machine"]["value"], g["state"], "id" in g) for g in out["group"]] == \
                 [("studio", "STATE_OPENING", True), ("air", "STATE_AWAY", False)]
             assert out["id"] == out["group"][0]["id"] and out["machine"] == {"value": "studio"}
-            assert out["group"][0]["snapshot"]["blocks"] == shown("studio")
+            assert out["group"][0]["snapshot"]["blocks"] == blocks("studio")
             away = out["group"][1]
-            assert away["snapshot"]["blocks"] == shown("air") and away["snapshot"]["asOf"].endswith("Z")
+            assert away["snapshot"]["blocks"] == blocks("air") and away["snapshot"]["asOf"].endswith("Z")
             assert away["format"] == "PANE_FORMAT_BLOCKS" and away["title"] == "Live · air"
             assert next_of(studio, "command")["params"]["pane"] == out["id"]["value"]
             # the Air's own, named: away, as one pane is
             one = c.post(URL, headers=james, json={**LIVE, "machine": {"value": "air"}}).json()["pane"]
-            assert one["state"] == "STATE_AWAY" and one["snapshot"]["blocks"] == shown("air") and "group" not in one
+            assert one["state"] == "STATE_AWAY" and one["snapshot"]["blocks"] == blocks("air") and "group" not in one
         # every node away: the first away one answers, and the group is what each last showed
         out = c.post(URL, headers=james, json=LIVE).json()["pane"]
         assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == {"value": "air"}

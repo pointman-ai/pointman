@@ -139,18 +139,21 @@ def test_a_link_made_before_the_loop_saw_it_still_follows(linked):
 def test_open_on_github_makes_one_issue_and_links_it(linked):
     m, fake = linked, linked["fake"]
     c, james = m["client"], app_token(m["env"]["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/items/MB-3/github-issue", json={}, headers=james)
+    r = c.post("/v1/workspaces/ws_1/tasks/MB-3/github-issues", json={}, headers=james)        # CreateGithubIssue
     assert r.status_code == 201, r.text
-    made = r.json()
+    made = r.json()["issue"]
     assert made["repo"].lower() == REPO and made["number"] == 2
     assert fake.issues[2]["title"] == "Retry uploads" and "From MB-3 on Pointman." in fake.issues[2]["body"]
-    again = c.post("/v1/workspaces/ws_1/items/MB-3/github-issue", json={}, headers=james)
-    assert again.status_code == 409
+    again = c.post("/v1/workspaces/ws_1/tasks/MB-3/github-issues", json={}, headers=james)
+    assert again.status_code == 409, again.text
     _do(m, lambda conn: projects.move(conn, projects.item(conn, 1, "MB-3"), "done", None))
     github_links.sync_once(m["db"])
     assert fake.issues[2]["state"] == "closed"
-    epic = c.post("/v1/workspaces/ws_1/items/MB/github-issue", json={}, headers=james)
-    assert epic.status_code == 400                           # a project isn't a task
+    # a project isn't a task: its key is no task's ref, and its id as a task's is refused as /v1 refused it
+    epic = c.post("/v1/workspaces/ws_1/tasks/MB/github-issues", json={}, headers=james)
+    assert epic.status_code == 422 and epic.json()["error"]["violations"][0]["field"] == "task.ref", epic.text
+    epic = c.post(f"/v1/workspaces/ws_1/tasks/task_{item(m, 'MB')['id']}/github-issues", json={}, headers=james)
+    assert epic.status_code == 400 and "only a task" in epic.text, epic.text
 
 
 def test_without_the_app_nothing_is_written(linked):
@@ -175,8 +178,8 @@ def test_only_the_workspaces_own_installation_writes(linked):
     m, fake = linked, linked["fake"]
     _do(m, lambda conn: conn.execute("UPDATE github_installations SET workspace_id = 2"))
     c, james = m["client"], app_token(m["env"]["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/items/MB-3/github-issue", json={"repo": REPO}, headers=james)
-    assert r.status_code == 409 and r.json()["error"]["code"] == "not_connected"
+    r = c.post("/v1/workspaces/ws_1/tasks/MB-3/github-issues", json={"repo": REPO}, headers=james)   # CreateGithubIssue
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_connected", r.text
     link(m, "MB-1", ISSUE)
     github_links.sync_once(m["db"])                         # can't read it: noted as unseen
     _do(m, lambda conn: conn.execute("UPDATE github_issue_links SET seen = 'open', state = 'open'"))

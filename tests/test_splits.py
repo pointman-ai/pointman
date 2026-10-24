@@ -11,6 +11,7 @@ from tests.test_server import make_token
 from tests.test_v1 import app_token
 
 SHA = "a" * 64
+WS = "/v1/workspaces/ws_1"
 
 
 def test_frames_and_parts():
@@ -70,8 +71,8 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
 
     # an app sees the render, not its parts; a node sees every part
     james = app_token(farm["data"], "james", "iPhone")
-    jobs = c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"]
-    assert [j["id"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
+    jobs = c.get(f"{WS}/jobs", headers=james).json()["jobs"]                         # ListJobs
+    assert [j["id"]["value"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
     assert [r["id"] for r in c.get("/api/requests", headers=farm["james"]).json()] == [rid]
 
     # whichever machine is free takes the next part: studio the first, nixos the second
@@ -137,8 +138,8 @@ def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
     part = claim(farm, "studio")
     assert part["params"]["file"] == "messageboard://asset/5?v=3"
     james = app_token(farm["data"], "james", "iPhone")
-    job = farm["client"].get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james).json()
-    assert job["params"]["file"] == "pointman://asset/5?v=3"                     # people see what was asked
+    job = farm["client"].get(f"{WS}/jobs/job_{rid}", headers=james).json()["job"]           # GetJob
+    assert job["params"]["extension"]["file"] == "pointman://asset/5?v=3"        # people see what was asked
 
 
 def test_a_failed_part_stops_the_render(farm):
@@ -155,8 +156,8 @@ def test_cancelling_the_render_stops_its_parts(farm):
     rid, _ = ask(farm)
     running = claim(farm, "studio")
     james = app_token(farm["data"], "james", "iPhone")
-    r = farm["client"].post(f"/v1/workspaces/ws_1/jobs/job_{rid}/cancel", headers=james)
-    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    r = farm["client"].post(f"{WS}/jobs/job_{rid}:cancel", headers=james)                  # CancelJob
+    assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_CANCELLED", r.text
     assert claim(farm, "nixos") is None
     # the machine rendering one hears it at its next look
     assert report(farm, "studio", running["id"], progress=50)["status"] == "cancelled"
