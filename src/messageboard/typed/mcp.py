@@ -28,7 +28,7 @@ from starlette.requests import Request
 
 from pointman.v1 import options_pb2
 
-from ..server import audit
+from ..server import audit, board
 from ..server.v1 import common as v1_common
 from . import text
 from .doors import descriptors, doors
@@ -36,7 +36,9 @@ from .routes import Call, from_text, kind_of, message, violations
 
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
-WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z"}
+WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z",
+         "channel id": "channel id, or its #name, or @handle for your DM with them"}
+CHANNEL = "pointman.v1.ChannelId"   # taken by its name too (board.resolve_channel), as a task by its ref
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
@@ -199,7 +201,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
 
-    async def call(context: Context, **given):
+    def request(given: dict):
         body: dict = {}
         for d, f in inputs:
             if given.get(d["name"]) is None:
@@ -213,10 +215,22 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
             else:
                 at[f.json_name] = got
         try:
-            req = json_format.ParseDict(body, req_cls())
+            return json_format.ParseDict(body, req_cls())
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
+
+    async def call(context: Context, **given):
+        request(given)   # (what doesn't parse is said before anything else)
         async with session(context) as (conn, p, _):
+            for d, f in inputs:   # a channel by its name: #scene, or @james for your DM with them
+                if f.message_type is not None and f.message_type.full_name == CHANNEL and \
+                        isinstance(given.get(d["name"]), str) and given[d["name"]].startswith(("#", "@")):
+                    try:
+                        found = board.resolve_channel(conn, given[d["name"]], p.member_id)
+                    except board.BoardError as e:
+                        raise ToolError(str(e)) from None
+                    given[d["name"]] = v1_common.encode("channel", found["id"])
+            req = request(given)
             if kind_of(p) not in allowed:
                 raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
             if p.token_kind == "read" and door["http"] != "GET":   # a read card's token reads, as /next's caller says
