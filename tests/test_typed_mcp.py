@@ -190,3 +190,34 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
+
+
+def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
+    """As the hand tools did: an agent shows in a thread it reads (reading) or posts in (posting), and a post made
+    through MCP by a member with no machine of its own takes the call's X-MB-Machine."""
+    from messageboard.server import db
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
+    made, err = call(c, james, "create_thread", channel=chans["general"]["id"], title="Here", blocks=["Who's here?"])
+    assert not err, made
+    thread = line(made, "id")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        def doing() -> str | None:
+            scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            row = conn.execute("SELECT doing FROM thread_presence WHERE thread_id = ? AND member_id = ?",
+                               (int(thread.split("_")[1]), scene_id)).fetchone()
+            return row[0] if row else None
+
+        assert doing() is None
+        _, err = call(c, scene, "get_thread", thread=thread)
+        assert not err and doing() == "reading"
+        out = mcp(c, {**scene, "X-MB-Machine": "RTX box"}, "tools/call",
+                  {"name": "create_post", "arguments": {"thread": thread, "blocks": ["From the box."]}})["result"]
+        assert not out.get("isError"), out
+        assert doing() == "posting"
+        post = int(line(out["content"][0]["text"], "id").split("_")[1])
+        assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
+    finally:
+        conn.close()

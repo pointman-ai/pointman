@@ -28,7 +28,7 @@ from starlette.requests import Request
 
 from pointman.v1 import options_pb2
 
-from ..server import audit, board
+from ..server import audit, board, sessions
 from ..server.v1 import common as v1_common
 from . import text
 from .doors import descriptors, doors
@@ -56,7 +56,7 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
             if name not in impls or not door["mcp"]:
                 continue
             desc = next(x for x in services[s["service"]].method if x.name == door["method"])
-            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx), name=door["mcp"],
+            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name), name=door["mcp"],
                             description=door["doc"],
                             meta=ALWAYS_LOAD if desc.options.Extensions[options_pb2.always_load] else None)
             names.append(door["mcp"])
@@ -185,6 +185,40 @@ def duration(text: str) -> str:
     return f"{int(seconds) if seconds.is_integer() else seconds}s"
 
 
+# What an agent is doing in a thread, as its tools say it (board.in_thread: the apps show who's reading or posting
+# where, for a while after), and the posts whose machine an MCP call's X-MB-Machine gives when its member has none
+READING = {"ThreadService.GetThread", "PostService.GetPost", "PostService.ListPosts"}
+POSTING = {"PostService.CreatePost", "PostService.UpdatePost", "ThreadService.CreateThread", "BlockService.CreateBlock",
+           "BlockService.UpdateBlock", "BlockService.DeleteBlock", "BlockService.MoveBlock",
+           "DecisionService.AnswerDecision"}
+REACTING = {"ReactionService.CreateReaction", "ReactionService.DeleteReaction"}
+MADE = {"PostService.CreatePost", "ThreadService.CreateThread"}
+
+
+def after(conn, p, context: Context, name: str, req, out) -> None:
+    """What an MCP call did beside its answer: the thread it was in (presence), and a new post's machine."""
+    doing = "reading" if name in READING else "posting" if name in POSTING else "reacting" if name in REACTING else None
+    mid = touched(req, out)
+    if doing and mid:
+        board.in_thread(conn, p.member_id, mid, doing)
+    if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
+        if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
+            conn.execute("UPDATE messages SET machine = ? WHERE id = ? AND machine IS NULL", (machine, mid))
+
+
+def touched(req, out) -> int | None:
+    """The post or thread a call answered with or was about: core's number of it."""
+    for msg, fields in ((out, ("post", "reply", "thread")), (req, ("post", "thread", "decision"))):
+        for f in fields:
+            if f in msg.DESCRIPTOR.fields_by_name and msg.HasField(f):
+                held = getattr(msg, f)
+                text = held.id.value if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
+                number = text.rsplit("_", 1)[-1]
+                if number.isdigit():
+                    return int(number)
+    return None
+
+
 def http_request(context: Context, core) -> Request:
     """The MCP call's own HTTP request, as the routes' implementations read it (its headers, its client, core's
     context at app.state.ctx)."""
@@ -196,7 +230,7 @@ def http_request(context: Context, core) -> Request:
     return Request(scope)
 
 
-def tool(door: dict, req_cls, impl: Callable, session, core):
+def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
     inputs = [(d, leaf(req_cls, d["at"])) for d in door["fields"]]
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
@@ -246,6 +280,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
                 out = impl(req, Call(http_request(context, core), conn, w, p))
                 if inspect.isawaitable(out):   # (a long poll)
                     out = await out
+                after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(e.message) from None
             except HTTPException as e:
