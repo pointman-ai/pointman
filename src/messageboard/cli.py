@@ -90,10 +90,10 @@ class RemoteAdmin:
     def _ws(self) -> str:
         """The workspace these commands act on: the admin token's person's first."""
         if not getattr(self, "_workspace", None):
-            spaces = self._do("GET", "/v1/me")["workspaces"]
+            spaces = self._do("GET", "/v1/me")["me"].get("workspaces") or []     # GetMe (TYPES-12)
             if not spaces:
                 raise SystemExit("server: this token's person isn't in a workspace")
-            self._workspace = spaces[0]["id"]
+            self._workspace = spaces[0]["id"]["value"]
         return self._workspace
 
     def create_token(self, name, role, member=None):
@@ -106,10 +106,12 @@ class RemoteAdmin:
         return self._do("DELETE", f"/v1/admin/tokens/{quote(name)}")["revoked"]
 
     def extensions(self):
-        return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions")
+        """ListExtensions' extensions, as the .proto's JSON has them."""
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions").get("extensions") or []
 
     def remove_extension(self, ext):
-        return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}")
+        """DeleteExtension's answer: how many versions went."""
+        return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}") or {}
 
 
 def admin_backend(args):
@@ -149,13 +151,14 @@ def core_ext(admin, args) -> str:
     follow by themselves."""
     if args.ext_action == "remove":
         got = admin.remove_extension(args.id)
-        return f"{got['removed']} is out of the catalogue ({got['versions']} version(s)); machines keep what they have"
+        return (f"{args.id} is out of the catalogue ({got.get('versions', 0)} version(s)); machines keep what they "
+                "have")
     rows = []
     for e in admin.extensions():
         src = e.get("source")
-        where = f"{src['repo']} {src['tag']} ({src['commit'][:7]})" if src else "core"
-        on = ", ".join(n["machine"] or "?" for n in e.get("nodes") or [])
-        rows.append(f"  {e['id']:<14} {e['version']:<10} {where}{'  on ' + on if on else ''}")
+        where = f"{src['repo']} {src['tag']} ({src.get('commit', '')[:7]})" if src else "core"
+        on = ", ".join((n.get("machine") or {}).get("value") or "?" for n in e.get("nodes") or [])
+        rows.append(f"  {e['id']['value']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
     return "\n".join(rows) or "  nothing yet"
 
 

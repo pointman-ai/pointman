@@ -193,6 +193,10 @@ def CreateExtension(req: svc.CreateExtensionRequest, x: Call) -> svc.CreateExten
              allow_unverified=req.allow_unverified)
     made = v1_ext.add_to_catalogue(b, x.request, w=x.w, p=x.p, c=x.c)
     ext = extension_pb(x.c, workspace_extension(x, made.id))
+    # the release it just added, as /v1's answer said: GitHub's entry is core's own service, not its repo's release
+    # (v1ext, thread 20439 [20880])
+    ext.version = made.version
+    put(ext, "source", source_pb(made.source))
     return svc.CreateExtensionResponse(extension=ext, linked=linked(x, ext))
 
 
