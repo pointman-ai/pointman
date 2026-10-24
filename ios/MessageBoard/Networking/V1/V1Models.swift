@@ -696,7 +696,7 @@ enum V1Models {
         return VaultItem(name: name, note: s.note, kind: BoardV1.word(s.kind, "KIND_"), keys: s.keys, createdBy: handle(s.createdBy),
                          createdAt: created, revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version.map(Int.init),
                          expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false,
-                         access: (s.access ?? []).compactMap(handle), machines: (s.machines ?? []).compactMap(\.value),
+                         access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap(\.value),
                          versions: versions, log: log)
     }
 

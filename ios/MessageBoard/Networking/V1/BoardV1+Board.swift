@@ -441,19 +441,15 @@ extension BoardV1 {
     /// Asks a machine for work (a render, a still, an extension's command). `key` makes a retry the same job.
     func newJob(_ kind: String, params: [String: JSONValue], machine: String? = nil, in ws: String,
                 key: String = UUID().uuidString) async throws -> ReviewRequest {
-        let job = try Self.job(kind, params: params, machine: machine)
+        // the params' keys go as /api sent them: snake case ("channel_id")
+        let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: API.encoder.encode(params))
+        let job = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: container)
         switch try await client.createJob(path: .init(workspace: ws), body: .json(.init(job: job, requestId: key))) {
         case .created(let created):
             let got = try created.body.json
             return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
-    }
-
-    /// A new job's Job: its params' keys as /api sent them, snake case ("channel_id").
-    static func job(_ kind: String, params: [String: JSONValue], machine: String?) throws -> Components.Schemas.Job {
-        let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: API.encoder.encode(params))
-        return .init(kind: kind, machine: machine.map { .init($0) }, params: container)
     }
 
     func cancel(_ job: String, in ws: String) async throws -> ReviewRequest {
@@ -755,7 +751,7 @@ extension BoardV1 {
     /// `BoardV1.following(_:)`.
     func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
                 in ws: String) async throws -> ExtensionSignIn.State {
-        let body = Components.Schemas.CreateSignInRequest(extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
         switch try await client.createSignIn(path: .init(workspace: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
