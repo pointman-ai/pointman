@@ -6,6 +6,7 @@ test_github_app."""
 from messageboard.server import db, github_app, github_watch
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import REPO, connect, fake, made, signed  # noqa: F401  (fixtures)
+from tests.test_v1 import text_of
 
 PR_URL = "https://github.com/pointman-ai/message-board/pull/42"
 RUNNING = [{"name": "tests", "status": "in_progress", "conclusion": None, "started_at": "2026-10-05T05:00:00Z"}]
@@ -42,8 +43,7 @@ def watch(made, thr, pr):
 def note(made, r, status=201) -> str:
     """The note a watch's call posted in the thread: its words (GetPost's text blocks)."""
     assert r.status_code == status, r.text
-    post = made["client"].get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=made["james"]).json()["post"]
-    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=made["james"]).json()["post"])
 
 
 def refused(r) -> str:
