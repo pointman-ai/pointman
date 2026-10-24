@@ -1651,13 +1651,15 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
         .await
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
-    let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), ..Default::default() };
-    let update = types::pointman::node::v1::SocketUpdateRequest {
-        id: Some(socketwire::pb_value(&serde_json::json!(1))).into(),
-        update: Some(socketwire::pb_struct(&serde_json::to_value(change)?)).into(),
+    let change = types::pointman::node::v1::SocketOfferChange {
+        kinds: Some(types::pointman::node::v1::SocketKindList {
+            kinds: stream::clean_kinds(kinds),
+            ..Default::default()
+        })
+        .into(),
         ..Default::default()
     };
-    let line = socketwire::request(None, None, &update).to_json() + "\n";
+    let line = socketwire::update_request(&serde_json::json!(1), &change).to_json() + "\n";
     w.write_all(line.as_bytes()).await?;
     let answer = BufReader::new(r).lines().next_line().await?.context("the node said nothing")?;
     let said: types::pointman::node::v1::SocketCallAnswer =
