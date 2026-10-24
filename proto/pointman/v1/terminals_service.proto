@@ -87,7 +87,8 @@ message CreateTerminalRequest {
   optional string command = 6 [(buf.validate.field).string.max_len = 1024];
   // Its size, in characters.
   int32 cols = 7 [(buf.validate.field).int32 = {gte: 1, lte: 1000}];
-  int32 rows = 8 [(buf.validate.field).int32 = {gte: 1, lte: 1000}];
+  // At most 500 rows, as the node opens it (and stream.proto's resize takes).
+  int32 rows = 8 [(buf.validate.field).int32 = {gte: 1, lte: 500}];
   // A fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md).
   string sealed_key = 9 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
   // A random id the app picks, in its signature: the node binds the terminal to it.

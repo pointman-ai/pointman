@@ -12,9 +12,10 @@ here being what its readers take alike: a field left out, null or empty, and a n
 - **Ids** are their messages (`term_7` a TerminalId, a command's 412 the JobId `job_412`), times Timestamps (a
   command's `created_at`, a driver's `until`) and Durations (welcome's `ping`, `pane_resume`, `term_resume`, in
   seconds today), a terminal's and a page's bytes `bytes` (base64 in both).
-- **What stays free-form:** a call's and a reply's body and query (another API's JSON), a job's params (typed per
-  kind in jobs.proto), a board, a patch's values, a pane input's fields, an extension's target. Their numbers come
-  back as ints where they're whole.
+- **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
+  it's a string kept byte for byte (as node_socket.proto's bodies are), never a Value whose writers turn 3 into 3.0.
+- **What stays free-form:** a call's query, a job's params (typed per kind in jobs.proto), a board, a patch's values, a
+  pane input's fields, an extension's target. Their whole numbers come back as ints (typed/jsonout.py).
 - **An event frame** is made from its EventOut (`event_frame`, through typed/events.py), one way: an Event holds ids
   where EventOut holds whole objects.
 - **A pane's content** is panes.proto's PaneContent, its changes PaneEdits (`edit`, TYPES-9). A `set` from a node on
@@ -24,6 +25,7 @@ here being what its readers take alike: a field left out, null or empty, and a n
 from __future__ import annotations
 
 import base64
+import json
 import binascii
 import math
 import pathlib
@@ -36,6 +38,7 @@ from pointman.v1 import blocks_pb2, ids_pb2, panes_pb2, people_pb2, signed_pb2, 
 from pointman.v1 import stream_pb2 as S
 
 from . import blocks
+from .jsonout import as_json, ints
 
 Frame = S.Frame
 TermCtl, PaneCtl, Pane = S.TermCtlFrame, S.PaneCtlFrame, S.PaneFrame
@@ -79,15 +82,6 @@ def _number(v, what: str) -> float:
     return v
 
 
-def _whole(x):
-    """Plain JSON with a whole number as an int: a Struct keeps every number as a double."""
-    if isinstance(x, float) and x.is_integer() and abs(x) <= 2 ** 53:
-        return int(x)
-    if isinstance(x, list):
-        return [_whole(y) for y in x]
-    if isinstance(x, dict):
-        return {k: _whole(y) for k, y in x.items()}
-    return x
 
 
 def _list(v, what: str) -> list:
@@ -107,19 +101,20 @@ def _struct(v, what: str) -> struct_pb2.Struct:
     return out
 
 
+def _json_text(v) -> str:
+    """A body as JSON text (node_socket.proto's rule for what's only passed on): compact, as the node's serde_json
+    writes it, so the two sides agree on a body read from today's frame. The node's own bodies are its bytes as sent."""
+    return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+
 def _value(v) -> struct_pb2.Value:
     out = struct_pb2.Value()
     json_format.ParseDict(v, out)
     return out
 
 
-def _plain(m):
-    return _whole(json_format.MessageToDict(m))
 
 
-def _value_out(f, name: str):
-    """A Value field as today's JSON: None when it's unset."""
-    return _plain(getattr(f, name)) if f.HasField(name) else None
 
 
 def _seconds(v, what: str) -> duration_pb2.Duration:
@@ -276,14 +271,14 @@ def _call(d: dict) -> Frame:
     if d.get("query") is not None:
         c.query.CopyFrom(_struct(d["query"], "query"))
     if d.get("body") is not None:
-        c.body.CopyFrom(_value(d["body"]))
+        c.body = _json_text(d["body"])
     return Frame(call=c)
 
 
 def _reply(d: dict) -> Frame:
     r = S.ReplyFrame(id=_int(d["id"], "id"), status=_int(d["status"], "status"))
     if d.get("body") is not None:
-        r.body.CopyFrom(_value(d["body"]))
+        r.body = _json_text(d["body"])
     return Frame(reply=r)
 
 
@@ -548,7 +543,7 @@ def _offer_out(o: S.NodeOffer) -> dict:
     for e in o.extensions:
         x = {"id": e.id.value, "version": e.version, "state": e.state}
         if e.today:
-            x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": _plain(t.target)} for t in e.today]
+            x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": as_json(t.target)} for t in e.today]
         exts.append(x)
     return {"kinds": list(o.kinds), "extensions": exts,
             "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
@@ -584,13 +579,13 @@ def _app_welcome(w: S.AppWelcomeFrame) -> dict:
 def _call_out(c: S.CallFrame) -> dict:
     # as the node's Call writes it: query and headers always, body null when there's none
     return {"t": "call", "id": c.id, "method": c.method, "path": c.path,
-            "query": _plain(c.query) if c.HasField("query") else {}, "headers": dict(c.headers),
-            "body": _value_out(c, "body")}
+            "query": as_json(c.query) if c.HasField("query") else {}, "headers": dict(c.headers),
+            "body": json.loads(c.body) if c.HasField("body") else None}
 
 
 def _command_out(c: S.CommandFrame) -> dict:
     # as stream._command writes it: machine and created_by null when there's none
-    return {"t": "command", "id": _number_of(c.id, "job"), "kind": c.kind, "params": _plain(c.params),
+    return {"t": "command", "id": _number_of(c.id, "job"), "kind": c.kind, "params": as_json(c.params),
             "machine": c.machine.value if c.HasField("machine") else None,
             "created_at": c.created_at.seconds + c.created_at.nanos / 1e9 if c.HasField("created_at") else None,
             "created_by": c.created_by.handle if c.HasField("created_by") else None}
@@ -647,16 +642,16 @@ def _pane_out(f: S.PaneFrame) -> dict | None:
     x = getattr(f, op)
     if op == "set":
         if x.HasField("board"):
-            out["board"] = _plain(x.board)
+            out["board"] = as_json(x.board)
         else:                                  # as the node sends them now: blocks.proto's, in their JSON
-            out["blocks"] = [_plain(b) for b in x.blocks]
+            out["blocks"] = [as_json(b) for b in x.blocks]
     elif op == "edit":
-        out["edits"] = [_plain(e) for e in x.edits]
+        out["edits"] = [as_json(e) for e in x.edits]
     elif op == "patch":
-        out["patch"] = [{"op": o.op, "path": o.path, **({"value": _plain(o.value)} if o.HasField("value") else {})}
+        out["patch"] = [{"op": o.op, "path": o.path, **({"value": as_json(o.value)} if o.HasField("value") else {})}
                         for o in x.ops]
     elif op == "input":
-        out["event"] = {"kind": x.kind, **_plain(x.fields)}
+        out["event"] = {"kind": x.kind, **as_json(x.fields)}
     elif op == "refused":
         out.update(input=x.input, reason=x.reason)
     elif op == "file":
@@ -682,7 +677,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             out["path"] = x.path
         if x.HasField("video"):
             v = x.video
-            out["video"] = {"codec": v.codec, "width": v.width, "height": v.height, "fps": _whole(v.fps)}
+            out["video"] = {"codec": v.codec, "width": v.width, "height": v.height, "fps": ints(v.fps)}
             if v.HasField("audio"):
                 out["video"]["audio"] = _audio_out(v.audio)
         if x.HasField("call"):
@@ -728,7 +723,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
         out["signed"] = {"device": s.device, "payload": s.payload, "signature": s.signature} \
             if x.HasField("signed") else None
     elif op == "resume":
-        out["panes"] = [{"id": c.id.value, "extension": c.extension.value, "open": c.open, "target": _plain(c.target),
+        out["panes"] = [{"id": c.id.value, "extension": c.extension.value, "open": c.open, "target": as_json(c.target),
                          "person": c.person.handle, **({"up": c.up} if c.HasField("up") else {})} for c in x.panes]
     return out
 
@@ -739,7 +734,8 @@ _OUT = {
     "node_welcome": _node_welcome,
     "app_welcome": _app_welcome,
     "call": _call_out,
-    "reply": lambda r: {"t": "reply", "id": r.id, "status": r.status, "body": _value_out(r, "body")},
+    "reply": lambda r: {"t": "reply", "id": r.id, "status": r.status,
+                        "body": json.loads(r.body) if r.HasField("body") else None},
     "command": _command_out,
     "cancel": lambda c: {"t": "cancel", "id": _number_of(c.id, "job")},
     "update": lambda u: {"t": "update", **_offer_out(u.offer)},
@@ -769,11 +765,12 @@ def loads(text: str | bytes) -> Frame | None:
 
 
 def dumps(f: Frame) -> str:
-    return json_format.MessageToJson(f, indent=None)
+    """A frame in the standard JSON, as core writes it: whole numbers as ints (typed/jsonout.py)."""
+    return json.dumps(as_json(f), ensure_ascii=False, separators=(",", ":"))
 
 
-def check(f: Frame) -> list[str]:
-    """What the .proto's rules find wrong with a frame, each as `field: why`; empty when it holds."""
+def check(f) -> list[str]:
+    """What the .proto's rules find wrong with a frame (or any message), each as `field: why`; empty when it holds."""
     try:
         protovalidate.validate(f)
     except protovalidate.ValidationError as e:

@@ -837,6 +837,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> Result<()> {
+    types::install_registry(); // TYPES-6: an Any (a Custom block's value) reads and writes in the standard JSON
     // PT-4: plain `pm` on a terminal opens the view (cli/view.rs); anywhere else it prints help, as before
     if cli::view::here() {
         return cli::view::run();

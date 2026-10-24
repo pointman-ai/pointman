@@ -18,6 +18,18 @@ pub fn pool() -> &'static Arc<DescriptorPool> {
     POOL.get_or_init(|| Arc::new(DescriptorPool::decode(DESCRIPTORS).expect("the built-in descriptors are a set")))
 }
 
+/// Installs, once, what reads and writes a `google.protobuf.Any` in the standard JSON: the well-known types (Struct,
+/// Value, ListValue, Timestamp…), so a Custom block's value (a Struct today) reads back rather than as empty bytes. An
+/// extension's own kinds join it with their .proto, later. Called first thing in `main`, and by tests that read one.
+pub fn install_registry() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut reg = buffa::type_registry::TypeRegistry::new();
+        buffa_types::register_wkt_types(&mut reg);
+        buffa::type_registry::set_type_registry(reg);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use buffa::{ExtensionSet, Message};

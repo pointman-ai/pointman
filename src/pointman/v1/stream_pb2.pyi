@@ -180,8 +180,8 @@ class CallFrame(_message.Message):
     path: str
     query: _struct_pb2.Struct
     headers: _containers.ScalarMap[str, str]
-    body: _struct_pb2.Value
-    def __init__(self, id: _Optional[int] = ..., method: _Optional[str] = ..., path: _Optional[str] = ..., query: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, id: _Optional[int] = ..., method: _Optional[str] = ..., path: _Optional[str] = ..., query: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., headers: _Optional[_Mapping[str, str]] = ..., body: _Optional[str] = ...) -> None: ...
 
 class ReplyFrame(_message.Message):
     __slots__ = ("id", "status", "body")
@@ -190,8 +190,8 @@ class ReplyFrame(_message.Message):
     BODY_FIELD_NUMBER: _ClassVar[int]
     id: int
     status: int
-    body: _struct_pb2.Value
-    def __init__(self, id: _Optional[int] = ..., status: _Optional[int] = ..., body: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    body: str
+    def __init__(self, id: _Optional[int] = ..., status: _Optional[int] = ..., body: _Optional[str] = ...) -> None: ...
 
 class CommandFrame(_message.Message):
     __slots__ = ("id", "kind", "params", "machine", "created_at", "created_by")
