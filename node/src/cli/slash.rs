@@ -249,8 +249,11 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     }
     let board = super::board().map_err(|e| not_one(format!(" ({e:#})")))?;
     let listed = board
-        .core(None)
-        .and_then(|core| super::typed::every(&core, "ExtensionService.ListExtensions", json!({}), "extensions"))
+        .workspace()
+        .and_then(|ws| {
+            let req = json!({"workspace": {"value": ws}});
+            super::typed::every(&board.core(None)?, "ExtensionService.ListExtensions", req, "extensions")
+        })
         .map_err(|e| not_one(format!(" (and core couldn't say whether an extension has it: {e:#})")))?;
     if !has_commands(&listed, ext) {
         return Err(not_one(", and the workspace has no extension by that name with commands".into()));

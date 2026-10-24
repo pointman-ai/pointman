@@ -47,7 +47,7 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     let card = Card::new(format!("Run /secrets add {}: a new version of it, its value sealed here", a.name), 3)
         .route("POST", "/v1/workspaces/{ws}/secrets")
         .route("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals")
-        .route("POST", "/v1/workspaces/{ws}/commands/run")
+        .route("POST", &super::slash::run_route("secrets"))
         .command(super::command_line_hiding(value.as_str()));
     let core = board.as_person(card)?;
     let core = &core;
