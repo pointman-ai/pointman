@@ -424,7 +424,8 @@ mod tests {
         let c = card_of(&["rota", "usage", "--thread", "5"]);
         assert_eq!((c.summary.as_str(), c.limit), ("Run /rota usage", 2));
         assert!(
-            c.allows("GET", "/v1/workspaces/ws_1/commands") && c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")
+            c.allows("GET", "/v1/workspaces/ws_1/commands")
+                && c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")
         );
         let c = card_of(&["rota"]);
         assert_eq!((c.limit, c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")), (1, false));

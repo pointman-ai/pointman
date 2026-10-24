@@ -1776,7 +1776,8 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
     let mut run = |text: &str| -> Result<Value> {
         if person.is_none() {
             // twice at most: once more without this machine's name, if core knows it by another
-            let card = api::Card::new(format!("Run {}", text.trim()), 2).route("POST", &super::slash::run_route("spawn"));
+            let card =
+                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", &super::slash::run_route("spawn"));
             person = Some(board.as_person(card)?);
         }
         command(person.as_ref().expect("set above"), text)

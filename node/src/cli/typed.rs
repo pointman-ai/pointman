@@ -635,10 +635,7 @@ mod tests {
             assert_eq!(d.http, method);
             let a = args(d, &[("post", &["19443"])]);
             let req = request(d, Some("ws_1"), &a).unwrap();
-            assert_eq!(
-                route(d, &req, &a).unwrap(),
-                ("/v1/workspaces/ws_1/posts/post_19443".into(), String::new())
-            );
+            assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts/post_19443".into(), String::new()));
         }
         let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");

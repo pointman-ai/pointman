@@ -52,7 +52,9 @@ fn key_line(k: Option<&Value>) -> String {
     match k["state"].as_str().unwrap_or("") {
         "STATE_APPROVED" => format!(", key {fp} approved"),
         "STATE_PENDING" => format!(", key {fp} WAITING FOR APPROVAL"),
-        "STATE_CHANGED" => format!(", sent a new key {fp} (approved: {})", k["approvedFingerprint"].as_str().unwrap_or("?")),
+        "STATE_CHANGED" => {
+            format!(", sent a new key {fp} (approved: {})", k["approvedFingerprint"].as_str().unwrap_or("?"))
+        }
         "STATE_REJECTED" => format!(", key {fp} turned down"),
         other => format!(", key {fp} {}", other.trim_start_matches("STATE_").to_lowercase()),
     }

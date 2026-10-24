@@ -31,11 +31,7 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
     ("GET", "/v1/workspaces/{ws}/health"),
-    ("GET", "/v1/workspaces/{ws}/nodes"),
     ("GET", "/v1/workspaces/{ws}/extensions"),
-    ("GET", "/v1/workspaces/{ws}/machines"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
     ("POST", "/v1/workspaces/{ws}/health/fix"), // `upgrade`'s restarts (cli/extensions.rs)
     // P4
@@ -87,9 +83,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/node/themes"),
     ("PUT", "/v1/node/themes/{id}"),
     ("DELETE", "/v1/node/themes/{id}"),
-    // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
-    ("POST", "/v1/workspaces/{ws}/permissions"),
-    ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
     // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
     // a job core runs on a node (an extension's install, a health check), followed until it's done

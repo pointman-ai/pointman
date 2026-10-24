@@ -333,9 +333,7 @@ fn an_extensions_verbs_from_cores_table() {
     );
     assert_eq!(got[1].auth, format!("Bearer {TOKEN}"), "whether it's an extension: the node's own token");
     assert!(got[2].auth == format!("Bearer {PERSON}") && got[3].auth == format!("Bearer {PERSON}"), "the rest as you");
-    let run = |command: &str, args: &str, thread: &str| {
-        json!({"workspace": {"value": "ws_1"}, "command": command, "args": args, "thread": {"value": thread}})
-    };
+    let run = |command: &str, args: &str, thread: &str| json!({"workspace": {"value": "ws_1"}, "command": command, "args": args, "thread": {"value": thread}});
     assert_eq!(got[3].body, run("rota", "usage week mac-m4", "thr_812"));
     assert_eq!(got[13].body, run("github", "add owner/repo", "thr_3"));
     assert_eq!(got.len(), 18, "{:?}", core.calls());
