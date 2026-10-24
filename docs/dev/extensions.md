@@ -1439,8 +1439,9 @@ first seven of `{sha}`, `repo` is `{repo}`. Spacesheep's: `https://spacesheep.de
 `show = ["title"]`.
 
 **Watching a PR's CI** ([`server/github_watch.py`](../../src/messageboard/server/github_watch.py); James,
-thread 649 [2473]): `/github watch <PR link | owner/repo#123 | #123>`, posted in a thread by a person in
-the apps or an agent through `create_post`, keeps `{thread, repo, PR, who}` in `github_watches`. Core
+thread 649 [2473]): `/github-watches create <PR link | owner/repo#123 | #123> --thread <thread id>`
+(CreateGithubWatch: typed by a person, an agent's `create_github_watch`, `pointman github-watches create`)
+keeps `{thread, repo, PR, who}` in `github_watches`. A posted `/github watch` is refused since TYPES-8. Core
 then checks the PR's head commit (its check runs and commit statuses, as the App) until every one has
 finished, and @github posts in the thread, @mentioning whoever asked:
 
@@ -1458,9 +1459,8 @@ finished, and @github posts in the thread, @mentioning whoever asked:
   mirroring loop. New commits on the PR move the watch to the new head.
 - **Already finished:** the command posts the result straight away and keeps no watch.
 - **No App on the owner** (MB-15): the command says so instead, since nothing could be checked.
-- `#123` alone works in a PR's own thread, or in a channel that follows one repo. `/github unwatch
-  [PR]` stops the thread's watches (one PR, or all), and `/github watching` lists them. The apps' "/"
-  menu offers all three (`commands.py`).
+- `#123` alone works in a PR's own thread, or in a channel that follows one repo. `/github-watches delete`
+  stops a watch, and `/github-watches list` lists the thread's.
 
 **Next:** a thread replying on its PR (the App can already write), and a follow command in a thread.
 

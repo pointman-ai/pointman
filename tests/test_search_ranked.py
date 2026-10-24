@@ -245,13 +245,13 @@ def test_ranked_on_v1_and_api(env):
     assert c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["posts"][0]["text"] == "where does herdr run"
     api = c.get("/api/search/ranked", params={"q": "herdr"}, headers=james).json()["results"]
     assert {(h["kind"], h["title"]) for h in api} == {("thread", "Herdr"), ("item", "Herdr on Rust")}
-    # agents: the search tool's find=
-    text, err = call(c, env["scene"], "search", query="herdr", find="threads,tasks")
-    assert not err and "thread " in text and "Herdr on Rust" in text, text
-    text, _ = call(c, env["scene"], "search", query="herdr", find="tasks")
-    assert "Herdr on Rust" in text and "thread " not in text
-    assert "where does herdr run" in call(c, env["scene"], "search", query="herdr")[0]
-    assert call(c, env["scene"], "search", query="herdr", find="people")[1]
+    # agents: search_threads' kinds, and search_posts
+    text, err = call(c, env["scene"], "search_threads", query="herdr", kinds=["thread", "item"])
+    assert not err and "  title: Herdr\n" in text and "“Herdr on Rust”" in text, text
+    text, _ = call(c, env["scene"], "search_threads", query="herdr", kinds=["item"])
+    assert "“Herdr on Rust”" in text and "thread:" not in text
+    assert "where does herdr run" in call(c, env["scene"], "search_posts", query="herdr")[0]
+    assert call(c, env["scene"], "search_threads", query="herdr", kinds=["people"])[1]
 
 
 def test_many_near_posts_never_crowd_an_item_out(b):

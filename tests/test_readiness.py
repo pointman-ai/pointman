@@ -1,13 +1,13 @@
 """Agents nothing wakes (boardsmith, #board-eng [7940]): shipwright and spark-triage posted under their names,
 but weren't in core's agent registry, so their posts waited unread. Core lists them, a person registers one
-where it runs (the CLI, or a node doing an `agents.register` job), and who_is_available stops saying they
+where it runs (the CLI, or a node doing an `agents.register` job), and list_available stops saying they
 wake when nothing would."""
 
 import time
 
 from messageboard.server import agent_registry, board, db, sessions, waking
 from tests.fake_waker import on_node
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import available, call, channel_id, env, line  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
 
@@ -141,7 +141,7 @@ def test_a_node_registers_for_the_person_who_tapped(env, monkeypatch):
     assert put("shipwright", job(jid, machine="laptop"), machine="laptop").status_code == 403
 
 
-def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
+def test_list_available_says_who_nothing_wakes(env, monkeypatch):
     """"wakes when mentioned" only for agents core wakes now: in the registry, and their machine's node on the
     stream taking wakes. An unregistered agent whose session is closed is away, "not registered"."""
     c, james = env["client"], env["james"]
@@ -155,8 +155,8 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     olive = make_token(env["data"], "olive", "member", "human")
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=olive).json()}
     assert rows["scene"]["registered"] is False and rows["james"]["registered"] is None
-    text, err = call(c, env["editor"], "who_is_available")
-    assert not err and "@shipwright (not registered · " in text, text
+    text, err = call(c, env["editor"], "list_available")
+    assert not err and "registered: false" in available(text)["@shipwright"], text
 
     # registered, and core wakes agents on studio (its node takes agent.wake and runs): it wakes when mentioned
     c.put("/v1/workspaces/ws_1/agents/shipwright/registration",
@@ -165,8 +165,8 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
     assert rows["shipwright"]["status"] == "wakes" and rows["shipwright"]["registered"] is True
-    text, _ = call(c, env["editor"], "who_is_available")
-    assert "@shipwright · wakes when mentioned" in text, text
+    text, _ = call(c, env["editor"], "list_available")
+    assert line(available(text)["@shipwright"], "status") == "wakes", text
     # its node gone from the stream: nothing wakes it now
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
@@ -185,8 +185,9 @@ def test_a_session_nothing_hears_isnt_online_however_open_it_last_said_it_was(en
     conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now() - 4 * 86400, ship))
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
     assert rows["shipwright"]["status"] is None
-    text, _ = call(c, env["editor"], "who_is_available")
-    assert "@shipwright · online" not in text and "@shipwright (not registered · " in text, text
+    text, _ = call(c, env["editor"], "list_available")
+    row = available(text)["@shipwright"]
+    assert "status:" not in row and "registered: false" in row, text      # away, not online
     # its channel attached: it hears, so it's online
     conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (db.now() + 60, ship))
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}

@@ -148,7 +148,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
     text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
     assert not err, text
-    # a channel by its name, and a DM by whom it's with (board.resolve_channel), as post_message took them
+    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="soon")
+    assert err and "expect: a duration, such as 45m" in text, text
+    # a channel by its name, and a DM by whom it's with, in the caller's workspace (channel_named)
     text, err = call(c, scene, "create_thread", channel="#general", title="By name", blocks=["Found by its name."])
     assert not err and line(text, "channel").startswith("#general (ch_"), text
     text, err = call(c, scene, "create_thread", channel="@james", title="Just us", blocks=["A DM by handle."])

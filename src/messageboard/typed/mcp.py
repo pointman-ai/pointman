@@ -29,7 +29,8 @@ from starlette.requests import Request
 from pointman.v1 import options_pb2
 
 from ..server import audit, board, sessions
-from ..server.v1 import common as v1_common
+from ..server.v1 import common as v1_common, conversations as v1_conv
+from ..server.v1.models import NewDM
 from . import text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
@@ -63,10 +64,17 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
     return names
 
 
+# reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's
+YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
+         "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
+         "MemoryService.ListMemories"}
+
+
 def reading() -> set[str]:
-    """The tools that only read (their route is a GET): they speak for no one, so a session on a shared token needn't
-    wait to be named before them (mcp_tools.identify)."""
-    return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"] if m["mcp"] and m["http"] == "GET"}
+    """The tools that only read (their route is a GET) and aren't about the caller (YOURS): they speak for no one,
+    so a session on a shared token needn't wait to be named before them (mcp_tools.identify)."""
+    return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"]
+            if m["mcp"] and m["http"] == "GET" and f"{s['service']}.{m['method']}" not in YOURS}
 
 
 def leaf(req_cls, at: list[str]):
@@ -164,7 +172,7 @@ def value_one(f, given):
                 return {"value": f"{prefix}_{text}"} if held is m else \
                     {next(g for g in ref_members(m) if g.message_type is held).json_name: {"value": f"{prefix}_{text}"}}
         if m.full_name == "google.protobuf.Duration":
-            return duration(text)
+            return duration(f.name, text)
         if m.full_name == "google.protobuf.Timestamp":
             return text
         if not (is_id(m) or ref_members(m) or m.full_name == "google.type.Date"):
@@ -175,11 +183,11 @@ def value_one(f, given):
     return from_text(f, text)
 
 
-def duration(text: str) -> str:
+def duration(name: str, text: str) -> str:
     """A duration as people write it (45m, 1h30m, 90s, or a number of seconds), as its JSON: 2700s."""
     found = DURATION.match(text.strip())
     if not found or not any(found.groups()):
-        return text   # (for the parse to refuse, saying what a duration is)
+        raise ToolError(f"{name}: a duration, such as 45m, 1h30m, 90s or 90 (seconds), not {text!r}")
     h, m, s = (float(g) if g else 0 for g in found.groups())
     seconds = h * 3600 + m * 60 + s
     return f"{int(seconds) if seconds.is_integer() else seconds}s"
@@ -269,30 +277,47 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
 
+    def channel_named(conn, w, p, ref: str) -> str:
+        """#scene (or a name it had before a rename), or @james for your DM with them (opened if it isn't yet), in
+        the caller's workspace, as /v1 takes a channel's id."""
+        if ref.startswith("@"):
+            return v1_conv.open_dm(NewDM(with_=[ref]), w=w, p=p, c=conn, x=core).id
+        name = ref.lstrip("#").strip().lower()
+        row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ? AND deleted_at IS NULL",
+                           (name, w.id)).fetchone() or \
+            conn.execute("""SELECT c.id FROM channel_names o JOIN channels c ON c.id = o.channel_id
+                            WHERE o.name = ? AND c.workspace_id = ? AND c.deleted_at IS NULL""", (name, w.id)).fetchone()
+        if row is None:
+            raise ToolError(f"no channel {ref} (list_channels shows them; create_channel makes one)")
+        return v1_common.encode("channel", row["id"])
+
     async def call(context: Context, **given):
         request(given)   # (what doesn't parse is said before anything else)
         async with session(context) as (conn, p, _):
-            for d, f in inputs:   # a channel by its name: #scene, or @james for your DM with them
-                if f.message_type is not None and f.message_type.full_name == CHANNEL and \
-                        isinstance(given.get(d["name"]), str) and given[d["name"]].startswith(("#", "@")):
-                    try:
-                        found = board.resolve_channel(conn, given[d["name"]], p.member_id)
-                    except board.BoardError as e:
-                        raise ToolError(str(e)) from None
-                    given[d["name"]] = v1_common.encode("channel", found["id"])
-            req = request(given)
             if kind_of(p) not in allowed:
                 raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
             if p.token_kind == "read" and door["http"] != "GET":   # a read card's token reads, as /next's caller says
                 raise ToolError("a read-only approval only reads")
-            if has_workspace:   # (a call outside one, `me/…`, has none)
-                req.workspace.value = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id))
+            try:
+                # (a call outside one, `me/…`, has none)
+                ws = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id)) if has_workspace else None
+                w = v1_common.workspace(ws, p=p, c=conn) if has_workspace else None
+                for d, f in inputs:   # a channel by its name: #scene, or @james for your DM with them
+                    if f.message_type is not None and f.message_type.full_name == CHANNEL and \
+                            isinstance(given.get(d["name"]), str) and given[d["name"]].startswith(("#", "@")):
+                        given[d["name"]] = channel_named(conn, w, p, given[d["name"]])
+            except v1_common.ApiError as e:
+                raise ToolError(said(e)) from None
+            except board.BoardError as e:
+                raise ToolError(str(e)) from None
+            req = request(given)
+            if has_workspace:
+                req.workspace.value = ws
             try:
                 protovalidate.validate(req)
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
             try:
-                w = v1_common.workspace(req.workspace.value, p=p, c=conn) if has_workspace else None
                 out = impl(req, Call(http_request(context, core), conn, w, p))
                 if inspect.isawaitable(out):   # (a long poll)
                     out = await out

@@ -1385,17 +1385,7 @@ CREATE TABLE IF NOT EXISTS side_follows (
     PRIMARY KEY (member_id, root_id)
 );
 CREATE INDEX IF NOT EXISTS side_follows_root ON side_follows(root_id);
--- where an agent's answer in a thread goes unless it says otherwise (replies.handed): the post that last woke it
--- there, when that was in a side thread (side_of) or a reply to its post (reply_to alone)
-CREATE TABLE IF NOT EXISTS answer_to (
-    member_id bigint NOT NULL REFERENCES members(id),
-    thread_id bigint NOT NULL REFERENCES messages(id),
-    post_id bigint NOT NULL REFERENCES messages(id),
-    reply_to bigint,
-    side_of bigint,
-    at double precision NOT NULL,
-    PRIMARY KEY (member_id, thread_id)
-);
+DROP TABLE IF EXISTS answer_to;
 -- a side thread's count or newest reply changed: `side.updated`, so open threads redraw the root's line
 CREATE OR REPLACE FUNCTION events_side() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db, routing
 from messageboard.server.app import create_app
-from tests.test_board import call, channel_id
+from tests.test_board import call, channel_id, line, num
 from tests.test_server import make_token
 
 
@@ -41,9 +41,9 @@ def thread(env, title="Loft", body="Opening post"):
 def reply(env, tid, body, who="james"):
     if who == "james":
         return env["c"].post(f"/api/threads/{tid}/posts", json={"body": body}, headers=env["james"]).json()["id"]
-    text, err = call(env["c"], env["agents"][who], "post_message", thread_id=tid, text=body)
+    text, err = call(env["c"], env["agents"][who], "create_post", thread=tid, blocks=[body])
     assert not err, text
-    return int(text.split("[")[1].split("]")[0])
+    return num(line(text, "id"))
 
 
 def test_today_rules_and_candidates(env):
@@ -61,7 +61,7 @@ def test_today_rules_and_candidates(env):
 def test_the_rules_decide_who_wakes(env):
     """James, thread 868 [3843]: the rules decide now, not every agent in the thread. A reply with no
     @mention wakes the last agent to post (or the agents your own post just named); the others still
-    have it in their inbox for check_inbox."""
+    have it in their inbox for take_inbox."""
     from messageboard.server import board
 
     tid = thread(env)
@@ -74,7 +74,7 @@ def test_the_rules_decide_who_wakes(env):
 
     assert woken() == {"editor"}                         # not scene, who also posted here
     assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(      # still in scene's
-        "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50, wakes=True))     # check_inbox
+        "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50, wakes=True))     # take_inbox
     # continuing a post that named an agent: that agent
     reply(env, tid, "@scene brighter please")
     more = reply(env, tid, "and warmer")

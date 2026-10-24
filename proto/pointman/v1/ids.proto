@@ -294,7 +294,7 @@ message ThemeId {
 
 // Conversations (typesconv, TYPES-5).
 
-// A thread's watch of a PR's CI (/github watch): github_watches' number.
+// A thread's watch of a PR's CI (/github-watches create): github_watches' number.
 message GithubWatchId {
   option (pointman.v1.id_prefix) = "ghw";
   string value = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];

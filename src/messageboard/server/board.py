@@ -1446,7 +1446,6 @@ def channel_note(conn, member_id: int, got: list[int], read: list[int], back: li
         for mid in now_read:
             conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
                          "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
-        replies.handed(conn, member_id, now_read)          # where its answers go (replies.md)
         # the first post above the inbox that wasn't read, whatever became of it: the inbox stops before it
         first_open = conn.execute("SELECT MIN(message_id) FROM channel_offers WHERE member_id = ? "
                                   "AND confirmed_at IS NULL AND message_id > ?", (member_id, cursor)).fetchone()[0]

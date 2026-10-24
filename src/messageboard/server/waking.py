@@ -501,7 +501,6 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 if not _claim(conn, m["id"], items):
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
-                replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
                              items[0]["id"])
@@ -538,7 +537,6 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         with db.transaction(conn):
             if not _claim(conn, m["id"], items):
                 continue            # its channel took one meanwhile: next look
-            replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])    # where its answers go
             if open_:
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
