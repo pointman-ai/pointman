@@ -66,7 +66,8 @@ use crate::secrets::Vault;
 use crate::stream::Stream;
 use crate::types::pointman::v1::{
     CredentialCodeParams, CredentialCodeResult, CredentialSignInParams, CredentialSignInResult, CredentialWaitParams,
-    CredentialWaitResult, DocsPublishParams, PublishParams, RenderJoinParams, RescanParams,
+    CredentialWaitResult, DocsPublishParams, PublishParams, PublishResult, RenderJoinParams, RescanParams,
+    RescanResult,
 };
 use host::{Host, Launch, NodeMethods};
 use manifest::Manifest;
@@ -107,16 +108,19 @@ fn check_bare(kind: &str, params: &Value) -> Result<(), String> {
     }
 }
 
-/// What one of [`BARE_KINDS`] gave back, as its message (PublishResult, RescanResult), read as a job's result is
-/// (what isn't its type left out); an extension's own kind's as it is.
+/// What one of [`BARE_KINDS`] gave back: the extension's answer, checked against its message (PublishResult,
+/// RescanResult) and forwarded whole, as its params are, since an extension may say more than core's fields. One that
+/// isn't its message goes on as it is, said in the log; an extension's own kind's goes as it is.
 fn bare_result(kind: &str, result: Value) -> Value {
-    if !BARE_KINDS.contains(&kind) {
-        return result;
+    let checked = match kind {
+        "publish" => jobparams::params::<PublishResult>(&result).map(drop),
+        "rescan" => jobparams::params::<RescanResult>(&result).map(drop),
+        _ => Ok(()),
+    };
+    if let Err(e) = checked {
+        warn!("{kind}'s result isn't its message ({e}): sent as it is");
     }
-    match jobparams::result_pb(kind, &result) {
-        Ok(Some(r)) => jobparams::result_value(&r),
-        _ => result,
-    }
+    result
 }
 
 /// The apps' kinds from the Python node's Resolve thread (it took both spellings), each taken by the
@@ -2840,11 +2844,10 @@ for line in sys.stdin:
         assert_eq!((out.status, out.message.as_str()), ("failed", r#"path: ["a.png"] isn't text"#));
         // the apps' own fields go on: checking reads, it doesn't trim
         assert!(check_bare("publish", &json!({"path": "a.png", "post_as": "scene"})).is_ok());
-        // what isn't its message's is left out of a result; an extension's own kind's goes as it is
-        assert_eq!(
-            bare_result("publish", json!({"number": "two", "message": "Queued 3 files"})),
-            json!({"message": "Queued 3 files"})
-        );
+        // the extension's answer goes on whole: what it says beyond core's fields, and one that isn't its message
+        let echo = json!({"text": "echo", "kind": "demo.publish", "asset_id": 5120});
+        assert_eq!(bare_result("publish", echo.clone()), echo);
+        assert_eq!(bare_result("publish", json!({"number": "two"})), json!({"number": "two"}));
         assert_eq!(bare_result("rota.status", json!({"week": 43})), json!({"week": 43}));
         let _ = std::fs::remove_dir_all(&dir);
     }
