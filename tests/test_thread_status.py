@@ -175,7 +175,7 @@ def test_agents_promise_through_create_post(env):
     line = thread(c, james, root)[0]
     assert line["state"] == "waiting" and line["expect_by"]
     text, err = call(c, env["scene"], "create_post", thread=root, blocks=["x"], expect="soon")
-    assert err and "CreatePostRequest.expect" in text, text
+    assert err and "expect: a duration, such as 45m" in text, text          # what a duration is, as before
     assert board.message(conn, root)["id"] == root
 
 
