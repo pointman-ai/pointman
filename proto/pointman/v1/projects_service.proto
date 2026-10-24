@@ -83,6 +83,9 @@ service EpicService {
   rpc RankEpic(RankEpicRequest) returns (RankEpicResponse);
   // A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
   rpc DiscussEpic(DiscussEpicRequest) returns (DiscussEpicResponse);
+  // Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still
+  // opening them.
+  rpc MoveEpic(MoveEpicRequest) returns (MoveEpicResponse);
 }
 
 service ProjectService {
@@ -224,11 +227,29 @@ message MoveTaskRequest {
   ProjectRef to = 3 [(buf.validate.field).required = true];
   // An epic in that project to put it under: its id or ref.
   optional EpicRef epic = 4;
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+  optional int32 revision = 5;
 }
 
 // What MoveTask answers: the task, with the summaries of what it links.
 message MoveTaskResponse {
   Task task = 1;
+  Linked linked = 2;
+}
+
+message MoveEpicRequest {
+  WorkspaceId workspace = 1;
+  // The epic: its id or ref (MB-3).
+  EpicRef epic = 2 [(buf.validate.field).required = true];
+  // The project to move it to, with every task under it: its id or key (GTM).
+  ProjectRef to = 3 [(buf.validate.field).required = true];
+  // Only if it's still at this revision (its work.revision when you read it): else it's refused, and nothing moves.
+  optional int32 revision = 4;
+}
+
+// What MoveEpic answers: the epic, with the summaries of what it links.
+message MoveEpicResponse {
+  Epic epic = 1;
   Linked linked = 2;
 }
 
