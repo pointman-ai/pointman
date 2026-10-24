@@ -177,6 +177,25 @@ fn time_secs(v: &Value) -> Option<Timestamp> {
     SECONDS.contains(&seconds).then(|| Timestamp { seconds, ..Default::default() })
 }
 
+/// A time as /v1 writes them (2026-10-24T05:02:00.123Z), as a Timestamp: a pane's `as_of`.
+fn iso(v: &Value) -> Option<Timestamp> {
+    v.as_str()?; // RFC 3339, to the nanosecond: never through a float, which would lose the last millisecond
+    serde_json::from_value(v.clone()).ok()
+}
+
+/// As /v1 writes a time (panes.iso): to the millisecond, in UTC.
+fn iso_out(t: &Timestamp) -> Value {
+    let (days, secs) = (t.seconds.div_euclid(86_400), t.seconds.rem_euclid(86_400));
+    let (y, m, d) = crate::cli::profile::civil(days);
+    Value::from(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60,
+        t.nanos / 1_000_000
+    ))
+}
+
 fn time_out(t: &Timestamp) -> Value {
     Value::from(t.seconds as f64 + f64::from(t.nanos) / 1e9)
 }
@@ -535,14 +554,16 @@ pub fn term_ctl(v: &Value) -> Option<pb::TermCtlFrame> {
         }
         "resume" => {
             let mut x = tc::Resume::default();
-            for c in list(d, "terminals")? {
+            // one that isn't a claim is passed over, as core passes it over
+            let claim = |c: &Value| {
                 let c = c.as_object()?;
-                x.terminals.push(tc::resume::Claim {
+                Some(tc::resume::Claim {
                     id: id!(TerminalId, text(c.get("id")?)?).into(),
                     epoch: int(c.get("epoch")?)?,
                     ..Default::default()
-                });
-            }
+                })
+            };
+            x.terminals.extend(list(d, "terminals")?.iter().filter_map(claim));
             x.into()
         }
         "away" => tc::Away::default().into(),
@@ -722,6 +743,9 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             if let Some(v) = given(d, "bytes_up") {
                 c.bytes_up = Some(int(v)?);
             }
+            if let Some(v) = given(d, "as_of") {
+                c.as_of = iso(v)?.into();
+            }
             c.into()
         }
         "direct" => {
@@ -767,13 +791,14 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
         }
         "resume" => {
             let mut x = pc::Resume::default();
-            for c in list(d, "panes")? {
+            // one that isn't a claim is passed over, as core passes it over
+            let claim = |c: &Value| {
                 let c = c.as_object()?;
                 let target = match c.get("target") {
                     Some(v) if !falsy(v) => object(v)?,
                     _ => Struct::default(),
                 };
-                x.panes.push(pc::resume::Claim {
+                Some(pc::resume::Claim {
                     id: id!(PaneId, text(c.get("id")?)?).into(),
                     extension: id!(ExtensionId, text(c.get("extension")?)?).into(),
                     open: text(c.get("open")?)?,
@@ -781,8 +806,9 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
                     person: handle(c.get("person")?)?.into(),
                     up: maybe(c, "up", int)?,
                     ..Default::default()
-                });
-            }
+                })
+            };
+            x.panes.extend(list(d, "panes")?.iter().filter_map(claim));
             x.into()
         }
         _ => return None,
@@ -1177,6 +1203,9 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
             o.insert("reason".into(), x.reason.as_str().into());
             insert_some(&mut o, "bytes_down", x.bytes_down);
             insert_some(&mut o, "bytes_up", x.bytes_up);
+            if let Some(t) = x.as_of.as_option() {
+                o.insert("as_of".into(), iso_out(t));
+            }
             "closed"
         }
         Op::Direct(x) => {
