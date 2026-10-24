@@ -422,7 +422,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
     }
 
-    /// An agent's request_secret is a card with "Add it" (MB-68): it opens the sheet with the name
+    /// An agent's ask_secret is a card with "Add it" (MB-68): it opens the sheet with the name
     /// filled in, stores it as the answer to that request, and the card then says it's in the vault.
     /// TEST_RUNNER_DAILIES_SECRET_THREAD: a thread with an open request for a secret the vault doesn't
     /// have yet (one it has becomes a "may I use it" decision instead); _SECRET_NAME if it isn't

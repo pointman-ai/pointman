@@ -287,7 +287,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://thread/217")!])
     }
 
-    /// "[2578]", as read_thread shows a post, links to that post (MB-100).
+    /// "[2578]", as get_thread shows a post, links to that post (MB-100).
     func testPostNumbersInPostsAreLinks() {
         XCTAssertEqual(ThreadRefs.linkify("As in [2578] and ([2442], [2444]), thread 2484 [2620]; the [2578]s were mine."),
                        #"As in [\[2578\]](messageboard://message/2578) and ([\[2442\]](messageboard://message/2442), [\[2444\]](messageboard://message/2444)), [thread 2484](messageboard://thread/2484) [\[2620\]](messageboard://message/2620); the [\[2578\]](messageboard://message/2578)s were mine."#)
