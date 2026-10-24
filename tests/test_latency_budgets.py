@@ -10,6 +10,8 @@ import re
 from messageboard.server import board, db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
+W = "/v1/workspaces/ws_1"
+PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}    # MB-313's thread screen
 # the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
 # the one query of agents out of usage, unheard.limits: thread 11406; needs-you, with asks: 27 for its posts'
 # references, MB-613: one statement reads a page's, one per kind resolves them, however many posts; then 28, and the
@@ -17,6 +19,11 @@ from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 28,
            "thread page": 31}
+
+
+def handles(got: dict) -> dict[str, str]:
+    """Each member id an answer names, as its handle (from its Linked)."""
+    return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:
@@ -41,27 +48,28 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
         return f"thr_{root}"
 
     short = thread(5)
+    newest = {"order": "ORDER_NEWEST", "limit": 50}
     counts = {
         "me": statements(c, "/v1/me", james),
-        "channels": statements(c, "/v1/workspaces/ws_1/channels", james),
-        "threads": statements(c, f"/v1/workspaces/ws_1/channels/{ch}/threads", james),
-        "posts": statements(c, f"/v1/workspaces/ws_1/threads/{short}/posts", james, order="newest", limit=50),
+        "channels": statements(c, f"{W}/channels", james),
+        "threads": statements(c, f"{W}/threads", james, channel=ch),
+        "posts": statements(c, f"{W}/posts", james, thread=short, **newest),
         # MB-313's one request for a thread's screen, its parts reading the thread once
-        "thread page": statements(c, f"/v1/workspaces/ws_1/threads/{short}", james, include="posts,pins,runs"),
-        "inbox": statements(c, "/v1/workspaces/ws_1/inbox", james),
-        "needs-you": statements(c, "/v1/workspaces/ws_1/needs-you", james),
-        "available": statements(c, "/v1/workspaces/ws_1/available", james),
+        "thread page": statements(c, f"{W}/threads/{short}", james, **PAGE),
+        "inbox": statements(c, f"{W}/inbox", james),
+        "needs-you": statements(c, f"{W}/needsYou", james),
+        "available": statements(c, f"{W}/available", james),
     }
     over = {k: (n, BUDGETS[k]) for k, n in counts.items() if n > BUDGETS[k]}
     assert not over, f"over budget (statements, budget): {over}"
     # the @ suggestions in the thread's own answer cost no more than asking for them apart (ionet, thread 7376)
-    whole = statements(c, f"/v1/workspaces/ws_1/threads/{short}", james, include="posts,pins,runs,available")
+    whole = statements(c, f"{W}/threads/{short}", james, **PAGE, include_available="true")
     assert whole <= counts["thread page"] + counts["available"], (whole, counts["thread page"], counts["available"])
 
     long = thread(150)        # and 155 posts in the inbox now
-    assert statements(c, f"/v1/workspaces/ws_1/threads/{long}/posts", james, order="newest", limit=50) == counts["posts"]
-    assert statements(c, "/v1/workspaces/ws_1/inbox", james) == counts["inbox"]
-    assert statements(c, f"/v1/workspaces/ws_1/channels/{ch}/threads", james) == counts["threads"]
+    assert statements(c, f"{W}/posts", james, thread=long, **newest) == counts["posts"]
+    assert statements(c, f"{W}/inbox", james) == counts["inbox"]
+    assert statements(c, f"{W}/threads", james, channel=ch) == counts["threads"]
 
 
 def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
@@ -81,11 +89,11 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
             board.post(conn, general, scene, "@james and the sky, keep it?", thread_id=root)   # still open
 
     asks(2)
-    few = c.get("/v1/workspaces/ws_1/needs-you", headers=james)
-    assert len(few.json()) == 2
+    few = c.get(f"{W}/needsYou", headers=james)
+    assert len(few.json()["items"]) == 2
     asks(8)
-    many = c.get("/v1/workspaces/ws_1/needs-you", headers=james)
-    assert len(many.json()) == 10
+    many = c.get(f"{W}/needsYou", headers=james)
+    assert len(many.json()["items"]) == 10
     count = lambda r: int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])   # noqa: E731
     assert count(many) == count(few) <= BUDGETS["needs-you, with asks"], (count(few), count(many))
 
@@ -110,17 +118,20 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
 
     store(2, 0)
     for h in (james, scene):                         # each token's first call also notes it was seen
-        c.get("/v1/workspaces/ws_1/secrets", headers=h)
-    few = {who: statements(c, "/v1/workspaces/ws_1/secrets", h) for who, h in (("james", james), ("scene", scene))}
+        c.get(f"{W}/secrets", headers=h)
+    few = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
     store(10, 2)
-    many = {who: statements(c, "/v1/workspaces/ws_1/secrets", h) for who, h in (("james", james), ("scene", scene))}
+    many = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
     assert many == few and max(many.values()) <= 10, many
-    listed = c.get("/v1/workspaces/ws_1/secrets", headers=james).json()
-    assert len(listed) == 12 and [s["name"] for s in c.get("/v1/workspaces/ws_1/secrets", headers=scene).json()
-                                  ] == [s["name"] for s in listed if "scene" in s["access"]]
-    one = c.get("/v1/workspaces/ws_1/secrets/KEY_3", headers=james).json()
+    got = c.get(f"{W}/secrets", headers=james).json()
+    listed, who = got["secrets"], handles(got)
+    assert len(listed) == 12 and [s["name"] for s in c.get(f"{W}/secrets", headers=scene).json()["secrets"]
+                                  ] == [s["name"] for s in listed if "scene" in [who[a["value"]] for a in s["access"]]]
+    got = c.get(f"{W}/secrets/KEY_3", headers=james).json()
+    one, who = got["secret"], handles(got)
     assert next(s for s in listed if s["name"] == "KEY_3") == {**one, "log": one["log"][:3]}
-    assert one["access"] == ["james", "scene"] and one["note"] == "key 3" and one["versions"][0]["stored_by"] == "james"
+    assert [who[a["value"]] for a in one["access"]] == ["james", "scene"] and one["note"] == "key 3"
+    assert who[one["versions"][0]["storedBy"]["value"]] == "james"
 
 
 def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
@@ -135,7 +146,7 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     general = int(channel_id(c, james, "general"))
     root = board.post(conn, general, me, "who's on what")
-    page = f"/v1/workspaces/ws_1/threads/thr_{root}?include=posts,pins,runs"
+    page = f"{W}/threads/thr_{root}?" + "&".join(f"{k}={v}" for k, v in PAGE.items())
 
     def agents(first: int, n: int) -> None:
         """n agents that each posted here, each waiting on a helper it spawned that's at work here."""
@@ -153,5 +164,7 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     few = statements(c, page, james)
     agents(2, 10)
     assert statements(c, page, james) == few
-    status = {s["member"]["handle"]: s for s in c.get(page, headers=james).json()["status"]}
-    assert status["lead7"]["state"] == "waiting" and [w["handle"] for w in status["lead7"]["waiting_on"]] == ["help7"]
+    got = c.get(page, headers=james).json()
+    who = handles(got)
+    status = {who[s["member"]["value"]]: s for s in got["status"]}
+    assert status["lead7"]["state"] == "STATE_WAITING" and [who[w["value"]] for w in status["lead7"]["waitingOn"]] == ["help7"]
