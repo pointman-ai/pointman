@@ -86,30 +86,45 @@ struct API {
     func launch(since: Date) async throws -> Launch {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
-        let me = got.me.map(BoardV1.Me.init)
+        let me = got.me?.me.map(BoardV1.Me.init)
         if let me { await v1.learn(me) }                  // first: channels are titled by who you are
-        let agents = got.agents.map { Dictionary($0.map { ($0.handle, BoardV1.Agent($0)) }, uniquingKeysWith: { a, _ in a }) }
+        let agents = got.agents.map { a in
+            let linked = Linked(a.linked)
+            return Dictionary((a.agents ?? []).compactMap { BoardV1.Agent($0, linked: linked) }.map { ($0.handle, $0) },
+                              uniquingKeysWith: { a, _ in a })
+        }
         return Launch(
-            cursor: got.cursor,
+            cursor: got.cursor?.value ?? "",
             me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
-            members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
-            channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
-            inbox: got.inbox.map(V1Models.inbox),
-            needsYou: got.needsYou.map { $0.compactMap(V1Models.needsYou) },
-            runs: got.runs.map { $0.items.compactMap(V1Models.run) },
-            status: got.status.map { V1Models.status($0, nodes: got.nodes ?? []) },
-            machineKeys: got.machineKeys.map { $0.map(V1Models.machineKey) },
-            config: got.config.flatMap(AppConfig.init(core:)),
-            themes: got.themes?.version,
-            layout: got.layout.flatMap(PaneLayout.init(core:)),
-            docs: got.docs.map { $0.map(BoardV1.Doc.init) },
-            extensions: got.extensions.map { $0.map(BoardV1.Extension.init) },
-            projects: got.projects.map { $0.compactMap { p in
-                (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
-            } },
-            closed: got.closed?.items,
-            today: got.today.flatMap { (try? JSONEncoder().encode($0)).flatMap { try? JSONDecoder().decode(TodayPage.self, from: $0) } },
-            errors: got.errors?.additionalProperties ?? [:])
+            members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
+            channels: got.channels.map { c in
+                let linked = Linked(c.linked)
+                return (c.channels ?? []).compactMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) }
+            },
+            inbox: got.inbox.map { V1Models.inbox($0) },
+            needsYou: got.needsYou.map { n in
+                let linked = Linked(n.linked)
+                return (n.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
+            },
+            runs: got.runs.map { r in
+                let linked = Linked(r.linked)
+                return (r.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
+            },
+            status: got.status?.workspaceStatus.map { V1Models.status($0, nodes: got.nodes?.nodes ?? []) },
+            machineKeys: got.machines.map { m in
+                let linked = Linked(m.linked)
+                return (m.machines ?? []).compactMap { V1Models.machineKey($0, linked: linked) }
+            },
+            config: got.config.map { AppConfig($0.config ?? .init(), linked: Linked($0.linked)) },
+            themes: got.themesVersion.map(Int.init),
+            layout: got.layout.map { PaneLayout($0.layout ?? .init(), linked: Linked($0.linked)) },
+            docs: got.docs.map { ($0.docs ?? []).compactMap(BoardV1.Doc.init) },
+            extensions: got.extensions.map(BoardV1.Extension.listed),
+            projects: got.projects.map { ($0.projects ?? []).sorted { ($0.rank ?? "") < ($1.rank ?? "") }.compactMap(ConnectedProject.init) },
+            closed: got.closed?.tasks,
+            today: got.today.map(TodayPage.init),
+            errors: Dictionary((got.errors ?? []).map { (BoardV1.word($0.part, "PART_") ?? "", $0.message ?? "") },
+                               uniquingKeysWith: { a, _ in a }))
     }
 
     /// The first screen as GET …/launch answers it, in the apps' own models.
@@ -134,8 +149,8 @@ struct API {
         var docs: [BoardV1.Doc]?
         var extensions: [BoardV1.Extension]?
         var projects: [ConnectedProject]?
-        /// tasks done since `since` (TYPES-11: as /v1's launch sends them, until launch moves)
-        var closed: [OldComponents.Schemas.ItemOut]?
+        /// tasks done since `since`
+        var closed: [Components.Schemas.Task]?
         /// Today's sections in your order, for your day (docs/dev/today.md)
         var today: TodayPage?
         /// the parts core couldn't make, and why

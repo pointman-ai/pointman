@@ -279,7 +279,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         switch path {
         case Typed.mePath:
             return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
-        case let p where p.hasSuffix("/launch"): return ok(#"{"cursor": "\#(name)_1"}"#)
+        case let p where p.hasSuffix("/launch"): return ok(#"{"launch": {"cursor": {"value": "\#(name)_1"}}}"#)
         case let p where p.hasSuffix("/needRecords"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("{}")
         case let p where p.hasSuffix("/agents"): return ok("{}")       // ListAgents, beside the members, which a refresh may hold

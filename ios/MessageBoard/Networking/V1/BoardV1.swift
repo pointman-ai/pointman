@@ -12,7 +12,7 @@ import OpenAPIURLSession
 
 struct BoardV1 {
     typealias Post = OldComponents.Schemas.PostOut
-    typealias Launch = OldComponents.Schemas.LaunchOut
+    typealias Launch = Components.Schemas.Launch
 
     /// Who this app is signed in as (GetMe): you, and the workspaces you're in with your role in each.
     struct Me: Hashable, Sendable {
@@ -201,12 +201,9 @@ struct BoardV1 {
     /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
-    // TYPES-11: on /v1 until the last: GetLaunch's parts are every area's typed answers, and its `me` waits on me()
     func launch(in ws: String, since: Date) async throws -> Launch {
-        switch try await old.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
-                                                                         tz: TimeZone.current.identifier)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read `since`.")
+        switch try await client.getLaunch(path: .init(workspace: ws), query: .init(since: since, tz: TimeZone.current.identifier)) {
+        case .ok(let ok): return try ok.body.json.launch.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -960,12 +957,6 @@ extension BoardV1.Me {
     init(_ m: Components.Schemas.Me) {
         self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
                   description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
-    }
-
-    /// GetLaunch's `me`, while launch is on /v1 (TYPES-11)
-    init(_ m: OldComponents.Schemas.MeOut) {
-        self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, avatarUrl: m.avatarUrl,
-                  workspaces: m.workspaces.map { BoardV1.Workspace(id: $0.id, name: $0.name, role: $0.role, slug: $0.slug) })
     }
 }
 
