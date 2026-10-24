@@ -1,6 +1,6 @@
 //! An agent's `/secrets add NAME <value>` (James, thread 7431 [13773]: "we simply (node-side) strip those values
 //! out, replacing them with pointers to the actual vault data"; loupe, [13774]: the value is taken out where it's
-//! typed, before it leaves that machine). A post_message call on its way through this node's socket whose text
+//! typed, before it leaves that machine). A create_post call on its way through this node's socket whose first block
 //! starts with one has its value stored in the vault first, as store_secret stores a file: the node writes it to a
 //! private file here, the agent's own store_secret (its token, its session) has core ask this machine to read and
 //! seal it, and the file goes. Then the post goes on with `pointman://secret/NAME` in the value's place, which the
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::stream::Stream;
 
-/// A `/secrets add` with a value, found in a post_message call.
+/// A `/secrets add` with a value, found in a create_post call.
 pub struct Found {
     pub name: String,
     value: Zeroizing<String>,
@@ -33,6 +33,8 @@ pub struct Found {
     /// The value's place in the text.
     span: Range<usize>,
     text: String,
+    /// Whether the text is a text block's markdown (`{"text": {"markdown": …}}`), not plain words.
+    markdown: bool,
     /// The call as the session sent it.
     call: Value,
 }
@@ -57,8 +59,8 @@ pub fn pointer(name: &str) -> String {
     format!("pointman://secret/{name}")
 }
 
-/// What `body` (a session's JSON-RPC line to core's /mcp) is: a post_message whose text starts with `/secrets add
-/// NAME <value>` is stored, unless its value is the pointer already, or none is given.
+/// What `body` (a session's JSON-RPC line to core's /mcp) is: a create_post whose first block starts with
+/// `/secrets add NAME <value>` is stored, unless its value is the pointer already, or none is given.
 pub fn plan(body: Option<&RawValue>) -> Plan {
     let Some(raw) = body.filter(|b| b.get().contains("/secrets")) else { return Plan::Untouched };
     let Ok(call) = serde_json::from_str::<Value>(raw.get()) else { return Plan::Untouched };
@@ -74,10 +76,15 @@ pub fn plan(body: Option<&RawValue>) -> Plan {
 }
 
 fn plan_one(call: Value) -> Plan {
-    if call["method"] != "tools/call" || call["params"]["name"] != "post_message" {
+    if call["method"] != "tools/call" || call["params"]["name"] != "create_post" {
         return Plan::Untouched;
     }
-    let Some(text) = call["params"]["arguments"]["text"].as_str().map(str::to_string) else { return Plan::Untouched };
+    // a command is the post's first block, as plain words or a text block
+    let first = &call["params"]["arguments"]["blocks"][0];
+    let markdown = !first.is_string();
+    let Some(text) = first.as_str().or(first["text"]["markdown"].as_str()).map(str::to_string) else {
+        return Plan::Untouched;
+    };
     let start = text.len() - text.trim_start().len();
     let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
     let Some(words) = words(&text[start..end]) else {
@@ -115,11 +122,12 @@ fn plan_one(call: Value) -> Plan {
     let span = start + r.start..start + r.end;
     let value = Zeroizing::new(value.to_string());
     let after = [&text[..span.start], &text[span.end..]].concat();
-    if after.contains(value.as_str()) {
+    let others = call["params"]["arguments"]["blocks"].as_array().map_or(&[][..], |b| &b[1..]);
+    if after.contains(value.as_str()) || others.iter().any(|b| b.to_string().contains(value.as_str())) {
         // the same value elsewhere in the post would go to core with it
         return Plan::Refuse("its value is in the post a second time, beyond the command".into());
     }
-    Plan::Store(Box::new(Found { name: name.to_string(), value, access, note, span, text, call }))
+    Plan::Store(Box::new(Found { name: name.to_string(), value, access, note, span, text, markdown, call }))
 }
 
 fn is_add(line: &str) -> bool {
@@ -182,7 +190,8 @@ impl Found {
     pub fn without_value(&self) -> Box<RawValue> {
         let text = [&self.text[..self.span.start], &pointer(&self.name), &self.text[self.span.end..]].concat();
         let mut call = self.call.clone();
-        call["params"]["arguments"]["text"] = json!(text);
+        let first = &mut call["params"]["arguments"]["blocks"][0];
+        *(if self.markdown { &mut first["text"]["markdown"] } else { first }) = json!(text);
         to_raw_value(&call).expect("a call always encodes")
     }
 
@@ -325,7 +334,7 @@ mod tests {
 
     fn call(text: &str) -> Box<RawValue> {
         to_raw_value(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "post_message", "arguments": {"thread_id": 812, "text": text}}}))
+            "params": {"name": "create_post", "arguments": {"thread": 812, "blocks": [text]}}}))
         .unwrap()
     }
 
@@ -337,7 +346,10 @@ mod tests {
     }
 
     fn text_of(b: &RawValue) -> String {
-        serde_json::from_str::<Value>(b.get()).unwrap()["params"]["arguments"]["text"].as_str().unwrap().to_string()
+        serde_json::from_str::<Value>(b.get()).unwrap()["params"]["arguments"]["blocks"][0]
+            .as_str()
+            .unwrap()
+            .to_string()
     }
 
     #[test]
@@ -354,8 +366,8 @@ mod tests {
         );
         assert!(!sent.get().contains(VALUE));
         let mut asked: Value = serde_json::from_str(sent.get()).unwrap();
-        asked["params"]["arguments"]["text"] = json!("");
-        assert_eq!(asked["params"]["arguments"]["thread_id"], 812, "the rest of the call as it was");
+        asked["params"]["arguments"]["blocks"] = json!([]);
+        assert_eq!(asked["params"]["arguments"]["thread"], 812, "the rest of the call as it was");
         assert!(!format!("{f:?}").contains(VALUE), "never in a log line");
         // quoted, with flags as name=value, after leading space
         let f = found(&format!("  /secrets add K \"{VALUE} two\" --note=ci --access=@a --access @b"));
@@ -368,6 +380,18 @@ mod tests {
         let f = found("/secrets add K 'it is' x");
         assert_eq!(f.value.as_str(), "it is");
         assert_eq!(text_of(&f.without_value()), "/secrets add K pointman://secret/K x");
+        // the first block as a text block, with a chart after it
+        let chart = json!({"chart": {"type": "stat"}});
+        let blocks = json!([{"text": {"markdown": format!("/secrets add K {VALUE}")}}, chart]);
+        let typed = to_raw_value(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "create_post", "arguments": {"thread": 812, "blocks": blocks}}}))
+        .unwrap();
+        let Plan::Store(f) = plan(Some(&typed)) else { panic!("a text block's command") };
+        let sent: Value = serde_json::from_str(f.without_value().get()).unwrap();
+        assert_eq!(
+            sent["params"]["arguments"]["blocks"],
+            json!([{"text": {"markdown": "/secrets add K pointman://secret/K"}}, chart])
+        );
     }
 
     #[test]
@@ -382,7 +406,7 @@ mod tests {
         assert!(untouched(&format!("Type this:\n/secrets add K {VALUE}")), "a command is a post's first line");
         assert!(untouched("about /secrets add"));
         // another tool, or no text
-        let other = to_raw_value(&json!({"method": "tools/call", "params": {"name": "edit_profile",
+        let other = to_raw_value(&json!({"method": "tools/call", "params": {"name": "update_me",
                                                                              "arguments": {"text": "/secrets add K v"}}}))
         .unwrap();
         assert!(matches!(plan(Some(&other)), Plan::Untouched));
@@ -400,6 +424,10 @@ mod tests {
         };
         assert!(refused("/secrets add K 'unclosed").contains("unclosed quote"));
         assert!(refused(&format!("/secrets add K {VALUE}\nit's {VALUE}")).contains("a second time"));
+        let twice = to_raw_value(&json!({"method": "tools/call", "params": {"name": "create_post",
+            "arguments": {"blocks": [format!("/secrets add K {VALUE}"), format!("again: {VALUE}")]}}}))
+        .unwrap();
+        assert!(matches!(plan(Some(&twice)), Plan::Refuse(why) if why.contains("a second time")), "in another block");
         assert!(refused(&format!("/secrets add ../x {VALUE}")).contains("isn't a secret's name"));
     }
 

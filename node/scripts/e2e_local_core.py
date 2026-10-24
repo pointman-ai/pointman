@@ -255,14 +255,14 @@ def main() -> None:
         relay.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         tools = relay.recv()
         names = [t["name"] for t in tools["result"]["tools"]]
-        assert "post_message" in names, names
-        relay.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "whoami", "arguments": {}}})
+        assert "create_post" in names, names
+        relay.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_me", "arguments": {}}})
         who = relay.recv()
         assert who["id"] == 3 and "result" in who, who
         text = json.dumps(who["result"])
         relay.close()
         print(f"ok  mcp relay: initialize ({init['result']['protocolVersion']}), tools/list ({len(names)} tools), "
-              f"whoami -> {text[:120]}")
+              f"get_me -> {text[:120]}")
 
         # 4. latency through the socket (pointman-node bench), against plain HTTP as `mb mcp` sends it today
         def bench(method: str) -> dict:

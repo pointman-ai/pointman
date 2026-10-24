@@ -5,9 +5,9 @@
 {"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"bash -lc 'ls src'","aggregated_output":"main.rs\n","exit_code":0,"status":"completed"}}
 {"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"**Reading the thread**"}}
 {"type":"item.started","item":{"id":"item_2","type":"todo_list","items":[{"text":"read the thread","completed":false}]}}
-{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"read_thread","arguments":{"thread_id":2800},"status":"in_progress"}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"get_thread","arguments":{"thread":2800},"status":"in_progress"}}
 {"#": "gate"}
-{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"read_thread","arguments":{"thread_id":2800},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"get_thread","arguments":{"thread":2800},"status":"completed"}}
 {"type":"error","message":"Reconnecting... 1/5"}
 {"type":"item.started","item":{"id":"item_4","type":"web_search","query":"codex exec resume"}}
 {"#": "gate"}
