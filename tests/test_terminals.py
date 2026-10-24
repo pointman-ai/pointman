@@ -130,10 +130,10 @@ def question(core, qid: str, who=None) -> dict:
     """GetQuestion's question, with `answered_by` as its member's handle (from Linked)."""
     r = core["c"].get(f"{W}/questions/{qid}", headers=who or core["james"])
     assert r.status_code == 200, r.text
-    return answered(r.json())
+    return with_answerer(r.json())
 
 
-def answered(got: dict) -> dict:
+def with_answerer(got: dict) -> dict:
     handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
     q = got["question"]
     return {**q, "answered_by": handles.get(q.get("answeredBy", {}).get("value"))}
@@ -209,7 +209,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert c.post(url, headers=james, json={"key": "9"}).status_code == 400
         r = c.post(url, headers=james, json={"key": "1"})
         assert r.status_code == 200, r.text
-        q = answered(r.json())
+        q = with_answerer(r.json())
         assert q["state"] == "STATE_ANSWERED" and q["answered_by"] == "james" and q["answer"] == "1" and q["answeredAt"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "session.answer" and cmd["machine"] == "studio"
