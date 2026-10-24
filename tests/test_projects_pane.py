@@ -7,62 +7,79 @@ import pytest
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_events import cursor, since
+from tests.test_typed_projects import ok
 
 BASE = "/v1/workspaces/ws_1"
 LINEAR = {"extension": "linear", "open": "board", "target": {"team": "ALA"}}
 
 
+def connect(c, who, key, title=None, source=None):
+    """CreateProject: core's own, or an extension's with its source."""
+    return c.post(f"{BASE}/projects", headers=who, json={"project": {
+        "key": key, **({"work": {"title": title}} if title else {}), **({"source": source} if source else {})}})
+
+
+def listed(c, who) -> list[tuple]:
+    """ListProjects: each project's key, title and source (unset: core's own)."""
+    return [(p["key"], p["work"]["title"], p.get("source"))
+            for p in ok(c.get(f"{BASE}/projects", headers=who)).get("projects", [])]
+
+
 def test_projects_are_listed_connected_and_disconnected(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    assert c.get(f"{BASE}/projects", headers=james).json() == []
+    assert listed(c, james) == []
     # a new native project, and a Linear team's board
-    r = c.post(f"{BASE}/projects", headers=james, json={"key": "mb", "name": "Message Board"})
-    assert r.status_code == 201 and r.json() == {"key": "MB", "name": "Message Board", "source": "native",
-                                                 "archived_at": None}
-    r = c.post(f"{BASE}/projects", headers=james, json={"key": "ALA", "name": "Alai Studios", "source": LINEAR})
-    assert r.status_code == 201 and r.json()["source"] == LINEAR
-    assert c.get(f"{BASE}/projects", headers=james).json() == [
-        {"key": "ALA", "name": "Alai Studios", "source": LINEAR, "archived_at": None},
-        {"key": "MB", "name": "Message Board", "source": "native", "archived_at": None}]
-    assert c.get(f"{BASE}/items/ALA", headers=james).json()["level"] == "project"
+    assert connect(c, james, "mb", "Message Board").status_code == 400            # (a key is capitals: MB)
+    r = connect(c, james, "MB", "Message Board")
+    assert r.status_code == 201, r.text
+    mb = r.json()["project"]
+    assert (mb["key"], mb["work"]["title"], "source" in mb, "archivedAt" in mb) == ("MB", "Message Board", False, False)
+    r = connect(c, james, "ALA", "Alai Studios", LINEAR)
+    assert r.status_code == 201 and r.json()["project"]["source"] == LINEAR
+    assert listed(c, james) == [("ALA", "Alai Studios", LINEAR), ("MB", "Message Board", None)]
+    assert c.get(f"{BASE}/projects/ALA", headers=james).status_code == 200
     # refused: a key that's taken, a bad key, a source that isn't one
-    assert c.post(f"{BASE}/projects", headers=james, json={"key": "MB"}).status_code == 409
-    assert c.post(f"{BASE}/projects", headers=james, json={"key": "m"}).status_code == 400
-    for bad in ({"extension": "Linear!"}, {"extension": "linear", "target": "ALA"}, "github",
-                {"extension": "linear", "target": {"x": "y" * 3000}}):
-        assert c.post(f"{BASE}/projects", headers=james, json={"key": "XY", "source": bad}).status_code == 400, bad
+    r = connect(c, james, "MB", "Again")
+    assert r.status_code == 400 and r.json()["error"]["message"] == "MB is taken"
+    assert connect(c, james, "ALA", "Again", LINEAR).status_code == 409
+    assert connect(c, james, "m", "Short").status_code == 400
+    for bad, status in (({"extension": "Linear!"}, 422), ({"extension": "linear", "target": "ALA"}, 400),
+                        ("github", 400), ({"extension": "linear", "target": {"x": "y" * 3000}}, 400)):
+        r = connect(c, james, "XY", "X", bad)
+        assert r.status_code == status, (bad, r.text)
     # disconnecting: an extension's goes (its items are the tracker's); core's own is changed through its file
-    assert c.delete(f"{BASE}/projects/MB", headers=james).status_code == 409
-    assert c.delete(f"{BASE}/projects/ALA", headers=james).status_code == 204
-    assert [p["key"] for p in c.get(f"{BASE}/projects", headers=james).json()] == ["MB"]
+    ok(c.delete(f"{BASE}/projects/ALA", headers=james))
+    assert [k for k, _, _ in listed(c, james)] == ["MB"]
     assert c.delete(f"{BASE}/projects/ALA", headers=james).status_code == 404
     conn = db.connect(env["data"] / "board.db")
     assert [r[0] for r in conn.execute("SELECT action FROM audit WHERE action LIKE 'project.%' OR action = 'item.delete'"
-                                       " ORDER BY id")] == ["project.connected", "project.connected", "item.delete"]
+                                       " ORDER BY id")] == ["project.connected", "item.delete"]
 
 
 def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811
     """A project.updated carries the workspace's list as it is now (shipwright to loupe, 5179 [5888])."""
     c, james = env["client"], env["james"]
     def changes(after):
-        page = c.get(f"{BASE}/events?after={after}", headers=james).json()
-        return [e for e in page["items"] if e["type"] == "project.updated"], page["next"]
+        page = since(c, james, after)
+        return [e for e in page.get("events", []) if "projectUpdated" in e], page["next"]
 
-    cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
-    c.post(f"{BASE}/projects", headers=james, json={"key": "ALA", "name": "Alai Studios", "source": LINEAR})
-    [made], cursor = changes(cursor)
-    assert made["projects"] == [{"key": "ALA", "name": "Alai Studios", "source": LINEAR, "archived_at": None}] \
-        and made["post_id"] is None
+    after = cursor(c, james)
+    connect(c, james, "ALA", "Alai Studios", LINEAR)
+    [made], after = changes(after)
+    assert [(p["key"], p["work"]["title"], p["source"]) for p in made["projectUpdated"]["projects"]] == [
+        ("ALA", "Alai Studios", LINEAR)] and "archivedAt" not in made["projectUpdated"]["projects"][0] \
+        and "thread" not in made
     c.delete(f"{BASE}/projects/ALA", headers=james)
-    [gone], _ = changes(cursor)
-    assert gone["projects"] == []
+    [gone], _ = changes(after)
+    assert gone["projectUpdated"].get("projects", []) == []
 
 
 def test_only_owners_and_admins_connect_projects(env):  # noqa: F811
     c = env["client"]
     olive = make_token(env["data"], "olive", "member", "human")
     assert c.get(f"{BASE}/projects", headers=olive).status_code == 200            # everyone sees them
-    r = c.post(f"{BASE}/projects", headers=olive, json={"key": "OL", "source": LINEAR})
+    r = connect(c, olive, "OL", "Olive's", LINEAR)
     assert r.status_code == 403 and "connecting a project" in r.json()["error"]["message"]
 
 
@@ -85,9 +102,9 @@ def test_layouts_take_project_panes_and_old_board_panes_move_over(env):  # noqa:
 
     c, james = env["client"], env["james"]
     lay = lambda pane: {"version": 0, "windows": [{"tabs": [{"title": "T", "root": {"pane": pane}}]}]}  # noqa: E731
-    assert c.put(f"{BASE}/layout", headers=james, json=lay({"kind": "project"})).status_code == 200    # picking one
+    assert c.patch(f"{BASE}/layout", headers=james, json=lay({"kind": "project"})).status_code == 200  # picking one
     for bad in ({"kind": "project", "project": "mb"}, {"kind": "board"}):
-        r = c.put(f"{BASE}/layout", headers=james, json={**lay(bad), "version": 1})
+        r = c.patch(f"{BASE}/layout", headers=james, json={**lay(bad), "version": 1})
         assert r.status_code == 400, (bad, r.text)
     # a layout saved before the Project pane, with a board pane, moves over once with the schema
     conn = db.connect(env["data"] / "board.db")
@@ -95,5 +112,5 @@ def test_layouts_take_project_panes_and_old_board_panes_move_over(env):  # noqa:
         "pane": {"kind": "board"}}}]}]}, separators=(",", ":")),))
     move = pg.SCHEMA[pg.SCHEMA.index("UPDATE layouts SET layout = replace("):]
     conn.execute(move[:move.index(";") + 1])
-    got = c.get(f"{BASE}/layout", headers=james).json()
+    got = ok(c.get(f"{BASE}/layout", headers=james))["layout"]
     assert got["windows"][0]["tabs"][0]["root"]["pane"] == {"kind": "project"}
