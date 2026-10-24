@@ -451,11 +451,11 @@ private final class PinCore: ClientTransport, @unchecked Sendable {
             case _ where path == Typed.mePath: return (200, Typed.me())
             case _ where !routes: return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             case ("GET", _) where path == Typed.path("/pins"): return (200, PostPinsTests.page(pins))
-            case ("POST", "pin") where actStatus == 200:
+            case ("POST", "pin"?) where actStatus == 200:
                 return (200, ["pin": PostPinsTests.pin(post, side: side), "linked": PostPinsTests.linked])
-            case ("POST", "pin"): return (actStatus, ["error": ["code": "forbidden", "message": "that post isn't yours to see"]])
-            case ("POST", "unpin") where actStatus == 404: return (404, ["error": ["code": "not_found", "message": "no such pin of yours"]])
-            case ("POST", "unpin"): return (200, [String: Any]())
+            case ("POST", "pin"?): return (actStatus, ["error": ["code": "forbidden", "message": "that post isn't yours to see"]])
+            case ("POST", "unpin"?) where actStatus == 404: return (404, ["error": ["code": "not_found", "message": "no such pin of yours"]])
+            case ("POST", "unpin"?): return (200, [String: Any]())
             default: return (404, ["error": ["code": "not_found", "message": "no such route"]])
             }
         }
