@@ -28,9 +28,11 @@ final class ControlSocket: CoreSocket {
 
 /// The node's `controlled` for air's screen pane: held for the next hour by James's MacBook Pro, or by nobody, and why.
 func controlled(holding: Bool, reason: String? = nil) -> Frame {
-    Frame(paneCtl: .init(controlled: holding
-        ? .init(by: .init(device: "James's MacBook Pro", person: .init(handle: "james")), until: Date().addingTimeInterval(3600))
-        : .init(reason: reason), id: .init("pane_31")))
+    let said = holding
+        ? Components.Schemas.PaneCtlFrameControlled(by: .init(device: "James's MacBook Pro", person: .init(handle: "james")),
+                                                    until: Date().addingTimeInterval(3600))
+        : Components.Schemas.PaneCtlFrameControlled(reason: reason)
+    return Frame(paneCtl: .init(controlled: said, id: .init("pane_31")))
 }
 
 /// A desktop to stand in for air's screen: a wallpaper, a menu bar and a window with some text.

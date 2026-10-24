@@ -1564,7 +1564,8 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
 func videoOpened(_ id: String, port: UInt16, title: String = "Test pattern", sound: Bool = false) -> Frame {
     Frame(paneCtl: .init(id: .init(id), opened: .init(
         direct: .init(addrs: ["127.0.0.1"], port: Int32(port)), format: "PANE_FORMAT_VIDEO", title: title,
-        video: .init(audio: sound ? .init(channels: 1, codec: "aac", rate: 48000) : nil, codec: "mjpeg", fps: 15, height: 360, width: 640))))
+        video: .init(audio: sound ? Components.Schemas.PaneCtlFrameOpenedAudio(channels: 1, codec: "aac", rate: 48000) : nil,
+                     codec: "mjpeg", fps: 15, height: 360, width: 640))))
 }
 
 @MainActor func videoChecks() async {

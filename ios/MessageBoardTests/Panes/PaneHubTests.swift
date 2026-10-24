@@ -322,6 +322,6 @@ final class PaneHubTests: XCTestCase {
 }
 
 /// XCTAssertThrowsError for an async expression.
-func XCTAssertThrowsErrorAsync<T>(_ expression: @autoclosure () async throws -> T, file: StaticString = #filePath, line: UInt = #line) async {
+@MainActor func XCTAssertThrowsErrorAsync<T>(_ expression: @autoclosure () async throws -> T, file: StaticString = #filePath, line: UInt = #line) async {
     do { _ = try await expression(); XCTFail("didn't throw", file: file, line: line) } catch {}
 }
