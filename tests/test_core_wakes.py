@@ -115,7 +115,7 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
                        json={"body": "@scene and the barn", "title": "Barn"}).json()
         cmd = command(ws)
         assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text"}, queue(core, cmd)
-        assert "get_message" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
+        assert "get_post" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
         assert f"[{other['id']}] mention from @james in #general › “Barn” (thread {other['id']})" in cmd["params"]["text"]
         runs = c.get("/api/runs", headers=james).json()
         assert [r for r in runs if r["id"] == cmd["params"]["run_id"]][0]["session_id"] == p["session"]["id"]
@@ -598,7 +598,7 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         assert said(barn["id"]) == [note]
         # its limit reset (another account, or the time came): a run that works (it answers) clears it
         worked = run_of("@scene one more", loft["id"])
-        assert not call(c, core["scene"], "post_message", thread_id=loft["id"], text="Back: relit.")[1]
+        assert not call(c, core["scene"], "create_post", thread=loft["id"], blocks=["Back: relit."])[1]
         assert c.patch(f"/api/runs/{worked}", headers=mac, json={"status": "done"}).status_code == 200
         conn = db.connect(core["data"] / "board.db")
         assert unheard.limits(conn, db.now()) == {}

@@ -76,7 +76,7 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     assert r.status_code == 201, r.text
     assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
     v1 = c.get(f"/v1/workspaces/ws_1/jobs/{r.json()['job']['id']['value']}", headers=james).json()
-    assert v1["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}            # as run_on_machine sends it
+    assert v1["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}            # as its node takes it
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": "thr_999999"}})
     assert r.status_code == 404
     r = c.post(f"{NEXT}/jobs", headers=james,
@@ -108,7 +108,7 @@ def test_a_render_split_across_machines(env):  # noqa: F811
     assert render["params"]["extension"]["split"] == {"parts": 10, "frames": 50}
     rid = int(render["id"]["value"].removeprefix("job_"))
     first = c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "nixos"}, headers=nixos).json()
-    assert first["params"] == {"file": "messageboard://asset/5", "frames": "1-5",       # as run_on_machine's split
+    assert first["params"] == {"file": "messageboard://asset/5", "frames": "1-5",       # a part, as a node claims it
                                "part": {"of": rid, "index": 1, "count": 10}}
     assert split(requestId="loft-1").json()["job"]["id"] == render["id"]           # a retry makes it once
 

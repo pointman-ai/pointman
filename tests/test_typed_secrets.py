@@ -1,8 +1,7 @@
 """The vault's calls from secrets_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's /v1 routes.
 A person stores a version from an app and seals it there; who may use an item changes by adding and taking away;
 an item is revealed only to the app that asks. Never a value: names, holders, machines and sealed copies only. An
-agent asks for a secret, gives up access and revokes what it stored as its tools do (request_secret, revoke_secret:
-TYPES-7)."""
+agent asks for a secret, gives up access and revokes what it stored (ask_secret, revoke_secret: TYPES-7)."""
 
 import json
 
