@@ -460,7 +460,10 @@ fn import_dry_run_changes_nothing() {
          old: skipped, it's sse, and core's servers are http or stdio\n\
          Nothing was changed (--dry-run).\n"
     );
-    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/extensions", "GET /v1/workspaces/ws_1/secrets"]);
+    assert_eq!(
+        core.calls(),
+        ["GET /v1/me", "GET /v1/workspaces/ws_1/extensions", "GET /v1/workspaces/ws_1/secrets?limit=200"]
+    );
     assert!(!text(&out.stdout).contains(VALUE) && !text(&out.stderr).contains(VALUE));
     assert_eq!(std::fs::read(home.join(".claude.json")).unwrap(), before);
     std::fs::remove_dir_all(home).unwrap();
@@ -504,7 +507,7 @@ fn import_seals_each_value_here_and_core_never_has_it() {
         [
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "GET /v1/workspaces/ws_1/secrets",
+            "GET /v1/workspaces/ws_1/secrets?limit=200",
             "POST /v1/workspaces/ws_1/secrets/MCP_LINEAR_AUTHORIZATION/versions",
             "POST /v1/workspaces/ws_1/secrets/MCP_LINEAR_AUTHORIZATION/versions/sec_41:seal",
             "POST /v1/workspaces/ws_1/mcp-servers",

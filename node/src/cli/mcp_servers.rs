@@ -503,11 +503,10 @@ pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize>
     let ws = board.workspace()?;
     let have: BTreeSet<String> = catalogue(&node, &ws)?.extensions.iter().map(|v| text(&v["id"]).to_string()).collect();
     let core = &board.as_person(import_card(found, dry_run))?;
+    // a page of core's most, so the card's one call for it reads them all
+    let names = json!({"workspace": {"value": ws}, "page": {"limit": 200}});
     let secrets: BTreeSet<String> =
-        typed::every(core, "SecretService.ListSecrets", json!({"workspace": {"value": ws}}), "secrets")?
-            .iter()
-            .map(|i| py(&i["name"]))
-            .collect();
+        typed::every(core, "SecretService.ListSecrets", names, "secrets")?.iter().map(|i| py(&i["name"])).collect();
     let env = |k: &str| std::env::var(k).ok();
     let steps = plan(found, &have, &secrets, &env);
     let mut failed = 0;
