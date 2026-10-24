@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import binascii
 import math
+import pathlib
 
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
@@ -83,6 +84,15 @@ def _whole(x):
     if isinstance(x, dict):
         return {k: _whole(y) for k, y in x.items()}
     return x
+
+
+def _list(v, what: str) -> list:
+    """A list, or none (left out, null): never a string's characters."""
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise Bad(f"{what}: a list")
+    return v
 
 
 def _struct(v, what: str) -> struct_pb2.Struct:
@@ -160,7 +170,7 @@ def _direct(v) -> S.DirectPath:
     out = S.DirectPath()
     if v.get("port") is not None:
         out.port = _int(v["port"], "direct.port")
-    out.addrs.extend(_str(a, "direct.addrs") for a in v.get("addrs") or [])
+    out.addrs.extend(_str(a, "direct.addrs") for a in _list(v.get("addrs"), "addrs"))
     for k in ("iroh", "relay"):
         if v.get(k) is not None:
             setattr(out, k, _str(v[k], f"direct.{k}"))
@@ -186,21 +196,21 @@ def frame_pb(d) -> Frame | None:
         return None
     try:
         return _IN[d["t"]](d) if d["t"] in _IN else None
-    except (Bad, KeyError, TypeError, ValueError, json_format.ParseError):
+    except (Bad, KeyError, TypeError, ValueError, AttributeError, json_format.ParseError):
         return None
 
 
 def _offer(d: dict) -> S.NodeOffer:
-    out = S.NodeOffer(kinds=[_str(k, "kinds") for k in d.get("kinds") or []])
-    for e in d.get("extensions") or []:
+    out = S.NodeOffer(kinds=[_str(k, "kinds") for k in _list(d.get("kinds"), "kinds")])
+    for e in _list(d.get("extensions"), "extensions"):
         x = out.extensions.add(id=ids_pb2.ExtensionId(value=_str(e["id"], "extensions.id")))
         for k in ("version", "state"):
             if e.get(k) is not None:
                 setattr(x, k, _str(e[k], f"extensions.{k}"))
-        for t in e.get("today") or []:
+        for t in _list(e.get("today"), "today"):
             x.today.add(id=_str(t["id"], "today.id"), title=_str(t["title"], "today.title"),
                         pane=_str(t["pane"], "today.pane"), target=_struct(t.get("target", {}), "today.target"))
-    for c in d.get("clients") or []:
+    for c in _list(d.get("clients"), "clients"):
         out.clients.add(id=_str(c["id"], "clients.id"), version=_str(c.get("version") or "", "clients.version"),
                         how=_str(c.get("how") or "", "clients.how"))
     return out
@@ -308,7 +318,7 @@ def _term_ctl(d: dict) -> Frame | None:
             out.resumed.screen = _bool(d["screen"], "screen")
     elif op == "resume":
         out.resume.SetInParent()
-        for c in d.get("terminals") or []:
+        for c in _list(d.get("terminals"), "terminals"):
             out.resume.terminals.add(id=ids_pb2.TerminalId(value=_str(c["id"], "terminals.id")),
                                      epoch=_int(c["epoch"], "terminals.epoch"))
     elif op == "away":
@@ -331,7 +341,7 @@ def _pane(d: dict) -> Frame | None:
             out.set.blocks.extend(blocks.block_pb(b) for b in d["blocks"])
     elif op == "patch":
         out.patch.SetInParent()
-        for o in d["patch"]:
+        for o in _list(d["patch"], "patch"):
             p = out.patch.ops.add(op=_str(o["op"], "patch.op"), path=_str(o["path"], "patch.path"))
             if "value" in o:
                 p.value.CopyFrom(_value(o["value"]))
@@ -435,7 +445,7 @@ def _pane_ctl(d: dict) -> Frame | None:
                                                           signature=_str(s["signature"], "signed.signature")))
     elif op == "resume":
         out.resume.SetInParent()
-        for c in d.get("panes") or []:
+        for c in _list(d.get("panes"), "panes"):
             claim = out.resume.panes.add(id=ids_pb2.PaneId(value=_str(c["id"], "panes.id")),
                                          extension=ids_pb2.ExtensionId(value=_str(c["extension"], "panes.extension")),
                                          open=_str(c["open"], "panes.open"),
@@ -466,7 +476,7 @@ _IN = {
     "pane": _pane,
     "pane_ctl": _pane_ctl,
     "panes_held": lambda d: Frame(panes_held=S.PanesHeldFrame(
-        ids=[ids_pb2.PaneId(value=_str(i, "ids")) for i in d.get("ids") or []])),
+        ids=[ids_pb2.PaneId(value=_str(i, "ids")) for i in _list(d.get("ids"), "ids")])),
 }
 
 
@@ -724,3 +734,75 @@ def check(f: Frame) -> list[str]:
         return [f"{'.'.join(el.field_name for el in v.proto.field.elements) or 'frame'}: {v.proto.message}"
                 for v in e.violations]
     return []
+
+
+# ---------------------------------------------------------------- beside the wire (MB_STREAM_TYPED)
+
+
+def _why(err: Exception) -> str:
+    """An error as noted: what, and where it was raised."""
+    import traceback
+
+    where = traceback.extract_tb(err.__traceback__)[-1] if err.__traceback__ else None
+    at = f" at {pathlib.Path(where.filename).name}:{where.lineno}" if where else ""
+    return f"{type(err).__name__}: {err}{at}"
+
+
+def _noted(path: str, line: dict) -> None:
+    import json
+
+    with open(path, "a") as out:
+        out.write(json.dumps(line, default=str) + "\n")
+
+
+def note(path: str, msg, way: str) -> None:
+    """One frame core sent or took, made through the classes too: one JSON line in `path` saying whether it came
+    back exactly, or alike (what its readers take as the same), and what the rules found. A frame core took that
+    isn't one of these (a test's bad frame) is noted as such. Never raises: this runs beside the wire."""
+    t = msg.get("t") if isinstance(msg, dict) else None
+    line: dict = {"way": way, "t": t, "op": msg.get("op") if isinstance(msg, dict) else None}
+    try:
+        f = frame_pb(msg)
+        back = frame_dict(f) if f is not None else None
+        line.update(kind=f.WhichOneof("kind") if f else None, exact=back == msg,
+                    alike=back is not None and blocks.same(back, msg), rules=check(f) if f is not None else [])
+        if not line["exact"]:
+            line.update(frame=msg, back=back)
+    except Exception as err:  # noqa: BLE001 - noted, never raised
+        line.update(kind=None, exact=False, alike=False, rules=[], error=_why(err), frame=msg)
+    try:
+        _noted(path, line)
+    except OSError:
+        pass
+
+
+def note_events(path: str, db_path, p, ctx, outs) -> None:
+    """The events an app is sent, each as its typed frame (event_frame), noted as `note` does: whether it's made,
+    its id is the frame's cursor and its payload the frame's type, and what the rules found. Never raises."""
+    from types import SimpleNamespace
+
+    from ..server import db
+    from ..server.v1.common import decode
+
+    try:
+        c = db.connect(db_path)
+    except Exception as err:  # noqa: BLE001 - noted, never raised
+        _noted(path, {"way": "sent", "t": "event", "exact": False, "error": _why(err)})
+        return
+    try:
+        for e in outs:
+            line: dict = {"way": "sent", "t": "event", "op": getattr(e, "type", None)}
+            try:
+                w = SimpleNamespace(id=decode("workspace", e.workspace)) if getattr(e, "workspace", None) else None
+                f = event_frame(SimpleNamespace(c=c, p=p, ctx=ctx, w=w), e)
+                line.update(kind="event" if f else None, rules=check(f) if f is not None else [],
+                            exact=bool(f and f.event.event.id.value == e.cursor
+                                       and f.event.event.WhichOneof("payload") == e.type.replace(".", "_")))
+            except Exception as err:  # noqa: BLE001 - noted, never raised
+                line.update(kind=None, exact=False, rules=[], error=_why(err))
+            line["alike"] = line["exact"]
+            _noted(path, line)
+    except OSError:
+        pass
+    finally:
+        c.close()
