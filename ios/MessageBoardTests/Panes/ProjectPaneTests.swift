@@ -32,20 +32,22 @@ final class ProjectPaneTests: XCTestCase {
         XCTAssertEqual(ConnectedProject.Source.native.json, .string("native"))
     }
 
-    func testBoardsWithTargetsOnARunningNodeAreOffered() {
-        let extensions = json("""
-        [{"id": "linear", "name": "Linear", "nodes": [{"node": "n1", "machine": "mac-m4", "state": "running"}],
-          "panes": [{"id": "board", "title": "Board", "format": "board", "opens": ["command"], "targets": "linear.teams"},
-                    {"id": "issue", "title": "Issue", "format": "blocks", "opens": ["link"], "targets": "linear.issues"}]},
-         {"id": "jira", "name": "Jira", "nodes": [{"node": "n2", "machine": "nixos", "state": "off"}],
-          "panes": [{"id": "board", "title": "Board", "format": "board", "targets": "jira.projects"}]},
-         {"id": "github", "name": "GitHub", "nodes": [{"node": "n1", "machine": "mac-m4", "state": "running"}],
-          "panes": [{"id": "view", "title": "View", "format": "blocks", "opens": ["link"]}]}]
+    /// The workspace's extensions as ListExtensions answers them: a board pane with targets, on a node that runs it.
+    func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
+        let extensions = try AgentProfilesTests.extensions("""
+        {"extensions": [
+          {"id": {"value": "linear"}, "name": "Linear", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+           "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},
+                     {"id": "issue", "title": "Issue", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"], "targets": "linear.issues"}]},
+          {"id": {"value": "jira"}, "name": "Jira", "nodes": [{"node": {"value": "n2"}, "machine": {"value": "nixos"}, "state": "off"}],
+           "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "targets": "jira.projects"}]},
+          {"id": {"value": "github"}, "name": "GitHub", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+           "panes": [{"id": "view", "title": "View", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}]}
         """)
         let offers = ProjectOffer.offers(in: extensions)
         XCTAssertEqual(offers, [ProjectOffer(ext: "linear", title: "Linear", pane: "board", command: "linear.teams",
                                              machines: ["mac-m4"])])
-        XCTAssertEqual(ProjectOffer.offers(in: .null), [])
+        XCTAssertEqual(ProjectOffer.offers(in: []), [])
     }
 
     func testATargetsAnswerListsWhatItOpens() {
