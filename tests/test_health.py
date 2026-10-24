@@ -32,6 +32,7 @@ def test_an_mcp_extension_says_whose_sign_in_has_lapsed(tmp_path):
             sign_in(host, "ana")
             got = parts(host, "james", "ana", "lee")
             assert (got["james"].state, list(got["james"].needs), got["james"].kind) == (OK, [], "sign-in")
+            assert got["james"].person.handle == "james"            # whose sign-in it is, by handle
             assert list(got["lee"].needs) == [AUTH]                 # never signed in here, or taken out
             # ana's tokens can't be refreshed any more: she needs to sign in again
             upstream.expire_all()

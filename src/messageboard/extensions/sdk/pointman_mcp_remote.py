@@ -357,13 +357,13 @@ class Remote:
         return {"signed_in": True, "tools": tools}
 
     async def health(self, people: list[str]) -> list[types.Health.Part]:
-        """Whether each person's sign-in still works (node health's `health.check`), one part each, by their
-        handle: connecting refreshes an expired token, and one that can't be refreshed any more needs a new
-        sign-in."""
+        """Whether each person's sign-in still works (node health's `health.check`), one part each, its id and
+        `person` their handle: connecting refreshes an expired token, and one that can't be refreshed any more
+        needs a new sign-in."""
         State, auth = types.Health.Part.State, [types.Health.Action.ACTION_AUTH]
         out = []
         for person in people:
-            p = types.Health.Part(id=person, kind="sign-in", state=State.STATE_OK)
+            p = types.Health.Part(id=person, kind="sign-in", person=_ref(person), state=State.STATE_OK)
             try:
                 got = await asyncio.wait_for(self.list_tools(person, fresh=True), 45)
                 if not got["signed_in"]:

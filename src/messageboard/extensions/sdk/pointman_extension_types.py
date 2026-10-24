@@ -347,6 +347,8 @@ class WaterfallView(Message):
     # Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
     # its id.
     spans: list[WaterfallView.Span] = _field(default_factory=list)
+    # Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
+    machine: MachineId | None = None
 
 
 # ---------------------------------------------------------------- pointman/v1/traces.proto
@@ -910,8 +912,9 @@ class Health:
         needs: list[Health.Action] = _field(default_factory=list)
         # Why, in a line.
         why: str | None = None
-        # Whose sign-in it is.
-        person: MemberId | None = None
+        # Whose sign-in it is: core answers with their id; an extension's health.check names them by handle, which it
+        # knows (TYPES-9).
+        person: MemberRef | None = None
         # An extension: the versions its node keeps it to (rota==0.3.0); `latest` is the newest of those.
         want: str | None = None
         # An agent profile's newer version that waits for an owner's OK.
@@ -2000,7 +2003,7 @@ MemberRef._SPEC = (('id', 'id', 'message', MemberId, 'opt', 'kind'), ('handle', 
 MemberRef._ONEOFS = {'kind': ('id', 'handle')}
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None))
-WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None))
+WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineId, 'opt', None))
 TracesView.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('start', 'start', 'timestamp', None, 'opt', None), ('end', 'end', 'timestamp', None, 'opt', None), ('agents', 'agents', 'message', MemberRef, 'rep', None), ('machines', 'machines', 'message', MachineId, 'rep', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None))
 TracesView._SPEC = (('days', 'days', 'int32', None, 'one', None), ('more', 'more', 'bool', None, 'one', None), ('loading', 'loading', 'bool', None, 'one', None), ('items', 'items', 'message', TracesView.Row, 'rep', None))
 Block._SPEC = (('id', 'id', 'message', BlockId, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('text', 'text', 'message', Text, 'opt', 'family'), ('chart', 'chart', 'message', Chart, 'opt', 'family'), ('list', 'list', 'message', List, 'opt', 'family'), ('files', 'files', 'message', Files, 'opt', 'family'), ('code', 'code', 'message', Code, 'opt', 'family'), ('layout', 'layout', 'message', Layout, 'opt', 'family'), ('ask', 'ask', 'message', Ask, 'opt', 'family'), ('spawn', 'spawn', 'message', Spawn, 'opt', 'family'), ('input', 'input', 'message', Input, 'opt', 'family'), ('view', 'view', 'message', View, 'opt', 'family'), ('custom', 'custom', 'message', Custom, 'opt', 'family'), ('empty', 'empty', 'message', Empty, 'opt', 'family'))
@@ -2052,7 +2055,7 @@ View._SPEC = (('review', 'review', 'struct', None, 'opt', 'kind'), ('waterfall',
 View._ONEOFS = {'kind': ('review', 'waterfall', 'traces')}
 Custom._SPEC = (('type', 'type', 'string', None, 'one', None), ('value', 'value', 'any', None, 'opt', None), ('fallback', 'fallback', 'message', Block, 'rep', None))
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
-Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberId, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
+Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
 PaneContext._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('item', 'item', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None), ('file', 'file', 'message', FileId, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
 PaneContent._SPEC = (('blocks', 'blocks', 'message', Block, 'rep', None), ('board', 'board', 'struct', None, 'opt', None))
 PaneEdit.Insert._SPEC = (('block', 'block', 'message', Block, 'opt', None), ('parent', 'parent', 'string', None, 'opt', None), ('after', 'after', 'string', None, 'opt', None))
