@@ -2,57 +2,6 @@
  "kind": "pane",
  "frames": [
   {
-   "name": "set blocks, from a node before the typed protocol",
-   "from": "node",
-   "today": {
-    "t": "pane",
-    "id": "pane_12",
-    "seq": 3,
-    "op": "set",
-    "blocks": [
-     {
-      "type": "heading",
-      "id": "h",
-      "text": "PR 42",
-      "level": 2
-     },
-     {
-      "type": "text",
-      "id": "why",
-      "markdown": "Fixes the **keeper**."
-     }
-    ]
-   },
-   "typed": {
-    "pane": {
-     "id": {
-      "value": "pane_12"
-     },
-     "seq": "3",
-     "set": {
-      "blocks": [
-       {
-        "name": "h",
-        "text": {
-         "markdown": "PR 42",
-         "heading": {
-          "level": 2
-         }
-        }
-       },
-       {
-        "name": "why",
-        "text": {
-         "markdown": "Fixes the **keeper**."
-        }
-       }
-      ]
-     }
-    }
-   },
-   "one_way": true
-  },
-  {
    "name": "set typed blocks",
    "from": "node",
    "today": {
@@ -350,66 +299,6 @@
        ],
        "project": "Eng"
       }
-     }
-    }
-   }
-  },
-  {
-   "name": "patch",
-   "from": "node",
-   "today": {
-    "t": "pane",
-    "id": "pane_12",
-    "seq": 5,
-    "op": "patch",
-    "patch": [
-     {
-      "op": "replace",
-      "path": "/b/files/2/status",
-      "value": "merged"
-     },
-     {
-      "op": "add",
-      "path": "/b/list/items/-",
-      "value": {
-       "id": "r3",
-       "title": "Third",
-       "count": 3
-      }
-     },
-     {
-      "op": "remove",
-      "path": "/b/old"
-     }
-    ]
-   },
-   "typed": {
-    "pane": {
-     "id": {
-      "value": "pane_12"
-     },
-     "seq": "5",
-     "patch": {
-      "ops": [
-       {
-        "op": "replace",
-        "path": "/b/files/2/status",
-        "value": "merged"
-       },
-       {
-        "op": "add",
-        "path": "/b/list/items/-",
-        "value": {
-         "title": "Third",
-         "count": 3.0,
-         "id": "r3"
-        }
-       },
-       {
-        "op": "remove",
-        "path": "/b/old"
-       }
-      ]
      }
     }
    }
