@@ -46,7 +46,9 @@ Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../..
 protobuf's standard JSON (protocol 2, TYPES-12): its one key is its kind (`nodeHello`, `termCtl`), an op is its own
 key inside (`{"termCtl": {"id": …, "resize": {…}}}`), ids are messages (`{"value": "term_7"}`), 64-bit numbers are
 text, durations `"20s"`. `hello` and `welcome` are a node's or an app's message each. A reader skips a kind, an op or a
-field it doesn't know. proto/fixtures/stream/ holds each kind; core's tests and the node's read them. Inside core and
+field it doesn't know, and drops a frame whose values aren't their fields' types: core refuses a string where a message
+goes and true for a float too, which protobuf's Python parser would read as an empty message and 1 (typed/stream.py's
+`_shaped`). Nothing null or empty is sent: a field left out is its default. proto/fixtures/stream/ holds each kind; core's tests and the node's read them. Inside core and
 the node the relays still check a frame as a dict of its fields (typed/stream.py, frames.rs), made from and into the
 Frame at the edge.
 
@@ -71,8 +73,8 @@ Frame at the edge.
   `pointman` for the copy the node installed, else how its person did (npm, cask, formula, native, nix, other).
   Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`,
   unless the node takes `client.install`: then it installs the client itself before the spawn or wake goes on, so
-  core lets both through (spawning.missing_client). A node that leaves `clients` out (one from before) decides
-  itself.
+  core lets both through (spawning.missing_client). Every protocol-2 node says its clients: one that leaves them
+  out has none. Only with no node of the machine on the stream does the node that takes the job decide.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 
@@ -154,8 +156,8 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
   stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
   failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). The node
-  sends all three; core keeps what one leaves out, but from the switch an update is the whole offer
-  (stream.proto's UpdateFrame). Core starts sending the new kinds' jobs at once.
+  sends all three: an update is the whole offer (stream.proto's UpdateFrame), so a list it leaves out is empty.
+  Core starts sending the new kinds' jobs at once.
 
 ## Liveness
 
