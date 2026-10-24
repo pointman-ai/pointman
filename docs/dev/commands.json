@@ -29,19 +29,6 @@
       "thread": true
     },
     {
-      "name": "github",
-      "usage": "/github get · /github watch <PR link or #123> · /github unwatch [PR] · /github watching",
-      "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention of you",
-      "verbs": [
-        "get",
-        "watch",
-        "unwatch",
-        "watching"
-      ],
-      "thread": true,
-      "typed": true
-    },
-    {
       "name": "agent",
       "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> profile <id|none> · /agent <name>",
       "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), the workspace's notes for it, and the agent profile it's from",
@@ -603,6 +590,16 @@
         "create",
         "update",
         "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "github",
+      "usage": "/github get",
+      "summary": "github: get",
+      "verbs": [
+        "get"
       ],
       "thread": false,
       "typed": true

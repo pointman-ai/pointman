@@ -1,5 +1,5 @@
-"""A thread's watches of PRs' CI through the typed routes (TYPES-5): /github watch, watching and unwatch as
-GithubWatchService's calls, over the same command /v1 runs, posting the same notes. GitHub is the stand-in from
+"""A thread's watches of PRs' CI through the typed routes (TYPES-5): GithubWatchService's calls, over
+github_watch.py (what /github watch, watching and unwatch were), posting its notes. GitHub is the stand-in from
 test_github_app."""
 
 from tests.test_board import env  # noqa: F401  (a fixture)

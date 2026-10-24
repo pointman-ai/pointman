@@ -7,7 +7,7 @@ run as its /next route runs it. A secret's value is never taken: only its sealed
 import json
 from pathlib import Path
 
-from messageboard.server import commands, db, secret_access
+from messageboard.server import commands, db, ext_commands, secret_access
 from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
@@ -73,11 +73,15 @@ def test_every_door_is_a_slash_verb_in_the_table():
     assert all(t["private"] for t in commands.TYPED.values())
     assert commands.BY_NAME["secrets"]["verbs"] == ["list", "get", "update", "revoke", "reveal", "add", "share"]
     assert commands.BY_NAME["themes"]["verbs"] == ["list", "update", "delete", "new"]
-    github = commands.BY_NAME["github"]                    # posted in a thread, as ever, beside the typed get
-    assert github["verbs"] == ["get", "watch", "unwatch", "watching"] and github["thread"] and not github.get("private")
+    # /github is the API's get, and its watches are GithubWatchService's; the github extension's verbs join it in the
+    # menu (ext_commands.CORE_VERBS: core's own under its name)
+    assert commands.BY_NAME["github"]["verbs"] == ["get"] and "github" not in commands.HAND
+    assert commands.BY_NAME["github-watches"]["verbs"] == ["create", "list", "delete"]
+    assert list(ext_commands.CORE_VERBS["github"]) == commands.TYPED["github"]["verbs"]
     assert commands.BY_NAME["tasks"]["summary"].startswith("tasks: list, get, create")     # (no service doc)
     assert commands.BY_NAME["reactions"]["summary"] == "Reactions: one emoji at a time, yours"
-    for gone in ("posts", "health", "nodes", "tasks", "projects", "workflows", "config", "devices", "permissions"):
+    for gone in ("posts", "health", "nodes", "tasks", "projects", "workflows", "config", "devices", "permissions",
+                 "github"):
         assert gone not in commands.HAND, gone            # all typed now
     assert "agents" not in commands.LOCAL and {"agents restart", "config set"} <= set(commands.LOCAL)
 
@@ -106,7 +110,7 @@ def test_the_menu_has_every_command_as_the_table_says(core):  # noqa: F811
     assert {"health", "tasks", "secrets", "pin"} <= theirs and not {"member", "token", "agent"} & theirs
     # an app too old to run commands is offered only the posted ones
     old = {x["name"] for x in c.get("/api/commands", headers=core["james"]).json()["commands"]}
-    assert old == {"spawn", "despawn", "pin", "unpin", "github"}
+    assert old == {"spawn", "despawn", "pin", "unpin"}
 
 
 # ---------------------------------------------------------------- the run route

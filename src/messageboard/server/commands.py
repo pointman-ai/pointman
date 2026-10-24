@@ -10,7 +10,8 @@ commands (`/rota usage`) come from its manifest instead (ext_commands.py).
 The .proto's groups (TYPES-8, docs/dev/types.md) are commands too, `typed`, made from the same doors as the CLI's
 (typed/doors.py): `/tasks list --query x` is `pointman tasks list --query x`, run by typed/slash.py. A group that
 shares a name with a hand-written command is one entry, its verbs both's: the typed verb wins where both have one
-(`/secrets get`), and the hand-written handler keeps the rest (`/secrets add`).
+(`/secrets get`), and the hand-written handler keeps the rest (`/secrets add`). One that shares an extension's name
+(`/github`: the API's get, the github extension's add) is folded with its verbs in the menu (ext_commands.py).
 
 `app` ones make a token or a pairing, so only an app runs them, never `pointman` on a machine acting as you
 (approvals.NEVER; v1/commands.py's `under_card`). `private` commands are run, never posted: the apps send them to …/commands/run, with the thread they're in, and show
@@ -44,10 +45,6 @@ HAND_WRITTEN: list[dict] = [
     {"name": "pin", "usage": "/pin <link> [title]", "thread": True,
      "summary": "Pin a link to this thread's title bar (agents see it in read_thread)"},
     {"name": "unpin", "usage": "/unpin <link or title>", "thread": True, "summary": "Take a pinned link off this thread"},
-    {"name": "github", "usage": "/github watch <PR link or #123> · /github unwatch [PR] · /github watching",
-     "verbs": ["watch", "unwatch", "watching"], "thread": True,
-     "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an "
-                "@mention of you"},
     {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> "
                                "profile <id|none> · /agent <name>",
      "verbs": ["add", "remove", "notes", "profile"],
@@ -203,8 +200,6 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("pin", [{"name": "link", "hint": "https://… or pointman://…"},
                      {"name": "title", "optional": True, "rest": True, "hint": "what to call it (default: from the link)"}]),
         menu("unpin", [{"name": "pin", "rest": True, "hint": "the pinned link, or its title"}]),
-        menu("github", [{"name": "action", "choices": list(BY_NAME["github"]["verbs"])},
-                        {"name": "pr", "optional": True, "hint": "the PR's link, owner/repo#123, or #123 in a PR's thread"}]),
         menu("add", [{"name": "extension", "choices": exts,
                       "hint": "its id, with a version as uv has it (rota==0.3.0), or a new MCP server's name"}, nodes]),
         menu("remove", [{"name": "extension", "choices": exts}, nodes]),

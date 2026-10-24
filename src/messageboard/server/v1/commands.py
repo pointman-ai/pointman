@@ -1,6 +1,6 @@
 """Every board command, run as whoever sends it (James, thread 7431 [13755], [13773]: the CLI and slash commands
 mirror each other). `pointman <command> …` and a private command in the apps' composer both come here as the
-command's text; a command that's posted in a thread (/pin, /github watch, an extension's verb) runs as a post of it
+command's text; a command that's posted in a thread (/pin, /secrets share, an extension's verb) runs as a post of it
 would, through v1/conversations.py's `command`, in the thread the call names.
 
 - **The .proto's:** a typed group's verb (`/tasks list`, `/secrets get`: TYPES-8) runs as its /next route does
@@ -29,7 +29,7 @@ import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
-                github_watch, secret_access, spawning, terminals, themes as core_themes)
+                secret_access, spawning, terminals, themes as core_themes)
 from . import extensions, health as v1_health, people, themes as v1_themes
 from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
@@ -64,7 +64,7 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
 def run_command(body: CommandRun, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
-    in a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and
+    in a thread (/pin, /unpin, /secrets share, an extension's verb, a /spawn's card) needs `thread`, and
     posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
     /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
     token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
@@ -140,9 +140,8 @@ def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, 
     """A command that posts in a thread, as posting it there would (conversations.command)."""
     if root is None:
         raise Usage(f"/{name} acts in a thread: say which (`thread`; `--thread N` on the CLI)")
-    asked = github_watch.ask(c, text, thread_id=root["id"]) if github_watch.parse(text) is not None else None
     with core_db.transaction(c):
-        mid = command(c, p, text, root["id"], root["channel_id"], asked, registry=_registry(request),
+        mid = command(c, p, text, root["id"], root["channel_id"], registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx)
     if mid is None:
         raise Usage(f"/{name} takes one of: {', '.join(table.BY_NAME.get(name, {}).get('verbs') or [])}")
