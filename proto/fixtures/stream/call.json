@@ -20,7 +20,7 @@
      "id": 3,
      "method": "tools/call",
      "params": {
-      "name": "whoami",
+      "name": "get_me",
       "arguments": {}
      }
     }
@@ -36,7 +36,7 @@
       "authorization": "Bearer s3ss10n",
       "accept": "application/json"
      },
-     "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\",\"arguments\":{}}}"
+     "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_me\",\"arguments\":{}}}"
     }
    }
   },
