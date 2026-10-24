@@ -241,10 +241,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
-                           chart=meta.get("chart") if r["kind"] == "chart" else None,
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
-                           extension=meta.get("extension"), blocks=meta.get("blocks"),
-                           blocks_version=meta.get("blocks_version"),
+                           extension=meta.get("extension"),
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
                            spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
                            reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),
@@ -531,9 +529,10 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
 
 
 def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str | None, w: Workspace, p,
-                c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, then=None):
-    """new_thread's work, as post_reply's: a typed thread's first post (TYPES-13) gives its files as `attachments`,
-    checked, and `then(post id)` writes its blocks in the same transaction."""
+                c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, rows=None,
+                then=None):
+    """new_thread's work, as post_reply's: a typed thread's first post gives its files as `attachments`, checked, its
+    blocks as `rows`, and `then(post id)`, which writes what else it has in the same transaction."""
     channel = visible(c, w, p, decode("channel", ch))
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     item = task(c, w, body.item)
@@ -543,7 +542,7 @@ def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str
                       ctx=request.app.state.ctx)
         if mid is None:
             mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments,
-                             item_id=item, blocks=body.blocks)
+                             item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
         root = board.message(c, mid)
@@ -710,9 +709,11 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 
 
 def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None, w: Workspace, p,
-               c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, then=None):
-    """reply's work. A typed post (TYPES-13) gives its files as `attachments`, checked, and `then(post id)`, which
-    writes its blocks in the same transaction once an ordinary post is made (not a command's)."""
+               c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, rows=None,
+               then=None):
+    """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
+    them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
+    (not a command's)."""
     root = thread_row(c, w, p, thr)
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     reply_to = decode("post", body.reply_to) if body.reply_to else None
@@ -725,7 +726,7 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
         if mid is None:
             mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
                              attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
-                             also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks)
+                             also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()

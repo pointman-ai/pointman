@@ -28,10 +28,20 @@ import "pointman/v1/workflows.proto";
 
 service WorkflowService {
   // The workspace's workflows, by name: whether each is on, what starts it, its last run.
-  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
   // A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
-  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
+  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
   // Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a
   // person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a
@@ -62,13 +72,28 @@ service WorkflowService {
 
   // What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each
   // started.
-  rpc ListWorkflowEvents(ListWorkflowEventsRequest) returns (ListWorkflowEventsResponse);
+  rpc ListWorkflowEvents(ListWorkflowEventsRequest) returns (ListWorkflowEventsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
   // A workflow's runs, newest first, each with where it is and its log.
-  rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse);
+  rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 
   // What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
-  rpc GetWorkflowSchema(GetWorkflowSchemaRequest) returns (GetWorkflowSchemaResponse);
+  rpc GetWorkflowSchema(GetWorkflowSchemaRequest) returns (GetWorkflowSchemaResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 message ListWorkflowsRequest {

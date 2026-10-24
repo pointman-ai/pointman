@@ -99,7 +99,12 @@ service ActionService {
 service PostPinService {
   // Your pinned posts here, the newest pin first. One whose post was deleted since stays, marked missing; one in a
   // channel you can no longer see is left out until you can.
-  rpc ListPostPins(ListPostPinsRequest) returns (ListPostPinsResponse);
+  rpc ListPostPins(ListPostPinsRequest) returns (ListPostPinsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 // One block of a post: an agent sends only the block it changes.

@@ -90,12 +90,12 @@ def test_the_post_tools_agents_get(env):  # noqa: F811
 
 
 def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
-    """/next/openapi.json: each call's path and method from its doors, each message as its standard JSON's schema, every
+    """/v1/openapi.json: each call's path and method from its doors, each message as its standard JSON's schema, every
     reference defined, and what protovalidate requires marked required."""
     import json
 
     c = env["client"]
-    r = c.get("/next/openapi.json")
+    r = c.get("/v1/openapi.json")
     assert r.status_code == 200
     d = r.json()
     # (every area's calls are here too: TYPES-5)
@@ -120,9 +120,9 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert todos["day"] == {"type": "string", "format": "date"}
 
 
-def test_what_next_leaves_out_it_says(env):  # noqa: F811
-    """A post made through /v1 with blocks (a table) reads through /next with its words and a note that the rest comes
-    with step 2, never silently without it."""
+def test_a_post_made_through_v1_reads_whole(env):  # noqa: F811
+    """A post made through /v1 with blocks (a table) reads through /next with its words and its table, each a row:
+    nothing is left out or waits for a move-in (TYPES-12)."""
     c, james = env["client"], env["james"]
     thr = thread(c, james)
     r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", headers=james, json={
@@ -130,4 +130,5 @@ def test_what_next_leaves_out_it_says(env):  # noqa: F811
     assert r.status_code == 201, r.text
     got = c.get(f"{NEXT}/posts/{r.json()['id']}", headers=james).json()["post"]
     assert got["blocks"][0]["text"] == {"markdown": "Counts"}
-    assert got["blocks"][1]["empty"]["title"] == "Not shown here yet" and "blocks" in got["blocks"][1]["empty"]["note"]
+    assert got["blocks"][1]["name"] == "t" and got["blocks"][1]["chart"]["data"]["rowIds"] == ["r"]
+    assert len(got["blocks"]) == 2
