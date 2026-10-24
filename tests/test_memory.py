@@ -7,13 +7,12 @@ import pytest
 from messageboard.server import board, db, memory, search
 from messageboard.server.settings import SettingError
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_replies import general
 from tests.test_typed_mcp import line
 
 
 def a_post(c, who, words: str) -> str:
     """A new thread in #general, "Memory": its first post."""
-    text, err = call(c, who, "create_thread", channel=general(c, who), title="Memory", blocks=[words])
+    text, err = call(c, who, "create_thread", channel="#general", title="Memory", blocks=[words])
     assert not err, text
     return line(text, "id").replace("thr_", "post_")
 
