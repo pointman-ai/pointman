@@ -104,8 +104,8 @@ extension BoardV1 {
         switch try await client.getMyProgress(query: .init(utcOffsetMinutes: Int32(TimeZone.current.secondsFromGMT() / 60))) {
         case .ok(let ok):
             let p = try ok.body.json.myProgress
-            return ThemeProgress(daysOnBoard: p?.daysOnBoard ?? 0, daysInARow: p?.daysInARow ?? 0,
-                                 decisionsAnswered: p?.decisionsAnswered ?? 0, unlockAll: p?.unlockAll ?? false)
+            return ThemeProgress(daysOnBoard: Int(p?.daysOnBoard ?? 0), daysInARow: Int(p?.daysInARow ?? 0),
+                                 decisionsAnswered: Int(p?.decisionsAnswered ?? 0), unlockAll: p?.unlockAll ?? false)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
