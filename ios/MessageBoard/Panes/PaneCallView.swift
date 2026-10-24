@@ -31,7 +31,7 @@ struct PaneCallView: View {
             VStack(spacing: 0) {
                 CallStatus(feed: feed)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
-                CallFaces(members: faces, me: me, muted: feed.muted, hand: feed.hand)
+                CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
                     .padding(.vertical, Space.m)
                 Divider().opacity(0.5)
                 if wide {

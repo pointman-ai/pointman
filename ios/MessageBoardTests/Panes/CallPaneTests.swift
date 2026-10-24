@@ -342,7 +342,7 @@ final class CallPaneTests: XCTestCase {
     func testItAttachesTakesEventsAndPlaysTheVoices() async throws {
         CallFeed.ownAddresses = { [] }
         let net = FakeCallNet(key: Self.key, pane: "pane_40")
-        net.set("192.168.1.20", .attaches())
+        net.set("192.168.1.20", .attaches)
         let feed = feed(net)
         feed.opened(Self.opened(addrs: ["192.168.1.20"]))
         try await waitFor { feed.path != nil }
@@ -388,7 +388,7 @@ final class CallPaneTests: XCTestCase {
     func testTheMicAndTheControlsGoUp() async throws {
         CallFeed.ownAddresses = { [] }
         let net = FakeCallNet(key: Self.key, pane: "pane_40")
-        net.set("192.168.1.20", .attaches())
+        net.set("192.168.1.20", .attaches)
         let feed = feed(net)
         feed.setHand(true)                                             // before any path: kept for it
         feed.opened(Self.opened(addrs: ["192.168.1.20"]))
@@ -428,7 +428,7 @@ final class CallPaneTests: XCTestCase {
     func testWhatEndsAPath() async throws {
         CallFeed.ownAddresses = { [] }
         let net = FakeCallNet(key: Self.key, pane: "pane_40")
-        net.set("192.168.1.20", .attaches())
+        net.set("192.168.1.20", .attaches)
         let feed = feed(net)
         feed.opened(Self.opened(addrs: ["192.168.1.20"]))
         for (n, bad) in [try CallFrame.seal(Data("{}".utf8), direction: CallFrame.event, seq: 0, key: SymmetricKey(size: .bits256)),
@@ -456,7 +456,7 @@ final class CallPaneTests: XCTestCase {
         CallFeed.pingEvery = 0.1
         CallFeed.silence = 2.5
         let net = FakeCallNet(key: Self.key, pane: "pane_40")
-        net.set("iroh:n1", .attaches())
+        net.set("iroh:n1", .attaches)
         let feed = feed(net)
         feed.opened(Self.opened(addrs: [], iroh: "n1"))
         try await waitFor { feed.path != nil }

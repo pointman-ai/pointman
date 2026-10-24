@@ -265,9 +265,12 @@ struct CallRoom: Equatable {
     /// who's talking now
     var speaking: [String] { members.filter(\.speaking).map(\.handle) }
 
-    /// Nobody's talking: the call's sound stopped here.
+    /// Nobody's talking: the call's sound stopped here. Ended, nobody's hand is up either.
     mutating func hush() {
-        for i in members.indices { members[i].speaking = false }
+        for i in members.indices {
+            members[i].speaking = false
+            if ended != nil { members[i].hand = false }
+        }
     }
 
     /// What `ended` says in words: who ended it, or why.
