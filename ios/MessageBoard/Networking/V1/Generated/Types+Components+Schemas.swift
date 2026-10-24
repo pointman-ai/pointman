@@ -10489,7 +10489,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/links`.
             internal var links: [Components.Schemas.ExtensionLink]?
-            /// An MCP server: the server.
+            /// An MCP server, or an extension that serves one (its [mcp]): the server.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/mcpServer`.
             internal var mcpServer: Components.Schemas.McpServer?
@@ -10555,7 +10555,7 @@ extension Components {
             ///   - id:
             ///   - kind:
             ///   - links: Its links in posts, drawn as pills.
-            ///   - mcpServer: An MCP server: the server.
+            ///   - mcpServer: An MCP server, or an extension that serves one (its [mcp]): the server.
             ///   - name:
             ///   - nodes: The workspace's nodes that have it.
             ///   - npm: A client: npm's package, where its newest version is said.
@@ -18541,14 +18541,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/name`.
             internal var name: Components.Schemas.ExtensionId?
-            /// The nodes it's on; unset: every node, ones that join later too.
-            ///
-            /// - Remark: Generated from `#/components/schemas/McpServer/nodes`.
-            internal var nodes: [Components.Schemas.MachineId]?
             /// Signed in to, each person once: an http server with no headers.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/oauth`.
             internal var oauth: Swift.Bool?
+            /// Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServer/scope`.
+            internal var scope: Components.Schemas.ExtensionScope?
             /// OAuth: the nodes in its scope that hold your tokens.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/signedIn`.
@@ -18568,8 +18568,8 @@ extension Components {
             ///   - env: A stdio server's environment, each a vault secret: secret:NAME.
             ///   - headers: An http server's headers, each a vault secret: secret:NAME (the whole value, like `Bearer …`).
             ///   - name: Its name: its id among the workspace's extensions.
-            ///   - nodes: The nodes it's on; unset: every node, ones that join later too.
             ///   - oauth: Signed in to, each person once: an http server with no headers.
+            ///   - scope: Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)
             ///   - signedIn: OAuth: the nodes in its scope that hold your tokens.
             ///   - transport:
             ///   - url: An http server's address: https://, or http:// on the node's own machine.
@@ -18580,8 +18580,8 @@ extension Components {
                 env: Components.Schemas.McpServer.EnvPayload? = nil,
                 headers: Components.Schemas.McpServer.HeadersPayload? = nil,
                 name: Components.Schemas.ExtensionId? = nil,
-                nodes: [Components.Schemas.MachineId]? = nil,
                 oauth: Swift.Bool? = nil,
+                scope: Components.Schemas.ExtensionScope? = nil,
                 signedIn: [Components.Schemas.MachineId]? = nil,
                 transport: Components.Schemas.McpServerTransport? = nil,
                 url: Swift.String? = nil
@@ -18592,8 +18592,8 @@ extension Components {
                 self.env = env
                 self.headers = headers
                 self.name = name
-                self.nodes = nodes
                 self.oauth = oauth
+                self.scope = scope
                 self.signedIn = signedIn
                 self.transport = transport
                 self.url = url
@@ -18605,8 +18605,8 @@ extension Components {
                 case env
                 case headers
                 case name
-                case nodes
                 case oauth
+                case scope
                 case signedIn
                 case transport
                 case url

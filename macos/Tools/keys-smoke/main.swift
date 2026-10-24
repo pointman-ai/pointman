@@ -4963,7 +4963,7 @@ Task { @MainActor in
             {"extensions": [
               {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
               {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
-              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "nodes": [{"value": "mac-m4"}], "signedIn": [{"value": "mac-m4"}]}}]}
+              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "scope": {"machines": [{"value": "mac-m4"}]}, "signedIn": [{"value": "mac-m4"}]}}]}
             """.utf8)                                                    // as ListExtensions answers it
         BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {

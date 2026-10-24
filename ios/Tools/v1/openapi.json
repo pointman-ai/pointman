@@ -5735,7 +5735,7 @@
      },
      "mcpServer": {
       "$ref": "#/components/schemas/McpServer",
-      "description": "An MCP server: the server."
+      "description": "An MCP server, or an extension that serves one (its [mcp]): the server."
      },
      "name": {
       "type": "string"
@@ -10190,16 +10190,13 @@
       "$ref": "#/components/schemas/ExtensionId",
       "description": "Its name: its id among the workspace's extensions."
      },
-     "nodes": {
-      "description": "The nodes it's on; unset: every node, ones that join later too.",
-      "items": {
-       "$ref": "#/components/schemas/MachineId"
-      },
-      "type": "array"
-     },
      "oauth": {
       "description": "Signed in to, each person once: an http server with no headers.",
       "type": "boolean"
+     },
+     "scope": {
+      "$ref": "#/components/schemas/ExtensionScope",
+      "description": "Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine. Unset when it's made: every node. (A list alone couldn't say \"none\": proto's JSON writes [] as unset. v1ext, thread 20439 [20893].)"
      },
      "signedIn": {
       "description": "OAuth: the nodes in its scope that hold your tokens.",

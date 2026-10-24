@@ -17,7 +17,7 @@ final class McpServersTests: XCTestCase {
     func testServersComeFromTheExtensionsList() throws {
         let list = try extensions("""
         {"extensions": [
-          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}], "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "nodes": [{"value": "mac-m4"}], "agents": [{"value": "mem_16"}]}},
+          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}], "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "scope": {"machines": [{"value": "mac-m4"}]}, "agents": [{"value": "mem_16"}]}},
           {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}, {"value": "mem_15"}], "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"value": "mem_16"}, {"value": "mem_15"}], "signedIn": [{"value": "mac-m4"}]}},
           {"id": {"value": "memory"}, "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_KEY": "secret:MEMORY_KEY"}}},
           {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_AVAILABLE", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"value": "mac-m4"}]}},
@@ -108,8 +108,8 @@ final class McpServersTests: XCTestCase {
         d.nodes = ["mac-m4"]
         d.agents = ["loupe"]
         XCTAssertEqual(d.server, Components.Schemas.McpServer(
-            headers: .init(additionalProperties: ["Authorization": "secret:LINEAR_TOKEN"]), nodes: [.init("mac-m4")], oauth: false,
-            transport: "TRANSPORT_HTTP", url: "https://mcp.linear.app/mcp"))
+            headers: .init(additionalProperties: ["Authorization": "secret:LINEAR_TOKEN"]), oauth: false,
+            scope: .init(machines: [.init("mac-m4")]), transport: "TRANSPORT_HTTP", url: "https://mcp.linear.app/mcp"))
         XCTAssertNil(d.server.agents, "never its agents")
         d.auth = .oauth
         XCTAssertEqual(d.server.oauth, true)
@@ -123,13 +123,21 @@ final class McpServersTests: XCTestCase {
         s.secrets = [.init(key: "TOKEN", secret: "FILES_TOKEN")]
         XCTAssertEqual(s.server, Components.Schemas.McpServer(
             args: ["-y", "@modelcontextprotocol/server-filesystem", "/Users/james/My Files"], command: "npx",
-            env: .init(additionalProperties: ["TOKEN": "secret:FILES_TOKEN"]), nodes: [], transport: "TRANSPORT_STDIO"))
-        // what the generated client sends: no machines for every node, and nothing of the other transport
+            env: .init(additionalProperties: ["TOKEN": "secret:FILES_TOKEN"]), scope: .init(all: true), transport: "TRANSPORT_STDIO"))
+        // what the generated client sends: `all` for every node, and nothing of the other transport
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(s.server)) as? [String: Any])
-        XCTAssertEqual(sent["nodes"] as? [String], [])
+        XCTAssertEqual(sent["scope"] as? [String: Bool], ["all": true])
         XCTAssertEqual(sent["env"] as? [String: String], ["TOKEN": "secret:FILES_TOKEN"])
         XCTAssertNil(sent["url"])
-        XCTAssertEqual(Set(sent.keys), ["args", "command", "env", "nodes", "transport"])
+        XCTAssertEqual(Set(sent.keys), ["args", "command", "env", "scope", "transport"])
+
+        // unticking every machine is on no machine, not every node (a list alone can't say none: 92e1df2a)
+        s.allNodes = false
+        s.nodes = []
+        let none = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(s.server)) as? [String: Any])
+        XCTAssertEqual((none["scope"] as? [String: Any])?.count, 0, "an empty scope")
+        XCTAssertEqual(McpScope(s.server.scope), .some([]))
+        XCTAssertEqual(McpScope(nil), .all, "unset when made: every node")
     }
 
     /// An Edit can be saved once the server or its agents differ; the agents picked are granted it and those
@@ -148,7 +156,7 @@ final class McpServersTests: XCTestCase {
         d = McpServerDraft(linear)
         d.allNodes = true
         XCTAssertTrue(d.differs(from: linear))
-        XCTAssertEqual(d.server.nodes, [], "every node")
+        XCTAssertEqual(d.server.scope, .init(all: true), "every node")
 
         var moved = McpServerDraft(linear)
         moved.transport = .stdio
@@ -561,7 +569,7 @@ final class McpCore: @unchecked Sendable {
     {"extensions": [
       {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "Repos' issues, pull requests and releases in channels", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_READY"},
       {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"value": "mem_6"}, {"value": "mem_5"}, {"value": "mem_7"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "agents": [{"value": "mem_6"}, {"value": "mem_5"}, {"value": "mem_7"}]}},
-      {"id": {"value": "memory"}, "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"value": "mem_6"}, {"value": "mem_5"}], "mcpServer": {"name": {"value": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_FILE_KEY": "secret:MEMORY_FILE_KEY"}, "nodes": [{"value": "mac-m4"}], "agents": [{"value": "mem_6"}, {"value": "mem_5"}]}},
+      {"id": {"value": "memory"}, "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"value": "mem_6"}, {"value": "mem_5"}], "mcpServer": {"name": {"value": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_FILE_KEY": "secret:MEMORY_FILE_KEY"}, "scope": {"machines": [{"value": "mac-m4"}]}, "agents": [{"value": "mem_6"}, {"value": "mem_5"}]}},
       {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_NEEDS_SIGN_IN", "agents": [{"value": "mem_7"}], "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"value": "mem_7"}]}},
       {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "summary": "Think before coding; simplicity first", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY", "agents": [{"value": "mem_5"}]},
       {"id": {"value": "rota"}, "name": "Rota", "version": "0.11.0", "summary": "Codex accounts, used in turn", "kind": "KIND_EXTENSION", "scope": {}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"], "state": "STATE_AVAILABLE"},
@@ -600,9 +608,8 @@ final class McpCore: @unchecked Sendable {
         var s = server
         s["name"] = ["value": name]
         s["agents"] = nil
-        let machines = s["nodes"] as? [[String: String]] ?? []
         return ["id": ["value": name], "name": name, "version": "1", "kind": "KIND_MCP", "adds": ["ADDS_MCP"],
-                "scope": machines.isEmpty ? ["all": true] : ["machines": machines], "mcpServer": s]
+                "scope": s["scope"] ?? ["all": true], "mcpServer": s]
     }
 
     /// The list as ListExtensions answers it: each one's agents as members, their summaries in `linked`.

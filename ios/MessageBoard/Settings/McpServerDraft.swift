@@ -141,12 +141,13 @@ struct McpServerDraft: Equatable {
     }
 
     /// The server as core keeps it (CreateMcpServer's and UpdateMcpServer's): the other transport's fields empty, the
-    /// secrets' references as headers (http) or env (stdio), and its machines (none: every node).
+    /// secrets' references as headers (http) or env (stdio), and where it is: every node, or its machines (none of them:
+    /// on no machine).
     var server: Components.Schemas.McpServer {
         let refs = Dictionary((usesSecrets ? secrets : []).map {
             ($0.key.trimmingCharacters(in: .whitespaces), "secret:\($0.secret)")
         }, uniquingKeysWith: { first, _ in first })
-        var s = Components.Schemas.McpServer(nodes: allNodes ? [] : nodes.map { .init($0) })
+        var s = Components.Schemas.McpServer(scope: (allNodes ? McpScope.all : .some(nodes)).scope)
         switch transport {
         case .http:
             s.transport = BoardV1.enumValue("http", "TRANSPORT_")

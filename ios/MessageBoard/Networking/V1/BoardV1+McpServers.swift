@@ -116,6 +116,20 @@ enum McpScope: Hashable {
         case .some(let names): names.map { .init($0) }
         }
     }
+
+    /// as an MCP server's `scope` (Extension.Scope): `all` every node, else these machines, none of them on no machine
+    var scope: Components.Schemas.ExtensionScope {
+        switch self {
+        case .all: .init(all: true)
+        case .some(let names): .init(machines: names.map { .init($0) })
+        }
+    }
+
+    /// An extension's or a server's scope as core says it: unset (as one made without it is) every node.
+    init(_ scope: Components.Schemas.ExtensionScope?) {
+        guard let scope, scope.all != true else { self = .all; return }
+        self = .some((scope.machines ?? []).compactMap(\.value))
+    }
 }
 
 extension BoardV1 {
@@ -262,8 +276,7 @@ extension BoardV1.Extension {
                                   targets: p.targets, title: p.title ?? pane)
                   },
                   platforms: e.platforms,
-                  scope: e.scope.map { $0.all == true ? .all : .some(($0.machines ?? []).compactMap(\.value)) }
-                      ?? server.map { ($0.nodes ?? []).isEmpty ? .all : .some(($0.nodes ?? []).compactMap(\.value)) },
+                  scope: e.scope.map(McpScope.init) ?? server.map { McpScope($0.scope) },
                   signIn: e.signIn.map { SignIn(machines: $0.machines?.compactMap(\.value), per: BoardV1.word($0.per, "PER_") ?? "",
                                                 signedIn: $0.signedIn ?? false) },
                   source: e.source.map { Source(repo: $0.repo, tag: $0.tag) }, tools: e.tools,
@@ -342,10 +355,9 @@ extension McpServer {
         guard let name = s.name?.value else { return nil }
         let headers = s.headers?.additionalProperties ?? [:]
         let stdio = BoardV1.word(s.transport, "TRANSPORT_") == "stdio" || (s.transport == nil && s.command != nil)
-        let machines = (s.nodes ?? []).compactMap(\.value)
         self.init(name: name, transport: stdio ? .stdio : .http, url: s.url, command: s.command, args: s.args ?? [], headers: headers,
                   env: s.env?.additionalProperties ?? [:], auth: s.oauth == true ? .oauth : headers.isEmpty ? .none : .header,
-                  agents: (s.agents ?? []).compactMap { linked.member($0)?.handle }, nodes: machines.isEmpty ? .all : .some(machines),
+                  agents: (s.agents ?? []).compactMap { linked.member($0)?.handle }, nodes: McpScope(s.scope),
                   signedIn: (s.signedIn ?? []).compactMap(\.value))
     }
 }
@@ -374,5 +386,5 @@ extension API {
 
 enum McpServers {
     /// What an update of a server changes: all of it (UpdateMcpServer's fields), so it's as the form says.
-    static let fields = ["transport", "url", "command", "args", "oauth", "headers", "env", "nodes"]
+    static let fields = ["transport", "url", "command", "args", "oauth", "headers", "env", "scope"]
 }
