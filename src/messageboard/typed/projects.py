@@ -10,6 +10,7 @@ what the reader may see."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from dataclasses import dataclass
 from typing import Callable
@@ -62,8 +63,14 @@ def day(text: str | None) -> date_pb2.Date | None:
     return date_pb2.Date(year=y, month=m, day=d)
 
 
-def ymd(d: date_pb2.Date) -> str:
-    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}"
+def ymd(d: date_pb2.Date, where: str = "date") -> str:
+    """A Date as YYYY-MM-DD: one that's no day on the calendar (month 13, 30 February) is a 422, not a file that
+    can't be written (v1tests-c, thread 20439 [20807])."""
+    try:
+        return dt.date(d.year, d.month, d.day).isoformat()
+    except ValueError as e:
+        raise ApiError(422, "invalid_request", f"{where}: {d.year:04d}-{d.month:02d}-{d.day:02d} is no day ({e})") \
+            from None
 
 
 def word(enum_value: int, enum) -> str:
@@ -425,7 +432,7 @@ def v1_fields(names: Names, level: str, msg, paths: list[str], creating: bool) -
         elif name in ("needs", "relates"):
             out[name] = [names.item(r) for r in value]
         elif name in ("start", "target", "deadline"):
-            out[name] = ymd(value) if here else None
+            out[name] = ymd(value, name) if here else None
         elif name == "hill":
             out[name] = word(value, pr.Hill) or None
         elif name == "priority":
@@ -791,7 +798,8 @@ def CreateSprint(req: ps.CreateSprintRequest, x: Call) -> ps.CreateSprintRespons
     for name in ("start", "finish"):
         if not s.HasField(name):
             raise ApiError(422, "invalid_request", f"sprint.{name}: its {'first' if name == 'start' else 'last'} day")
-    out = v1_items.new_sprint(body(NewSprint, team=s.team, name=s.name, start=ymd(s.start), finish=ymd(s.finish)),
+    out = v1_items.new_sprint(body(NewSprint, team=s.team, name=s.name, start=ymd(s.start, "sprint.start"),
+                                        finish=ymd(s.finish, "sprint.finish")),
                               w=x.w, p=x.p, c=x.c)
     return ps.CreateSprintResponse(sprint=sprint_pb(out), linked=common_pb2.Linked())
 
@@ -827,8 +835,8 @@ def CreateMilestone(req: ps.CreateMilestoneRequest, x: Call) -> ps.CreateMilesto
     m = req.milestone
     made = v1_items.new_milestone(body(
         NewMilestone, project=Names(x.c, x.w.id).item(req.project), slug=m.slug, title=m.title,
-        target=ymd(m.target) if m.HasField("target") else None,
-        deadline=ymd(m.deadline) if m.HasField("deadline") else None,
+        target=ymd(m.target, "milestone.target") if m.HasField("target") else None,
+        deadline=ymd(m.deadline, "milestone.deadline") if m.HasField("deadline") else None,
         why=m.why if m.HasField("why") else None, body=m.body if m.HasField("body") else None), w=x.w, p=x.p, c=x.c)
     out, linked = milestones(x, [made])
     return ps.CreateMilestoneResponse(milestone=out[0], linked=linked)

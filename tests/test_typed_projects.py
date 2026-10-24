@@ -268,6 +268,11 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
     assert r.status_code == 404 and "no such epic" in r.text
     ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
         "work": {"title": "x", "needs": [{"epic": {"value": f"epic_{epic}"}}]}, "epic": {"value": f"epic_{epic}"}}}), 201)
+    # a date that's no day on the calendar is a 422 naming it, never a project file that can't be written
+    r = c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"key": "MB"}, "task": {
+        "work": {"title": "x", "target": {"year": 2026, "month": 13, "day": 1}}}})
+    assert r.status_code == 422 and "target: 2026-13-01 is no day" in r.text, r.text
+    assert c.get(f"{NEXT}/projects/MB/file", headers=james).status_code == 200
     # a node changes nothing; a guest reads but doesn't write
     assert c.post(f"{NEXT}/tasks", headers=env["mac"], json={"project": {"key": "MB"}, "task": {
         "work": {"title": "x"}}}).status_code == 403
