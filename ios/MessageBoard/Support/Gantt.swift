@@ -44,6 +44,9 @@ enum GanttDay {
         return at.map { calendar.startOfDay(for: $0) }
     }
 
+    /// A time (an item's `startedAt`, `closedAt`) as the day it fell on here.
+    static func of(_ at: Date?) -> Date? { at.map { calendar.startOfDay(for: $0) } }
+
     static func ymd(_ d: Date) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: d)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
@@ -243,7 +246,7 @@ extension BoardV1.Item {
 
     /// How much of an epic's or a project's tasks is done (core's `progress`), 0…1.
     var doneShare: Double? {
-        guard let p = progress?.additionalProperties else { return nil }
+        guard let p = progress else { return nil }
         let total = p.filter { $0.key != "dropped" }.values.reduce(0, +)
         return total == 0 ? nil : Double(p["done"] ?? 0) / Double(total)
     }
@@ -473,30 +476,5 @@ extension ProjectsModel {
             guard let a = GanttDay.day(s.start), let b = GanttDay.day(s.finish) else { return false }
             return (team == nil || s.team == team) && a <= day && day <= b
         }
-    }
-}
-
-extension BoardV1 {
-    /// Changes an item's planned days (`start`, `target`: YYYY-MM-DD, or nil to clear one), with its
-    /// revision as If-Match so a change someone made meanwhile isn't overwritten (409). Written by
-    /// hand because the generated client leaves a nil out, and Undo has to clear a day that wasn't set.
-    static func replan(_ item: String, _ days: [String: String?], revision: Int, api: API, in ws: String) async throws -> Item {
-        var request = URLRequest(url: api.baseURL.appending(path: "v1/workspaces/\(ws)/items/\(item)"))
-        request.httpMethod = "PATCH"
-        request.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("\(revision)", forHTTPHeaderField: "If-Match")
-        request.httpBody = try JSONSerialization.data(withJSONObject: days.mapValues { day -> Any in day.map { $0 as Any } ?? NSNull() })
-        let (data, response) = try await Wire.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else {
-            struct Envelope: Decodable { struct E: Decodable { let code: String; let message: String }; let error: E }
-            if let e = try? JSONDecoder().decode(Envelope.self, from: data) {
-                throw Failure(status: status, code: e.error.code, message: status == 409
-                              ? "Someone changed it just now. Try again." : e.error.message)
-            }
-            throw Failure(status: status, code: "http_\(status)", message: "Core answered \(status).")
-        }
-        return try JSONDecoder().decode(Item.self, from: data)
     }
 }

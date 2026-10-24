@@ -133,13 +133,13 @@ struct PaneBoard: Hashable {
             let state = i["state"]?.string
             guard let category = i["category"]?.string ?? states.first(where: { $0.name == state })?.category else { return nil }
             seen.insert(id)
-            return BoardV1.Item(category: category, createdAt: "", id: id, kind: i["kind"]?.string ?? "task",
-                                level: i["level"]?.string ?? "task", links: i["url"]?.string.map { BoardV1.Item.LinksPayload.strings([$0]) },
-                                owner: .string(i["owner"]?.string), parent: .string(i["parent"]?.string), priority: i["priority"]?.string,
-                                project: .string(p["key"]?.string), rank: i["rank"]?.string ?? "", ready: true, ref: i["ref"]?.string,
-                                revision: 0, sprint: .string(i["sprint"]?.string),
-                                state: state ?? ProjectColumn(rawValue: category)?.title ?? category,
-                                target: i["target"]?.string, title: i["title"]?.string ?? "", updatedAt: "")
+            return BoardV1.Item(id: id, level: i["level"]?.string ?? "task", kind: i["kind"]?.string ?? "task",
+                                title: i["title"]?.string ?? "", state: state ?? ProjectColumn(rawValue: category)?.title ?? category,
+                                category: category, ref: i["ref"]?.string, rank: i["rank"]?.string ?? "", ready: true,
+                                priority: i["priority"]?.string, target: i["target"]?.string,
+                                ownerRef: i["owner"]?.string.map(ItemRef.init), parentRef: i["parent"]?.string.map(ItemRef.init),
+                                projectRef: p["key"]?.string.map(ItemRef.init), sprintRef: i["sprint"]?.string.map(ItemRef.init),
+                                linkRefs: i["url"]?.string.map { [ItemRef($0)] } ?? [])
         }
     }
 
@@ -352,8 +352,8 @@ final class PaneBoardSource: BoardSource {
     /// cards on their way, as placeholders in their column
     private func addingCards(in column: ProjectColumn) -> [BoardV1.Item] {
         adding.filter { $0.category == column.rawValue }.map { a in
-            BoardV1.Item(category: a.category, createdAt: "", id: "adding:\(a.at)", kind: "task", level: "task", rank: "",
-                         ready: true, revision: 0, state: "Adding…", title: a.title, updatedAt: "")
+            BoardV1.Item(id: "adding:\(a.at)", level: "task", kind: "task", title: a.title, state: "Adding…", category: a.category,
+                         ready: true)
         }
     }
 

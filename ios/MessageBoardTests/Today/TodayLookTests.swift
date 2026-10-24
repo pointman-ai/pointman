@@ -59,12 +59,8 @@ final class TodayLookTests: XCTestCase {
                                            "thread": ["id": thread.0, "title": thread.1], "channel": channel])
         }
         func task(_ ref: String, _ title: String, owner: String?, ago: Double) throws -> BoardV1.Item {
-            var json: [String: Any] = ["id": "item_\(ref)", "ref": ref, "level": "task", "kind": "task", "title": title,
-                                       "state": "Done", "category": "done", "rank": "a", "ready": false, "revision": 1,
-                                       "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z",
-                                       "closed_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - ago))]
-            if let owner { json["owner"] = owner }
-            return try JSONDecoder().decode(BoardV1.Item.self, from: JSONSerialization.data(withJSONObject: json))
+            BoardV1.Item(id: "item_\(ref)", level: "task", kind: "task", title: title, state: "Done", category: "done", ref: ref,
+                         closedAt: Date(timeIntervalSince1970: now - ago), ownerRef: owner.map(ItemRef.init))
         }
         let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1", "Gemini image"], "pick": 1,
                                        "for": [9], "asker": "boardsmith", "status": "open"]

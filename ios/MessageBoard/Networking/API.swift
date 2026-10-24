@@ -133,8 +133,8 @@ struct API {
         var docs: [BoardV1.Doc]?
         var extensions: [BoardV1.Extension]?
         var projects: [ConnectedProject]?
-        /// tasks done since `since`
-        var closed: [BoardV1.Item]?
+        /// tasks done since `since` (TYPES-11: as /v1's launch sends them, until launch moves)
+        var closed: [OldComponents.Schemas.ItemOut]?
         /// Today's sections in your order, for your day (docs/dev/today.md)
         var today: TodayPage?
         /// the parts core couldn't make, and why
@@ -721,13 +721,9 @@ struct API {
     }
 
     /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the
-    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]). Each is a Ref, `thr_17979`.
+    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]).
     func projectThreads(_ key: String) async throws -> [Int] {
-        struct Ref: Decodable { let id: String }
-        struct Threads: Decodable { let threads: [Ref] }
-        let key = key.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? key
-        let answer: Threads = try await v1Call(request("GET", "/v1/workspaces/\(try await ws())/projects/\(key)/threads"))
-        return answer.threads.compactMap { Int($0.id.hasPrefix("thr_") ? String($0.id.dropFirst(4)) : $0.id) }
+        try await v1.projectThreads(key, in: try await ws())
     }
 
     /// Marks every thread in a channel read.
@@ -905,54 +901,37 @@ struct API {
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
-    // Plain requests too: a project's source is core's own or an extension's target, which is the
-    // extension's shape.
 
     /// Every project in the workspace: core's own, and each an extension serves once it's connected.
     func connectedProjects() async throws -> [ConnectedProject] {
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/projects")))
-        let list: [JSONValue]
-        switch got {
-        case .array(let a): list = a
-        case .object(let o): if case .array(let a)? = o["items"] { list = a } else { list = [] }
-        default: list = []
-        }
-        return list.compactMap(ConnectedProject.init)
+        try await v1.typedProjects(in: try await ws()).projects.compactMap(ConnectedProject.init)
     }
 
     /// Connects a project (owners and admins): a new one of core's own (`source` nil), or what an
     /// extension's board opens by its target. A key that's taken is a 409.
     func connectProject(key: String, name: String, source: ConnectedProject.Source) async throws -> ConnectedProject {
-        let body = try JSONSerialization.data(withJSONObject: ["key": key, "name": name, "source": PaneJSON.any(source.json) ?? "native"])
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/projects", body: body)))
-        return ConnectedProject(got) ?? ConnectedProject(key: key, name: name, source: source)
+        try await v1.connectProject(key: key, name: name, source: source, in: try await ws())
     }
 
-    /// The archived boards (MB-537), each with `archived_at`. An older core leaves `archived` out and lists the live
-    /// ones, without it (ConnectedProjects.loadArchived).
+    /// The archived boards (MB-537), each with when it was archived.
     func archivedProjects(wire: Wire = .shared) async throws -> [ConnectedProject] {
-        let req = request("GET", "/v1/workspaces/\(try await ws())/projects", query: ["archived": "true"])
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
-        guard case .array(let list) = got else { return [] }
-        return list.compactMap(ConnectedProject.init)
+        try await board(on: wire).typedProjects(archived: true, in: try await ws()).projects.compactMap(ConnectedProject.init)
     }
 
     /// Archives a board: out of the lists, task search and auto mode, until it's restored. Any person; an agent only a
     /// board it owns (core's 403 says whose it is). One archived already is a 409.
     func archiveProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
-        try await archiving(key, "archive", wire: wire)
+        try await board(on: wire).archive(project: key, in: try await ws())
     }
 
     /// Restores an archived board, as it was. A live one is a 409.
     func restoreProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
-        try await archiving(key, "restore", wire: wire)
+        try await board(on: wire).archive(project: key, restore: true, in: try await ws())
     }
 
-    private func archiving(_ key: String, _ verb: String, wire: Wire) async throws -> ConnectedProject {
-        let req = request("POST", "/v1/workspaces/\(try await ws())/projects/\(key)/\(verb)")
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
-        guard let p = ConnectedProject(got) else { throw CommandFailed(message: "Core's answer had no project.") }
-        return p
+    /// The board's client on `wire` (tests: a stand-in core's), else the app's one.
+    private func board(on wire: Wire) -> BoardV1 {
+        wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
     }
 
     /// The workspace's extensions as core lists them (a pane's `targets` with them).
@@ -1083,35 +1062,48 @@ struct API {
     /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
     /// `available` adds what you could add (Edit Today).
     func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
-        let ws = try await ws()
-        return try await v1Call(request("GET", "/v1/workspaces/\(ws)/today", query: [
-            "tz": TimeZone.current.identifier, "sections": sections?.joined(separator: ","), "available": available ? "1" : nil]))
+        switch try await v1.client.getToday(path: .init(workspace: try await ws()), query: .init(
+            tz: TimeZone.current.identifier, sections: sections, available: available ? true : nil)) {
+        case .ok(let ok): return TodayPage(try ok.body.json)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Something done on one of core's sections (a tick, a swipe): the section as core has it now, or its
-    /// reason for saying no (a 422's `refused`).
+    /// reason for saying no (a 422: `refused`, or what it couldn't take).
     func todayInput(section: String, block: String, input: JSONValue) async throws -> TodayAnswer {
-        let body = try JSONEncoder().encode(JSONValue.object(["section": .string(section), "block": .string(block), "input": input]))
-        let ws = try await ws()
-        let (data, response) = try await Wire.shared.data(for: request("POST", "/v1/workspaces/\(ws)/today/input",
-                                                                       query: ["tz": TimeZone.current.identifier], body: body))
-        if (response as? HTTPURLResponse)?.statusCode == 422,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let reason = (error["refused"] as? [String: Any])?["reason"] as? String ?? error["message"] as? String {
-            return .refused(reason)
+        guard let did = TodayPage.input(input) else { return .refused("This app sent something Today doesn't take.") }
+        let tz = TimeZone.current.identifier
+        do {
+            switch try await v1.client.inputTodaySection(path: .init(workspace: try await ws(), todaySection: section), body: .json(.init(
+                block: block, input: did, todaySection: section, tz: tz))) {
+            case .ok(let ok):
+                let r = try ok.body.json
+                guard let got = r.todaySection.flatMap({ TodaySection($0, linked: Linked(r.linked)) }) else {
+                    throw BoardV1.Failure.answer("section")
+                }
+                return .took(got)
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        } catch let failure as BoardV1.Failure where failure.status == 422 {
+            return .refused(failure.message)
         }
-        return .took(try JSONDecoder().decode(TodaySection.self, from: try checked(data, response)))
     }
 
     /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end.
     func todos(day: String? = nil) async throws -> TodoDay {
-        try await v1Call(request("GET", "/v1/me/todos", query: ["day": day, "tz": TimeZone.current.identifier]))
+        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: day)) {
+        case .ok(let ok): return TodoDay(try ok.body.json)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// The days you had todos, newest first, before `before` (a day), with how many were done and left open.
     func todoDays(before: String? = nil, limit: Int = 30) async throws -> [TodoDayCount] {
-        try await v1Call(request("GET", "/v1/me/todos/days", query: [
-            "tz": TimeZone.current.identifier, "before": before, "limit": String(limit)]))
+        switch try await v1.client.listTodoDays(query: .init(tz: TimeZone.current.identifier, after: before, limit: Int32(limit))) {
+        case .ok(let ok): return (try ok.body.json.todoDays ?? []).compactMap { TodoDayCount($0) }
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     // MARK: requests

@@ -3,8 +3,8 @@ import XCTest
 @testable import MessageBoard
 
 /// Renders of the Timeline and the Roadmap (MB-533, thread 2141), and the time a frame takes as MB's Timeline
-/// scrolls 300 rows, from a fixture of a board's items as core serves them ({projects, items: {KEY: […]},
-/// initiatives, sprints, milestones}; `pointman tasks search … --json`). On the iPad: PFE and MB as they open and
+/// scrolls 300 rows, from a fixture of a board's items as /next serves them ({projects, tasks: {KEY: […]}, epics: {KEY:
+/// […]}, initiatives, sprints, milestones, linked}, each in protobuf's JSON). On the iPad: PFE and MB as they open and
 /// at Quarter, and the Roadmap, day and night (upright: the test host doesn't turn on its side). On the iPhone: the
 /// Schedule. PNGs and the timing go to GANTT_PROOF_DIR, named with GANTT_TAG (before, after); skipped without
 /// GANTT_FIXTURE.
@@ -23,8 +23,8 @@ final class GanttRenderTests: XCTestCase {
         defaults.set("2026-10-20", forKey: "GanttToday")
         defer { defaults.removeObject(forKey: "GanttToday") }
         let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let owners = Set(((json["items"] as? [String: [[String: Any]]]) ?? [:]).values.flatMap { $0 }
-            .compactMap { ($0["owner"] as? String).map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 } }).sorted()
+        let owners = Set(((json["linked"] as? [String: Any])?["members"] as? [[String: Any]] ?? []).compactMap { $0["handle"] as? String })
+            .sorted()
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -118,25 +118,23 @@ final class GanttRenderTests: XCTestCase {
         try (line + "\n").write(to: dir.appendingPathComponent("perf-ipad-\(tag).txt"), atomically: true, encoding: .utf8)
     }
 
-    /// Core's answers from the fixture: the projects, a project's items, the initiatives, sprints and milestones.
+    /// Core's answers from the fixture: the projects, a project's epics and tasks, the initiatives, sprints and milestones,
+    /// each with the fixture's `linked`.
     nonisolated static func answer(_ path: String, from json: [String: Any]) -> (Int, Data) {
         let url = URLComponents(string: "https://x.invalid" + path)
         let route = url?.path ?? path
         let query = Dictionary((url?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-        func page(_ items: Any) -> (Int, Data) {
-            (200, (try? JSONSerialization.data(withJSONObject: ["items": items, "next": NSNull()])) ?? Data())
+        func answer(_ list: String, _ items: Any) -> (Int, Data) {
+            (200, (try? JSONSerialization.data(withJSONObject: [list: items, "linked": json["linked"] ?? [:]])) ?? Data())
         }
         if route.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if route.hasSuffix("/items") {
-            if query["level"] == "project" { return page(json["projects"] ?? []) }
-            if query["level"] == "initiative" { return page(json["initiatives"] ?? []) }
-            if let key = query["project"] { return page((json["items"] as? [String: Any])?[key] ?? []) }
-            return page([])
+        for list in ["projects", "initiatives", "sprints", "milestones"] where route == Typed.path("/\(list)") {
+            return answer(list, json[list] ?? [])
         }
-        for list in ["sprints", "milestones"] where route.hasSuffix("/\(list)") {
-            return (200, (try? JSONSerialization.data(withJSONObject: json[list] ?? [])) ?? Data())
+        for list in ["tasks", "epics"] where route == Typed.path("/\(list)") {
+            return answer(list, (json[list] as? [String: Any])?[query["project"] ?? ""] ?? [])
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     }
