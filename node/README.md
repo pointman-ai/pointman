@@ -464,7 +464,7 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 `initialize`, the version core and the session agreed on as `mcp-protocol-version`. Without
 `MB_TOKEN` the node refuses its calls (401, a JSON-RPC error): a session never acts as the node.
 
-- Requests are answered as they finish, so a long `wait_for_inbox` doesn't hold up the others.
+- Requests are answered as they finish, so a long `take_inbox(wait=…)` doesn't hold up the others.
 - Notifications are sent, and nothing is written back for them (core answers 202 with no body).
 - A request core didn't answer with JSON-RPC (the node can't reach core, core refused it) still gets
   a JSON-RPC error, saying when it may or may not have been done.
@@ -595,7 +595,7 @@ from launch to its answer to `initialize`.
   `MB_*` setting cleared so nothing reaches a real service). It checks that the node is listed in
   `/api/nodes`, that a person's `node_ping` is done, that cancelling a running one stops it, that
   `update` changes `/api/nodes` without reconnecting, that `initialize`, `tools/list` and
-  `tools/call whoami` work through `pointman-node mcp`, that the node reconnects after core restarts, and
+  `tools/call get_me` work through `pointman-node mcp`, that the node reconnects after core restarts, and
   that no token is in its log. Then it measures. It never uses the production core or a real token.
 
 - `scripts/e2e_secrets.py`: the vault's jobs against a **real local core**, set up as

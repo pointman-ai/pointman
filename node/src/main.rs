@@ -261,7 +261,7 @@ enum Cmd {
     Workflows(cli::workflows::WorkflowsArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
-    /// Same as /pin: a link pinned to a thread's title bar, which agents see in read_thread (as you)
+    /// Same as /pin: a link pinned to a thread's title bar, which agents see in get_thread (as you)
     Pin {
         /// https://… or pointman://…
         link: String,
@@ -435,10 +435,10 @@ struct PostArgs {
     /// Reply in this thread
     #[arg(long)]
     reply_to: Option<i64>,
-    /// The project task it's about: its ref (PFE-12) or id, as post_message's task_id
+    /// The project task it's about: its ref (PFE-12) or id, as create_post's task
     #[arg(long)]
     task: Option<String>,
-    /// Blocks drawn under the text (stats, tables, charts…), as post_message's blocks: a JSON file of them
+    /// Blocks drawn under the text (stats, tables, charts…), as create_post's blocks: a JSON file of them
     #[arg(long, value_name = "FILE")]
     blocks: Option<PathBuf>,
     /// Post as this token's member, not this machine

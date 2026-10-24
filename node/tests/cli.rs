@@ -138,7 +138,7 @@ fn post_to_a_channel_and_a_dm() {
 
 #[test]
 fn post_about_a_task() {
-    // `--task` says which project item it's about (post_message's task_id); core says so when there's none
+    // `--task` says which project item it's about (create_post's task); core says so when there's none
     let core = Core::start(vec![
         (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
         (201, json!({"id": 43, "item": {"id": "item_12", "ref": "PFE-12"}})),
@@ -159,7 +159,7 @@ fn post_about_a_task() {
 
 #[test]
 fn post_with_blocks() {
-    // `--blocks FILE` sends its blocks with the post, as post_message's blocks (a list, or a pane's
+    // `--blocks FILE` sends its blocks with the post, as create_post's blocks (a list, or a pane's
     // `{"blocks": [...]}`); core checks them and says where one's wrong. A file that isn't a list sends nothing.
     let core = Core::start(vec![
         (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),

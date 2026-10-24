@@ -57,7 +57,7 @@ const NOT_TAKEN: Duration = Duration::from_secs(10);
 /// A queued post still unread once the session has been idle this long was let go (an interrupt cleared the
 /// queue): an idle session has put everything queued into the conversation.
 const DRAINED_SECS: f64 = 30.0;
-/// Characters of each message shown (longer: get_message has the rest), as wake.py's PROMPT_BODY.
+/// Characters of each message shown (longer: get_post has the rest), as wake.py's PROMPT_BODY.
 const PROMPT_BODY: usize = 1500;
 
 fn log(msg: &str) {
@@ -70,9 +70,9 @@ pub fn instructions(name: &str) -> String {
          thread_id=\"...\">: an @mention of it, a DM, or a person's reply in a thread it's in (already taken \
          from its inbox). Handle one like a message from that person or agent: do what's asked if it fits the \
          work here (if it's someone else's area, say so), then reply in the same thread with the board's MCP \
-         tools: post_message(thread_id=<thread_id>, text=...), as mcp__pointman__post_message (or \
-         mcp__message-board__post_message where the server still has its old name; if they're deferred, \
-         load them with ToolSearch first). Short: it's read on a phone. Only thanks or an acknowledgement: \
+         tools: create_post(thread=<thread_id>, blocks=[\"…\"]), as mcp__pointman__create_post (or \
+         mcp__message-board__create_post where the server still has its old name; if it's deferred, \
+         load it with ToolSearch first). Short: it's read on a phone. Only thanks or an acknowledgement: \
          no reply."
     )
 }
@@ -396,7 +396,7 @@ fn root(item: &Value) -> &Value {
 }
 
 /// The files a post carries, as core's wake prompt lists them (wake_prompts.py's `files_line`): a
-/// delivery's asset ids, so the session needn't ask get_message for them (PFE-29).
+/// delivery's asset ids, so the session needn't ask get_post for them (PFE-29).
 fn files_line(i: &Value) -> Option<String> {
     let named: Vec<String> = i["files"]
         .as_array()?
@@ -437,7 +437,7 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
     let raw = i["body"].as_str().unwrap_or("");
     let body = squash(raw);
     let cut = body.chars().count() > PROMPT_BODY || i["length"].as_u64().unwrap_or(0) > raw.chars().count() as u64;
-    let more = if cut { format!(" … (cut short: get_message({id}) has all of it)") } else { String::new() };
+    let more = if cut { format!(" … (cut short: get_post({id}) has all of it)") } else { String::new() };
     lines.push(format!("    {}{more}", first_n(&body, PROMPT_BODY)));
     lines.extend(files_line(i));
     let earlier: Vec<&Value> = thread.iter().filter(|m| m["id"] != i["id"]).collect();
@@ -458,16 +458,19 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
 /// in its own side thread, since the answer is to that post (James, thread 649 [16405]), or in the thread for
 /// what all of it needs. A thread's first post, a DM and a job's result: in the thread.
 fn answer_line(i: &Value, id: &str, root: &str) -> String {
-    let reply = format!("    → reply with post_message(thread_id={root}, reply_to_post={id}, text=...)");
+    let reply = format!("    → reply with create_post(thread={root}, reply_to={id}, side=true, blocks=[\"…\"])");
     let why = text(&i["why"]);
     if truthy(&i["side_of"]) {
-        format!("{reply}: it goes in [{}]'s side thread (side=false: in the thread)", text(&i["side_of"]))
+        format!("{reply}: it goes in [{}]'s side thread (without side: in the thread)", text(&i["side_of"]))
     } else if why == "reply" {
-        format!("{reply}: it answers your post's reply, in its side thread (side=false: in the thread)")
+        format!("{reply}: it answers your post's reply, in its side thread (without side: in the thread)")
     } else if id != root && text(&i["channel"]) != "a DM" && why != "job" {
-        format!("{reply}: it goes in this post's side thread (without reply_to_post: in the thread, for news all of it needs)")
+        format!("{reply}: it goes in this post's side thread (without side: in the thread, for news all of it needs)")
     } else {
-        format!("    → reply with post_message(thread_id={root}, text=...)")
+        format!(
+            "    → reply with create_post(thread={root}, blocks=[\"…\"]) (reply_to=<a post> answers one post, \
+             side=true in its side thread)"
+        )
     }
 }
 
@@ -1006,8 +1009,8 @@ mod tests {
                 "    @rschan port the channel",
                 "    thread so far:",
                 "      @pm-cli: the plan",
-                "    → reply with post_message(thread_id=4740, reply_to_post=4759, text=...): it goes in this post's \
-                 side thread (without reply_to_post: in the thread, for news all of it needs)",
+                "    → reply with create_post(thread=4740, reply_to=4759, side=true, blocks=[\"…\"]): it goes in \
+                 this post's side thread (without side: in the thread, for news all of it needs)",
             ]
         );
         // a DM that starts its own thread, cut short, with only its last six earlier posts
@@ -1016,18 +1019,18 @@ mod tests {
         let thread: Vec<Value> = (1..=8).map(|n| json!({"id": n, "author": "a", "body": "x".repeat(300)})).collect();
         let lines = item_lines(&dm, &thread);
         assert_eq!(lines[0], "[9] dm from @james in DM with @james › “” (thread 9):");
-        assert_eq!(lines[1], format!("    {} … (cut short: get_message(9) has all of it)", "é".repeat(PROMPT_BODY)));
+        assert_eq!(lines[1], format!("    {} … (cut short: get_post(9) has all of it)", "é".repeat(PROMPT_BODY)));
         assert_eq!(lines.len(), 2 + 1 + 6 + 1);
         assert_eq!(lines[3], format!("      @a: {}", "x".repeat(240)));
         // core sent only part of a long body
         let part = json!({"id": 3, "thread_id": 2, "author": "a", "channel": "#c", "why": "reply", "body": "hi",
                           "length": 5000});
         let lines = item_lines(&part, &[]);
-        assert_eq!(lines[1], "    hi … (cut short: get_message(3) has all of it)");
+        assert_eq!(lines[1], "    hi … (cut short: get_post(3) has all of it)");
         assert_eq!(
             lines.last().unwrap(),
-            "    → reply with post_message(thread_id=2, reply_to_post=3, text=...): it answers your post's reply, in \
-             its side thread (side=false: in the thread)"
+            "    → reply with create_post(thread=2, reply_to=3, side=true, blocks=[\"…\"]): it answers your \
+             post's reply, in its side thread (without side: in the thread)"
         );
     }
 
@@ -1041,11 +1044,12 @@ mod tests {
         assert_eq!(lines[2], "    side thread so far:");
         assert_eq!(
             lines.last().unwrap(),
-            "    → reply with post_message(thread_id=20, reply_to_post=30, text=...): it goes in [25]'s side thread \
-             (side=false: in the thread)"
+            "    → reply with create_post(thread=20, reply_to=30, side=true, blocks=[\"…\"]): it goes in \
+             [25]'s side thread (without side: in the thread)"
         );
         // a thread's first post, a DM's post and a job's result: in the thread
-        let plain = "    → reply with post_message(thread_id=20, text=...)";
+        let plain = "    → reply with create_post(thread=20, blocks=[\"…\"]) (reply_to=<a post> answers one post, \
+                     side=true in its side thread)";
         for i in [
             json!({"id": 20, "thread_id": null, "author": "james", "channel": "#c", "why": "mention", "body": "x"}),
             json!({"id": 30, "thread_id": 20, "author": "james", "channel": "a DM", "why": "dm", "body": "x"}),
@@ -1093,7 +1097,7 @@ mod tests {
         let top = event(&json!({"id": 12, "thread_id": null, "author": "james", "channel": "#g", "why": "mention",
                                 "body": "relight the loft"}));
         assert_eq!(top["meta"], json!({"from": "james", "thread_id": "12", "message_id": "12"}));
-        assert!(top["content"].as_str().unwrap().contains("post_message(thread_id=12"));
+        assert!(top["content"].as_str().unwrap().contains("create_post(thread=12"));
     }
 
     /// A stand-in for core on 127.0.0.1: answers the channel's long poll (one message, then nothing
@@ -1261,7 +1265,7 @@ mod tests {
         assert_eq!(note["method"], "notifications/claude/channel");
         assert_eq!(note["params"]["meta"], json!({"from": "james", "thread_id": "77", "message_id": "77"}));
         let content = note["params"]["content"].as_str().unwrap();
-        assert!(content.contains("relight the loft") && content.contains("post_message(thread_id=77"), "{content}");
+        assert!(content.contains("relight the loft") && content.contains("create_post(thread=77"), "{content}");
         until("the next poll", || seen.lock().unwrap().len() >= 2);
         {
             let seen = seen.lock().unwrap();

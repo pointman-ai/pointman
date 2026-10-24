@@ -649,9 +649,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-node-cache-{}", std::process::id()));
         let c = Cache { dir: dir.join("sub") };
         assert_eq!(c.load("tools"), None);
-        c.save("tools", &json!([{"name": "post_message"}]));
+        c.save("tools", &json!([{"name": "create_post"}]));
         c.save("instructions", &json!("Use the board."));
-        assert_eq!(c.load("tools"), Some(json!([{"name": "post_message"}])));
+        assert_eq!(c.load("tools"), Some(json!([{"name": "create_post"}])));
         // the same files and format as mb mcp's: mcp-<name>.json holding the JSON value
         assert_eq!(std::fs::read_to_string(dir.join("sub/mcp-instructions.json")).unwrap(), r#""Use the board.""#);
         let leftovers: Vec<_> = std::fs::read_dir(dir.join("sub")).unwrap().filter_map(|e| e.ok()).collect();
