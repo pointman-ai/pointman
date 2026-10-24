@@ -361,7 +361,7 @@ class Extension(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ...) -> None: ...
 
 class McpServer(_message.Message):
-    __slots__ = ("name", "transport", "url", "command", "args", "oauth", "headers", "env", "nodes", "agents", "signed_in")
+    __slots__ = ("name", "transport", "url", "command", "args", "oauth", "headers", "env", "scope", "agents", "signed_in")
     class Transport(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         TRANSPORT_UNSPECIFIED: _ClassVar[McpServer.Transport]
@@ -392,7 +392,7 @@ class McpServer(_message.Message):
     OAUTH_FIELD_NUMBER: _ClassVar[int]
     HEADERS_FIELD_NUMBER: _ClassVar[int]
     ENV_FIELD_NUMBER: _ClassVar[int]
-    NODES_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     SIGNED_IN_FIELD_NUMBER: _ClassVar[int]
     name: _ids_pb2.ExtensionId
@@ -403,10 +403,10 @@ class McpServer(_message.Message):
     oauth: bool
     headers: _containers.ScalarMap[str, str]
     env: _containers.ScalarMap[str, str]
-    nodes: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
+    scope: Extension.Scope
     agents: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
     signed_in: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-    def __init__(self, name: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., transport: _Optional[_Union[McpServer.Transport, str]] = ..., url: _Optional[str] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., oauth: _Optional[bool] = ..., headers: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ..., nodes: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., signed_in: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
+    def __init__(self, name: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., transport: _Optional[_Union[McpServer.Transport, str]] = ..., url: _Optional[str] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., oauth: _Optional[bool] = ..., headers: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., signed_in: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
 
 class AgentExtension(_message.Message):
     __slots__ = ("name", "kind")

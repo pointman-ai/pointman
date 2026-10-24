@@ -118,9 +118,8 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
     assert restored["projectRestored"]["projects"] == listed(c, james)
     assert [p["key"] for p in restored["projectRestored"]["projects"]] == ["MB", "PFE"]
 
-    # one connected through /v1 (Linear serves it): in the list with its source
-    ok(c.post("/v1/workspaces/ws_1/projects", headers=james, json={
-        "key": "ALA", "name": "Alai Studios", "source": {"extension": "linear", "target": {"team": "ALA"}}}), 201)
+    # one connected (Linear serves it): in the list with its source
+    project(c, james, "ALA", "Alai Studios", source={"extension": "linear", "target": {"team": "ALA"}})
     linear = since(c, james, back["next"])
     [connected] = of(linear, "projectUpdated")
     assert connected["projectUpdated"]["projects"] == listed(c, james)
@@ -170,7 +169,7 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
 
     # done on one of his apps: the list without it
     after = cursor(c, james)
-    assert c.post(f"/v1/workspaces/ws_1/needs-you/{root}/done", headers=james).status_code == 204
+    assert ok(c.post(f"{NEXT}/needsYou:clear", headers=james, json={"post": {"value": root}})) == {}
     [done] = of(since(c, james, after), "needsYouChanged")
     assert "items" not in done["needsYouChanged"]
     assert [r["id"] for r in done["needsYouChanged"]["records"]] == [{"value": "studio/checks/build"}]   # (it waits)

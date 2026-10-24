@@ -86,10 +86,6 @@ def test_a_layout_through_the_typed_routes(core):  # noqa: F811
     layout = r.json()["layout"]
     assert layout["version"] == 1 and layout["windows"] == windows()
     assert layout["updatedBy"] == r.json()["linked"]["members"][0]["id"]
-    # the same layout through today's /v1, in its own words
-    v1 = c.get("/v1/workspaces/ws_1/layout", headers=james).json()
-    assert v1["windows"][0]["tabs"][0]["root"]["split"] == "h" and v1["windows"][0]["tabs"][0]["root"]["ratio"] == 0.6
-    assert v1["windows"][0]["tabs"][1] == {"root": {"pane": {"kind": "project", "project": "MB"}}}
     assert c.get(f"{NEXT}/layout", headers=james).json()["layout"]["windows"] == windows()
     # another device's save from version 0: refused, with the newer one as the type says it
     stale = c.patch(f"{NEXT}/layout", headers=james, json={"version": 0, "windows": windows()})

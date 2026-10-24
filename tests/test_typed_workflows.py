@@ -225,8 +225,9 @@ def test_what_the_typed_workflow_routes_refuse(env):  # noqa: F811
     assert save(c, james, "ci", CI, on=True).status_code == 400   # unknown fields are refused
     assert c.get(f"{FLOWS}/flow_999", headers=james).status_code == 404
     assert c.get(f"{FLOWS}/nope/runs", headers=james).status_code == 404
-    # a node calls none of them
-    r = c.get(FLOWS, headers=env["mac"])
+    # a node reads them as an agent does (MB-549, as 294a09cb gave the typed reads), and saves none
+    assert c.get(FLOWS, headers=env["mac"]).status_code == 200
+    r = save(c, env["mac"], "ci", CI)
     assert r.status_code == 403 and "people and agents" in r.text
 
 

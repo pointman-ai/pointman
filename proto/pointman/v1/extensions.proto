@@ -153,7 +153,7 @@ message Extension {
   repeated Link links = 22;
   // GitHub: connected or not, the follows, installations and App.
   optional GithubDetail github = 23;
-  // An MCP server: the server.
+  // An MCP server, or an extension that serves one (its [mcp]): the server.
   optional McpServer mcp_server = 24;
   // An agent profile: what an agent spawned from it is.
   optional Profile profile = 25;
@@ -288,8 +288,12 @@ message McpServer {
     keys: {string: {pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}},
     values: {string: {pattern: "^secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"}}
   }];
-  // The nodes it's on; unset: every node, ones that join later too.
-  repeated MachineId nodes = 9;
+  // Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine.
+  // Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext,
+  // thread 20439 [20893].)
+  optional Extension.Scope scope = 12;
+  reserved 9;
+  reserved "nodes";
   // The agents given it.
   repeated MemberId agents = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // OAuth: the nodes in its scope that hold your tokens.

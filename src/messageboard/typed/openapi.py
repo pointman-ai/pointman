@@ -78,9 +78,12 @@ def spec(impls, version: str) -> dict:
             name, schema = NAMED[full]
             wanted.setdefault(name, schema)
             return {"$ref": f"#/components/schemas/{name}"}
-        if full in enums:
+        if full in enums:   # an open list (types.md, "Four rules", rule 3): a string, its known values said, never a
+            # closed enum, so a client generated from this reads a value a newer core adds rather than failing the
+            # whole answer (loupe, thread 10873 [11045]; v1ext, thread 20439 [20880])
             name = schema_name(full)
-            wanted.setdefault(name, {"type": "string", "enum": [v.name for v in enums[full].value]})
+            wanted.setdefault(name, {"type": "string", "description": "Known values: " + ", ".join(
+                v.name for v in enums[full].value)})
             return {"$ref": f"#/components/schemas/{name}"}
         name = schema_name(full)
         if name not in wanted:
