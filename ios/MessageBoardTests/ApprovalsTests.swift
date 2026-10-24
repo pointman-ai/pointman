@@ -270,7 +270,8 @@ final class ApprovalsTests: XCTestCase {
         model.keepApproval(a)
         try await model.deny(a)
         XCTAssertTrue(core.hits.contains("POST /next/v1/workspaces/ws_1/approvals/apr_12:deny"))
-        XCTAssertNil(core.denyBody.flatMap { $0.isEmpty ? nil : $0 }, "no body")
+        let denied = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(core.denyBody)) as? [String: Any])
+        XCTAssertEqual(denied as? [String: [String: String]], ["approval": ["value": "apr_12"]], "the card's id alone: nothing signed")
         XCTAssertEqual(model.approvals.first?.state, "denied")
         XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
     }

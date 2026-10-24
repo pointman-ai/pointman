@@ -276,8 +276,8 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
             }
-            for (handle, kind) in [("ux2", "agent"), ("james", "human")] where path.contains("/members/\(handle)") {
-                return (200, Data(#"{"member": {"id": "mem_1", "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
+            for (handle, kind) in [("ux2", "KIND_AGENT"), ("james", "KIND_PERSON")] where path.contains("/members/\(handle)") {   // GetProfile
+                return (200, Data(#"{"member": {"id": {"value": "mem_1"}, "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "profile": {}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
                 return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "client": "CLIENT_CLAUDE", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
@@ -349,7 +349,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
         if path.contains("/members/ux2") {                            // with ?limit=
-            return (200, Data(#"{"member": {"id": "mem_12", "handle": "ux2", "name": "UX2", "kind": "agent", "description": "Designer and UI/UX engineer for the apps."}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
+            return (200, Data(#"{"member": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "kind": "KIND_AGENT", "description": "Designer and UI/UX engineer for the apps."}, "profile": {}}"#.utf8))
         }
         if path.hasSuffix("/agents/ux2") {
             return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))

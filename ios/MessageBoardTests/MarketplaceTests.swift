@@ -689,7 +689,7 @@ final class MarketplaceTests: XCTestCase {
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
             }
-            if path.hasSuffix("/extensions") {
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") {
                 return (200, Data("""
                 {"extensions": [
                   {"id": {"value": "rota"}, "name": "Rota", "version": "0.12.0", "summary": "Claude accounts taken in turns.", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}]},
@@ -760,7 +760,7 @@ final class MarketplaceTests: XCTestCase {
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
             }
-            if path.hasSuffix("/extensions") {
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") {
                 return (200, Data("""
                 {"extensions": [
                   {"id": {"value": "cam"}, "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.0", "state": "running"}]},

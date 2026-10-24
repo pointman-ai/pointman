@@ -109,7 +109,7 @@ struct BoardV1 {
     /// a refusal, a permission's approve or decline, marking read or seen, a side thread's follow
     /// done, Needs you's done. A new post or thread isn't on it: its Idempotency-Key covers it, and
     /// unsent it stays in the outbox with Retry.
-    static let repeatable: Set<String> = ["answerDecision", "settleDecision", "approve", "deny", "approvePermission",
+    static let repeatable: Set<String> = ["answerDecision", "settleDecision", "approveApproval", "denyApproval", "approvePermission",
                                           "declinePermission", "updateThreadReadState", "updateChannelReadState",
                                           "updateInboxReadState", "acknowledgeNeedRecord", "dismissNeedRecord",
                                           "completeFollow", "clearNeedsYou"]
