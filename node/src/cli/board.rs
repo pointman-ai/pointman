@@ -808,25 +808,26 @@ impl Projects {
         Ok(self.ws.get_or_init(|| id.to_string()))
     }
 
-    /// A GET whose answer must be a 200.
-    fn get(&self, path: &str) -> Result<Value> {
-        let (status, out) = self.core.request("GET", path, None, &[])?;
-        if status != 200 {
-            bail!("server: {}", plain(&out["message"]));
-        }
-        Ok(out)
-    }
-
-    fn file_url(&self, key: &str) -> Result<String> {
-        Ok(if key == WORKSPACE {
-            format!("/v1/workspaces/{}/projects.toml", self.ws()?)
+    /// `verb` (Get, Update) on the project's file, or the workspace's: core's status, and its answer (`file`, and an
+    /// update's `changes` and `created`) or its error (a file's `problems`, a conflict's `conflicts`).
+    fn file(&self, key: &str, verb: &str, mut req: Value) -> Result<(u16, Value)> {
+        req["workspace"] = json!({"value": self.ws()?});
+        let method = if key == WORKSPACE {
+            format!("WorkspaceFileService.{verb}WorkspaceFile")
         } else {
-            format!("/v1/workspaces/{}/projects/{}/toml", self.ws()?, api::part(key))
-        })
+            req["project"] = json!({"key": key});
+            format!("ProjectFileService.{verb}ProjectFile")
+        };
+        super::typed::send(&self.core, &method, req)
     }
 }
 
 const WORKSPACE: &str = "workspace";
+
+/// A file's revision (standard JSON leaves out a 0).
+fn revision(file: &Value) -> Value {
+    json!(file["revision"].as_i64().unwrap_or(0))
+}
 
 /// The first line of an exported file: which project (or the workspace) and revision it is, and
 /// where the file's own text starts.
@@ -880,9 +881,13 @@ pub fn projects(a: ProjectsArgs) -> Result<()> {
 }
 
 fn projects_export(client: &Projects, key: &str) -> Result<String> {
-    let out = client.get(&client.file_url(key)?)?;
-    let shown = if key == WORKSPACE { WORKSPACE.to_string() } else { plain(&out["project"]) };
-    Ok(with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")))
+    let (status, out) = client.file(key, "Get", json!({}))?;
+    if status != 200 {
+        bail!("server: {}", plain(&out["message"]));
+    }
+    let file = &out["file"];
+    let shown = if key == WORKSPACE { WORKSPACE.to_string() } else { plain(&file["key"]) };
+    Ok(with_revision(&shown, &revision(file), file["text"].as_str().unwrap_or("")))
 }
 
 /// A project file (or the workspace's) as core takes it: the revision line it was exported with, if any,
@@ -927,7 +932,7 @@ impl<'a> ProjectFile<'a> {
 }
 
 /// `pointman projects check FILE...`: each file checked by core's own parser, as an apply would take it,
-/// with nothing saved (`?dry_run=true`; MB-379). Lines as cli.py's check printed them: `FILE: ok`, else
+/// with nothing saved (`dry_run`; MB-379). Lines as cli.py's check printed them: `FILE: ok`, else
 /// `FILE:LINE:COLUMN: problem` for each. False when any had problems.
 fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
     let mut ok = true;
@@ -943,9 +948,8 @@ fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
                 continue;
             }
         };
-        // no If-Match: a file exported long ago is still checked, as the file would win
-        let url = format!("{}?dry_run=true", client.file_url(&f.key)?);
-        let (status, out) = client.core.request("PUT", &url, Some(&json!({"text": f.body})), &[])?;
+        // no revision: a file exported long ago is still checked, as the file would win
+        let (status, out) = client.file(&f.key, "Update", json!({"text": f.body, "dryRun": true}))?;
         match status {
             200 | 201 => println!("{file}: ok"),
             422 if !f.problems(&out).is_empty() => {
@@ -966,9 +970,11 @@ fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
 fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool) -> Result<(String, String)> {
     let f = ProjectFile::read(text, key)?;
     let (head, workspace, key) = (&f.head, f.workspace, f.key.as_str());
-    let tag = head.as_ref().filter(|_| !force).map(|h| h.1.clone());
-    let headers: Vec<(&str, &str)> = tag.as_deref().map(|t| vec![("If-Match", t)]).unwrap_or_default();
-    let (status, out) = client.core.request("PUT", &client.file_url(key)?, Some(&json!({"text": f.body})), &headers)?;
+    let mut req = json!({"text": f.body});
+    if let Some(h) = head.as_ref().filter(|_| !force) {
+        req["revision"] = json!(h.1.parse::<i32>().with_context(|| format!("revision {}: too large", h.1))?);
+    }
+    let (status, out) = client.file(key, "Update", req)?;
     if status == 422 {
         let probs: Vec<String> = f
             .problems(&out)
@@ -1007,8 +1013,9 @@ fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool)
         bail!("server: {}", plain(&out["message"]));
     }
     let summary = apply_summary(key, &out);
-    let shown = if workspace { WORKSPACE.to_string() } else { plain(&out["project"]) };
-    Ok((with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")), summary))
+    let file = &out["file"];
+    let shown = if workspace { WORKSPACE.to_string() } else { plain(&file["key"]) };
+    Ok((with_revision(&shown, &revision(file), file["text"].as_str().unwrap_or("")), summary))
 }
 
 /// The file's `[project]` key, when it has one in capitals.
@@ -1021,12 +1028,14 @@ fn project_key(body: &str) -> Option<String> {
     ok.then(|| key.to_string())
 }
 
-/// "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec) (revision 3)": operations counted by
-/// kind, in order of their names; new items in the order core made them.
+/// "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec) (revision 3)": changes counted by
+/// kind (as the file's words name them: OP_MILESTONE_CREATE is milestone.create), in order of their names; new
+/// items in the order core made them.
 fn apply_summary(key: &str, out: &Value) -> String {
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-    for o in out["operations"].as_array().into_iter().flatten() {
-        *counts.entry(plain(&o["op"])).or_default() += 1;
+    for c in out["changes"].as_array().into_iter().flatten() {
+        let op = plain(&c["op"]).trim_start_matches("OP_").to_lowercase().replacen('_', ".", 1);
+        *counts.entry(op).or_default() += 1;
     }
     let kinds: Vec<String> = counts.iter().map(|(op, n)| format!("{n} {op}")).collect();
     let mut made: Vec<(String, String)> = out["created"]
@@ -1043,7 +1052,7 @@ fn apply_summary(key: &str, out: &Value) -> String {
         "{key}: {}{} (revision {})",
         if kinds.is_empty() { "nothing to change".to_string() } else { kinds.join(", ") },
         if made.is_empty() { String::new() } else { format!("; new: {}", made.join(", ")) },
-        plain(&out["revision"])
+        plain(&revision(&out["file"]))
     )
 }
 
@@ -1166,16 +1175,17 @@ mod tests {
     #[test]
     fn apply_summaries_as_python_prints_them() {
         let out = json!({
-            "revision": 3,
-            "operations": [{"op": "create"}, {"op": "update"}, {"op": "create"}],
-            "created": {"projects": "MB-1", "core": "MB-3", "spec": "MB-2", "gone": null},
+            "file": {"key": "MB", "revision": 3},
+            "changes": [{"op": "OP_CREATE"}, {"op": "OP_UPDATE"}, {"op": "OP_CREATE"}, {"op": "OP_MILESTONE_CREATE"}],
+            "created": {"projects": "MB-1", "core": "MB-3", "spec": "MB-2"},
         });
         assert_eq!(
             apply_summary("MB", &out),
-            "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec), MB-3 (core) (revision 3)"
+            "MB: 2 create, 1 milestone.create, 1 update; new: MB-1 (projects), MB-2 (spec), MB-3 (core) (revision 3)"
         );
-        let none = json!({"revision": 4, "operations": [], "created": {}});
+        let none = json!({"file": {"revision": 4}});
         assert_eq!(apply_summary("workspace", &none), "workspace: nothing to change (revision 4)");
+        assert_eq!(apply_summary("workspace", &json!({"file": {}})), "workspace: nothing to change (revision 0)");
     }
 
     #[test]

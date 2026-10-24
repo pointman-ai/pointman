@@ -34,10 +34,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/extensions"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
     ("POST", "/v1/workspaces/{ws}/health/fix"), // `upgrade`'s restarts (cli/extensions.rs)
-    // P4
-    ("GET", "/v1/workspaces/{ws}/secrets"),
-    ("POST", "/v1/workspaces/{ws}/secrets"),
-    ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
     // P2 (MB-331): an agent's behaviours, for one opened here
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
@@ -57,13 +53,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/uploads/{id}/complete"),
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
-    ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("GET", "/v1/workspaces/{ws}/projects.toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects.toml"),
-    // FLOW-5: `pointman workflows edit`
-    ("GET", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/workflows/{name}/toml"),
     // MB-379: `core ext remove`, as you
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
@@ -91,9 +80,7 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/jobs"),
     // `member list`, with the node's token, since the admin routes never go on a card ([11241])
     ("GET", "/v1/workspaces/{ws}/members"),
-    // MB-366: your app settings (`pointman config`)
-    ("GET", "/v1/me/config"),
-    ("PUT", "/v1/me/config"),
+    // MB-366: your app settings (`pointman config`) with this machine's own token
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
     // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)

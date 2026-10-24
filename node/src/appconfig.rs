@@ -638,8 +638,8 @@ fn place(key: &str) -> (&str, &str) {
     }
 }
 
-/// The file for core's config (`GET /v1/me/config`): every key of the list, set ones as values, the rest
-/// commented out with their defaults (from the list: core gives only what's set), each with its doc.
+/// The file for core's config (GetConfig, or `GET /v1/node/config`): every key of the list, set ones as values,
+/// the rest commented out with their defaults (from the list: core gives only what's set), each with its doc.
 pub fn render(keys: &[Key], config: &Value) -> String {
     let mut out = format!(
         "# Your Pointman app settings. Core keeps them and every app follows them; this file is a copy kept\n\

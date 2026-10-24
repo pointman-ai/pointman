@@ -9,10 +9,11 @@ use std::io::{IsTerminal, Read};
 use std::sync::OnceLock;
 
 use anyhow::{anyhow, bail, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::api::{self, Card, Core};
+use super::typed;
 
 #[derive(clap::Args)]
 pub struct AddArgs {
@@ -45,8 +46,8 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     }
     // core runs a card's /secrets add only when the card names it (`Run /secrets …`)
     let card = Card::new(format!("Run /secrets add {}: a new version of it, its value sealed here", a.name), 3)
-        .route("POST", "/v1/workspaces/{ws}/secrets")
-        .route("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals")
+        .route("POST", "/v1/workspaces/{ws}/secrets/{secret}/versions")
+        .route("POST", "/v1/workspaces/{ws}/secrets/{secret}/versions/{secret_version}:seal")
         .route("POST", &super::slash::run_route("secrets"))
         .command(super::command_line_hiding(value.as_str()));
     let core = board.as_person(card)?;
@@ -62,8 +63,8 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     Ok(())
 }
 
-/// `add`'s work, which `mcp-servers import` does too: a new version of `name` in workspace `ws`, sealed
-/// here, and the line that says so (never the value).
+/// `add`'s work, which `mcp-servers import` does too: a new version of `name` in workspace `ws`
+/// (CreateSecretVersion), sealed here (SealSecretVersion), and the line that says so (never the value).
 pub fn store(
     core: &Core,
     ws: &str,
@@ -72,12 +73,14 @@ pub fn store(
     access: &[&str],
     note: Option<&str>,
 ) -> Result<String> {
-    let mut body = json!({"name": name, "access": access});
+    let access: Vec<Value> = access.iter().map(|h| json!({"handle": h})).collect();
+    let mut req = json!({"workspace": {"value": ws}, "secret": name, "access": access});
     if let Some(note) = note.filter(|n| !n.is_empty()) {
-        body["note"] = json!(note);
+        req["note"] = json!(note);
     }
-    let made = core.post(&format!("/v1/workspaces/{ws}/secrets"), &body)?;
-    let id = made["id"].as_str().unwrap_or_default();
+    let made = typed::call(core, "SecretVersionService.CreateSecretVersion", req)?;
+    let version = &made["secretVersion"];
+    let id = version["id"]["value"].as_str().unwrap_or_default();
     let Some(number) = id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()) else {
         bail!("core's answer has no version id to seal to ({id:?})")
     };
@@ -85,19 +88,20 @@ pub fn store(
     let payload = env_payload(name, &value)?;
     drop(value);
     let (mut seals, mut machines) = (vec![], vec![]);
-    for t in made["seal_to"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let machine = t["machine"].as_str().unwrap_or_default();
+    for t in made["sealTo"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let machine = t["machine"]["value"].as_str().unwrap_or_default();
         let sealed = pointman_vault::seal(&payload, t["key"].as_str().unwrap_or_default(), number, false)
             .map_err(|e| anyhow!("sealing it to {machine}'s key: {e}"))?;
-        seals.push(json!({"machine": machine, "sealed": sealed}));
+        seals.push(json!({"machine": {"value": machine}, "sealed": sealed}));
         machines.push(machine);
     }
     drop(payload);
-    core.call("PUT", &format!("/v1/workspaces/{ws}/secrets/{}/seals", api::part(id)), Some(&json!({"seals": seals})))?;
+    let req = json!({"workspace": {"value": ws}, "secret": name, "secretVersion": {"value": id}, "seals": seals});
+    typed::call(core, "SecretVersionService.SealSecretVersion", req)?;
     Ok(format!(
         "Stored {} (version {}), sealed to {}. Core never had the value.",
-        made["item"].as_str().unwrap_or(name),
-        made["version"].as_i64().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+        version["secret"].as_str().unwrap_or(name),
+        version["version"].as_i64().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
         machines.join(", ")
     ))
 }
