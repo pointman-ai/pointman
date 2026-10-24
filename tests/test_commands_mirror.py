@@ -54,7 +54,8 @@ def test_commands_json_is_the_table():
         assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli", "app", "typed"} and \
             c["usage"].startswith("/" + c["name"])
     assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair",
-                                                                         "approvals", "pairings", "devices"}
+                                                                         "approvals", "pairings", "devices",
+                                                                         "my-machines"}
 
 
 def test_a_typed_group_is_the_apps_when_each_verb_is():
@@ -65,8 +66,10 @@ def test_a_typed_group_is_the_apps_when_each_verb_is():
     every = {f"{s['service']}.{d['method']}": d for s in doors(descriptors())["services"] for d in s["methods"]}
     assert sorted(d["cli"].removeprefix("pointman ") for d in every.values() if commands.apps_only(d)) == sorted(
         ["approvals list", "approvals get", "approvals approve", "approvals deny", "pairings create", "devices list",
-         "devices create", "devices update", "devices delete", "devices join", "devices leave"])
-    assert {n for n, t in commands.TYPED.items() if t.get("app")} == {"approvals", "pairings", "devices"}
+         "devices create", "devices update", "devices delete", "devices join", "devices leave",
+         # your machines, as /v1/me/nodes was (thread 20439 [20776]): never a card's
+         "my-machines list", "my-machines create", "my-machines delete"])
+    assert {n for n, t in commands.TYPED.items() if t.get("app")} == {"approvals", "pairings", "devices", "my-machines"}
     mixed = [{"service": "DeviceService", "doc": "", "methods": [every["DeviceService.ListDevices"],
                                                                  {**every["DeviceService.ListDevices"],
                                                                   "cli": "pointman devices peek", "callers": ["people", "agents"]}]}]
