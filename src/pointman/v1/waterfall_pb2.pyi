@@ -14,7 +14,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class WaterfallView(_message.Message):
-    __slots__ = ("title", "state", "started", "totals", "compact", "thread", "spans")
+    __slots__ = ("title", "state", "started", "totals", "compact", "thread", "spans", "machine")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[WaterfallView.State]
@@ -108,6 +108,7 @@ class WaterfallView(_message.Message):
     COMPACT_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     SPANS_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
     title: str
     state: WaterfallView.State
     started: _timestamp_pb2.Timestamp
@@ -115,4 +116,5 @@ class WaterfallView(_message.Message):
     compact: bool
     thread: _ids_pb2.ThreadId
     spans: _containers.RepeatedCompositeFieldContainer[WaterfallView.Span]
-    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ...) -> None: ...
+    machine: _ids_pb2.MachineId
+    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...

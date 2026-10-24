@@ -424,6 +424,9 @@ its messages in protobuf's standard JSON, and `initialize` says protocol 2.
   run's waterfall (run 6296, 797 spans, 124 ticks) a tick's edits were 555 B at the median against today's 410 B
   patch, and 89,738 B for the whole block.
 - **Views:** a waterfall and a traces block are typed (waterfall.proto, traces.proto); a review is still a Struct.
+  A waterfall says its `machine`, as trace sends it, so a pane on every machine merges them (EXT-65).
+- **Health:** an extension's health.check answers core's own `Health.Part`s. Its `person` is a MemberRef, so an
+  extension names a sign-in's person by handle and core answers with their id.
 - **Fixtures:** proto/fixtures/extension/<method>.json, one per method, its params and answer in standard JSON. Core's
   tests (tests/test_extension_protocol.py), the node's and both SDKs' read the same files.
 - **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it

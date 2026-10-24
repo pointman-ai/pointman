@@ -229,6 +229,8 @@ def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
     out.compact = bool(d.get("compact"))
     if d.get("thread") is not None:
         out.thread.CopyFrom(thread_pb(d["thread"]))
+    if d.get("machine") is not None:
+        out.machine.value = text_of(d["machine"], "a waterfall's machine")
     for x in d.get("spans") or []:
         sp = out.spans.add(id=text_of(x.get("id"), "a span's id"), name=text_of(x.get("name"), "a span's name"),
                            start_ms=int(x["start_ms"]))
@@ -506,6 +508,8 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
         out["compact"] = True
     if v.HasField("thread"):
         out["thread"] = int(v.thread.value.removeprefix("thr_"))
+    if v.HasField("machine"):
+        out["machine"] = v.machine.value
     spans = []
     for sp in v.spans:
         x = {"id": sp.id, "parent": sp.parent if sp.HasField("parent") else None,
