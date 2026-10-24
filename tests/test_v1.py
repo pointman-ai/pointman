@@ -1678,41 +1678,53 @@ def test_who_still_calls_api(env):
 
 
 def test_projects_planned_and_actual_dates(env):
-    """MB-79: `start` plans a Gantt bar's left end (target its right); `started_at` and `closed_at` are
+    """MB-79: `start` plans a Gantt bar's left end (target its right); `startedAt` and `closedAt` are
     what happened, from the moves: the first start that wasn't undone, or when it was made, if it was
     made already at work."""
+    from datetime import datetime
+
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    r = c.post(f"{base}/items", json={"level": "project", "title": "Dates", "key": "DT", "start": "2026-10-05"},
-               headers=james)
-    assert r.status_code == 201 and r.json()["start"] == "2026-10-05"
-    t = c.post(f"{base}/items", json={"level": "task", "title": "Bars", "parent": "DT", "start": "2026-10-06",
-                                      "target": "2026-10-09"}, headers=james).json()
-    assert (t["start"], t["target"], t["started_at"], t["closed_at"]) == ("2026-10-06", "2026-10-09", None, None)
-    assert c.patch(f"{base}/items/{t['ref']}", json={"start": "6 Oct"}, headers=james).status_code == 400
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "DT", "start": "2026-1-6"},
-                  headers=james).status_code == 400
+    r = c.post(f"{base}/projects", json={"project": {"key": "DT", "work": {
+        "title": "Dates", "start": {"year": 2026, "month": 10, "day": 5}}}}, headers=james)
+    assert ok(r, 201)["project"]["work"]["start"] == {"year": 2026, "month": 10, "day": 5}
+    t = ok(c.post(f"{base}/tasks", json={"project": {"key": "DT"}, "task": {"work": {
+        "title": "Bars", "start": {"year": 2026, "month": 10, "day": 6},
+        "target": {"year": 2026, "month": 10, "day": 9}}}}, headers=james), 201)["task"]
+    bar = t["work"]
+    assert (bar["start"], bar["target"], bar.get("startedAt"), bar.get("closedAt")) == (
+        {"year": 2026, "month": 10, "day": 6}, {"year": 2026, "month": 10, "day": 9}, None, None)
+    # (a date is a year, month and day: one written any other way is refused)
+    assert c.patch(f"{base}/tasks/{t['ref']}", json={"changes": {"work": {"start": "6 Oct"}}},
+                   headers=james).status_code == 400
+    assert c.post(f"{base}/tasks", json={"project": {"key": "DT"}, "task": {"work": {
+        "title": "x", "start": "2026-1-6"}}}, headers=james).status_code == 400
+    get = lambda: ok(c.get(f"{base}/tasks/{t['ref']}", headers=james))["task"]["work"]  # noqa: E731
+    move = lambda ref, to: ok(c.post(f"{base}/tasks/{ref}:transition", json={"to": to},  # noqa: E731
+                                     headers=james))["move"]
     # a start that was undone doesn't count; the next one does, and closing it ends the bar
-    first = c.post(f"{base}/items/{t['ref']}/moves", json={"to": "active"}, headers=james).json()
-    c.post(f"{base}/moves/{first['id']}/undo", headers=james)
-    assert c.get(f"{base}/items/{t['ref']}", headers=james).json()["started_at"] is None
-    again = c.post(f"{base}/items/{t['ref']}/moves", json={"to": "active"}, headers=james).json()
-    c.post(f"{base}/items/{t['ref']}/moves", json={"to": "review"}, headers=james)
-    c.post(f"{base}/items/{t['ref']}/moves", json={"to": "done"}, headers=james)
-    it = c.get(f"{base}/items/{t['ref']}", headers=james).json()
-    assert it["started_at"] == again["at"] and it["closed_at"] >= it["started_at"]
+    first = move(t["ref"], "active")
+    ok(c.post(f"{base}/moves/{first['id']['value']}:undo", headers=james))
+    assert "startedAt" not in get()
+    again = move(t["ref"], "active")
+    move(t["ref"], "review")
+    move(t["ref"], "done")
+    it = get()
+    when = datetime.fromisoformat
+    assert it["startedAt"] == again["at"] and when(it["closedAt"]) >= when(it["startedAt"])
     # made already at work: it started when it was made, and still did after it moves on
-    w = c.post(f"{base}/items", json={"level": "task", "title": "Wip", "parent": "DT", "state": "active"},
-               headers=james).json()
-    assert w["started_at"] == w["created_at"]
-    c.post(f"{base}/items/{w['ref']}/moves", json={"to": "todo"}, headers=james)
-    assert c.get(f"{base}/items/{w['ref']}", headers=james).json()["started_at"] == w["created_at"]
+    w = ok(c.post(f"{base}/tasks", json={"project": {"key": "DT"}, "task": {"work": {"title": "Wip"}},
+                                        "state": "active"}, headers=james), 201)["task"]
+    assert w["work"]["startedAt"] == w["work"]["createdAt"]
+    move(w["ref"], "todo")
+    assert ok(c.get(f"{base}/tasks/{w['ref']}", headers=james))["task"]["work"]["startedAt"] == w["work"]["createdAt"]
     # made done (as a file loads finished work): when it was worked on isn't known
-    d = c.post(f"{base}/items", json={"level": "task", "title": "Old", "parent": "DT", "state": "done"},
-               headers=james).json()
-    assert d["started_at"] is None and d["closed_at"]
+    d = ok(c.post(f"{base}/tasks", json={"project": {"key": "DT"}, "task": {"work": {"title": "Old"}},
+                                        "state": "done"}, headers=james), 201)["task"]["work"]
+    assert "startedAt" not in d and d["closedAt"]
     # cleared like any field
-    assert c.patch(f"{base}/items/{t['ref']}", json={"start": None}, headers=james).json()["start"] is None
+    r = c.patch(f"{base}/tasks/{t['ref']}", json={"updateMask": "work.start"}, headers=james)
+    assert "start" not in ok(r)["task"]["work"]
 
 
 def test_mb_talks_to_v1(env):
@@ -1748,124 +1760,154 @@ def test_mb_talks_to_v1(env):
 
 def test_projects_items_moves_and_rank(env):
     """MB-14 (docs/dev/projects.md): items in a project get its refs; state changes only by a move,
-    which is logged and undoable; one manual order; If-Match keeps two edits from crossing."""
+    which is logged and undoable; one manual order; a revision keeps two edits from crossing."""
+    from tests.test_typed_projects import member
+
     c, james, scene = env["client"], env["james"], env["scene"]
     base = "/v1/workspaces/ws_1"
-    mb = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    assert mb.status_code == 201, mb.text
-    mb = mb.json()
-    assert mb["ref"] == "MB" and mb["project"] == "MB" and mb["state"] == "Planned" and mb["id"].startswith("item_")
-    assert c.post(f"{base}/items", json={"level": "project", "title": "No key"}, headers=james).status_code == 400
-    epic = c.post(f"{base}/items", json={"level": "epic", "title": "Projects", "parent": "MB", "owner": "scene"},
-                  headers=james).json()
-    task = c.post(f"{base}/items", json={"level": "task", "kind": "bug", "title": "Core model", "parent": epic["ref"],
-                                         "doers": ["scene"], "needs": [epic["ref"]], "priority": "high",
-                                         "labels": ["core"]}, headers=scene).json()
+    james_id, scene_id = member(env, "james"), member(env, "scene")
+    mb = c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james)
+    mb = ok(mb, 201)["project"]
+    assert mb["key"] == "MB" and mb["work"]["state"]["name"] == "Planned" and mb["id"]["value"].startswith("project_")
+    assert c.post(f"{base}/projects", json={"project": {"work": {"title": "No key"}}}, headers=james).status_code == 400
+    epic = ok(c.post(f"{base}/epics", json={"project": {"key": "MB"}, "epic": {"work": {
+        "title": "Projects", "owner": {"value": scene_id}}}}, headers=james), 201)["epic"]
+    task = ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {
+        "epic": epic["id"], "priority": "PRIORITY_HIGH", "work": {
+            "title": "Core model", "kind": "bug", "doers": [{"value": scene_id}], "needs": [{"epic": epic["id"]}],
+            "labels": ["core"]}}}, headers=scene), 201)["task"]
     assert (epic["ref"], task["ref"]) == ("MB-1", "MB-2")
     # each has a slug for its file, from its title and free in its project; a given one must be free
-    assert (mb["slug"], epic["slug"], task["slug"]) == ("message-board", "projects", "core-model")
-    again = c.post(f"{base}/items", json={"level": "task", "title": "Core model!", "parent": "MB"}, headers=james).json()
-    assert again["slug"] == "core-model-2"
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB", "slug": "projects"},
-                  headers=james).status_code == 400
-    assert c.patch(f"{base}/items/{again['ref']}", json={"slug": "core-model"}, headers=james).status_code == 400
-    assert c.delete(f"{base}/items/{again['ref']}", headers=james).status_code == 204
+    assert (mb["work"]["slug"], epic["work"]["slug"], task["work"]["slug"]) == \
+        ("message-board", "projects", "core-model")
+    again = ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Core model!"}}},
+                      headers=james), 201)["task"]
+    assert again["work"]["slug"] == "core-model-2"
+    assert c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {
+        "title": "x", "slug": "projects"}}}, headers=james).status_code == 400
+    assert c.patch(f"{base}/tasks/{again['ref']}", json={"changes": {"work": {"slug": "core-model"}}},
+                   headers=james).status_code == 400
+    assert ok(c.delete(f"{base}/tasks/{again['ref']}", headers=james)) == {}
     # a project's lead and team; keys are 2-10 characters (as pm's parser has them); initiatives can be Planned
-    it = c.patch(f"{base}/items/MB", json={"lead": "scene", "team": "board"}, headers=james).json()
-    assert (it["lead"], it["team"], it["owner"]) == ("scene", "board", None)
-    assert c.post(f"{base}/items", json={"level": "project", "title": "X", "key": "X"}, headers=james).status_code == 400
-    ini = c.post(f"{base}/items", json={"level": "initiative", "title": "Ship", "state": "Planned"}, headers=james)
-    assert ini.status_code == 201 and ini.json()["category"] == "todo"
-    assert task["project"] == "MB" and task["parent"] == epic["id"] and task["doers"] == ["scene"]
-    assert task["done_when"] == ["pr.merged"] and task["needs"] == ["MB-1"]
-    assert task["attention"] == ["blocked"] and not task["ready"]
-    # a task can't go under nothing, an initiative isn't under a project, and a stranger isn't a doer
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x"}, headers=james).status_code == 400
-    assert c.post(f"{base}/items", json={"level": "initiative", "title": "x", "parent": "MB"},
+    it = ok(c.patch(f"{base}/projects/MB", json={"changes": {"lead": {"value": scene_id}, "team": "board"}},
+                    headers=james))["project"]
+    assert (it["lead"], it["team"], it["work"].get("owner")) == ({"value": scene_id}, "board", None)
+    assert c.post(f"{base}/projects", json={"project": {"key": "X", "work": {"title": "X"}}},
                   headers=james).status_code == 400
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB", "doers": ["nobody"]},
+    ini = c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "Ship"}}, "state": "Planned"},
+                 headers=james)
+    assert ok(ini, 201)["initiative"]["work"]["state"]["category"] == "CATEGORY_TODO"
+    assert task["project"] == mb["id"] and task["epic"] == epic["id"] and task["work"]["doers"] == [{"value": scene_id}]
+    assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"epic": epic["id"]}]
+    assert task["work"]["attention"] == ["ATTENTION_BLOCKED"] and not task["work"].get("ready")
+    # a task can't go under nothing, an initiative isn't under a project (CreateInitiative has no project to
+    # give), and a stranger isn't a doer
+    r = c.post(f"{base}/tasks", json={"task": {"work": {"title": "x"}}}, headers=james)
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "project", r.text
+    assert c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "x"}}, "project": {"key": "MB"}},
                   headers=james).status_code == 400
-    # a ref from a leading tool is kept
-    ala = c.post(f"{base}/items", json={"level": "task", "title": "Spark", "parent": "MB", "ref": "ALA-1893"},
-                 headers=james).json()
-    assert ala["ref"] == "ALA-1893"
-    assert c.get(f"{base}/items/ala-1893", headers=james).json()["id"] == ala["id"]
+    assert c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {
+        "title": "x", "doers": [{"value": "mem_999999"}]}}}, headers=james).status_code == 400
+    # another task, last in the order (a ref from a leading tool, ALA-1893, was kept here: CreateTask's ref is
+    # output only, and no typed call gives one)
+    spark = ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Spark"}}},
+                      headers=james), 201)["task"]
+    assert ok(c.get(f"{base}/tasks/{spark['ref']}", headers=james))["task"]["id"] == spark["id"]
 
-    # state changes only by a move; If-Match catches a stale edit
-    assert c.patch(f"{base}/items/MB-2", json={"state": "Done"}, headers=james).json()["revision"] == task["revision"]
-    r = c.patch(f"{base}/items/MB-2", json={"title": "Core model and routes"},
-                headers={**james, "If-Match": str(task["revision"])})
-    assert r.status_code == 200 and r.json()["revision"] == task["revision"] + 1
-    r = c.patch(f"{base}/items/MB-2", json={"title": "again"}, headers={**james, "If-Match": str(task["revision"])})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "conflict" and r.headers["ETag"] == str(task["revision"] + 1)
-    r = c.patch(f"{base}/items/MB-2", json={"priority": "whenever"}, headers=james)
+    # state changes only by a move (a state sent is passed over); a stale revision changes nothing
+    r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"work": {"state": {"name": "Done"}}}}, headers=james)
+    assert ok(r)["task"]["work"]["revision"] == task["work"]["revision"]
+    rev = task["work"]["revision"]
+    r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"work": {"title": "Core model and routes"}}, "revision": rev},
+                headers=james)
+    assert ok(r)["task"]["work"]["revision"] == rev + 1
+    r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"work": {"title": "again"}}, "revision": rev}, headers=james)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "conflict" and r.headers["ETag"] == str(rev + 1)
+    r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"priority": "whenever"}}, headers=james)
     assert r.status_code == 400 and "priority" in r.json()["error"]["message"]
-    r = c.patch(f"{base}/items/MB-2", json={"needs": [], "reviewers": ["james"], "held": None}, headers=james).json()
-    assert r["needs"] == [] and r["reviewers"] == ["james"] and r["ready"]
+    r = ok(c.patch(f"{base}/tasks/MB-2", json={"needsRemove": [{"epic": epic["id"]}],
+                                               "reviewersAdd": [{"handle": "@james"}], "updateMask": "work.held"},
+                   headers=james))["task"]["work"]
+    assert "needs" not in r and r["reviewers"] == [{"value": james_id}] and r["ready"]
 
-    mv = c.post(f"{base}/items/MB-2/moves", json={"to": "active", "reason": "starting"}, headers=scene)
-    assert mv.status_code == 201, mv.text
-    mv = mv.json()
-    assert (mv["from_category"], mv["to_category"], mv["by"]) == ("backlog", "active", "scene")
-    done = c.post(f"{base}/items/MB-2/moves", json={"to": "done"}, headers=scene).json()
-    it = c.get(f"{base}/items/MB-2", headers=james).json()
-    assert it["category"] == "done" and it["outcome"] == "completed" and it["closed_at"]
-    assert c.post(f"{base}/items/MB-2/moves", json={"to": "Nowhere"}, headers=scene).status_code == 400
+    mv = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "active", "reason": "starting"}, headers=scene))["move"]
+    assert (mv["fromState"]["category"], mv["toState"]["category"], mv["by"]) == \
+        ("CATEGORY_BACKLOG", "CATEGORY_ACTIVE", {"value": scene_id})
+    done = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "done"}, headers=scene))["move"]
+    it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
+    assert it["state"]["category"] == "CATEGORY_DONE" and it["outcome"] == "OUTCOME_COMPLETED" and it["closedAt"]
+    assert c.post(f"{base}/tasks/MB-2:transition", json={"to": "Nowhere"}, headers=scene).status_code == 400
     # only the latest move undoes; undoing reopens it
-    assert c.post(f"{base}/moves/{mv['id']}/undo", headers=james).status_code == 400
-    back = c.post(f"{base}/moves/{done['id']}/undo", headers=james)
-    assert back.status_code == 201 and back.json()["undo_of"] == done["id"]
-    it = c.get(f"{base}/items/MB-2", headers=james).json()
-    assert it["category"] == "active" and it["outcome"] is None and it["closed_at"] is None
-    log = c.get(f"{base}/items/MB-2/evidence", headers=james).json()
-    assert [m["to_category"] for m in log] == ["active", "done", "active"] and log[1]["undone_at"]
+    assert c.post(f"{base}/moves/{mv['id']['value']}:undo", headers=james).status_code == 400
+    back = ok(c.post(f"{base}/moves/{done['id']['value']}:undo", headers=james))["move"]
+    assert back["undoOf"] == done["id"]
+    it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
+    assert it["state"]["category"] == "CATEGORY_ACTIVE" and "outcome" not in it and "closedAt" not in it
+    log = ok(c.get(f"{base}/moves", params={"task": "MB-2"}, headers=james))["moves"]   # (newest first)
+    assert [m["id"] for m in log] == [back["id"], done["id"], mv["id"]] and log[1]["undoneAt"]
+    assert [m["toState"]["category"] for m in log] == ["CATEGORY_ACTIVE", "CATEGORY_DONE", "CATEGORY_ACTIVE"]
 
-    # one manual order
-    order = [i["ref"] for i in c.get(f"{base}/items", params={"project": "MB"}, headers=james).json()["items"]]
-    assert order == ["MB", "MB-1", "MB-2", "ALA-1893"]
-    c.post(f"{base}/items/ALA-1893/rank", json={"before": "MB-1"}, headers=james)
-    c.post(f"{base}/items/MB/rank", json={"after": "MB-2"}, headers=james)
-    order = [i["ref"] for i in c.get(f"{base}/items", params={"project": "MB"}, headers=james).json()["items"]]
-    assert order == ["ALA-1893", "MB-1", "MB-2", "MB"]
-    page = c.get(f"{base}/items", params={"limit": 2, "project": "MB"}, headers=james).json()
-    rest = c.get(f"{base}/items", params={"limit": 2, "project": "MB", "after": page["next"]}, headers=james).json()
-    assert [i["ref"] for i in page["items"] + rest["items"]] == order and rest["next"] is None
-    assert [i["ref"] for i in c.get(f"{base}/items", params={"doer": "scene"}, headers=james).json()["items"]] == ["MB-2"]
-    assert [i["ref"] for i in c.get(f"{base}/items", params={"mine": True, "level": "epic"},
-                                    headers=scene).json()["items"]] == ["MB-1"]
+    # one manual order, across the levels; a rank moves an item before or after another of its level (closed ones
+    # listed too: MB-1 closed with its last open task)
+    def order():
+        items = [ok(c.get(f"{base}/projects/MB", headers=james))["project"]]
+        items += ok(c.get(f"{base}/epics", params={"project": "MB", "closed": True}, headers=james))["epics"]
+        items += ok(c.get(f"{base}/tasks", params={"project": "MB", "closed": True}, headers=james))["tasks"]
+        return [i.get("ref", i.get("key")) for i in sorted(items, key=lambda i: i["rank"])]
+    assert order() == ["MB", "MB-1", "MB-2", spark["ref"]]
+    ok(c.post(f"{base}/tasks/{spark['ref']}:rank", json={"before": {"ref": "MB-2"}}, headers=james))
+    assert order() == ["MB", "MB-1", spark["ref"], "MB-2"]
+    tasks = [t["ref"] for t in ok(c.get(f"{base}/tasks", params={"project": "MB"}, headers=james))["tasks"]]
+    assert tasks == [spark["ref"], "MB-2"]
+    page = ok(c.get(f"{base}/tasks", params={"limit": 1, "project": "MB"}, headers=james))
+    rest = ok(c.get(f"{base}/tasks", params={"limit": 1, "project": "MB", "after": page["page"]["next"]},
+                    headers=james))
+    assert [i["ref"] for i in page["tasks"] + rest["tasks"]] == tasks and "next" not in rest.get("page", {})
+    assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"member": "@scene"}, headers=james))["tasks"]] == \
+        ["MB-2"]
+    assert [i["ref"] for i in ok(c.get(f"{base}/epics", params={"member": "@scene", "closed": True},
+                                       headers=scene))["epics"]] == ["MB-1"]
 
     # sprints and milestones
-    s = c.post(f"{base}/sprints", json={"team": "board", "name": "S1", "start": "2026-10-05", "finish": "2026-10-18"},
-               headers=james)
-    assert s.status_code == 201
+    day = lambda text: dict(zip(("year", "month", "day"), map(int, text.split("-"))))  # noqa: E731
+    s = c.post(f"{base}/sprints", json={"sprint": {"team": "board", "name": "S1", "start": day("2026-10-05"),
+                                                   "finish": day("2026-10-18")}}, headers=james)
+    s = ok(s, 201)["sprint"]
     # dates the apps can draw a burn-up for (iobugs, thread 7376): real days, within 10 years, in order
     for start, finish in (("0001-01-01", "9999-12-31"), ("2026-10-18", "2026-10-05"), ("2026-02-30", "2026-03-04")):
-        bad = c.post(f"{base}/sprints", json={"team": "board", "name": "S2", "start": start, "finish": finish},
-                     headers=james)
+        bad = c.post(f"{base}/sprints", json={"sprint": {"team": "board", "name": "S2", "start": day(start),
+                                                         "finish": day(finish)}}, headers=james)
         assert bad.status_code == 400 and "sprint" in bad.json()["error"]["message"], (start, finish, bad.text)
-    m = c.post(f"{base}/milestones", json={"project": "MB", "slug": "v1", "title": "v1", "target": "2026-11-01"},
-               headers=james)
-    assert m.status_code == 201 and m.json()["project"] == "MB"
+    m = c.post(f"{base}/milestones", json={"project": {"key": "MB"}, "milestone": {
+        "slug": "v1", "title": "v1", "target": day("2026-11-01")}}, headers=james)
+    m = ok(m, 201)["milestone"]
+    assert m["project"] == mb["id"]
     # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
-    assert [x["name"] for x in c.get(f"{base}/sprints", params={"team": "board"}, headers=james).json()] == ["S1"]
-    assert c.get(f"{base}/sprints", params={"team": "other"}, headers=james).json() == []
-    assert [x["slug"] for x in c.get(f"{base}/milestones", params={"project": "MB"}, headers=james).json()] == ["v1"]
-    assert [x["slug"] for x in c.get(f"{base}/milestones", headers=james).json()] == ["v1"]
-    it = c.patch(f"{base}/items/MB-2", json={"sprint": "S1", "milestone": "v1"}, headers=james).json()
-    assert (it["sprint"], it["milestone"]) == ("S1", "v1")
-    assert [i["ref"] for i in c.get(f"{base}/items", params={"milestone": "v1"}, headers=james).json()["items"]] == ["MB-2"]
+    assert [x["name"] for x in ok(c.get(f"{base}/sprints", params={"team": "board"}, headers=james))["sprints"]] == \
+        ["S1"]
+    assert ok(c.get(f"{base}/sprints", params={"team": "other"}, headers=james)).get("sprints", []) == []
+    assert [x["slug"] for x in ok(c.get(f"{base}/milestones", params={"project": "MB"}, headers=james))["milestones"]] \
+        == ["v1"]
+    assert [x["slug"] for x in ok(c.get(f"{base}/milestones", headers=james))["milestones"]] == ["v1"]
+    it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": s["id"], "milestone": m["id"]}},
+                    headers=james))["task"]
+    assert (it["sprint"], it["milestone"]) == (s["id"], m["id"])
+    assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"milestone": m["id"]["value"]}, headers=james))[
+        "tasks"]] == ["MB-2"]
 
-    # deleting: owners through an app, never something with items under it
-    assert c.delete(f"{base}/items/MB-1", headers=scene).status_code == 403
-    assert c.delete(f"{base}/items/MB-1", headers=james).status_code == 400
-    assert c.delete(f"{base}/items/ALA-1893", headers=james).status_code == 204
-    assert c.get(f"{base}/items/ALA-1893", headers=james).status_code == 404
+    # deleting: people through an app, never something with items under it
+    assert c.delete(f"{base}/epics/MB-1", headers=scene).status_code == 403
+    assert c.delete(f"{base}/epics/MB-1", headers=james).status_code == 400
+    assert ok(c.delete(f"{base}/tasks/{spark['ref']}", headers=james)) == {}
+    assert c.get(f"{base}/tasks/{spark['ref']}", headers=james).status_code == 404
 
 
 def test_projects_are_read_by_guests_and_nodes(env):
+    from tests.test_typed_projects import project
+
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    project(c, james)
     conn = db.connect(env["data"] / "board.db")
     try:
         scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
@@ -1873,51 +1915,62 @@ def test_projects_are_read_by_guests_and_nodes(env):
     finally:
         conn.close()
     guest = app_token(env["data"], "scene", "x")
-    assert c.get(f"{base}/items/MB", headers=guest).status_code == 200
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB"}, headers=guest).status_code == 403
-    assert c.post(f"{base}/items/MB/moves", json={"to": "active"}, headers=guest).status_code == 403
+    assert c.get(f"{base}/projects/MB", headers=guest).status_code == 200
+    task = {"project": {"key": "MB"}, "task": {"work": {"title": "x"}}}
+    assert c.post(f"{base}/tasks", json=task, headers=guest).status_code == 403
+    assert c.post(f"{base}/projects/MB:transition", json={"to": "active"}, headers=guest).status_code == 403
     # a node reads them as an agent does (MB-549), and changes none
-    assert c.get(f"{base}/items", headers=env["mac"]).status_code == 200
-    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB"},
-                  headers=env["mac"]).status_code == 403
+    assert [p["key"] for p in ok(c.get(f"{base}/projects", headers=env["mac"]))["projects"]] == ["MB"]
+    assert c.post(f"{base}/tasks", json=task, headers=env["mac"]).status_code == 403
 
 
 def test_items_on_the_event_stream(env):
+    from tests.test_typed_projects import project
+
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    start = c.get(f"{base}/events", headers=james).json()["next"]
-    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    c.patch(f"{base}/items/MB", json={"title": "MB"}, headers=james)
-    mv = c.post(f"{base}/items/MB/moves", json={"to": "active"}, headers=james).json()
-    events = c.get(f"{base}/events", params={"after": start}, headers=james).json()["items"]
-    mine = [e for e in events if e["type"].startswith("item.")]
-    # a move is one event (item.moved, with the item and its log entry), not an item.updated as well
-    assert [e["type"] for e in mine] == ["item.created", "item.updated", "item.moved"]
-    assert mine[0]["item"]["ref"] == "MB" and mine[0]["channel"] is None
-    assert mine[-1]["move"]["id"] == mv["id"] and mine[-1]["item"]["category"] == "active"
+    start = ok(c.get(f"{base}/events", headers=james))["next"]["value"]
+    project(c, james)
+    ok(c.patch(f"{base}/projects/MB", json={"changes": {"work": {"title": "MB"}}}, headers=james))
+    mv = ok(c.post(f"{base}/projects/MB:transition", json={"to": "active"}, headers=james))["move"]
+    events = ok(c.get(f"{base}/events", params={"after": start}, headers=james)).get("events", [])
+    mine = [(k, e) for e in events for k in e if k.startswith("item")]
+    # a move is one event (itemMoved, with the item and its move), not an itemUpdated as well
+    assert [k for k, _ in mine] == ["itemCreated", "itemUpdated", "itemMoved"]
+    assert mine[0][1]["itemCreated"]["project"]["key"] == "MB" and "channel" not in mine[0][1]
+    moved = mine[-1][1]["itemMoved"]
+    assert moved["move"]["id"] == mv["id"] and moved["project"]["work"]["state"]["category"] == "CATEGORY_ACTIVE"
 
 
 def test_items_for_the_kanban_progress_working_and_threads(env):
     """What the apps' projects UI reads (thread 2065 [2151]): progress on epics, projects and
     initiatives; who's at work on an item now; each item's own thread."""
+    from tests.test_typed_projects import member
+
     c, james, scene = env["client"], env["james"], env["scene"]
     base = "/v1/workspaces/ws_1"
-    ini = c.post(f"{base}/items", json={"level": "initiative", "title": "Engine first"}, headers=james).json()
-    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB", "parent": ini["id"]},
-           headers=james)
-    c.post(f"{base}/items", json={"level": "epic", "title": "Projects", "parent": "MB"}, headers=james)
-    c.post(f"{base}/items", json={"level": "epic", "title": "Sub", "parent": "MB-1"}, headers=james)
-    for title, parent in (("Core", "MB-1"), ("Kanban", "MB-2"), ("Docs", "MB")):
-        c.post(f"{base}/items", json={"level": "task", "title": title, "parent": parent}, headers=james)
-    c.post(f"{base}/items/MB-3/moves", json={"to": "done"}, headers=james)
-    get = lambda ref: c.get(f"{base}/items/{ref}", headers=james).json()  # noqa: E731
-    assert get("MB-1")["progress"] == {"backlog": 1, "done": 1}          # its tasks, the sub-epic's too
-    assert get("MB-2")["progress"] == {"backlog": 1}
-    assert get("MB")["progress"] == {"backlog": 2, "done": 1}
-    assert get(ini["id"])["progress"] == {"todo": 1}                     # its projects
-    assert get("MB-3")["progress"] is None
+    scene_id = member(env, "scene")
+    ini = ok(c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "Engine first"}}}, headers=james),
+             201)["initiative"]["id"]
+    ok(c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"},
+                                                    "initiative": ini}}, headers=james), 201)
+    top = ok(c.post(f"{base}/epics", json={"project": {"key": "MB"}, "epic": {"work": {"title": "Projects"}}},
+                    headers=james), 201)["epic"]["id"]
+    sub = ok(c.post(f"{base}/epics", json={"project": {"key": "MB"}, "epic": {"work": {"title": "Sub"},
+                                                                               "parentEpic": top}}, headers=james),
+             201)["epic"]["id"]
+    for title, epic in (("Core", top), ("Kanban", sub), ("Docs", None)):
+        ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {
+            "work": {"title": title}, **({"epic": epic} if epic else {})}}, headers=james), 201)
+    ok(c.post(f"{base}/tasks/MB-3:transition", json={"to": "done"}, headers=james))
+    get = lambda level, ref: ok(c.get(f"{base}/{level}s/{ref}", headers=james))[level]  # noqa: E731
+    assert get("epic", "MB-1")["progress"] == {"backlog": 1, "done": 1}          # its tasks, the sub-epic's too
+    assert get("epic", "MB-2")["progress"] == {"backlog": 1}
+    assert get("project", "MB")["progress"] == {"backlog": 2, "done": 1}
+    assert get("initiative", ini["value"])["progress"] == {"todo": 1}           # its projects
+    assert "progress" not in get("task", "MB-3")
     # never under itself
-    r = c.patch(f"{base}/items/MB-1", json={"parent": "MB-2"}, headers=james)
+    r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": sub}}, headers=james)
     assert r.status_code == 400 and "itself" in r.json()["error"]["message"]
 
     # who's at work: an agent's live run that changed the item, or a live run in its thread
@@ -1928,40 +1981,40 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
                            (sid, time.time())).fetchone()[0]
     finally:
         conn.close()
-    assert get("MB-4")["working"] == []
-    c.post(f"{base}/items/MB-4/moves", json={"to": "active"}, headers=scene)
-    it = get("MB-4")
-    assert it["working"] == ["scene"] and "working" in it["attention"]
-    assert get("MB-5")["working"] == []
+    work = lambda ref: get("task", ref)["work"]  # noqa: E731
+    assert "working" not in work("MB-4")
+    ok(c.post(f"{base}/tasks/MB-4:transition", json={"to": "active"}, headers=scene))
+    it = work("MB-4")
+    assert it["working"] == [{"value": scene_id}] and "ATTENTION_WORKING" in it["attention"]
+    assert "working" not in work("MB-5")
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (time.time(), run))
     finally:
         conn.close()
-    assert get("MB-4")["working"] == [] and "working" not in get("MB-4")["attention"]
+    assert "working" not in work("MB-4") and "ATTENTION_WORKING" not in work("MB-4").get("attention", [])
 
     # its own thread: made once, in #projects (or the project's channel), titled with its ref
-    t = c.post(f"{base}/items/MB-4/thread", headers=james)
-    assert t.status_code == 200, t.text
-    tid = t.json()["thread"]
-    assert c.post(f"{base}/items/MB-4/thread", headers=scene).json()["thread"] == tid
-    thread = c.get(f"{base}/threads/{tid}", headers=james).json()
-    assert thread["title"] == "MB-4 · Kanban" and get("MB-4")["thread"] == tid
-    projects = next(ch for ch in c.get(f"{base}/channels", headers=james).json() if ch["name"] == "projects")
-    assert thread["channel"] == projects["id"]
+    tid = ok(c.post(f"{base}/tasks/MB-4:discuss", headers=james))["task"]["work"]["thread"]
+    assert ok(c.post(f"{base}/tasks/MB-4:discuss", headers=scene))["task"]["work"]["thread"] == tid
+    thread = ok(c.get(f"{base}/threads/{tid['value']}", headers=james))["thread"]
+    assert thread["title"] == "MB-4 · Kanban" and work("MB-4")["thread"] == tid
+    channels = ok(c.get(f"{base}/channels", headers=james))["channels"]
+    assert thread["channel"] == next(ch["id"] for ch in channels if ch.get("name") == "projects")
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("INSERT INTO agent_runs (member_id, thread_id, status, started_at) VALUES (?, ?, 'running', ?)",
-                     (sid, int(tid[4:]), time.time()))
+                     (sid, int(tid["value"][4:]), time.time()))
     finally:
         conn.close()
-    assert get("MB-4")["working"] == ["scene"]
-    # a project can send its items' threads to its own channel
-    general = next(ch["id"] for ch in c.get(f"{base}/channels", headers=james).json() if ch["name"] == "general")
-    assert c.patch(f"{base}/items/MB-3", json={"channel": general}, headers=james).status_code == 400
-    assert c.patch(f"{base}/items/MB", json={"channel": general}, headers=james).json()["channel"] == general
-    t5 = c.post(f"{base}/items/MB-5/thread", headers=james).json()["thread"]
-    assert c.get(f"{base}/threads/{t5}", headers=james).json()["channel"] == general
+    assert work("MB-4")["working"] == [{"value": scene_id}]
+    # a project can send its items' threads to its own channel (a task has no channel to give)
+    general = {"value": general_id(c, james)}
+    assert c.patch(f"{base}/tasks/MB-3", json={"changes": {"channel": general}}, headers=james).status_code == 400
+    r = c.patch(f"{base}/projects/MB", json={"changes": {"channel": general}}, headers=james)
+    assert ok(r)["project"]["channel"] == general
+    t5 = ok(c.post(f"{base}/tasks/MB-5:discuss", headers=james))["task"]["work"]["thread"]
+    assert ok(c.get(f"{base}/threads/{t5['value']}", headers=james))["thread"]["channel"] == general
 
 
 def test_a_title_alone_starts_a_thread(env):
