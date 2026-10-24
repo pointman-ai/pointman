@@ -1,6 +1,6 @@
 """permissions_service.proto's PermissionService in core (TYPES-5): each call is today's /v1 route underneath
 (v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberIds, its list names an enum. A
-rule for an agent's own session (CreatePermission without a list: TYPES-7) is request_permission's, through
+rule for an agent's own session (CreatePermission without a list: TYPES-7) goes through
 mcp_access.request_permission: a decision on its post, with no id of its own."""
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Ca
 
 
 def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
-    """request_permission without a list: a decision for the owners in the thread; allowed, the agent's session starts
+    """A rule without a list: a decision for the owners in the thread; allowed, the agent's session starts
     again with the rule."""
     me = board.member(x.c, x.p.member_id)
     if me["kind"] != "agent":

@@ -8,7 +8,7 @@ An agent whose account is out of usage can't answer either (thread 11406: sr-nix
 every run its node started failed at once on Claude's spend limit, and nothing said so). Its node says so as the
 run ends (`limit` on PATCH …/runs/{id}: the client, when it resets, its words), kept here until then (a day,
 when it didn't say) or until a run of the agent's works: the run's thread is told at once, a mention of it meanwhile is told too,
-who_is_available has it out of usage until then, and @board's ⏰ reminders leave it be.
+list_available has it out of usage until then, and @board's ⏰ reminders leave it be.
 
 Said once a day per thread, agent and reason (a limit: again only after a run works in between); naming the agent
 in backticks, so it doesn't wake it. Runs with core's waking (app.py), from the mentions since it last looked."""

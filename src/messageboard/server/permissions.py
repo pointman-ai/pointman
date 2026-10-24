@@ -1,8 +1,8 @@
 """Permission rules in a machine's ~/.claude/settings.json (docs/dev/permissions.md; MB-335, core's part):
-a second path beside request_permission's per-agent grants (mcp_access.py), for rules every Claude Code
+a second path beside create_permission's per-agent grants (without a `list`: mcp_access.py), for rules every Claude Code
 session of the node's user there gets, autoMode's included.
 
-**Request.** An agent (request_permission with a `list`) or anyone (`pointman permissions create`) asks
+**Request.** An agent (create_permission with a `list`) or anyone (`pointman permissions create`) asks
 for one rule in one list on one machine. Core posts a card by them in the thread, mentioning the
 workspace's owners: the post's `permission`. Nothing changes yet.
 
@@ -62,7 +62,7 @@ def lists_of(result) -> dict[str, list[str]]:
 
 
 def machine_of(member) -> str | None:
-    """Where an agent runs, as request_permission and request_access find it."""
+    """Where an agent runs, as create_permission and ask_mcp_server find it."""
     return member["wake_machine"] or member["spawned_machine"] or member["machine"]
 
 

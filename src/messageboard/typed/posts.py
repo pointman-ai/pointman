@@ -150,13 +150,13 @@ def handle_of(x: Call, ref, field: str) -> str:
 
 
 def expect_words(d) -> str:
-    """A Duration as post_message's `expect` says it, in whole hours and minutes (1h30m), as thread_status keeps it."""
+    """A Duration as /v1's `expect` says it, in whole hours and minutes (1h30m), as thread_status keeps it."""
     hours, minutes = divmod(d.seconds // 60, 60)
     return (f"{hours}h" if hours else "") + (f"{minutes}m" if minutes else "")
 
 
 def extras(x: Call, req):
-    """What a post has beyond its words and files, as post_message takes it, checked before it's made: its decision
+    """What a post has beyond its words and files, as /v1 takes it, checked before it's made: its decision
     (its Ask block's choice, blockrows.asked), whom it needs (people only), and when you'll report and whom you're
     waiting on. Returns `then(post id)`, which writes its blocks as rows and these in the post's own transaction."""
     choice = blockrows.asked(req.blocks)

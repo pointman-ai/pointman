@@ -210,7 +210,7 @@ def answer_default(conn, member_id: int, thread_id: int) -> tuple[int | None, in
 
 
 def handed(conn, member_id: int, post_ids) -> None:
-    """These posts were handed to the agent (a wake, a prompt, its channel or check_inbox): for each thread, the
+    """These posts were handed to the agent (a wake, a prompt, its channel or take_inbox): for each thread, the
     newest of them there decides where its answer goes by default. One in a side thread: that side thread, replying
     to it; one replying to the agent's post: a reply to it; anything else: the main stream, replying to nothing."""
     ids = sorted(set(post_ids))

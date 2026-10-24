@@ -16,7 +16,7 @@ A project item's own thread also shows its owner and doers wherever they're at w
 a run of theirs in another thread is a line with `thread` set to where, and one that's waiting on
 helpers it spawned shows them.
 
-Agents set `expect` ("45m", "1h") and `waiting_on` (@handles) on a post (MCP's post_message). Core keeps
+Agents set `expect` ("45m", "1h") and `waiting_on` (@handles) on a post (MCP's create_post). Core keeps
 the clock (`tick`, every 30 s): a `thread.status` event whenever a thread's lines change, and, once per
 promise, a post from @board that @mentions an agent whose `expect` has passed, which wakes it.
 """

@@ -553,7 +553,7 @@ def item_posts(item: str, after: str | None = None, limit: int = Query(50, ge=1,
                                                           "that thread already): post_count counts these"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """The posts about an item (post_message's task_id, /v1's `item`, its own thread's, and those whose text names
+    """The posts about an item (create_post's task, /v1's `item`, its own thread's, and those whose text names
     it: MB-618), newest first, each with its thread: in channels, as its card lists them (a DM's post can carry or
     name it, but isn't listed). `next`, passed as `after`, is the page before."""
     it = item_row(c, w, item)
