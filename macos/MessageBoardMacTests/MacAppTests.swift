@@ -398,14 +398,10 @@ final class MacAppTests: XCTestCase {
     /// name and value check, and the form behind a `credential` row in Machines.
     func testExtensionForms() throws {
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "M4 Max", "version": "0.3.1", "online": true, "via": "http",
-          "extensions": [{"id": "rota", "version": "0.2.0", "state": "running",
-            "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.",
-                             "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}",
-                             "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}]},
-            {"id": "blender", "version": "1.0", "state": "running"}]}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "M4 Max"}, "version": "0.3.1", "online": true, "via": "VIA_HTTP", "extensions": [{"id": {"value": "rota"}, "version": "0.2.0", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.", "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1}]}, {"id": {"value": "blender"}, "version": "1.0", "state": "running"}]}]}
         """#
-        let nodes = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let nodes = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let forms = ExtensionForms.all(nodes)
         XCTAssertEqual(forms.map(\.id), ["rota/account"])
         let f = try XCTUnwrap(forms.first)
@@ -1778,8 +1774,9 @@ final class DiskCacheTests: XCTestCase {
 /// finds its row, so its progress and words show there rather than a spinner that never stops.
 final class UpkeepTests: XCTestCase {
     private func need(_ machine: String, _ part: String, kind: String = "client", _ actions: [String] = ["update"]) throws -> PartNeed {
-        let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "ok", "needs": ["update"]}"#
-        return PartNeed(machine: machine, part: try JSONDecoder().decode(BoardV1.Part.self, from: Data(json.utf8)), actions: actions)
+        let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "STATE_OK", "needs": ["ACTION_UPDATE"]}"#
+        let part = try XCTUnwrap(BoardV1.Part(try BoardV1.decode(Components.Schemas.HealthPart.self, from: Data(json.utf8)), linked: .none))
+        return PartNeed(machine: machine, part: part, actions: actions)
     }
 
     private func job(_ machine: String, _ part: String?) -> BoardV1.HealthJob {
@@ -1911,11 +1908,10 @@ final class ExtensionBlocksTests: XCTestCase {
             .init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
         XCTAssertEqual(CommandInput.merged([core], with: [add])[0].verbs?.map(\.name), ["usage", "swap", "login"], "no second way in")
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "mac-m4", "online": true, "via": "stream",
-          "extensions": [{"id": "rota", "version": "0.9.1", "state": "running",
-            "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1, "have": 0}]}]}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": {"value": "rota"}, "version": "0.9.1", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1}]}]}]}
         """#
-        let forms = ExtensionForms.all(try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node))
+        let forms = ExtensionForms.all(try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node))
         XCTAssertEqual(ExtensionForms.parse("/rota login", forms: forms, commands: [core])?.id, "rota/account")
         XCTAssertEqual(ExtensionForms.ready("/rota login ", forms: forms, commands: [core])?.id, "rota/account")
         XCTAssertNil(ExtensionForms.ready("/rota login", forms: forms, commands: [core]), "not until a space follows")
@@ -2287,12 +2283,11 @@ final class NodesTests: XCTestCase {
 
     func testNodesFromAPIv1() throws {
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "studio", "version": "0.3.1", "online": true, "via": "http", "kinds": [],
-          "last_seen_at": "2026-10-03T14:20:00Z"},
-         {"id": "node_9", "name": "mac-rust", "machine": "studio", "version": "0.1.0", "online": true, "via": "stream",
-          "kinds": ["node_ping"], "last_seen_at": "2026-10-03T14:21:00Z"}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "studio"}, "version": "0.3.1", "online": true, "lastSeenAt": "2026-10-03T14:20:00Z", "via": "VIA_HTTP"},
+          {"id": {"value": "node_9"}, "name": "mac-rust", "machine": {"value": "studio"}, "version": "0.1.0", "online": true, "lastSeenAt": "2026-10-03T14:21:00Z", "via": "VIA_STREAM", "kinds": ["node_ping"]}]}
         """#
-        let v1 = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let v1 = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         XCTAssertNil(v1[0].kinds)                                       // the Python node does the rest
         XCTAssertEqual(v1[1].kinds, ["node_ping"])
         let machines = Nodes.machines(status: try status([agent("mac", host: "studio")]), nodes: v1)
@@ -2443,29 +2438,17 @@ private final class Seen: @unchecked Sendable {
 final class ExtensionsSettingsTests: XCTestCase {
     private func list() throws -> [BoardV1.Extension] {
         let json = #"""
-        [{"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "summary": "Timeline previews, stills and markers.",
-          "settings": {}, "runs_in": "node", "adds": ["commands", "events"], "state": "ready",
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"}]},
-         {"id": "blender", "name": "Blender", "version": "0.2.0", "summary": "Previews and background renders.", "settings": {},
-          "runs_in": "node", "adds": ["commands", "tools", "events"], "state": "ready",
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
-                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "failed"}]},
-         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs, CI and issues in their threads.", "settings": {},
-          "runs_in": "core", "adds": ["links"], "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false}},
-         {"id": "karpathy", "name": "Karpathy", "version": "0.2.0", "summary": "Rules for careful coding.", "settings": {},
-          "runs_in": "node", "adds": ["guidance"], "state": "ready", "agents": ["loupe", "cairn"]},
-         {"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "summary": "Pages agents publish.", "settings": {},
-          "runs_in": "node", "adds": ["mcp", "links"], "state": "ready",
-          "sign_in": {"per": "person", "signed_in": true, "machines": ["studio"]},
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
-                    {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
-                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "running"}]},
-         {"id": "comfy", "name": "ComfyUI", "version": "0.1.0", "summary": "Image pipelines.", "settings": {}, "runs_in": "node",
-          "adds": ["tools"], "state": "available", "could_add": ["studio"]},
-         {"id": "rota", "name": "Rota", "version": "0.6.0", "summary": "Claude accounts, swapped by their limits.", "settings": {},
-          "runs_in": "node", "adds": ["accounts"], "state": "available"}]
+        {"extensions": [
+          {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.1.0", "summary": "Timeline previews, stills and markers.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}]},
+          {"id": {"value": "blender"}, "name": "Blender", "version": "0.2.0", "summary": "Previews and background renders.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_TOOLS", "ADDS_EVENTS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_HEARTBEAT", "state": "failed"}]},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs, CI and issues in their threads.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_NEEDS_SIGN_IN", "signIn": {"per": "PER_WORKSPACE"}},
+          {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.2.0", "summary": "Rules for careful coding.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY", "agents": [{"value": "mem_16"}, {"value": "mem_15"}]},
+          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.1.0", "summary": "Pages agents publish.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"value": "studio"}]}, "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}, {"node": {"value": "mac-rust"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_HEARTBEAT", "state": "running"}]},
+          {"id": {"value": "comfy"}, "name": "ComfyUI", "version": "0.1.0", "summary": "Image pipelines.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_TOOLS"], "state": "STATE_AVAILABLE", "couldAdd": [{"value": "studio"}]},
+          {"id": {"value": "rota"}, "name": "Rota", "version": "0.6.0", "summary": "Claude accounts, swapped by their limits.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_ACCOUNTS"], "state": "STATE_AVAILABLE"}],
+         "linked": {"members": [{"id": {"value": "mem_15"}, "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
         """#
-        return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        return try BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
     }
 
     func testWhatNeedsYouComesFirstAndSaysWhereItRuns() throws {
@@ -2587,15 +2570,13 @@ final class RequestTitleTests: XCTestCase {
 /// How an agent runs, on its profile (Profiles/AgentSettings.swift, shared with iOS; 1809 [1865]).
 final class AgentSettingsTests: XCTestCase {
     private func agent(_ json: String) throws -> BoardV1.Agent {
-        try JSONDecoder().decode(BoardV1.Agent.self, from: Data(json.utf8))
+        try XCTUnwrap(BoardV1.Agent(try BoardV1.decode(Components.Schemas.Agent.self, from: Data(json.utf8)), linked: .none))
     }
 
     private var scene: BoardV1.Agent {
         get throws {
             try agent(#"""
-            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": "studio", "folder": "~/Documents/youtube/scene",
-             "client": "claude", "model": "opus", "mcp": "all", "resident": false, "source": "node", "wakes": true,
-             "limits": {"max_minutes": 0, "max_runs_per_hour": 0, "max_budget_usd": 0}}
+            {"id": {"value": "mem_12"}, "handle": "scene", "name": "Scene", "machine": {"value": "studio"}, "folder": "~/Documents/youtube/scene", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
             """#)
         }
     }
@@ -3044,17 +3025,13 @@ final class ExtensionLinkTests: XCTestCase {
 
     func testOnlyExtensionsSomeNodeRunsDrawPills() throws {
         let json = #"""
-        [{"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
-          "detail": {"server": "https://mcp.spacesheep.dev/mcp",
-                     "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}},
-         {"id": "blender", "name": "Blender", "version": "0.1.0", "settings": {}, "summary": "", "state": "available", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "stopped"}],
-          "detail": {"links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["title"]}]}},
-         {"id": "github", "name": "GitHub", "version": "1", "settings": {}, "summary": "", "state": "ready", "runs_in": "core",
-          "detail": {"links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["state"]}]}},
-         {"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
-          "detail": {"version": "0.1.0"}}]
+        {"extensions": [
+          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}], "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["PART_TITLE"]}]},
+          {"id": {"value": "blender"}, "name": "Blender", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "stopped"}], "links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["PART_TITLE"]}]},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_READY", "links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["PART_STATE"]}]},
+          {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """#
-        let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let list = try BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
         XCTAssertEqual(ExtensionLinks.rules(from: list), [sheep])
     }
 }

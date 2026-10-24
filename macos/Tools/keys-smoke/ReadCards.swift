@@ -23,7 +23,7 @@ private struct ReadCardCore: ClientTransport {
             ? request.path ?? "" : baseURL.path + (request.path ?? "")
         let method = request.method.rawValue
         sent.withLock { $0.append("\(method) \(path)") }
-        if path.hasSuffix("/approve"), let body, let data = try? await Data(collecting: body, upTo: 1 << 16) {
+        if path.hasSuffix(":approve"), let body, let data = try? await Data(collecting: body, upTo: 1 << 16) {
             approveBody.withLock { $0 = data }
         }
         let (status, data) = answer(method, path)
@@ -52,21 +52,7 @@ private struct ReadCardCore: ClientTransport {
                         expiresAt: a.expiresAt, kind: a.kind, lasts: a.lasts, asker: a.asker)
     }
     let reads = card("apr_30", age: 10, asker: asker), other = card("apr_31", age: 20), newer = card("apr_32", kind: "export", lasts: nil, age: 30)
-    @Sendable func out(_ a: Approval, _ state: String) -> Data {
-        var json: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy, "command": a.command,
-                                   "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
-                                   "limit": a.limit, "request_sha256": a.requestSHA256, "state": state, "created_at": a.createdAt,
-                                   "expires_at": a.expiresAt, "calls": [Any](), "kind": a.kind]
-        if let lasts = a.lasts { json["lasts"] = lasts }
-        if let asker = a.asker { json["asker"] = ["command": asker.command, "tty": asker.tty, "pid": asker.pid, "at": asker.at] }
-        if state == "approved" {
-            let f = ISO8601DateFormatter(), now = Date()
-            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            json["approved_at"] = f.string(from: now)
-            json["ends_at"] = f.string(from: now.addingTimeInterval(Double(a.lasts ?? 0)))
-        }
-        return (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
-    }
+    @Sendable func out(_ a: Approval, _ state: String) -> Data { typedApproval(a, state) }
     let sent = Locked<[String]>([]), approveBody = Locked<Data?>(nil)
     guard let api = model.api else { stop("no API") }
     BoardV1.answer(api, with: ReadCardCore(sent: sent, approveBody: approveBody) { method, path in
@@ -74,8 +60,8 @@ private struct ReadCardCore: ClientTransport {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
         for a in [reads, other, newer] where path.hasSuffix("/approvals/\(a.id)") && method == "GET" { return (200, out(a, "pending")) }
-        if path.hasSuffix("/apr_30/approve") { return (200, out(reads, "approved")) }
-        if path.hasSuffix("/apr_31/deny") { return (200, out(other, "denied")) }
+        if path.hasSuffix("/apr_30:approve") { return (200, out(reads, "approved")) }
+        if path.hasSuffix("/apr_31:deny") { return (200, out(other, "denied")) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))                        // an owner's: approvals are theirs
@@ -167,4 +153,23 @@ private struct ReadCardCore: ClientTransport {
     await settle(0.8)
     for id in ["apr_30", "apr_31", "apr_32"] { model.dismissApproval(id) }
     model.keepApprovals([])
+}
+
+/// A card as the typed calls answer it (GetApproval, ApproveApproval, DenyApproval): protobuf's JSON, `state` its state now
+/// (with `times`, an approved one's calls run from now, for its `lasts`), its person @james in `linked`.
+func typedApproval(_ a: Approval, _ state: String, times: Bool = true) -> Data {
+    var json: [String: Any] = ["id": ["value": a.id], "person": ["value": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
+                               "command": a.command, "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
+                               "limit": a.limit, "requestSha256": a.requestSHA256, "state": BoardV1.enumValue(state, "STATE_"),
+                               "createdAt": a.createdAt, "expiresAt": a.expiresAt, "kind": BoardV1.enumValue(a.kind, "KIND_")]
+    if let lasts = a.lasts { json["lasts"] = "\(lasts)s" }
+    if let asker = a.asker { json["asker"] = ["command": asker.command, "tty": asker.tty, "pid": asker.pid, "at": asker.at] }
+    if state == "approved", times {
+        let f = ISO8601DateFormatter(), now = Date()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        json["approvedAt"] = f.string(from: now)
+        json["endsAt"] = f.string(from: now.addingTimeInterval(Double(a.lasts ?? 0)))
+    }
+    let linked: [String: Any] = ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]
+    return (try? JSONSerialization.data(withJSONObject: ["approval": json, "linked": linked])) ?? Data()
 }

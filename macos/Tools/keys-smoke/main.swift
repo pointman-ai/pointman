@@ -1947,22 +1947,22 @@ final class MarketSmoke: URLProtocol {
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {
-            guard pomodoroOn.withLock({ $0 }) else { return (200, Data("[]".utf8)) }
-            return (200, Data(#"[{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}, "kind": "extension", "state": "ready", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.3.0"}]}]"#.utf8))
+        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
+            guard pomodoroOn.withLock({ $0 }) else { return (200, Data("{}".utf8)) }
+            return (200, Data(#"{"extensions": [{"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "kind": "KIND_EXTENSION", "state": "STATE_READY", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/extensions/pomodoro/install") {
+        if method == "POST", path.hasSuffix("/extensions/pomodoro:install") {
             pomodoroOn.withLock { $0 = true }
-            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_2"}]}"#.utf8))
+            return (200, Data(#"{"extension": {"value": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_2"}}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/extensions/pomodoro/uninstall") {
-            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_3"}]}"#.utf8))
+        if method == "POST", path.hasSuffix("/extensions/pomodoro:uninstall") {
+            return (200, Data(#"{"extension": {"value": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_3"}}]}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {
-            return (201, Data(#"{"id": "cam", "name": "Camera", "version": "0.1.1", "settings": {}}"#.utf8))
+        if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {            // CreateExtension
+            return (201, Data(#"{"extension": {"id": {"value": "cam"}, "name": "Camera", "version": "0.1.1"}}"#.utf8))
         }
-        if method == "POST", path.hasSuffix("/install") {
-            return (202, Data(#"{"extension": "cam", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_1"}]}"#.utf8))
+        if method == "POST", path.hasSuffix(":install") {
+            return (200, Data(#"{"extension": {"value": "cam"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_1"}}]}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
@@ -1989,9 +1989,9 @@ final class MarketSmoke: URLProtocol {
 
     await settle(0.8)                                                           // its page loads
     await press("i", window: window)
-    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/cam/install") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/cam:install") { await settle(0.25) }
     check("I on its page installs it: its repo into the catalogue, then onto every machine",
-          posts() == ["POST /v1/workspaces/ws_1/extensions", "POST /v1/workspaces/ws_1/extensions/cam/install"],
+          posts() == ["POST /next/v1/workspaces/ws_1/extensions", "POST /next/v1/workspaces/ws_1/extensions/cam:install"],
           "posts \(posts()), first responder \(String(describing: window.firstResponder))")
 
     await press("h", window: window)
@@ -2041,7 +2041,7 @@ final class MarketSmoke: URLProtocol {
     for _ in 0..<20 where posts().count < postsBefore + 2 { await settle(0.25) }
     let added = bodies.withLock { Array($0.dropFirst(bodiesBefore)) }
     check("I on a community extension's page asks first (unverified publisher): Esc installs nothing, Return installs it with allow_unverified",
-          warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allow_unverified":true"#) == true
+          warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allowUnverified":true"#) == true
           && posts().count == postsBefore + 2,
           "asked \(warned != nil), left alone \(leftAlone), asked again \(warnedAgain != nil), sent \(added), posts \(posts())")
 
@@ -2052,9 +2052,9 @@ final class MarketSmoke: URLProtocol {
     await settle(1.0)
     let removeAsked = window.attachedSheet
     if let removeAsked { await press("enter", window: removeAsked, gap: 1.0) }
-    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall") { await settle(0.25) }
+    for _ in 0..<20 where !posts().contains("POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall") { await settle(0.25) }
     check("⌫ on an installed one's page asks, and Return removes it from every machine", removeAsked != nil
-          && posts().last == "POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall" && window.attachedSheet == nil,
+          && posts().last == "POST /next/v1/workspaces/ws_1/extensions/pomodoro:uninstall" && window.attachedSheet == nil,
           "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
 
     // the app back in front (James, thread 9921 [14478]: resolve 0.3.0 in the panel with 0.4.1 out): the panel reads the
@@ -2480,7 +2480,7 @@ struct SmokeBodyStub: ClientTransport {
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         let path = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
             ? request.path ?? "" : baseURL.path + (request.path ?? "")
-        if operationID == "addToCatalogue", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
+        if operationID == "createExtension", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
            let value = try? JSONSerialization.jsonObject(with: data),
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
@@ -2782,9 +2782,9 @@ struct ReplySmokeStub: ClientTransport {
                .init(name: "profile", hint: "the agent profile it's made from", choices: ["loupe"], optional: true, rest: nil,
                      prefixes: nil, choicesBy: nil, flag: "--profile")])]
     model.commandMenuAt = Date()
-    let profile = #"[{"id": "loupe", "name": "Loupe", "version": "0.3.0", "settings": {}, "kind": "profile", "adds": ["agent"], "#
-        + #""detail": {"agent": {"description": "Designer.", "clients": ["claude", "codex"], "client": "claude"}}}]"#
-    model.extensions = try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(profile.utf8))
+    let profile = #"{"extensions": [{"id": {"value": "loupe"}, "name": "Loupe", "version": "0.3.0", "kind": "KIND_PROFILE", "adds": ["ADDS_AGENT"], "#
+        + #""profile": {"description": "Designer.", "clients": [{"value": "claude"}, {"value": "codex"}], "client": {"value": "claude"}}}]}"#
+    model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(profile.utf8))).map(BoardV1.Extension.listed)
     nav.replyFocus = true
     await settle(0.6)
     let before = textView(window)?.string ?? ""
@@ -5451,21 +5451,15 @@ Task { @MainActor in
                             expiresAt: a.expiresAt)
         }
         let grant = approval("apr_1", "pm grant linear loupe", age: 10), revoke = approval("apr_2", "pm revoke linear cairn", age: 20)
-        @Sendable func out(_ a: Approval, _ state: String) -> Data {   // the stub transport's, off the main actor
-            let json: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy, "command": a.command,
-                                       "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
-                                       "limit": a.limit, "request_sha256": a.requestSHA256, "state": state, "created_at": a.createdAt,
-                                       "expires_at": a.expiresAt, "calls": [Any]()]
-            return (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
-        }
+        @Sendable func out(_ a: Approval, _ state: String) -> Data { typedApproval(a, state, times: false) }   // the stub transport's, off the main actor
         guard let smokeAPI = model.api else { stop("no API") }
         BoardV1.answer(smokeAPI, with: StubTransport { method, path, _ in
             approvalsSent.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
             }
-            if path.hasSuffix("/apr_1/approve") { return (200, out(grant, "approved")) }
-            if path.hasSuffix("/apr_2/deny") { return (200, out(revoke, "denied")) }
+            if path.hasSuffix("/apr_1:approve") { return (200, out(grant, "approved")) }
+            if path.hasSuffix("/apr_2:deny") { return (200, out(revoke, "denied")) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         _ = try? await model.workspaceID(BoardV1(smokeAPI))                 // an owner's: approvals are theirs
@@ -5477,7 +5471,7 @@ Task { @MainActor in
         await press("enter", window: window)
         for _ in 0..<20 where model.approvals.first(where: { $0.id == "apr_1" })?.state != "approved" { await settle(0.25) }
         let approvedByKey = model.approvals.first { $0.id == "apr_1" }?.state == "approved"
-        let posted = approvalsSent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.hasSuffix("/approvals/apr_1/approve") }
+        let posted = approvalsSent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.hasSuffix("/approvals/apr_1:approve") }
         check("↩ on an approval asks the owner's check, then signs and sends Approve",
               approvedByKey && posted && checksAsked == ["let mac-m4 run pm grant linear loupe as you"],
               "approved \(approvedByKey), posted \(posted), checks \(checksAsked), keys in \(String(describing: nav.keysIn))")

@@ -688,7 +688,7 @@ extension Marketplace {
     /// an MCP server made here or a client.
     static func path(of e: BoardV1.Extension) -> String? {
         guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" || e.kind == "profile" else { return nil }
-        let repo = e.source?.additionalProperties.value["repo"] as? String
+        let repo = e.source?.repo
         let owner = repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
         return "\(owner)/\(e.id)"
     }

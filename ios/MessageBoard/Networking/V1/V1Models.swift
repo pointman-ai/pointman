@@ -447,15 +447,16 @@ enum V1Models {
                           unread: f.unread ?? 0, done: f.done ?? false, reason: f.reason)
     }
 
-    /// A resident session's prompt on its post (MB-259).
-    static func question(_ q: BoardV1.Question) -> SessionQuestion {
+    /// A resident session's prompt on its post (MB-259), as a post's events still bring it (/v1's QuestionOut).
+    static func question(_ q: OldComponents.Schemas.QuestionOut) -> SessionQuestion {
         SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
                         state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt),
                         machine: q.machine, pane: q.pane)
     }
 
-    /// A permission rule asked for in a machine's ~/.claude/settings.json, on its post (MB-336).
-    static func permission(_ p: BoardV1.Permission) -> PermissionRequest {
+    /// A permission rule asked for in a machine's ~/.claude/settings.json, on its post (MB-336), as a post's events
+    /// still bring it (/v1's Permission).
+    static func permission(_ p: OldComponents.Schemas.Permission) -> PermissionRequest {
         PermissionRequest(id: p.id, rule: p.rule, list: p.list, machine: p.machine, file: p.file, why: p.why,
                           askedBy: p.askedBy, state: p.state, decidedBy: p.decidedBy, device: p.device, result: p.result)
     }
@@ -630,13 +631,16 @@ enum V1Models {
                           alert: r.alert, node: r.node, agentHandle: r.agent, thread: BoardV1.number(r.thread))
     }
 
-    /// Someone to suggest after "@": whether they'd answer now, and when they were last here.
-    static func candidate(_ a: BoardV1.Available) -> MentionCandidate? {
-        guard let id = BoardV1.number(a.member.id) else { return nil }
-        let known = Directory.shared.member(a.member.handle)
-        var c = MentionCandidate(id: id, handle: a.member.handle, name: a.member.name, kind: a.member.kind,
+    /// Someone to suggest after "@": whether they'd answer now, and when they were last here (…/available, or a
+    /// thread's head): who they are from the response's members.
+    static func candidate(_ a: Components.Schemas.Available, linked: Linked) -> MentionCandidate? {
+        guard let id = a.member?.number, let m = linked.member(a.member), let handle = m.handle else { return nil }
+        let known = Directory.shared.member(handle)
+        let status = BoardV1.word(a.status, "STATUS_")
+        var c = MentionCandidate(id: id, handle: handle, name: m.name ?? handle,
+                                 kind: BoardV1.word(m.kind, "KIND_") ?? known?.kind ?? "person",
                                  description: a.description ?? known?.description, lastSeen: known?.lastSeen,
-                                 wake: a.status == "wakes" ? true : known?.wake, status: a.status, active: a.status != nil,
+                                 wake: status == "wakes" ? true : known?.wake, status: status, active: status != nil,
                                  lastInThread: BoardV1.seconds(a.inThreadAt), lastInChannel: BoardV1.seconds(a.inChannelAt),
                                  lastActive: BoardV1.seconds(a.lastActiveAt))
         c.session = known?.session
@@ -645,7 +649,8 @@ enum V1Models {
 
     // MARK: runs, jobs, secrets, machines
 
-    static func run(_ r: BoardV1.Run) -> AgentRun? {
+    /// A run as launch, a thread's head and run.updated bring it (/v1's RunOut).
+    static func run(_ r: OldComponents.Schemas.RunOut) -> AgentRun? {
         guard let id = BoardV1.number(r.id), let started = BoardV1.seconds(r.startedAt) else { return nil }
         return AgentRun(id: id, handle: r.agent.handle, name: r.agent.name, channelId: BoardV1.number(r.channel),
                         threadId: BoardV1.number(r.thread), triggerMessageId: BoardV1.number(r.trigger), status: r.status,
@@ -653,34 +658,62 @@ enum V1Models {
                         error: r.error, summary: r.summary, activity: r.activity, steps: r.steps)
     }
 
-    static func job(_ j: BoardV1.Job) -> ReviewRequest? {
-        guard let id = BoardV1.number(j.id), let created = BoardV1.seconds(j.createdAt) else { return nil }
-        return ReviewRequest(id: id, kind: j.kind, params: object(j.params) ?? [:], status: j.status, progress: j.progress,
-                             message: j.message, result: object(j.result), createdBy: j.requestedBy, claimedBy: j.takenBy,
+    /// A run from the typed calls: its agent from the response's members.
+    static func run(_ r: Components.Schemas.Run, linked: Linked) -> AgentRun? {
+        guard let id = r.id?.number, let started = BoardV1.seconds(r.startedAt), let agent = linked.member(r.agent),
+              let handle = agent.handle else { return nil }
+        return AgentRun(id: id, handle: handle, name: agent.name ?? handle, channelId: r.channel?.number,
+                        threadId: r.thread?.number, triggerMessageId: r.trigger?.number,
+                        status: BoardV1.word(r.state, "STATE_") ?? "", sessionId: nil, startedAt: started,
+                        finishedAt: BoardV1.seconds(r.finishedAt), costUsd: r.costUsd, error: r.error, summary: r.summary,
+                        activity: r.activity, steps: r.steps.map(Int.init))
+    }
+
+    /// A job: who asked for it by handle; where it runs is the machine it's for (core names the node that took it by
+    /// its id, which says nothing on screen).
+    static func job(_ j: Components.Schemas.Job, linked: Linked) -> ReviewRequest? {
+        guard let id = j.id?.number, let created = BoardV1.seconds(j.createdAt) else { return nil }
+        return ReviewRequest(id: id, kind: j.kind ?? "", params: object(j.params) ?? [:], status: BoardV1.word(j.state, "STATE_") ?? "",
+                             progress: j.progress, message: j.message, result: object(j.result),
+                             createdBy: linked.member(j.requestedBy)?.handle, claimedBy: j.machine?.value,
                              createdAt: created, updatedAt: BoardV1.seconds(j.updatedAt) ?? created)
     }
 
-    static func secret(_ s: BoardV1.Secret) -> VaultItem? {
-        guard let created = BoardV1.seconds(s.createdAt) else { return nil }
+    /// A secret in the vault (never its value): who by handle, machines by name, its uses' actions as their words.
+    static func secret(_ s: Components.Schemas.Secret, linked: Linked) -> VaultItem? {
+        guard let name = s.name, let created = BoardV1.seconds(s.createdAt) else { return nil }
+        func handle(_ id: Components.Schemas.MemberId?) -> String? { linked.member(id)?.handle }
         let log = (s.log ?? []).enumerated().compactMap { i, e -> VaultLogEntry? in
-            BoardV1.seconds(e.at).map { VaultLogEntry(id: i, action: e.action, version: e.version, by: e.by, machine: e.machine,
-                                                      detail: e.detail, at: $0) }
+            BoardV1.seconds(e.at).map { VaultLogEntry(id: i, action: BoardV1.word(e.action, "ACTION_") ?? "", version: e.version.map(Int.init),
+                                                      by: handle(e.by), machine: e.machine?.value, detail: e.detail, at: $0) }
         }
         let versions = (s.versions ?? []).compactMap { v -> VaultVersion? in
-            BoardV1.seconds(v.at).map { VaultVersion(version: v.version, storedBy: v.storedBy, machine: v.machine ?? "",
-                                                     at: $0, expiresAt: BoardV1.seconds(v.expiresAt), status: v.status) }
+            guard let version = v.version, let at = BoardV1.seconds(v.at) else { return nil }
+            return VaultVersion(version: Int(version), storedBy: handle(v.storedBy), machine: v.machine?.value ?? "", at: at,
+                                expiresAt: BoardV1.seconds(v.expiresAt), status: BoardV1.word(v.status, "STATUS_") ?? "")
         }
         let revoked = log.last { $0.action == "revoked" }
-        return VaultItem(name: s.name, note: s.note, kind: s.kind, keys: s.keys, createdBy: s.createdBy, createdAt: created,
-                         revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version,
-                         expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false, access: s.access ?? [],
-                         machines: s.machines ?? [], versions: versions, log: log)
+        return VaultItem(name: name, note: s.note, kind: BoardV1.word(s.kind, "KIND_"), keys: s.keys, createdBy: handle(s.createdBy),
+                         createdAt: created, revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version.map(Int.init),
+                         expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false,
+                         access: (s.access ?? []).compactMap(handle), machines: (s.machines ?? []).compactMap(\.value),
+                         versions: versions, log: log)
     }
 
-    static func machineKey(_ k: BoardV1.MachineKey) -> MachineKey {
+    /// A machine's key as launch brings it (/v1's MachineKeyOut).
+    static func machineKey(_ k: OldComponents.Schemas.MachineKeyOut) -> MachineKey {
         MachineKey(machine: k.machine, status: k.status, fingerprint: k.fingerprint, approvedFingerprint: k.approvedFingerprint,
                    sentAt: BoardV1.seconds(k.sentAt) ?? 0, approvedAt: BoardV1.seconds(k.approvedAt), approvedBy: k.approvedBy,
                    key: k.key, devices: k.devices)
+    }
+
+    /// A machine's key: its state as the word (`pending`, `approved`, `changed`, `rejected`), who approved it by handle.
+    static func machineKey(_ m: Components.Schemas.Machine, linked: Linked) -> MachineKey? {
+        guard let name = m.name?.value else { return nil }
+        return MachineKey(machine: name, status: BoardV1.word(m.state, "STATE_") ?? "", fingerprint: m.fingerprint ?? "",
+                          approvedFingerprint: m.approvedFingerprint, sentAt: BoardV1.seconds(m.sentAt) ?? 0,
+                          approvedAt: BoardV1.seconds(m.approvedAt), approvedBy: linked.member(m.approvedBy)?.handle,
+                          key: m.key, devices: m.devices)
     }
 
     // MARK: files and notes
@@ -751,7 +784,7 @@ enum V1Models {
     /// Core and the machines: its version, storage and the workspace's counts, each Python node (the
     /// one that publishes, with a heartbeat: `publishing`) as an AgentStatus, most recently seen
     /// first, and every node.
-    static func status(_ core: OldComponents.Schemas.StatusOut, nodes: [BoardV1.Node]) -> ServerStatus {
+    static func status(_ core: OldComponents.Schemas.StatusOut, nodes: [OldComponents.Schemas.NodeOut]) -> ServerStatus {
         let python = nodes.filter { $0.publishing != nil }
             .sorted { (BoardV1.seconds($0.lastSeenAt) ?? 0) > (BoardV1.seconds($1.lastSeenAt) ?? 0) }
         let agents = python.map { n in
@@ -772,17 +805,50 @@ enum V1Models {
                             nodes: nodes.map(Nodes.node))
     }
 
+    /// The same from the typed calls: core's WorkspaceStatus and every Node.
+    static func status(_ core: Components.Schemas.WorkspaceStatus, nodes: [Components.Schemas.Node]) -> ServerStatus {
+        let python = nodes.filter { $0.publishing != nil }
+            .sorted { (BoardV1.seconds($0.lastSeenAt) ?? 0) > (BoardV1.seconds($1.lastSeenAt) ?? 0) }
+        let agents = python.map { n in
+            let p = n.publishing
+            let active = p?.active?.map { AgentInfo.ActiveJob(path: $0.path, stage: $0.stage, progress: $0.progress,
+                                                               started: BoardV1.seconds($0.startedAt)) }
+            let queue = AgentInfo.Queue(waiting: p?.waiting.map(Int.init), queued: p?.queued.map(Int.init), active: active,
+                                        published: p?.published.map(Int.init), failed: p?.failed.map(Int.init))
+            let failures = p?.failures?.compactMap { f in
+                f.path.map { AgentInfo.Failure(path: $0, error: f.error, attempts: f.attempts.map(Int.init)) }
+            }
+            let info = AgentInfo(hostname: n.machine?.value, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
+                                 failures: failures)
+            return AgentStatus(name: n.name ?? "", lastSeen: BoardV1.seconds(n.lastSeenAt) ?? 0, online: n.online ?? false, info: info)
+        }
+        let c = core.counts
+        func int(_ n: Int32?) -> Int { n.map(Int.init) ?? 0 }
+        return ServerStatus(server: .init(version: core.version ?? "", storage: BoardV1.word(core.storage, "STORAGE_") ?? "",
+                                          time: BoardV1.seconds(core.time) ?? 0),
+                            agents: agents,
+                            counts: .init(assets: int(c?.files), versions: int(c?.versions), openNotes: int(c?.openNotes),
+                                          openRequests: int(c?.openJobs), storedBytes: c?.bytesStored.flatMap { Int($0) } ?? 0),
+                            nodes: nodes.compactMap(Nodes.node))
+    }
+
     // MARK: people and commands
 
-    /// A "/" command, its arguments and what each can be now.
-    static func command(_ c: BoardV1.Command) -> BoardCommand {
-        BoardCommand(name: c.name, usage: c.usage, summary: c.summary, args: (c.args ?? []).map { a in
-            // {arg, values}: its values' keys are machines' names, so no key conversion
-            let by = a.choicesBy.flatMap { decoded($0, as: BoardCommand.ChoicesBy.self) }
-            return BoardCommand.Arg(name: a.name, hint: a.hint, choices: a.choices, optional: a.optional, rest: a.rest,
+    /// A "/" command, its arguments and what each can be now; nil without a name.
+    static func command(_ c: Components.Schemas.Command) -> BoardCommand? {
+        guard let name = c.name else { return nil }
+        let args = (c.args ?? []).compactMap { a -> BoardCommand.Arg? in
+            guard let arg = a.name else { return nil }
+            // {arg, values}: its values' keys are machines' names, as they came
+            let by = a.choicesBy.flatMap { b in
+                b.arg.map { BoardCommand.ChoicesBy(arg: $0, values: (b.values?.additionalProperties ?? [:]).mapValues { $0.values ?? [] }) }
+            }
+            return BoardCommand.Arg(name: arg, hint: a.hint, choices: a.choices, optional: a.omittable, rest: a.rest,
                                     prefixes: a.prefixes, choicesBy: by, verbs: a.verbs, flag: a.flag)
-        }, isPrivate: c._private, extensionID: c._extension,
-           verbs: c.verbs?.compactMap { decoded($0, as: BoardCommand.Verb.self) })
+        }
+        return BoardCommand(name: name, usage: c.usage ?? "", summary: c.summary ?? "", args: args, isPrivate: c._private,
+                            extensionID: c._extension,
+                            verbs: c.verbs?.compactMap { v in v.name.map { BoardCommand.Verb(name: $0, summary: v.summary, form: v.form) } })
     }
 
     // MARK: values

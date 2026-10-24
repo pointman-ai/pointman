@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OpenAPIRuntime
 import os
 
 /// An extension's command that didn't answer: its own words, or how long it was given.
@@ -86,7 +87,7 @@ struct API {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
         if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
-        let agents = got.agents.map { Dictionary($0.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
+        let agents = got.agents.map { Dictionary($0.map { ($0.handle, BoardV1.Agent($0)) }, uniquingKeysWith: { a, _ in a }) }
         return Launch(
             cursor: got.cursor,
             me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
@@ -100,8 +101,8 @@ struct API {
             config: got.config.flatMap(AppConfig.init(core:)),
             themes: got.themes?.version,
             layout: got.layout.flatMap(PaneLayout.init(core:)),
-            docs: got.docs,
-            extensions: got.extensions,
+            docs: got.docs.map { $0.map(BoardV1.Doc.init) },
+            extensions: got.extensions.map { $0.map(BoardV1.Extension.init) },
             projects: got.projects.map { $0.compactMap { p in
                 (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
             } },
@@ -389,49 +390,44 @@ struct API {
     /// Who to suggest after "@" here: those in this thread, then this channel, then who'd answer now.
     func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
         try await v1.available(in: try await ws(), thread: thread.map { "thr_\($0)" }, channel: channel.map { "ch_\($0)" })
-            .compactMap(V1Models.candidate)
     }
 
     // MARK: agents' runs and machines' jobs
 
     func activeRuns(channel: Int? = nil) async throws -> [AgentRun] {
-        try await v1.runs(in: try await ws(), active: true, channel: channel.map { "ch_\($0)" }).compactMap(V1Models.run)
+        try await v1.runs(in: try await ws(), active: true, channel: channel.map { "ch_\($0)" })
     }
 
     func recentRuns(limit: Int = 20) async throws -> [AgentRun] {
-        try await v1.runs(in: try await ws(), limit: limit).compactMap(V1Models.run)
+        try await v1.runs(in: try await ws(), limit: limit)
     }
 
     /// What a run has done, oldest first (each change in its activity), for the history behind its status line.
     func runActivity(_ id: Int) async throws -> [RunStep] {
-        var out: [RunStep] = []
-        for a in try await v1.runActivity("run_\(id)", in: try await ws()) {
-            if let at = BoardV1.seconds(a.at) { out.append(RunStep(at: at, activity: a.activity, steps: a.steps)) }
-        }
-        return out
+        try await v1.runActivity("run_\(id)", in: try await ws())
     }
 
     func cancelRun(_ id: Int) async throws -> AgentRun {
-        try V1Models.run(try await v1.stop("run_\(id)", in: try await ws())).orThrow()
+        try await v1.stop("run_\(id)", in: try await ws())
     }
 
     func requests(status: String? = nil) async throws -> [ReviewRequest] {
-        try await v1.jobs(in: try await ws(), status: status).compactMap(V1Models.job)
+        try await v1.jobs(in: try await ws(), status: status)
     }
 
     func createRequest(_ kind: String, params: [String: JSONValue] = [:]) async throws -> ReviewRequest {
-        try V1Models.job(try await v1.newJob(kind, params: params, in: try await ws())).orThrow()
+        try await v1.newJob(kind, params: params, in: try await ws())
     }
 
     func cancelRequest(_ id: Int) async throws -> ReviewRequest {
-        try V1Models.job(try await v1.cancel("job_\(id)", in: try await ws())).orThrow()
+        try await v1.cancel("job_\(id)", in: try await ws())
     }
 
     // MARK: the vault: named secrets, who may use them, and every use (never a value)
 
-    func vault() async throws -> [VaultItem] { try await v1.secrets(in: try await ws()).compactMap(V1Models.secret) }
+    func vault() async throws -> [VaultItem] { try await v1.secrets(in: try await ws()) }
     func vaultItem(_ name: String) async throws -> VaultItem {
-        try V1Models.secret(try await v1.secret(name, in: try await ws())).orThrow()
+        try await v1.secret(name, in: try await ws())
     }
     func revokeVault(_ name: String) async throws -> VaultRevoked {
         VaultRevoked(ok: true, savedAt: try await v1.revoke(name, in: try await ws()))
@@ -441,9 +437,9 @@ struct API {
     }
 
     // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
-    func machineKeys() async throws -> [MachineKey] { try await v1.machineKeys(in: try await ws()).map(V1Models.machineKey) }
+    func machineKeys() async throws -> [MachineKey] { try await v1.machineKeys(in: try await ws()) }
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
-        V1Models.machineKey(try await v1.approve(machine, fingerprint: fingerprint, in: try await ws()))
+        try await v1.approve(machine, fingerprint: fingerprint, in: try await ws())
     }
     func rejectMachine(_ machine: String) async throws { try await v1.reject(machine, in: try await ws()) }
 
@@ -697,7 +693,7 @@ struct API {
     }
 
     /// What a post can start with: "/" in a composer lists these.
-    func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()).map(V1Models.command) }
+    func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()) }
     func runCommand(_ text: String, thread: Int? = nil) async throws -> String {
         try await v1.runCommand(text, thread: thread, in: try await ws())
     }
@@ -873,31 +869,37 @@ struct API {
         return p
     }
 
-    /// The workspace's extensions as core lists them, read as they come (a pane's `targets` is newer
-    /// than this app's generated client).
-    func extensionsListed() async throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/extensions")))
+    /// The workspace's extensions as core lists them (a pane's `targets` with them).
+    func extensionsListed() async throws -> [BoardV1.Extension] {
+        try await v1.extensions(in: try await ws())
     }
 
     /// Runs one of an extension's commands as a job on a machine, and waits (up to `wait`) for what it
     /// answers: the job's `result`. A failure throws the job's own sentence.
     func runCommand(_ kind: String, machine: String?, params: [String: Any] = [:], wait: Duration = .seconds(30)) async throws -> JSONValue {
-        let ws = try await ws()
-        var b: [String: Any] = ["kind": kind, "params": params]
-        if let machine { b["machine"] = machine }
-        var job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(
-            request("POST", "/v1/workspaces/\(ws)/jobs", body: try JSONSerialization.data(withJSONObject: b))))
-        guard let id = job.object?["id"]?.string else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        let ws = try await ws(), v1 = v1
+        // the params as the extension takes them, keys and all
+        let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: JSONSerialization.data(withJSONObject: params))
+        let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: container)
+        var job: Components.Schemas.Job?
+        switch try await v1.client.createJob(path: .init(workspace: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
+        case .created(let made): job = try made.body.json.job
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+        guard let id = job?.id?.value else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
-            let status = job.object?["status"]?.string ?? ""
-            if status == "done" { return job.object?["result"] ?? .null }
-            if ["failed", "cancelled"].contains(status) {
-                throw CommandFailed(message: job.object?["message"]?.string ?? "\(kind) \(status).")
+            let state = BoardV1.word(job?.state, "STATE_") ?? ""
+            if state == "done" { return job?.result.flatMap(V1Models.json) ?? .null }
+            if ["failed", "cancelled"].contains(state) {
+                throw CommandFailed(message: job?.message ?? "\(kind) \(state).")
             }
             guard ContinuousClock.now < until else { throw CommandFailed(message: "\(kind) didn't answer in time.") }
             try await Task.sleep(for: .milliseconds(500))
-            job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(ws)/jobs/\(id)")))
+            switch try await v1.client.getJob(path: .init(workspace: ws, job: id)) {
+            case .ok(let ok): job = try ok.body.json.job
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
         }
     }
 
@@ -906,12 +908,17 @@ struct API {
     /// The workspace's agents (not their sessions), with their settings.
     func agents() async throws -> [BoardV1.Agent] { try await v1.agents(in: try await ws()) }
 
-    /// Changes an agent's voice or its speed (owners and admins): only what `change` has goes, a cleared one as null,
-    /// which the generated client can't send. A 409 says which agent has that voice already.
+    /// Changes an agent's voice or its speed (owners and admins): only what `change` has goes, a cleared one named in
+    /// the update's mask with no value. A 409 says which agent has that voice already.
     func setVoice(_ handle: String, _ change: VoiceChange, wire: Wire = .shared) async throws -> BoardV1.Agent {
-        let body = try JSONSerialization.data(withJSONObject: change.body)
-        let req = request("PATCH", "/v1/workspaces/\(try await ws())/agents/\(handle)", body: body)
-        return try JSONDecoder().decode(BoardV1.Agent.self, from: try await fetch(req, on: wire))
+        let ws = try await ws()
+        let v1 = wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
+        switch try await v1.client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(change.request(handle))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try BoardV1.Agent(got.agent, linked: Linked(got.linked)).orThrow()
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// A published sound's bytes (a voice sample): its newest version's main file.
@@ -965,7 +972,7 @@ struct API {
 
     /// Starts signing in to an extension (Settings › Extensions' Sign In), once for every node it's on;
     /// `url` is the page to open once core has it.
-    func startSignIn(_ ext: String) async throws -> OldComponents.Schemas.ExtensionSignInOut {
+    func startSignIn(_ ext: String) async throws -> ExtensionSignIn.State {
         try await BoardV1.following(self).signIn(ext, in: try await ws())
     }
 

@@ -124,25 +124,46 @@ final class KeptSecretForm {
 /// Storing a secret from the app: core makes the version and says which machines to seal it for,
 /// the app seals it to each, and core keeps the sealed copies ([2333]). Core never has the value.
 enum VaultWrite {
-    struct Made: Decodable {
-        struct Target: Decodable { let machine: String; let key: String }
+    /// The version core made: its id (`sec_12`), the item it's under, its number, and the machines to seal it for.
+    struct Made {
+        struct Target { let machine: String; let key: String }
         let id: String
         let item: String?
         let version: Int?
         let sealTo: [Target]
-        enum CodingKeys: String, CodingKey { case id, item, version, sealTo = "seal_to" }
     }
 
     static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> Made {
-        var body: [String: Any] = ["name": draft.name]
-        if !draft.access.isEmpty { body["access"] = draft.access }
-        if let request = draft.request { body["request"] = "post_\(request)" }
-        if let thread = draft.thread { body["thread"] = "thr_\(thread)" }
-        let made: Made = try await send("POST", "v1/workspaces/\(ws)/secrets", body, api: api, wire: wire)
+        let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
+        let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init(handle: $0) },
+                                                               request: draft.request.map { .init($0) }, secret: draft.name,
+                                                               thread: draft.thread.map { .init($0) })
+        let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
+            switch try await v1.client.createSecretVersion(path: .init(workspace: ws, secret: draft.name), body: .json(ask)) {
+            case .created(let made):
+                let got = try made.body.json
+                return Made(id: got.secretVersion?.id?.value ?? "", item: got.secretVersion?.secret,
+                            version: got.secretVersion?.version.map(Int.init),
+                            sealTo: (got.sealTo ?? []).compactMap { t in
+                                guard let machine = t.machine?.value, let key = t.key else { return nil }
+                                return Made.Target(machine: machine, key: key)
+                            })
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        }
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
         let payload = try VaultSeal.payload(name: draft.name, value: draft.value)
-        let seals = try made.sealTo.map { ["machine": $0.machine, "sealed": try VaultSeal.seal(payload, to: $0.key, secret: number)] }
-        let _: Empty = try await send("PUT", "v1/workspaces/\(ws)/secrets/\(made.id)/seals", ["seals": seals], api: api, wire: wire)
+        let seals = try made.sealTo.map {
+            Components.Schemas.Seal(machine: .init($0.machine), sealed: try VaultSeal.seal(payload, to: $0.key, secret: number))
+        }
+        let body = Components.Schemas.SealSecretVersionRequest(seals: seals, secret: draft.name, secretVersion: .init(made.id))
+        try await said(missing: "This board can't take secrets from the app yet.") {
+            switch try await v1.client.sealSecretVersion(path: .init(workspace: ws, secret: draft.name, secretVersion: made.id),
+                                                         body: .json(body)) {
+            case .ok: return
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        }
         return made
     }
 
@@ -158,6 +179,17 @@ enum VaultWrite {
             self.status = status
         }
         var errorDescription: String? { message }
+    }
+
+    /// A typed call with its refusal as a Problem, as `send` gives one: core's words and status, and `missing` for a
+    /// board without the route (405, or a 404 that isn't core's own).
+    static func said<T>(missing: String, _ call: () async throws -> T) async throws -> T {
+        do { return try await call() } catch let f as BoardV1.Failure {
+            if f.status == 405 || (f.status == 404 && (f.code == "http_404" || f.message == "Not Found")) {
+                throw Problem(missing, status: f.status)
+            }
+            throw Problem(f.message, status: f.status)
+        }
     }
 
     /// One call to core with the app's token, core's {"error": {message}} as the error's words; a GET

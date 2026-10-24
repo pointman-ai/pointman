@@ -281,7 +281,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         case let p where p.hasSuffix("/launch"): return ok(#"{"cursor": "\#(name)_1"}"#)
         case let p where p.hasSuffix("/needRecords"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("{}")
-        case let p where p.hasSuffix("/agents"): return ok("[]")       // beside the members, which a refresh may hold
+        case let p where p.hasSuffix("/agents"): return ok("{}")       // ListAgents, beside the members, which a refresh may hold
         case let p where p.hasSuffix("/inbox"): return ok("{}")
         case let p where p.hasSuffix("/events"):
             if let next = lock.withLock({ pages.isEmpty ? nil : pages.removeFirst() }) { return ok(next) }
