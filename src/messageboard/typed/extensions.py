@@ -109,8 +109,7 @@ def mcp_server_pb(c, e) -> extensions_pb2.McpServer:
                                    signed_in=[ids_pb2.MachineId(value=m) for m in e.signed_in])
     put(out, "url", e.url)
     put(out, "command", e.command)
-    if e.scope != "all":
-        out.nodes.extend(ids_pb2.MachineId(value=m) for m in e.scope)
+    out.scope.CopyFrom(scope_pb(e.scope))
     handles = member_ids(c, e.agents)
     out.agents.extend(ids_pb2.MemberId(value=handles[h]) for h in e.agents if h in handles)
     return out
@@ -153,6 +152,9 @@ def extension_pb(c, e) -> extensions_pb2.Extension:
             put(g.app, "url", d["app"].get("url"))
     if e.kind == "mcp":
         out.mcp_server.CopyFrom(mcp_server_pb(c, e))
+    elif d.get("server"):   # an extension that serves one (its [mcp]): where, as /v1's detail.server (v1ext, [20893])
+        out.mcp_server.CopyFrom(extensions_pb2.McpServer(name=ids_pb2.ExtensionId(value=e.id), url=d["server"],
+                                                         transport=extensions_pb2.McpServer.TRANSPORT_HTTP))
     if d.get("agent"):
         a = d["agent"]
         out.profile.description = a.get("description") or ""
@@ -193,6 +195,10 @@ def CreateExtension(req: svc.CreateExtensionRequest, x: Call) -> svc.CreateExten
              allow_unverified=req.allow_unverified)
     made = v1_ext.add_to_catalogue(b, x.request, w=x.w, p=x.p, c=x.c)
     ext = extension_pb(x.c, workspace_extension(x, made.id))
+    # the release it just added, as /v1's answer said: GitHub's entry is core's own service, not its repo's release
+    # (v1ext, thread 20439 [20880])
+    ext.version = made.version
+    put(ext, "source", source_pb(made.source))
     return svc.CreateExtensionResponse(extension=ext, linked=linked(x, ext))
 
 
@@ -249,6 +255,14 @@ def ApproveExtension(req: svc.ApproveExtensionRequest, x: Call) -> svc.ApproveEx
 
 # ---------------------------------------------------------------- MCP servers
 
+def server_nodes(s: extensions_pb2.McpServer) -> list[str] | None:
+    """A server's scope as /v1's `nodes`: None for every node (`all`, or no scope given), else its machines; none of
+    them is on no machine."""
+    if not s.HasField("scope") or s.scope.all:
+        return None
+    return [m.value for m in s.scope.machines]
+
+
 def mcp_in(name: str, s: extensions_pb2.McpServer, nodes: list[str] | None) -> McpExtensionIn:
     return body(McpExtensionIn, kind="mcp", url=s.url if s.HasField("url") else None,
                 command=s.command if s.HasField("command") else None, args=list(s.args) or None, oauth=s.oauth,
@@ -264,12 +278,12 @@ def CreateMcpServer(req: svc.CreateMcpServerRequest, x: Call) -> svc.CreateMcpSe
     if is_mcp_server(x, req.name):
         raise ApiError(409, "conflict", f"there's an MCP server {req.name} already: change it with UpdateMcpServer")
     s = req.mcp_server
-    made = put_server(x, req.name, mcp_in(req.name, s, nodes_of(s)))
+    made = put_server(x, req.name, mcp_in(req.name, s, server_nodes(s)))
     return svc.CreateMcpServerResponse(mcp_server=made, linked=linked(x, made))
 
 
 # what an update may change, by the .proto's name, and what goes with each transport
-SERVER_FIELDS = ("transport", "url", "command", "args", "oauth", "headers", "env", "nodes")
+SERVER_FIELDS = ("transport", "url", "command", "args", "oauth", "headers", "env", "scope")
 OWN = {extensions_pb2.McpServer.TRANSPORT_HTTP: ("url", "headers"),
        extensions_pb2.McpServer.TRANSPORT_STDIO: ("command", "args", "env")}
 
@@ -309,9 +323,12 @@ def UpdateMcpServer(req: svc.UpdateMcpServerRequest, x: Call) -> svc.UpdateMcpSe
             getattr(now, path).update(getattr(m, path))
         elif d.is_repeated:
             getattr(now, path).extend(getattr(m, path))
+        elif d.message_type is not None:   # its scope, whole: given, or cleared to every node
+            if m.HasField(path):
+                getattr(now, path).CopyFrom(getattr(m, path))
         elif not d.has_presence or m.HasField(path):
             setattr(now, path, getattr(m, path))
-    got = put_server(x, name, mcp_in(name, now, nodes_of(now)))
+    got = put_server(x, name, mcp_in(name, now, server_nodes(now)))
     return svc.UpdateMcpServerResponse(mcp_server=got, linked=linked(x, got))
 
 

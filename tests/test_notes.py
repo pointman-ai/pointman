@@ -246,10 +246,11 @@ def test_v1_recall_leads_with_notes(env):
         {"action": "add", "kind": "decision", "about": "vector store", "note": "Qdrant beside Postgres on core",
          "post_ids": [root]}])["added"][0]
     conn.close()
-    got = c.get("/v1/workspaces/ws_1/recall", headers=scene, params={"q": "qdrant postgres"}).json()
-    assert [(n["id"], n["kind"], n["about"], n["thread_title"], n["posts"]) for n in got["notes"]] == \
-        [(f"memo_{note}", "decision", "vector store", "Hosting", [f"post_{root}"])]
-    assert got["hits"][0]["post"] == f"post_{root}" and "note_words" in got["hits"][0]["lanes"]
+    got = c.post("/v1/workspaces/ws_1/memories:recall", headers=scene, json={"query": "qdrant postgres"}).json()
+    titles = {t["id"]["value"]: t["title"] for t in got["linked"]["threads"]}
+    assert [(n["id"]["value"], n["kind"], n["about"], titles[n["thread"]["value"]], n["posts"]) for n in got["notes"]] \
+        == [(f"memo_{note}", "KIND_DECISION", "vector store", "Hosting", [{"value": f"post_{root}"}])]
+    assert got["hits"][0]["post"]["id"] == {"value": f"post_{root}"} and "note_words" in got["hits"][0]["lanes"]
 
 
 # ---------------------------------------------------------------- the writer, with a fake Anthropic

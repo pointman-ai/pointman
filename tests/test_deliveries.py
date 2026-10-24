@@ -118,8 +118,10 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
         listed = {j["id"]: j for j in c.get("/api/requests", headers=james).json()}
         assert listed[second["id"]]["params"]["offer"] == {k: v for k, v in OFFER.items() if k != "key"}
         assert "key" not in listed[one]["result"]["offer"]
-        v1 = c.get(f"/v1/workspaces/ws_1/jobs/job_{second['id']}", headers=james).json()
-        assert "key" not in v1["params"]["offer"] and v1["params"]["sha256"] == SHA
+        r = c.get(f"/v1/workspaces/ws_1/jobs/job_{second['id']}", headers=james)
+        assert r.status_code == 200, r.text
+        fetch = r.json()["job"]["params"]["fileFetch"]                  # GetJob: the typed FileFetchParams
+        assert "key" not in fetch["offer"] and fetch["offer"]["iroh"] and fetch["sha256"] == SHA
         c.patch(f"/api/requests/{second['id']}", headers=mac,
                 json={"status": "running", "message": "4.1 of 12.0 GB, 112 MB/s", "progress": 34.2})
         now = follow()
@@ -159,7 +161,9 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert r.status_code == 404 and r.json()["held_on"] == held
     assert r.json()["detail"] == f"not on the board: delivered node to node, it's on mac-m4:{LANDED}, studio:{SENT}"
     assert c.get("/api/status", headers=james).json()["counts"]["stored_bytes"] == 0
-    assert c.get("/v1/workspaces/ws_1/status", headers=james).json()["counts"]["bytes_stored"] == 0
+    r = c.get("/v1/workspaces/ws_1/status", headers=james)
+    assert r.status_code == 200, r.text
+    assert int(r.json()["workspaceStatus"]["counts"].get("bytesStored", 0)) == 0       # (proto3 leaves a 0 out)
     text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
     assert not err and ("      held_on:\n        - machine: mac-m4\n          path: " + LANDED + "\n"
                         "        - machine: studio\n          path: " + SENT + "\n") in text, text

@@ -16,6 +16,14 @@ from tests.test_board import call, channel_id, mcp
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 
+BASE = "/v1/workspaces/ws_1"
+
+
+def run(c, who, text):
+    """RunCommand: the line's command (after its /) and the rest of it, as `pointman spawn` sends it."""
+    name, _, args = text.removeprefix("/").partition(" ")
+    return c.post(f"{BASE}/commands/{name}:run", json={"args": args}, headers=who)
+
 
 def test_parse():
     assert spawning.parse("/spawn thumbs codex studio") == ("spawn", "thumbs", "codex", "studio", None, None)
@@ -133,7 +141,7 @@ def test_gemini_is_refused_at_once_until_the_acp_host(world):
     for text in ("/spawn gem gemini", "/spawn gem gemini studio ~/work", "/spawn gem Gemini:pro\nLook around."):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": text}, headers=james)
         assert (r.status_code, r.json()["detail"]) == (400, GEMINI), text
-    r = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn gem gemini studio"}, headers=james)
+    r = run(c, james, "/spawn gem gemini studio")
     assert r.status_code == 400 and GEMINI in r.text, r.text
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
     assert err and GEMINI in text, text
@@ -410,25 +418,24 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     whoever may post /spawn (a person or an agent, never a node: thread 7431 [13773]), and the card is posted all
     the same (its own thread in #general, where the agent says hello)."""
     c, james = world["c"], world["james"]
-    run = "/v1/workspaces/ws_1/commands/run"
     scene = make_token(world["data"], "scene", "member", "agent")
-    assert c.post(run, json={"text": "/spawn x codex"}, headers=world["mac"]).status_code == 403
+    assert run(c, world["mac"], "/spawn x codex").status_code == 403
 
-    said = c.post(run, json={"text": "/spawn thumbs codex studio"}, headers=james).json()["reply"]
+    said = run(c, james, "/spawn thumbs codex studio").json()["reply"]
     assert said.replace("**", "").startswith("Spawning thumbs: Codex CLI on studio, working in `~/agents/thumbs`")
     general = channel_id(c, james, "general")
-    titles = [t["title"] for t in c.get(f"/v1/workspaces/ws_1/channels/ch_{general}/threads",
-                                        headers=james).json()["items"]]
+    titles = [t["title"] for t in c.get(f"{BASE}/threads", params={"channel": f"ch_{general}"},
+                                        headers=james).json()["threads"]]
     assert "New agent: thumbs" in titles
     world["node"].take("spawn")                        # this node sets it up
-    said = c.post(run, json={"text": "/despawn thumbs"}, headers=james).json()["reply"]
+    said = run(c, james, "/despawn thumbs").json()["reply"]
     assert said.replace("**", "").startswith("Despawned thumbs: no more sessions on studio")
     # no machine named: core picks one, as /spawn does; one it doesn't know is refused
-    assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn docs codex"}, headers=james).json()["reply"]
-    r = c.post(run, json={"text": "/spawn more codex nixos"}, headers=james)
+    assert "Codex CLI on studio" in run(c, james, "/spawn docs codex").json()["reply"]
+    r = run(c, james, "/spawn more codex nixos")
     assert r.status_code >= 400 and "no machine called 'nixos'" in r.text
     # an agent, as its own posted /spawn would
-    assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn helper codex"}, headers=scene).json()["reply"]
+    assert "Codex CLI on studio" in run(c, scene, "/spawn helper codex").json()["reply"]
 
 
 def test_spawn_offers_machines_online_first_and_not_ones_long_gone(world, monkeypatch):
@@ -636,29 +643,32 @@ def test_a_failed_call_doesnt_drop_an_agent_that_hasnt_posted(world):
 def test_v1_posts_carry_the_spawn_card(world):
     """MB-285 (James, thread 649 [4406]): /v1 posts of kind spawn carry the card, so the apps draw it
     (they drew the post's text once they moved to /v1), and it follows the agent: spawning, ready,
-    failed, despawned. Other posts have none."""
+    failed, despawned. Other posts have none. Typed: the post's spawn block, its author who asked."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    posts = lambda: {p["id"]: p for p in c.get(f"/v1/workspaces/ws_1/threads/thr_{tid}/posts?limit=50",
-                                                headers=james).json()["items"]}
+    posts = lambda: {p["id"]["value"]: p for p in c.get(f"{BASE}/posts", params={  # noqa: E731
+        "thread": f"thr_{tid}", "limit": 50}, headers=james).json()["posts"]}
+    card = lambda p: next((b["spawn"] for b in p["blocks"] if "spawn" in b), None)  # noqa: E731
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio ~/work/helper\nwrite the docs"},
                  headers=james).json()["id"]
-    card = posts()[f"post_{mid}"]
-    assert card["kind"] == "spawn"
-    assert card["spawn"] == {"handle": "helper", "type": "codex", "label": card["spawn"]["label"], "machine": "studio",
-                             "dir": "~/work/helper", "status": "spawning", "by": "james", "task": "write the docs",
-                             "note": None}
-    assert card["spawn"]["label"]
-    assert all(p["spawn"] is None for p in posts().values() if p["kind"] != "spawn")
+    post = posts()[f"post_{mid}"]
+    spawn = card(post)
+    helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
+    james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
+    assert spawn == {"agent": helper, "client": "codex", "label": spawn["label"], "machine": {"value": "studio"},
+                     "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
+    assert spawn["label"] and post["author"] == james_id
+    assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
     node.take("spawn")                                 # studio's node sets it up
-    assert posts()[f"post_{mid}"]["spawn"]["status"] == "ready"
+    assert card(posts()[f"post_{mid}"])["state"] == "STATE_READY"
     gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
-    despawned = posts()[f"post_{gone}"]["spawn"]
-    assert (despawned["handle"], despawned["status"], despawned["by"]) == ("helper", "despawned", "james")
+    despawned = posts()[f"post_{gone}"]
+    assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"]) == (
+        helper, "STATE_DESPAWNED", james_id)
     # a failed one says why
     bad = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
-    failed = posts()[f"post_{bad}"]["spawn"]
-    assert failed["status"] == "failed" and "runs Claude Code only" in failed["note"]
+    failed = card(posts()[f"post_{bad}"])
+    assert failed["state"] == "STATE_FAILED" and "runs Claude Code only" in failed["note"]
 
 
 def test_a_node_hears_which_agents_are_despawned(world, monkeypatch):

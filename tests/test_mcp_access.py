@@ -7,6 +7,8 @@ from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a
 from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
 
+WS = "/v1/workspaces/ws_1"
+
 
 def setup(env):
     """@scene on studio, which has these MCP servers, asked in a thread to publish the docs. With a node on the
@@ -25,14 +27,33 @@ def setup(env):
 
 
 def linear(c, james, **more):
-    """The workspace's linear server, for no agent yet."""
-    r = c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp", **more},
-              headers=james)
-    assert r.status_code == 200, r.text
+    """The workspace's linear server, for no agent yet (CreateMcpServer; `more`: McpServer's fields)."""
+    r = c.post("/v1/workspaces/ws_1/mcp-servers", headers=james, json={"name": "linear", "mcpServer": {
+        "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", **more}})
+    assert r.status_code == 201, r.text
 
 
 def linear_agents(c, james) -> list[str]:
-    return next(e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if e["id"] == "linear")["agents"]
+    """The handles of linear's agents (ListExtensions, each by its id in Linked)."""
+    got = c.get(f"{WS}/extensions", headers=james).json()
+    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    server = next(e for e in got["extensions"] if e["id"]["value"] == "linear")["mcpServer"]
+    return [handles[a["value"]] for a in server.get("agents", [])]
+
+
+def answer(c, james, post: int, choice: int) -> dict:
+    """James's answer to the decision in post `post` (AnswerDecision): its reply and the ask, answered."""
+    r = c.post(f"{WS}/decisions/post_{post}:answer", json={"choice": choice}, headers=james)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def agent(c, james, handle: str = "scene") -> dict:
+    return c.get(f"{WS}/agents/{handle}", headers=james).json()["agent"]
+
+
+def audited(c, james) -> list[dict]:
+    return c.get(f"{WS}/auditEvents", params={"limit": 200}, headers=james).json()["auditEvents"]
 
 
 def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
@@ -49,21 +70,21 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
         text, err = call(c, scene, "ask_mcp_server", server=server, why="x", thread=root)
         assert err and why in text, (server, text)
     # the person allows it: scene is on the server's agents, audited, and the answer @mentions it (which wakes it)
-    r = c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
-    assert r.status_code == 200 and r.json()["reply"]["text"].startswith("@scene Option 1")
+    reply = answer(c, james, ask["id"], 1)["reply"]
+    assert reply["blocks"][0]["text"]["markdown"].startswith("@scene Option 1"), reply
     assert linear_agents(c, james) == ["scene"]
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == []
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-    assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "linear" for a in audit)
+    assert "mcpServers" not in agent(c, james)
+    assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "linear" for a in audited(c, james))
     # its node is told to restart it with the server, and the answer's wake carries it
     assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine = 'studio'").fetchone()
     wake = world["node"].take("agent.wake")["params"]
-    assert f"[{r.json()['reply']['id'].replace('post_', '')}]" in wake["prompt"]
+    assert f"[{reply['id']['value'].replace('post_', '')}]" in wake["prompt"]
     assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake["mcp_servers"] == []
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
-    linear(c, james, nodes=["laptop"])
+    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"value": "laptop"}]}}}, headers=james)
+    assert r.status_code == 200, r.text
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "isn't on studio" in text
 
@@ -80,8 +101,8 @@ def test_an_agent_asks_for_a_claude_ai_connector_by_its_name(env):
     ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
     assert "your claude.ai connector **Google Drive**" in ask["body"] and "isn't connected" not in ask["body"]
     assert ask["meta"]["decision"]["options"] == ["Allow claude.ai Google Drive", "Not now"]
-    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["claude.ai Google Drive"]
+    answer(c, james, ask["id"], 1)
+    assert agent(c, james)["mcpServers"] == ["claude.ai Google Drive"]
     # one not connected yet: asked for all the same, and the card says where to connect it
     text, err = call(c, scene, "ask_mcp_server", server="claude.ai Notion", why="the specs", thread=root)
     assert not err, text
@@ -98,7 +119,7 @@ def test_not_now_or_an_agent_answering_grants_nothing(env):
     agents = lambda: linear_agents(c, app_token(env["data"], "james", "x"))  # noqa: E731
     call(c, scene, "ask_mcp_server", server="linear", why="to file the bugs", thread=root)
     ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
-    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 2}, headers=james)
+    answer(c, james, ask["id"], 2)
     assert agents() == []
     # asking again, and the agent "settling" its own request as allowed changes nothing either
     call(c, scene, "ask_mcp_server", server="linear", why="to file the bugs, please", thread=root)
@@ -133,17 +154,17 @@ def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(wor
     for rule, why in (("Bash", "every command"), ("Bash(pointman token create x:*)", "Pointman")):
         text, err = call(c, scene, "create_permission", rule=rule, why="x", thread=root)
         assert err and why in text, rule
-    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["permissions"] == ["Bash(gh pr merge:*)"]
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-    assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)" for a in audit)
+    answer(c, james, ask["id"], 1)
+    assert agent(c, james)["permissions"] == ["Bash(gh pr merge:*)"]
+    assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)"
+               for a in audited(c, james))
     assert world["node"].take("agent.wake")["params"]["permissions"] == ["Bash(gh pr merge:*)"]     # the answer's wake
     text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="again", thread=root)
     assert err and "already" in text
     # an owner can take it back (or set the list) in the agent's settings
-    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": []}, headers=james)
-    assert r.status_code == 200 and r.json()["permissions"] == []
-    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": ["Bash(*)"]},
+    r = c.patch(f"{WS}/agents/scene", json={"updateMask": "permissions", "changes": {}}, headers=james)
+    assert r.status_code == 200 and "permissions" not in r.json()["agent"], r.text
+    assert c.patch(f"{WS}/agents/scene", json={"updateMask": "permissions", "changes": {"permissions": ["Bash(*)"]}},
                    headers=james).status_code in (400, 422)
 
 
@@ -164,7 +185,7 @@ def test_a_run_that_asked_starts_again_with_what_its_person_allowed(world):
     assert "starts again" in told and "end your turn" in told, told
     ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
     assert "starts again with it" in ask["body"] and "next one" not in ask["body"]
-    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    answer(c, james, ask["id"], 1)
     # its node ends the run that asked; the answer goes into no run meanwhile
     stop = node.take("agent.stop")
     assert stop["params"] == {"handle": "scene"} and stop["machine"] == "studio"
@@ -203,7 +224,7 @@ def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(wo
     text, err = call(c, scene, "create_permission", rule="Bash(ffmpeg:*)", why="grab frames", thread=root)
     assert not err, text
     ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
-    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    answer(c, james, ask["id"], 1)
     assert node.take("agent.stop")["params"] == {"handle": "scene"}
     # a report from before the node got there doesn't undo it, and the answer waits
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [

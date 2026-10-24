@@ -204,7 +204,7 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     from tests.test_approvals import approved_read
 
     a = approved_read(core)
-    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id']['value'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
 

@@ -27,8 +27,6 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     assert m["createdAt"].endswith("Z") and m["updatedAt"].endswith("Z")
     assert [(t["id"]["value"], t["title"]) for t in r.json()["linked"]["threads"]] == [(thread, "Memory")]
     assert [p_["id"]["value"] for p_ in r.json()["linked"]["posts"]] == [post]          # what it links, summarized
-    # the same memory through today's /v1
-    assert c.get("/v1/workspaces/ws_1/memories", headers=scene).json()["items"][0]["id"] == m["id"]["value"]
 
     second = c.post(f"{NEXT}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     assert second["kind"] == "KIND_NOTE"   # a note unless you say

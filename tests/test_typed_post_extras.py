@@ -1,14 +1,12 @@
 """What a post takes beyond words, as CreatePost and CreateThread take it (TYPES-7, docs/dev/types.md): a decision (an
 Ask block with a choice), the people a post needs, and when its agent will report and whom it's waiting on. Each is
 kept by the functions core's posts always kept it with (decisions.check and attach, thread_status.promise), in the
-stored shape written out here, and refused as they refuse it, through the routes core builds under /next."""
+stored shape written out here, and refused as they refuse it, through the typed routes at /v1."""
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import NEXT, general, new_thread, ok
 from tests.test_typed_inbox import member
-
-V1 = "/v1/workspaces/ws_1"
 
 
 def words(markdown: str) -> dict:
@@ -58,7 +56,8 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
                                              "asker": "scene", "status": "open"}
     assert ("KIND_DECISION", pid) in [(i["kind"], i["post"]["id"]["value"])
                                       for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
-    assert ok(c.get(f"{V1}/posts/{pid}", headers=james))["post"]["decision"]["options"] == ["SDXL", "FLUX"]
+    assert ok(c.get(f"{NEXT}/posts/{pid}", headers=james))["post"]["blocks"][1]["ask"]["choice"]["options"] == [
+        "SDXL", "FLUX"]
 
     # changed, it stays as asked: sent back as read, it's kept; changed or gone, refused (it's drawn from its record,
     # as typesmovein's drawn blocks are: it changes through DecisionService)
@@ -121,9 +120,9 @@ def test_needs_expect_and_waiting_on(env):  # noqa: F811
     # in James's Needs you as a request; the thread's status says whom it waits on
     assert ("KIND_REQUEST", pid) in [(i["kind"], i["post"]["id"]["value"])
                                      for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
-    [line] = c.get(f"{V1}/threads/{thr}", headers=james).json()["status"]
-    assert (line["member"]["handle"], line["state"], [w["handle"] for w in line["waiting_on"]]) == \
-        ("scene", "waiting", ["editor"])
+    [line] = ok(c.get(f"{NEXT}/threads/{thr}", headers=james))["status"]
+    assert (line["member"], line["state"], line["waitingOn"]) == (
+        {"value": member(env, "scene")}, "STATE_WAITING", [{"value": member(env, "editor")}])
     # people by id too, and an hour and a half in the words core keeps
     by_id = create(c, scene, thr, words("And sign the build."), needs=[{"id": {"value": member(env, "james")}}],
                    expect="5400s", waiting_on=[{"id": {"value": member(env, "editor")}}])

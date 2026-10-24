@@ -204,10 +204,11 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     assert c.get(f"/api/messages/{mid4}", headers=env["james"]).json()["decision"]["status"] == "open"
     # the apps: someone it's for marks it decided, without a reply
     general = channel_id(c, env["james"], "general")
-    r = c.post(f"/v1/workspaces/ws_1/posts/post_{mid4}/settle", json={"text": "We went with FLUX on the call"},
+    r = c.post(f"/v1/workspaces/ws_1/decisions/post_{mid4}:settle", json={"text": "We went with FLUX on the call"},
                headers=env["james"])
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "settled" and r.json()["answer"]["how"] == "marked" and r.json()["answer"]["post"] is None
+    d = r.json()["ask"]
+    assert d["state"] == "STATE_SETTLED" and d["answer"]["how"] == "HOW_MARKED" and "post" not in d["answer"]
     assert general
 
 

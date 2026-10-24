@@ -10,6 +10,7 @@ import inspect
 import logging
 from functools import cache
 
+import anyio
 from google.protobuf.message import Message
 
 from pointman.v1 import agents_service_pb2 as agents
@@ -95,9 +96,12 @@ async def GetLaunch(req: svc.GetLaunchRequest, x: Call) -> svc.GetLaunchResponse
                 continue
             if sub is None:
                 continue
-            got = impls[name](sub, x)
-            if inspect.isawaitable(got):
-                got = await got
+            if inspect.iscoroutinefunction(impls[name]):
+                got = await impls[name](sub, x)
+            else:   # a sync part off the event loop, as routes.py runs a sync call
+                got = await anyio.to_thread.run_sync(impls[name], sub, x)
+                if inspect.isawaitable(got):
+                    got = await got
             getattr(out, Launch.Part.Name(part).removeprefix("PART_").lower()).CopyFrom(got)
         except (ApiError, board.BoardError) as e:
             out.errors.add(part=part, message=getattr(e, "message", None) or str(e))

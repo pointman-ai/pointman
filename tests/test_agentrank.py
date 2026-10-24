@@ -124,9 +124,11 @@ def test_every_answer_carries_the_score(env):
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "warmer"}, headers=editor)
     got = c.get("/api/mention-candidates", params={"thread_id": t["id"]}, headers=james).json()["members"]
     assert got[0]["handle"] == "editor" and got[0]["score"] > got[1]["score"]
-    rows = c.get("/v1/workspaces/ws_1/available", params={"thread": encode("thread", t["id"])}, headers=james).json()
-    assert rows[0]["member"]["handle"] == "editor" and all(isinstance(r["score"], float) for r in rows)
-    assert [r["score"] for r in rows] == sorted((r["score"] for r in rows), reverse=True)
+    got = c.get("/v1/workspaces/ws_1/available", params={"thread": encode("thread", t["id"])}, headers=james).json()
+    rows, handles = got["available"], {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+    scores = [r.get("score", 0.0) for r in rows]                     # a JSON number; proto3 leaves a 0 out
+    assert handles[rows[0]["member"]["value"]] == "editor" and scores[0] > 0
+    assert all(isinstance(s, (int, float)) for s in scores) and scores == sorted(scores, reverse=True)
     text, err = call(c, scene, "list_available", thread=t["id"])
     first = text.split("\n\n")[0]
     assert not err and line(first, "member").startswith("@editor (") and line(first, "status") == "live"

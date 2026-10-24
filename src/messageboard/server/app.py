@@ -531,10 +531,12 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
-# what a projects token (admin.PROJECTS) may do: who it is, the items list, and the workspace and project
-# files, read and applied (`pointman projects export|apply`); nothing else
-PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:items|projects\.toml|projects/[^/]+/toml)")
-PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:projects\.toml|projects/[^/]+/toml)")
+# what a projects token (admin.PROJECTS) may do, through the typed calls (TYPES-12): who it is (GetMe), the items
+# lists (ListProjects, ListTasks, ListEpics, ListInitiatives), and the workspace and project files, read and applied
+# (Get/UpdateWorkspaceFile, Get/UpdateProjectFile: `pointman projects export|apply`); nothing else
+PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:projects|tasks|epics|initiatives|workspaceFile|"
+                             r"projects/[^/]+/file)")
+PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:workspaceFile|projects/[^/]+/file)")
 
 
 class ReadOnlyTokens:
@@ -565,7 +567,7 @@ class ReadOnlyTokens:
                     return
                 path, method = scope.get("path") or "", scope["method"]
                 if not ((method in ("GET", "HEAD") and PROJECTS_ROUTES.fullmatch(path))
-                        or (method == "PUT" and PROJECTS_WRITES.fullmatch(path))):
+                        or (method == "PATCH" and PROJECTS_WRITES.fullmatch(path))):
                     return await self._refuse(send, "a projects token: only the workspace and project files "
                                                     "(and who it is, and the items list)")
         return await self.app(scope, receive, send)

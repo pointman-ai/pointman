@@ -520,9 +520,8 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
   sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
   rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
-  (`blockrows.unfiled`). A words edit from outside the blocks (`board.edit`: /v1's and /api's edits, until the REST
-  cutover) becomes the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes
-  through them.
+  (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes
+  the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes through them.
 - **A chart redrawn alone isn't an edit** through BlockService either: a change to chart blocks and nothing else moves
   the post's updated time (open apps reload it) without an edited mark or notice. A chart that doesn't check is a 422
   saying where, as post_blocks says it (`blocks[1].spec.encoding.x: CHART_…: …`).
@@ -676,7 +675,7 @@ Every program moves to the .proto's JSON in one release (thread 20439). What cha
 
 | Where | From the switch | Stays as it is |
 |---|---|---|
-| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
+| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node and /v1/admin, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
 | The stream | stream.proto's frames only, protocol 2; a hello in today's shape gets one old-shape error, then 4400 | |
 | Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
 | Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |

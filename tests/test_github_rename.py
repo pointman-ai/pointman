@@ -14,11 +14,14 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     c, james = env["client"], env["james"]
     general = channel_id(c, james, "general")
     base = "/v1/workspaces/ws_1"
-    project = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    project = c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
+                     headers=james)                                                                 # CreateProject
     assert project.status_code == 201, project.text
-    iid = int(project.json()["id"][5:])
-    root = int(c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", json={"title": "PR 7", "text": "watching"},
-                      headers=james).json()["id"][4:])
+    iid = int(project.json()["project"]["id"]["value"].removeprefix("project_"))
+    thread = c.post(f"{base}/threads", headers=james, json={                                         # CreateThread
+        "channel": {"value": f"ch_{general}"}, "title": "PR 7", "blocks": [{"text": {"markdown": "watching"}}]})
+    assert thread.status_code == 201, thread.text
+    root = int(thread.json()["thread"]["id"]["value"].removeprefix("thr_"))
     conn = db.connect(env["data"] / "board.db")
     try:
         t = time.time()
@@ -44,11 +47,14 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     finally:
         conn.close()
 
+    rename = f"{base}/github/repos:rename"                                                           # RenameGithubRepo
     scene = make_token(env["data"], "olive", "member", "human")
-    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=scene).status_code == 403
-    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": "not a repo"}, headers=james).status_code == 400
-    moved = c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json()
-    assert moved == {"github_follows.repo": 1, "github_watches.repo": 1, "github_issue_links.repo": 1,
+    assert c.post(rename, json={"fromRepo": OLD, "toRepo": NEW}, headers=scene).status_code == 403
+    r = c.post(rename, json={"fromRepo": OLD, "toRepo": "not a repo"}, headers=james)
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "to_repo", r.text
+    r = c.post(rename, json={"fromRepo": OLD, "toRepo": NEW}, headers=james)
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] == {"github_follows.repo": 1, "github_watches.repo": 1, "github_issue_links.repo": 1,
                      "github_deploys.repo": 1, "github_issue_links.url": 1, "item_links.url": 2, "github_ci.key": 1,
                      "items.extra": 1}
     conn = db.connect(env["data"] / "board.db")
@@ -61,7 +67,7 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
         assert f'"{NEW}"' in conn.execute("SELECT extra FROM items WHERE ref = 'MB'").fetchone()[0]
     finally:
         conn.close()
-    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json() == {}   # once is enough
+    assert c.post(rename, json={"fromRepo": OLD, "toRepo": NEW}, headers=james).json() == {}   # once is enough
     # rows core wrote under the new name since the move win, and the old ones give way (its deploy record on start)
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -70,7 +76,7 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
         conn.execute("INSERT INTO github_ci (key, conclusion, at) VALUES (?, 'failure', 1)", (f"{OLD}:42:main",))
     finally:
         conn.close()
-    r = c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james)
+    r = c.post(rename, json={"fromRepo": OLD, "toRepo": NEW}, headers=james)
     assert r.status_code == 200, r.text
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -80,5 +86,5 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
         assert conn.execute("SELECT conclusion FROM github_ci").fetchall() == [("success",)]
     finally:
         conn.close()
-    audit = c.get(f"{base}/audit", headers=james).json()["items"]
+    audit = c.get(f"{base}/auditEvents", headers=james).json()["auditEvents"]                       # ListAuditEvents
     assert any(a["action"] == "github.repo_renamed" and a["target"] == NEW for a in audit)

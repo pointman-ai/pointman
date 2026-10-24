@@ -2,17 +2,17 @@
 /next until the switch, take and answer protobuf's standard JSON, are checked by protovalidate on the way in, and let
 only the method's callers through (deleting a post is a person's)."""
 
-from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
 
 
 def thread(c, who) -> str:
-    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()}
-    r = c.post(f"/v1/workspaces/ws_1/channels/{chans['general']['id']}/threads", json={"title": "Types", "text": "Step 1"},
-               headers=who)
+    chans = {ch.get("name"): ch for ch in c.get(f"{NEXT}/channels", headers=who).json()["channels"]}
+    r = c.post(f"{NEXT}/threads", json={"channel": chans["general"]["id"], "title": "Types",
+                                        "blocks": [{"text": {"markdown": "Step 1"}}]}, headers=who)
     assert r.status_code == 201, r.text
-    return r.json()["id"]
+    return r.json()["thread"]["id"]["value"]
 
 
 def create(c, who, thr, *words, **more):
@@ -31,8 +31,8 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     # each block as it was sent, with core's own id (TYPES-13: kept as rows)
     assert [b["text"] for b in post["blocks"]] == [{"markdown": "Release 50 is live."}, {"markdown": "Both nodes too."}]
     assert len({b["id"]["value"] for b in post["blocks"]}) == 2
-    # the same post through today's /v1: one post, the blocks' words as its text
-    assert c.get(f"/v1/workspaces/ws_1/posts/{post['id']['value']}", headers=james).json()["post"]["text"] == \
+    # the same post through /api: one post, the blocks' words as its text
+    assert c.get(f"/api/messages/{post['id']['value'].split('_')[1]}", headers=james).json()["body"] == \
         "Release 50 is live.\n\nBoth nodes too."
     got = c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james)
     assert got.status_code == 200 and got.json()["post"] == post
@@ -120,15 +120,16 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert todos["day"] == {"type": "string", "format": "date"}
 
 
-def test_a_post_made_through_v1_reads_whole(env):  # noqa: F811
-    """A post made through /v1 with blocks (a table) reads through /next with its words and its table, each a row:
-    nothing is left out or waits for a move-in (TYPES-12)."""
+def test_a_post_made_through_api_reads_whole(env):  # noqa: F811
+    """A post made through /api with blocks (a table, today's shape) reads through the typed GetPost with its words and
+    its table, each a row: nothing is left out or waits for a move-in (TYPES-12)."""
     c, james = env["client"], env["james"]
     thr = thread(c, james)
-    r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", headers=james, json={
-        "text": "Counts", "blocks": [{"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}]})
-    assert r.status_code == 201, r.text
-    got = c.get(f"{NEXT}/posts/{r.json()['id']}", headers=james).json()["post"]
+    r = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", headers=james, json={
+        "body": "Counts", "thread_id": int(thr.split("_")[1]),
+        "blocks": [{"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}]})
+    assert r.status_code == 200, r.text
+    got = c.get(f"{NEXT}/posts/post_{r.json()['id']}", headers=james).json()["post"]
     assert got["blocks"][0]["text"] == {"markdown": "Counts"}
     assert got["blocks"][1]["name"] == "t" and got["blocks"][1]["chart"]["data"]["rowIds"] == ["r"]
     assert len(got["blocks"]) == 2

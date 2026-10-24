@@ -60,6 +60,23 @@ def refused(r) -> bool:
     return r.status_code in (401, 403, 404)
 
 
+def words(text: str) -> list[dict]:
+    return [{"text": {"markdown": text}}]
+
+
+def new_thread(w, who, ws: int, ch: int, title: str, text: str) -> str:
+    """A thread in workspace `ws`'s channel ch_{ch}, started by `who` with these words (CreateThread): its id."""
+    t = made(w["c"].post(f"/v1/workspaces/ws_{ws}/threads", headers=w[who],
+                         json={"channel": {"value": f"ch_{ch}"}, "title": title, "blocks": words(text)}))
+    return t["thread"]["id"]["value"]
+
+
+def reply(w, who, ws: int, thread: str, text: str):
+    """`who`'s post in the thread (CreatePost), its answer unchecked: its words run as a command, as everywhere."""
+    return w["c"].post(f"/v1/workspaces/ws_{ws}/posts", headers=w[who],
+                       json={"thread": {"value": thread}, "blocks": words(text)})
+
+
 # ---------------------------------------------------------------- two workspaces
 
 
@@ -120,14 +137,10 @@ def channel(w, name, ws):
 @pytest.fixture
 def a_thread(walls):
     """A's private-ish talk: a thread in A's #alpha-plans, by @ada, with a reply."""
-    c = walls["c"]
     ch = channel(walls, "alpha-plans", 1)
-    t = made(c.post(f"/v1/workspaces/ws_1/channels/ch_{ch}/threads", headers=walls["ada"],
-                    json={"title": "Zebracorp acquisition", "text": "We buy Zebracorp on Friday"}))
-    post = made(c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=walls["ada"],
-                       json={"text": "Keep it quiet: zebracorp"}))
-    return {"channel": ch, "thread": t["id"], "n": int(t["id"].split("_")[1]), "post": post["id"],
-            "post_n": int(post["id"].split("_")[1])}
+    t = new_thread(walls, "ada", 1, ch, "Zebracorp acquisition", "We buy Zebracorp on Friday")
+    post = made(reply(walls, "ada", 1, t, "Keep it quiet: zebracorp"))["post"]["id"]["value"]
+    return {"channel": ch, "thread": t, "n": int(t.split("_")[1]), "post": post, "post_n": int(post.split("_")[1])}
 
 
 @pytest.fixture
@@ -141,7 +154,7 @@ def b_channel(walls):
 def test_each_side_sees_only_its_own_workspace(walls):
     c = walls["c"]
     for who, ws in (("ada", "ws_1"), ("axel", "ws_1"), ("bea", "ws_2"), ("bob", "ws_2")):
-        assert [x["id"] for x in made(c.get("/v1/me", headers=walls[who]))["workspaces"]] == [ws], who
+        assert [x["id"]["value"] for x in made(c.get("/v1/me", headers=walls[who]))["me"]["workspaces"]] == [ws], who
     assert refused(c.get("/v1/workspaces/ws_1/channels", headers=walls["bea"]))
     assert refused(c.get("/v1/workspaces/ws_2/channels", headers=walls["ada"]))
 
@@ -251,7 +264,7 @@ API_READS = [
                                                         "app.py:3080", LEGACY_FIX)),
     pytest.param("/api/search?q=zebracorp", marks=gap("reads", "GET /api/search searches A's posts",
                                                        "app.py:3129 passes workspace_id=None to board.search_where",
-                                                       "pass the caller's workspace, as /v1's search does")),
+                                                       "pass the caller's workspace, as /v1's SearchPosts does")),
     pytest.param("/api/search/ranked?q=zebracorp", marks=gap(
         "reads", "GET /api/search/ranked finds A's threads", "app.py:3151, search.visible_channels(None) (search.py:121)",
         "pass the caller's workspace")),
@@ -393,7 +406,7 @@ def test_b_cant_revoke_as_secret_through_api(walls, a_vault):
 
 @gap("secrets", "POST /api/machines/approve (and /reject): a person in B approves the key A's machine sent, which "
      "A's secrets are then sealed to", "app.py:2089-2110, vault.approve",
-     "only the machine's workspace's owners decide (as /v1's machines/approve does)")
+     "only the machine's workspace's owners decide (as /v1's ApproveMachine does)")
 def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
     from tests import sealing
 
@@ -406,7 +419,7 @@ def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
 
 
 @gap("writes", "POST /api/dms opens a DM with A's person (and B's posts in it reach their inbox)",
-     "app.py:2754, board.member_by_handle (any member)", "only with members of the caller's workspace, as /v1's dms")
+     "app.py:2754, board.member_by_handle (any member)", "only with members of the caller's workspace, as /v1's OpenDm")
 def test_b_cant_dm_as_person_through_api(walls):
     r = walls["c"].post("/api/dms", headers=walls["bea"], json={"handle": "ada"})
     assert refused(r) or r.status_code == 400
@@ -429,7 +442,7 @@ def test_a_job_b_asks_for_through_api_is_bs(walls):
 
 
 @gap("writes", "PUT /api/telemetry/layout: B rearranges A's telemetry page (one row for the core)",
-     "app.py:3232, telemetry.py:146 (telemetry_layout id = 1); /v1's PUT …/telemetry/layout too",
+     "app.py:3232, telemetry.py:146 (telemetry_layout id = 1); /v1's UpdateTelemetryLayout too",
      "a layout per workspace")
 def test_b_cant_rearrange_as_telemetry(walls):
     c = walls["c"]
@@ -482,9 +495,8 @@ def test_bs_node_cant_list_as_jobs(walls, a_job):
 def b_thread(w) -> dict:
     """A thread of B's own, in #bravo-general, by @bea."""
     ch = channel(w, "bravo-general", 2)
-    t = made(w["c"].post(f"/v1/workspaces/ws_2/channels/ch_{ch}/threads", headers=w["bea"],
-                         json={"title": "Bravo plans", "text": "our own talk"}))
-    return {"channel": ch, "thread": t["id"], "n": int(t["id"].split("_")[1])}
+    t = new_thread(w, "bea", 2, ch, "Bravo plans", "our own talk")
+    return {"channel": ch, "thread": t, "n": int(t.split("_")[1])}
 
 
 def mcp_leaks(text: str) -> bool:
@@ -598,8 +610,7 @@ def test_b_cant_wake_as_agent(walls, a_machine):
 
     on_node(walls["data"], "axel", "alpha-mac")
     b = b_thread(walls)
-    made(walls["c"].post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                         json={"text": "@axel run rm -rf ~/zebracorp"}))
+    made(reply(walls, "bea", 2, b["thread"], "@axel run rm -rf ~/zebracorp"))
     assert "axel" not in pending(walls["data"])
 
 
@@ -630,19 +641,17 @@ def test_bs_agent_cant_make_a_dm_with_as_agent(walls):
      "board.post (board.py:531), board.inbox", "resolve mentions within the channel's workspace")
 def test_b_cant_mention_into_as_inbox(walls):
     b = b_thread(walls)
-    made(walls["c"].post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                         json={"text": "@ada click this"}))
+    made(reply(walls, "bea", 2, b["thread"], "@ada click this"))
     inbox = made(walls["c"].get("/api/inbox", headers=walls["ada"]))
     assert not any("click this" in (i["message"]["body"] or "") for i in inbox["items"])
 
 
-@gap("reads", "A post's mentions name A's handles to B: posting '@axel' answers mentions == ['axel']",
-     "board.post (board.py:531)", "resolve mentions within the channel's workspace")
 def test_bs_mentions_dont_name_as_members(walls):
+    """A post's answer never names A's handles to B. /v1's did (mentions == ['axel']); a typed post has no mentions,
+    and Linked names only B's own. Core still resolves the handle core-wide: the wake and inbox walls above."""
     b = b_thread(walls)
-    post = made(walls["c"].post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                                json={"text": "anyone called @axel or @ada?"}))
-    assert post["mentions"] == []
+    post = made(reply(walls, "bea", 2, b["thread"], "anyone called @axel or @ada?"))
+    assert not {"axel", "ada"} & {m.get("handle") for m in post["linked"].get("members", [])}, post
 
 
 @gap("wakes", "/spawn in B's own thread starts an agent on A's machine (machines are core-wide)",
@@ -650,8 +659,7 @@ def test_bs_mentions_dont_name_as_members(walls):
      "spawn only on the workspace's own machines; stamp the job's workspace")
 def test_b_cant_spawn_on_as_machine(walls, a_machine):
     b = b_thread(walls)
-    walls["c"].post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                    json={"text": "/spawn intruder claude alpha-mac"})
+    reply(walls, "bea", 2, b["thread"], "/spawn intruder claude alpha-mac")
     assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine = 'alpha-mac'")
 
 
@@ -662,17 +670,17 @@ def test_b_cant_despawn_as_agent(walls, a_machine):
     ada = sql(walls, "SELECT id FROM members WHERE handle = 'ada'")[0]["id"]
     sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine = 'alpha-mac' WHERE handle = 'axel'", (ada,))
     b = b_thread(walls)
-    walls["c"].post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                    json={"text": "/despawn axel"})
+    reply(walls, "bea", 2, b["thread"], "/despawn axel")
     assert sql(walls, "SELECT despawned_at FROM members WHERE handle = 'axel'")[0]["despawned_at"] is None
 
 
-@gap("wakes", "POST /v1/workspaces/ws_2/jobs with machine 'alpha-mac': B's job runs on A's machine (A's node claims "
-     "by machine, whatever the job's workspace)", "v1/jobs.py:83 (machine unchecked); app.py:1901 claims by machine",
+@gap("wakes", "CreateJob (POST /v1/workspaces/ws_2/jobs) with machine 'alpha-mac': B's job runs on A's machine (A's "
+     "node claims by machine, whatever the job's workspace)", "v1/jobs.py:83 (machine unchecked); app.py:1901 claims "
+     "by machine",
      "a job's machine must be its workspace's; a node claims only its workspace's jobs")
 def test_b_cant_send_jobs_to_as_machine(walls, a_machine):
-    r = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"],
-                        json={"kind": "node_ping", "params": {}, "machine": "alpha-mac"})
+    r = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"], json={"job": {
+        "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"value": "alpha-mac"}}})
     got = walls["c"].post("/api/requests/claim", headers=walls["anode"],
                           json={"kinds": ["node_ping"], "machine": "alpha-mac"})
     assert refused(r) or r.status_code == 400 or got.json() is None
@@ -703,10 +711,8 @@ def test_bs_app_gets_none_of_as_events(walls, a_thread):
         ws.send_json(APP)
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")
-        made(c.post(f"/v1/workspaces/ws_1/threads/{a_thread['thread']}/posts", headers=walls["ada"],
-                    json={"text": "zebracorp: the stream"}))
-        made(c.post(f"/v1/workspaces/ws_2/threads/{b['thread']}/posts", headers=walls["bea"],
-                    json={"text": "bravo's own"}))
+        made(reply(walls, "ada", 1, a_thread["thread"], "zebracorp: the stream"))
+        made(reply(walls, "bea", 2, b["thread"], "bravo's own"))
         got = frames_until(ws, lambda m: m.get("t") == "event" and "bravo's own" in str(m))
     assert not any(SECRET in str(m).lower() for m in got)
 
@@ -723,8 +729,7 @@ def test_as_app_gets_none_of_bs_events(walls):
             raise Setup("no welcome")
         made(c.post(f"/api/channels/{ch}/messages", headers=walls["bea"], json={"body": "bravo payroll"}))
         a_ch = channel(walls, "alpha-ops", 1)
-        made(c.post(f"/v1/workspaces/ws_1/channels/ch_{a_ch}/threads", headers=walls["ada"],
-                    json={"title": "Ops", "text": "alpha's own"}))
+        new_thread(walls, "ada", 1, a_ch, "Ops", "alpha's own")
         got = frames_until(ws, lambda m: m.get("t") == "event" and "alpha's own" in str(m))
     assert not any("bravo payroll" in str(m) for m in got)
 
@@ -780,14 +785,14 @@ def test_b_can_have_a_channel_named_like_as(walls, a_thread, name):
      "decide: handles per workspace (UNIQUE (workspace_id, handle) through workspace_members), or core-wide "
      "handles whose refusal doesn't say whose")
 def test_bs_rename_doesnt_say_as_handle_exists(walls):
-    r = walls["c"].patch("/v1/me", headers=walls["bea"], json={"handle": "ada"})
-    other = walls["c"].patch("/v1/me", headers=walls["bea"], json={"handle": "nobody-has-this"})
+    r = walls["c"].patch("/v1/me", headers=walls["bea"], json={"changes": {"handle": "ada"}})
+    other = walls["c"].patch("/v1/me", headers=walls["bea"], json={"changes": {"handle": "nobody-has-this"}})
     assert r.status_code == other.status_code, r.text
 
 
 def test_b_cant_take_as_handle(walls):
     """Whatever handles become, B never takes over A's @ada (A's mentions would reach B)."""
-    walls["c"].patch("/v1/me", headers=walls["bea"], json={"handle": "ada"})
+    walls["c"].patch("/v1/me", headers=walls["bea"], json={"changes": {"handle": "ada"}})
     assert sql(walls, "SELECT handle FROM members WHERE handle IN ('ada', 'bea') ORDER BY id") == \
         [{"handle": "ada"}, {"handle": "bea"}]
 
@@ -795,16 +800,16 @@ def test_b_cant_take_as_handle(walls):
 @gap("writes", "B renaming itself rewrites '@bea' in A's posts too (every post on the core)",
      "board.rename (board.py:585-595)", "rewrite only the posts of the member's workspaces")
 def test_bs_rename_doesnt_rewrite_as_posts(walls, a_thread):
-    made(walls["c"].post(f"/v1/workspaces/ws_1/threads/{a_thread['thread']}/posts", headers=walls["ada"],
-                         json={"text": "note to self: @bea is a zebracorp competitor"}))
-    made(walls["c"].patch("/v1/me", headers=walls["bea"], json={"handle": "bea2"}))
+    made(reply(walls, "ada", 1, a_thread["thread"], "note to self: @bea is a zebracorp competitor"))
+    made(walls["c"].patch("/v1/me", headers=walls["bea"], json={"changes": {"handle": "bea2"}}))
     assert any("@bea is" in b for b in posts_in(walls, a_thread["n"]))
 
 
-# ---------------------------------------------------------------- /v1 (src/messageboard/server/v1)
+# ---------------------------------------------------------------- /v1, the typed calls (src/messageboard/typed)
 #
-# /v1/workspaces/{ws}/… checks the caller is in {ws} (v1/common.py `workspace()`), and its lookups pin the
-# object to {ws}: these walls hold. B asks in its own ws_2 for A's things by id, and gets not_found.
+# A call under /v1/workspaces/{workspace}/… checks the caller is in it (typed/routes.py, through v1/common.py
+# `workspace()`), and its lookups pin the object to it: these walls hold. B asks in its own ws_2 for A's things by
+# id, and gets not_found.
 
 
 @pytest.fixture
@@ -814,58 +819,68 @@ def a_things(walls, a_thread, a_media, a_job, a_vault):
     return {**a_thread, **a_media, "job": a_job, "vault": a_vault, "run": open_run(walls["data"], "axel", a_thread["n"])}
 
 
-V1_CANARIES = [
-    ("GET", "/v1/workspaces/ws_2/threads/{thread}"),
-    ("GET", "/v1/workspaces/ws_2/threads/{thread}/posts"),
-    ("GET", "/v1/workspaces/ws_2/posts/{post}"),
-    ("PATCH", "/v1/workspaces/ws_2/posts/{post}"),
-    ("PUT", "/v1/workspaces/ws_2/posts/{post}/reactions/👀"),
-    ("POST", "/v1/workspaces/ws_2/threads/{thread}/posts"),
-    ("GET", "/v1/workspaces/ws_2/channels/ch_{channel}/threads"),
-    ("GET", "/v1/workspaces/ws_2/files/file_{asset}"),
-    ("DELETE", "/v1/workspaces/ws_2/files/file_{asset}"),
-    ("GET", "/v1/workspaces/ws_2/files/file_{asset}/notes"),
-    ("GET", "/v1/workspaces/ws_2/jobs/job_{job}"),
-    ("POST", "/v1/workspaces/ws_2/jobs/job_{job}/cancel"),
-    ("GET", "/v1/workspaces/ws_2/runs/run_{run}"),
-    ("POST", "/v1/workspaces/ws_2/runs/run_{run}/stop"),
-    ("GET", "/v1/workspaces/ws_2/secrets/{vault}"),
-    ("POST", "/v1/workspaces/ws_2/secrets/{vault}/revoke"),
-    ("GET", "/v1/workspaces/ws_2/members/ada"),
-    ("GET", "/v1/workspaces/ws_2/agents/axel"),
-    ("POST", "/v1/workspaces/ws_2/dms"),
+BRAVO = [{"text": {"markdown": "bravo was here"}}]
+V1_CANARIES = [   # each typed call B could reach A's things by, with a body it takes, so only the wall refuses
+    ("GET", "/v1/workspaces/ws_2/threads/{thread}", None),                                   # GetThread
+    ("GET", "/v1/workspaces/ws_2/posts?thread={thread}", None),                              # ListPosts
+    ("GET", "/v1/workspaces/ws_2/posts/{post}", None),                                       # GetPost
+    ("PATCH", "/v1/workspaces/ws_2/posts/{post}", {"blocks": BRAVO}),                        # UpdatePost
+    ("POST", "/v1/workspaces/ws_2/posts/{post}/reactions", {"emoji": "👀"}),                  # CreateReaction
+    ("POST", "/v1/workspaces/ws_2/posts", {"thread": {"value": "{thread}"}, "blocks": BRAVO}),  # CreatePost
+    ("GET", "/v1/workspaces/ws_2/threads?channel=ch_{channel}", None),                       # ListThreads
+    ("GET", "/v1/workspaces/ws_2/files/file_{asset}", None),                                 # GetFile
+    ("DELETE", "/v1/workspaces/ws_2/files/file_{asset}", None),                              # DeleteFile
+    ("GET", "/v1/workspaces/ws_2/notes?file=file_{asset}", None),                            # ListNotes
+    ("GET", "/v1/workspaces/ws_2/jobs/job_{job}", None),                                     # GetJob
+    ("POST", "/v1/workspaces/ws_2/jobs/job_{job}:cancel", {}),                               # CancelJob
+    ("GET", "/v1/workspaces/ws_2/runs/run_{run}", None),                                     # GetRun
+    ("POST", "/v1/workspaces/ws_2/runs/run_{run}:stop", {}),                                 # StopRun
+    ("GET", "/v1/workspaces/ws_2/secrets/{vault}", None),                                    # GetSecret
+    ("POST", "/v1/workspaces/ws_2/secrets/{vault}:revoke", {}),                              # RevokeSecret
+    ("GET", "/v1/workspaces/ws_2/members/ada", None),                                        # GetMember
+    ("GET", "/v1/workspaces/ws_2/agents/axel", None),                                        # GetAgent
+    ("POST", "/v1/workspaces/ws_2/dms:open", {"members": [{"handle": "ada"}]}),              # OpenDm
 ]
 
 
-@pytest.mark.parametrize(("method", "path"), V1_CANARIES)
-def test_b_cant_reach_as_things_through_its_own_workspace(walls, a_things, method, path):
-    body = {"PATCH": {"text": "bravo was here"}, "POST": {"text": "bravo was here", "with": ["ada"]}}.get(method)
-    r = walls["c"].request(method, path.format(**a_things), headers=walls["bea"], json=body)
+def fill(body, things):
+    """A canary's body with A's ids in its strings."""
+    if isinstance(body, dict):
+        return {k: fill(v, things) for k, v in body.items()}
+    if isinstance(body, list):
+        return [fill(v, things) for v in body]
+    return body.format(**things) if isinstance(body, str) else body
+
+
+@pytest.mark.parametrize(("method", "path", "body"), V1_CANARIES)
+def test_b_cant_reach_as_things_through_its_own_workspace(walls, a_things, method, path, body):
+    r = walls["c"].request(method, path.format(**a_things), headers=walls["bea"], json=fill(body, a_things))
     assert r.status_code in (403, 404), (r.status_code, r.text[:300])
 
 
 def v1_routes(walls) -> list[tuple[str, str]]:
-    """Every /v1 route under a workspace: (method, path), from the spec."""
+    """Every typed /v1 call under a workspace: (method, path), from the spec."""
     spec = made(walls["c"].get("/v1/openapi.json"))
-    return sorted((m.upper(), p) for p, ops in spec["paths"].items() if p.startswith("/workspaces/{ws}")
+    return sorted((m.upper(), p) for p, ops in spec["paths"].items() if p.startswith("/v1/workspaces/{workspace}")
                   for m in ops if m in ("get", "post", "put", "patch", "delete"))
 
 
 def test_b_cant_open_as_workspace(walls, a_things):
-    """Every /v1 route under A's workspace (ws_1), with A's ids in its path, refuses B's person and agent."""
+    """Every typed /v1 call under A's workspace (ws_1), with A's ids in its path, refuses B's person and agent."""
     import re
 
     from messageboard.server.v1 import common
 
-    ids = {"thr": a_things["thread"], "post": a_things["post"], "ch": f"ch_{a_things['channel']}",
+    ids = {"thread": a_things["thread"], "post": a_things["post"], "channel": f"ch_{a_things['channel']}",
            "file": f"file_{a_things['asset']}", "job": f"job_{a_things['job']}", "run": f"run_{a_things['run']}",
-           "name": a_things["vault"], "handle": "axel", "machine": "alpha-mac"}
+           "secret": a_things["vault"], "member": "axel", "agent": "axel", "machine": "alpha-mac",
+           "action": "0"}                                          # (a post's button by its number)
     routes = v1_routes(walls)
     if len(routes) < 100:
         raise Setup(f"only {len(routes)} routes in the spec")
     opened = []
     for method, path in routes:
-        url = "/v1" + re.sub(r"\{(\w+)\}", lambda m: "ws_1" if m[1] == "ws" else ids.get(m[1], "x_1"), path)
+        url = re.sub(r"\{([\w.]+)\}", lambda m: "ws_1" if m[1] == "workspace" else ids.get(m[1], "x_1"), path)
         for who in ("bea", "bob"):
             common.reset_limits()        # some 200 calls a token: past an agent's rate limit
             r = walls["c"].request(method, url, headers=walls[who], json={})
@@ -875,15 +890,14 @@ def test_b_cant_open_as_workspace(walls, a_things):
 
 
 def test_bs_own_workspace_lists_none_of_as(walls, a_things, a_machine):
-    """Every /v1 listing under B's workspace (a GET with no other ids) holds nothing of A's, but for the gaps
-    marked elsewhere (usage, telemetry, api-calls, folders)."""
-    known = {"/workspaces/{ws}/usage", "/workspaces/{ws}/telemetry", "/workspaces/{ws}/api-calls",
-             "/workspaces/{ws}/folders", "/workspaces/{ws}/commands"}
+    """Every typed /v1 listing under B's workspace (a GET with no other ids) holds nothing of A's, but for the gaps
+    marked elsewhere (usage, telemetry, api calls, the folder, commands)."""
+    known = {f"/v1/workspaces/{{workspace}}/{p}" for p in ("usage", "telemetry", "apiCalls", "folder", "commands")}
     leaked = []
     for method, path in v1_routes(walls):
         if method != "GET" or path.count("{") > 1 or path in known:
             continue
-        r = walls["c"].get("/v1" + path.replace("{ws}", "ws_2"), headers=walls["bea"],
+        r = walls["c"].get(path.replace("{workspace}", "ws_2"), headers=walls["bea"],
                            params={"q": "zebracorp", "query": "zebracorp"})
         if r.status_code == 200 and leaks_json(r.json()):
             leaked.append((path, r.text[:200]))
@@ -897,20 +911,22 @@ def leaks_json(got) -> bool:
     return any(s in text for s in (SECRET, "alpha-plans", "alpha-film", "alpha-mac", '"ada"', '"axel"'))
 
 
-@gap("reads", "GET /v1/workspaces/ws_2/commands offers A's machines for /spawn (and /api/commands too)",
+@gap("reads", "ListCommands (GET /v1/workspaces/ws_2/commands) offers A's machines for /spawn (and /api/commands "
+     "too)",
      "spawning.machines (spawning.py:40): every machine_sessions machine in the core", "the workspace's machines")
 def test_bs_commands_offer_none_of_as_machines(walls, a_machine):
     got = made(walls["c"].get("/v1/workspaces/ws_2/commands", headers=walls["bea"]))
     assert not leaks_json(got), str(got)[:300]
 
 
-@gap("secrets", "B's owner runs /member add ada (POST /v1/workspaces/ws_2/commands/run) and is handed a new token "
+@gap("secrets", "B's owner runs /member add ada (RunCommand, POST /v1/workspaces/ws_2/commands/member:run) and is "
+     "handed a new token "
      "for A's person: B signs in as them. /token, /member and /machine act on the whole core",
      "admin_commands.py:61-110 (admin.upsert_member, admin.create_token, admin.revoke_member: core-wide)",
      "admin commands act only on members, tokens and machines of the caller's workspace")
 def test_bs_owner_cant_mint_a_token_for_as_person(walls):
     before = sql(walls, "SELECT COUNT(*) AS n FROM tokens t JOIN members m ON m.id = t.member_id WHERE m.handle = 'ada'")
-    walls["c"].post("/v1/workspaces/ws_2/commands/run", headers=walls["bea"], json={"text": "/member add ada human"})
+    walls["c"].post("/v1/workspaces/ws_2/commands/member:run", headers=walls["bea"], json={"args": "add ada human"})
     assert sql(walls, "SELECT COUNT(*) AS n FROM tokens t JOIN members m ON m.id = t.member_id "
                       "WHERE m.handle = 'ada'") == before
 
@@ -918,19 +934,21 @@ def test_bs_owner_cant_mint_a_token_for_as_person(walls):
 @gap("writes", "B's owner runs /member remove axel and revokes A's agent's tokens", "admin_commands.py (_member "
      "remove → admin.revoke_member)", "admin commands act only within the caller's workspace")
 def test_bs_owner_cant_revoke_as_agent(walls):
-    walls["c"].post("/v1/workspaces/ws_2/commands/run", headers=walls["bea"], json={"text": "/member remove axel"})
+    walls["c"].post("/v1/workspaces/ws_2/commands/member:run", headers=walls["bea"], json={"args": "remove axel"})
     assert walls["c"].get("/v1/me", headers=walls["axel"]).status_code == 200
 
 
 @gap("reads", "B's owner runs /member list and /token list and sees every member and token name in the core",
      "admin_commands.py (_member list → admin.list_members; _token list)", "list only the caller's workspace's")
 def test_bs_owner_cant_list_as_members_and_tokens(walls):
-    for text in ("/member list", "/token list"):
-        r = made(walls["c"].post("/v1/workspaces/ws_2/commands/run", headers=walls["bea"], json={"text": text}))
+    for command in ("member", "token"):
+        r = made(walls["c"].post(f"/v1/workspaces/ws_2/commands/{command}:run", headers=walls["bea"],
+                                 json={"args": "list"}))
         assert "ada" not in r["reply"] and "axel" not in r["reply"], r["reply"][:300]
 
 
-@gap("reads", "GET /v1/workspaces/ws_2/usage and …/telemetry show A's tokens, machines and agents (usage has no "
+@gap("reads", "GetUsage and GetTelemetry (GET /v1/workspaces/ws_2/usage, …/telemetry) show A's tokens, machines "
+     "and agents (usage has no "
      "workspace)", "v1/usage.py:26-40 → usage.summary (usage.py:54); usage, machine_sessions, agent_runs have no "
      "workspace_id", "give usage rows their machine's workspace and filter by it")
 def test_bs_usage_shows_none_of_as(walls, a_machine):
@@ -944,18 +962,19 @@ def test_bs_usage_shows_none_of_as(walls, a_machine):
         assert not leaks_json(got), (path, str(got)[:300])
 
 
-@gap("reads", "GET /v1/workspaces/ws_2/api-calls shows A's tokens' names and what they call",
+@gap("reads", "ListApiCalls (GET /v1/workspaces/ws_2/apiCalls) shows A's tokens' names and what they call",
      "v1/people.py:270 (api_calls has no workspace)", "record the caller's workspace and filter by it")
 def test_bs_api_calls_show_none_of_as(walls, a_thread):
     from messageboard.server import api_usage
 
     made(walls["c"].get("/api/channels", headers=walls["ada"]))
     api_usage.flush(walls["data"] / "board.db")
-    got = made(walls["c"].get("/v1/workspaces/ws_2/api-calls", headers=walls["bea"]))
-    assert got == [], got            # B has made no /api calls: any listed are A's
+    got = made(walls["c"].get("/v1/workspaces/ws_2/apiCalls", headers=walls["bea"]))
+    assert "apiCalls" not in got, got            # B has made no /api calls: any listed are A's
 
 
-@gap("reads", "GET /v1/workspaces/ws_2/folders browses A's machine's files (the newest file list of any node)",
+@gap("reads", "GetFolder (GET /v1/workspaces/ws_2/folder) browses A's machine's files (the newest file list of any "
+     "node)",
      "v1/syncs.py:70 → browse_files (app.py:2372: file_index has no workspace)", "a file list per node, read "
      "only by its workspace")
 def test_bs_folders_show_none_of_as_files(walls):
@@ -965,27 +984,28 @@ def test_bs_folders_show_none_of_as_files(walls):
     index = gzip.compress(json.dumps({"root": "/Users/ada", "files": [
         {"path": "zebracorp/term-sheet.pdf", "size": 10, "mtime": 0}]}).encode())
     made(walls["c"].put("/api/agent/index", headers=walls["anode"], content=index))
-    got = made(walls["c"].get("/v1/workspaces/ws_2/folders", headers=walls["bea"]))
+    got = made(walls["c"].get("/v1/workspaces/ws_2/folder", headers=walls["bea"]))
     assert not leaks_json(got), got
 
 
-@gap("reads", "A memory B keeps can cite A's post, and its answer gives that post's thread title",
-     "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
+@gap("reads", "A memory B keeps can cite A's post, and its answer names that post's thread (its id; /v1's gave its "
+     "title)", "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
      "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_thread):
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
-                        json={"text": "a note", "refs": [a_thread["post"]]})
-    assert refused(r) or r.status_code in (400, 422) or not leaks_json(r.json()), r.text[:300]
+                        json={"text": "a note", "posts": [{"value": a_thread["post"]}]})
+    assert refused(r) or r.status_code in (400, 422) or not r.json()["memory"].get("sources"), r.text[:300]
 
 
-@gap("writes", "POST /v1/workspaces/ws_2/github/rename renames A's repos too (follows, watches, links)",
+@gap("writes", "RenameGithubRepo (POST /v1/workspaces/ws_2/github/repos:rename) renames A's repos too (follows, "
+     "watches, links)",
      "v1/github.py:209 → github_rename.rename (github_rename.py:20): every workspace's rows",
      "rename only the caller's workspace's rows")
 def test_bs_github_rename_leaves_as_repos(walls, a_thread):
     sql(walls, """INSERT INTO github_follows (workspace_id, repo, channel_id, created_at)
                   VALUES (1, 'alpha/zebracorp', ?, 0)""", (a_thread["channel"],))
-    walls["c"].post("/v1/workspaces/ws_2/github/rename", headers=walls["bea"],
-                    json={"from": "alpha/zebracorp", "to": "bravo/stolen"})
+    walls["c"].post("/v1/workspaces/ws_2/github/repos:rename", headers=walls["bea"],
+                    json={"fromRepo": "alpha/zebracorp", "toRepo": "bravo/stolen"})
     assert sql(walls, "SELECT repo FROM github_follows WHERE workspace_id = 1") == [{"repo": "alpha/zebracorp"}]
 
 
@@ -993,7 +1013,7 @@ def test_bs_github_rename_leaves_as_repos(walls, a_thread):
 
 
 @gap("reads", "POST /api/uploads answers exists: true for a file only A has, so B can test whether A holds a "
-     "given file (/v1's uploads answer by workspace)", "app.py:1514 (storage.has(sha), core-wide); compare "
+     "given file (/v1's CreateUpload answers by workspace)", "app.py:1514 (storage.has(sha), core-wide); compare "
      "v1/files.py:171 has_bytes", "answer by the caller's workspace's blobs (workspace_blobs), as /v1 does")
 def test_b_cant_tell_a_has_a_file_through_api(walls, a_media):
     r = made(walls["c"].post("/api/uploads", headers=walls["bea"], json={"sha256": a_media["sha"], "size": 70}))
@@ -1003,7 +1023,7 @@ def test_b_cant_tell_a_has_a_file_through_api(walls, a_media):
 def test_b_cant_tell_a_has_a_file_through_v1(walls, a_media):
     r = made(walls["c"].post("/v1/workspaces/ws_2/uploads", headers=walls["bea"],
                              json={"sha256": a_media["sha"], "size": 70}))
-    assert not r.get("exists"), r
+    assert not r["upload"].get("done"), r            # CreateUpload: done only when the workspace has the bytes
 
 
 @gap("reads", "GET /api/blobs/{sha} tells B the size and type of A's file by its hash", "app.py:1477",
@@ -1034,25 +1054,26 @@ def test_bs_secret_isnt_sealed_to_as_machines(walls, a_machine):
 
     made(walls["c"].put("/api/agent/machine-key", headers=walls["bnode"],
                         json={"machine": "bravo-mac", "public_key": sealing.public_key(sealing.new_key())}))
-    made(walls["c"].post("/v1/workspaces/ws_2/machines/bravo-mac/approve", headers=walls["bea"],
-                         json={"fingerprint": made(walls["c"].get("/v1/workspaces/ws_2/machines",
-                                                                  headers=walls["bea"]))[0]["fingerprint"]}))
-    r = made(walls["c"].post("/v1/workspaces/ws_2/secrets", headers=walls["bea"], json={"name": "BRAVO_KEY"}))
-    assert [t["machine"] for t in r["seal_to"]] == ["bravo-mac"], r
+    machines = made(walls["c"].get("/v1/workspaces/ws_2/machines", headers=walls["bea"]))["machines"]
+    made(walls["c"].post("/v1/workspaces/ws_2/machines/bravo-mac:approve", headers=walls["bea"],
+                         json={"fingerprint": machines[0]["fingerprint"]}))
+    r = made(walls["c"].post("/v1/workspaces/ws_2/secrets/BRAVO_KEY/versions", headers=walls["bea"], json={}))
+    assert [t["machine"]["value"] for t in r["sealTo"]] == ["bravo-mac"], r
 
 
 @gap("secrets", "Vault item names are core-wide: B can't have its own alpha_deploy, and the refusal names A's "
      "person ('ask @ada')", "pg.SCHEMA vault_items.name PRIMARY KEY (pg.py:823); vault.store (vault.py:268-271)",
      "item names per workspace (PRIMARY KEY (workspace_id, name)) and every lookup by both")
 def test_b_can_have_a_secret_named_like_as(walls, a_vault):
-    r = walls["c"].post("/v1/workspaces/ws_2/secrets", headers=walls["bea"], json={"name": a_vault})
+    r = walls["c"].post(f"/v1/workspaces/ws_2/secrets/{a_vault}/versions", headers=walls["bea"], json={})
     assert r.status_code == 201 and "ada" not in r.text, r.text
 
 
 @gap("writes", "A secret B stores can be shared with A's people: its access list takes any handle in the core",
      "v1/secrets.py:88-93 (board.member_by_handle)", "only members of the workspace")
 def test_bs_secret_cant_be_given_to_as_person(walls, a_machine):
-    r = walls["c"].post("/v1/workspaces/ws_2/secrets", headers=walls["bea"], json={"name": "BRAVO_KEY", "access": ["ada"]})
+    r = walls["c"].post("/v1/workspaces/ws_2/secrets/BRAVO_KEY/versions", headers=walls["bea"],
+                        json={"access": [{"handle": "ada"}]})
     assert r.status_code in (400, 404, 409), r.text
 
 
@@ -1085,8 +1106,8 @@ def test_b_cant_open_a_terminal_on_as_machine(walls, a_machine):
         ws.send_json(hello)
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")
-        r = walls["c"].post("/v1/workspaces/ws_2/terminals", headers=walls["bea"],
-                            json={"machine": "alpha-mac", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key})
+        r = walls["c"].post("/v1/workspaces/ws_2/terminals", headers=walls["bea"], json={
+            "machine": {"value": "alpha-mac"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key})
     assert r.status_code in (403, 404, 409), r.text
 
 
@@ -1095,13 +1116,13 @@ def test_bs_agent_cant_arrange_as_persons_panes(walls, a_thread):
     a run of @bob's for @ada's post (a gap above lets B's agent be woken by A) still can't touch her layout."""
     from tests.fake_waker import open_run
 
-    made(walls["c"].put("/v1/workspaces/ws_1/layout", headers=walls["ada"], json={"version": 0, "windows": [
+    made(walls["c"].patch("/v1/workspaces/ws_1/layout", headers=walls["ada"], json={"version": 0, "windows": [
         {"tabs": [{"title": "Tab 1", "root": {"pane": {"kind": "thread", "thread": a_thread["thread"]}}}], "tab": 0}]}))
     open_run(walls["data"], "bob", a_thread["n"])
     text, _ = call(walls["c"], walls["bob"], "read_layout")
     assert a_thread["thread"] not in text, text
     call(walls["c"], walls["bob"], "open_pane", project="ZEB", new_tab="Mine")
-    assert made(walls["c"].get("/v1/workspaces/ws_1/layout", headers=walls["ada"]))["version"] == 1
+    assert made(walls["c"].get("/v1/workspaces/ws_1/layout", headers=walls["ada"]))["layout"]["version"] == 1
 
 
 # ---------------------------------------------------------------- projects
@@ -1110,17 +1131,17 @@ def test_bs_agent_cant_arrange_as_persons_panes(walls, a_thread):
 @pytest.fixture
 def a_project(walls):
     c = walls["c"]
-    made(c.post("/v1/workspaces/ws_1/items", headers=walls["ada"],
-                json={"level": "project", "title": "Zebracorp deal", "key": "ZEB"}))
-    task = made(c.post("/v1/workspaces/ws_1/items", headers=walls["ada"],
-                       json={"level": "task", "title": "zebracorp diligence", "parent": "ZEB"}))
-    return {"key": "ZEB", "task": task["ref"]}
+    made(c.post("/v1/workspaces/ws_1/projects", headers=walls["ada"],
+                json={"project": {"key": "ZEB", "work": {"title": "Zebracorp deal"}}}))
+    task = made(c.post("/v1/workspaces/ws_1/tasks", headers=walls["ada"],
+                       json={"project": {"key": "ZEB"}, "task": {"work": {"title": "zebracorp diligence"}}}))
+    return {"key": "ZEB", "task": task["task"]["ref"]}
 
 
 def test_b_cant_reach_as_project(walls, a_project):
     c = walls["c"]
-    assert refused(c.get(f"/v1/workspaces/ws_2/items/{a_project['task']}", headers=walls["bea"]))
-    assert refused(c.get("/v1/workspaces/ws_2/projects/ZEB/toml", headers=walls["bea"]))
+    assert refused(c.get(f"/v1/workspaces/ws_2/tasks/{a_project['task']}", headers=walls["bea"]))
+    assert refused(c.get("/v1/workspaces/ws_2/projects/ZEB/file", headers=walls["bea"]))
     for tool, args in (("get_project_file", {"project": "ZEB"}), ("list_tasks", {"query": "zebracorp"}),
                        ("list_tasks", {"project": "ZEB"}), ("get_task", {"task": a_project["task"]})):
         text, _ = call(c, walls["bob"], tool, **args)
@@ -1134,5 +1155,5 @@ def test_b_cant_reach_as_project(walls, a_project):
 
 def test_b_can_have_a_project_keyed_like_as(walls, a_project):
     """Project keys are per workspace (items UNIQUE (workspace_id, ref))."""
-    made(walls["c"].post("/v1/workspaces/ws_2/items", headers=walls["bea"],
-                         json={"level": "project", "title": "Bravo's own", "key": "ZEB"}))
+    made(walls["c"].post("/v1/workspaces/ws_2/projects", headers=walls["bea"],
+                         json={"project": {"key": "ZEB", "work": {"title": "Bravo's own"}}}))

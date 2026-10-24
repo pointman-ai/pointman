@@ -19,8 +19,6 @@ def test_the_nodes(env):  # noqa: F811
     assert r.status_code == 200, r.text
     (node,) = [n for n in r.json()["nodes"] if n.get("machine") == {"value": "studio"}]
     assert node["id"]["value"].startswith("node_") and node["via"] == "VIA_HTTP" and node["name"] == "studio"
-    v1 = next(n for n in c.get("/v1/workspaces/ws_1/nodes", headers=james).json() if n["machine"] == "studio")
-    assert v1["id"] == node["id"]["value"]
     for who in (env["scene"], mac):                                               # agents and nodes read it too
         assert c.get(f"{NEXT}/nodes", headers=who).json()["nodes"] == r.json()["nodes"]
 
@@ -47,9 +45,8 @@ def test_machines_approved_by_their_fingerprint(env):  # noqa: F811
         assert r.status_code == 403 and "people" in r.text
     olive = make_token(env["data"], "olive", "member", "human")
     assert c.post(f"{NEXT}/machines/studio:reject", headers=olive).status_code == 403
-    # a machine that sent no key: as /v1 says
-    assert c.post(f"{NEXT}/machines/elsewhere:reject", headers=james).status_code == \
-        c.post("/v1/workspaces/ws_1/machines/elsewhere/reject", headers=james).status_code == 400
+    # a machine that sent no key
+    assert c.post(f"{NEXT}/machines/elsewhere:reject", headers=james).status_code == 400
     # a key never approved is forgotten when it's turned down; an approved machine keeps its approved key
     laptop = make_token(env["data"], "laptop", "agent")
     c.put("/api/agent/machine-key", headers=laptop, json={"machine": "laptop", "public_key": sealing.public_key(sealing.new_key())})

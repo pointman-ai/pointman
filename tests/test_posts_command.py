@@ -5,20 +5,20 @@ get one post, and delete is a person's own post. Each answers its response's JSO
 import json
 
 from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_typed_conversations import new_thread
 
 BASE = "/v1/workspaces/ws_1"
 
 
 def thread(c, who) -> str:
-    chans = {ch["name"]: ch for ch in c.get(f"{BASE}/channels", headers=who).json()}
-    r = c.post(f"{BASE}/channels/{chans['general']['id']}/threads", json={"title": "Types", "text": "Step 1"},
-               headers=who)
-    assert r.status_code == 201, r.text
-    return r.json()["id"]
+    return new_thread(c, who, "Types", "Step 1")["id"]["value"]
 
 
 def run(c, who, text, thr=None):
-    r = c.post(f"{BASE}/commands/run", headers=who, json={"text": text, **({"thread": thr} if thr else {})})
+    """RunCommand: /posts and the rest of the line, in thread `thr` if given."""
+    name, _, args = text.removeprefix("/").partition(" ")
+    r = c.post(f"{BASE}/commands/{name}:run", headers=who,
+               json={"args": args, **({"thread": {"value": thr}} if thr else {})})
     return r.status_code, r.json()
 
 

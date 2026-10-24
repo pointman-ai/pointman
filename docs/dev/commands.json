@@ -789,8 +789,8 @@
     },
     {
       "name": "epics",
-      "usage": "/epics list [flags] · /epics get <epic> · /epics create <title> --project <project id or key> [flags] · /epics update <epic> [flags] · /epics delete <epic> · /epics transition <epic> --to <text> [flags] · /epics rank <epic> [flags] · /epics discuss <epic>",
-      "summary": "epics: list, get, create, update, delete, transition, rank, discuss",
+      "usage": "/epics list [flags] · /epics get <epic> · /epics create <title> --project <project id or key> [flags] · /epics update <epic> [flags] · /epics delete <epic> · /epics transition <epic> --to <text> [flags] · /epics rank <epic> [flags] · /epics discuss <epic> · /epics move <epic> --to <project id or key> [flags]",
+      "summary": "epics: list, get, create, update, delete, transition, rank, discuss, move",
       "verbs": [
         "list",
         "get",
@@ -799,7 +799,8 @@
         "delete",
         "transition",
         "rank",
-        "discuss"
+        "discuss",
+        "move"
       ],
       "thread": false,
       "typed": true
@@ -1071,6 +1072,7 @@
         "delete"
       ],
       "thread": false,
+      "app": true,
       "typed": true
     },
     {

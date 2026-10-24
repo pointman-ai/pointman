@@ -280,16 +280,22 @@ def ListUnregisteredAgents(req: svc.ListUnregisteredAgentsRequest, x: Call) -> s
 
 # ---------------------------------------------------------------- runs
 
-def run_item(c, it) -> agents_pb2.RunItem:
-    """/v1's RunItemOut (item_412) as the item's typed id, by its level; its summary comes in linked."""
+def run_item(c, it, known: dict | None = None) -> agents_pb2.RunItem:
+    """/v1's RunItemOut (item_412) as the item's typed id, by its level; its summary comes in linked. `known`: the
+    page's items, read once for all of them (items_of), so a list costs the same however many runs have one."""
     n = decode("item", it.id)
     out = agents_pb2.RunItem(how=enum(agents_pb2.RunItem.How, it.how))
-    if (o := items(c, [n]).get(n)) is not None:
+    if (o := (known if known is not None else items(c, [n])).get(n)) is not None:
         out.item.CopyFrom(item_ref(o))
     return out
 
 
-def run_pb(c, r) -> agents_pb2.Run:
+def items_of(c, rows) -> dict:
+    """The items a page of runs (or of who's at work) is on, in one read."""
+    return items(c, sorted({decode("item", r.item.id) for r in rows if r.item is not None}))
+
+
+def run_pb(c, r, known: dict | None = None) -> agents_pb2.Run:
     """Today's RunOut as a Run."""
     out = agents_pb2.Run(id=ids_pb2.RunId(value=r.id), agent=ids_pb2.MemberId(value=r.agent.id),
                          state=enum(agents_pb2.Run.State, r.status), channel=ids_pb2.ChannelId(value=r.channel),
@@ -302,7 +308,7 @@ def run_pb(c, r) -> agents_pb2.Run:
     for f in ("activity", "steps", "summary", "error", "cost_usd"):
         put(out, f, getattr(r, f))
     if r.item is not None:
-        out.item.CopyFrom(run_item(c, r.item))
+        out.item.CopyFrom(run_item(c, r.item, known))
     return out
 
 
@@ -313,7 +319,8 @@ def ListRuns(req: svc.ListRunsRequest, x: Call) -> svc.ListRunsResponse:
                               after=req.page.after if req.page.HasField("after") else None, limit=limit,
                               since=req.since.ToJsonString() if req.HasField("since") else None,
                               w=x.w, p=x.p, c=x.c)
-    runs = [run_pb(x.c, r) for r in got.items]
+    known = items_of(x.c, got.items)
+    runs = [run_pb(x.c, r, known) for r in got.items]
     return paged(svc.ListRunsResponse(runs=runs, linked=linked(x, *runs)), got.next)
 
 
@@ -337,7 +344,7 @@ def ListRunActivity(req: svc.ListRunActivityRequest, x: Call) -> svc.ListRunActi
 
 # ---------------------------------------------------------------- at work, and available
 
-def at_work_pb(c, a) -> agents_pb2.AtWork:
+def at_work_pb(c, a, known: dict | None = None) -> agents_pb2.AtWork:
     out = agents_pb2.AtWork(agent=ids_pb2.MemberId(value=a.agent.id), how=enum(agents_pb2.AtWork.How, a.how),
                             state=enum(agents_pb2.AtWork.State, a.state))
     if a.machine:
@@ -352,7 +359,7 @@ def at_work_pb(c, a) -> agents_pb2.AtWork:
     put(out, "since", stamp(a.since))
     put(out, "active_at", stamp(a.active_at))
     if a.item is not None:
-        out.item.CopyFrom(run_item(c, a.item))
+        out.item.CopyFrom(run_item(c, a.item, known))
     for r in a.recent:
         out.recent.add(text=r.text, at=stamp(r.at))
     return out
@@ -360,7 +367,8 @@ def at_work_pb(c, a) -> agents_pb2.AtWork:
 
 def ListAtWork(req: svc.ListAtWorkRequest, x: Call) -> svc.ListAtWorkResponse:
     got, nxt = page(v1_agents.list_at_work(w=x.w, p=x.p, c=x.c), req.page)
-    rows = [at_work_pb(x.c, a) for a in got]
+    known = items_of(x.c, got)
+    rows = [at_work_pb(x.c, a, known) for a in got]
     return paged(svc.ListAtWorkResponse(at_work=rows, linked=linked(x, *rows)), nxt)
 
 

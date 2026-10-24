@@ -7,8 +7,7 @@ import time
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_needs import mine
-from tests.test_typed_attention import NEXT, V1, ok, post, thread
+from tests.test_typed_attention import NEXT, ok, post, thread
 
 
 def member(env, handle) -> str:
@@ -17,6 +16,11 @@ def member(env, handle) -> str:
         return f"mem_{conn.execute('SELECT id FROM members WHERE handle = ?', (handle,)).fetchone()[0]}"
     finally:
         conn.close()
+
+
+def records(c, who) -> list[dict]:
+    """The Needs you records `who` sees, through ListNeedRecords."""
+    return ok(c.get(f"{NEXT}/needRecords", headers=who)).get("needRecords", [])
 
 
 def take(c, who, status=200, **body):
@@ -51,7 +55,7 @@ def test_taking_the_inbox(env):  # noqa: F811
     got = take(c, scene)
     assert [(i["post"]["id"]["value"], i["why"]) for i in got["items"]] == [(plain, "WHY_THREAD")]
     assert "alert" not in got["items"][0]
-    assert plain not in [i["post"]["id"] for i in c.get(f"{V1}/inbox", headers=scene).json()["items"]]
+    assert plain not in [i["post"]["id"]["value"] for i in ok(c.get(f"{NEXT}/inbox", headers=scene)).get("items", [])]
     # a person takes theirs too: a person's has no wake rules
     done = post(c, scene, thr, "Done @james")
     assert taken(take(c, james)) == [done]
@@ -99,15 +103,14 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
     assert raised["people"] == [{"value": member(env, "james")}] and r["agent"] == {"value": member(env, "scene")}
     assert {m["handle"] for m in raised["linked"]["members"]} == {"james", "scene"}
-    # what raise_need_record keeps: the person sees it, through /v1 and /next
-    [v1] = mine(env)
-    assert (v1["id"], v1["state"], v1["kind"], v1["app"]) == ("agents/scene/deploy/creds", "blocked", "auth", "pointman")
-    assert ok(c.get(f"{NEXT}/needRecords", headers=james))["needRecords"] == [r]
+    # what raise_need_record keeps: the person sees it
+    assert records(c, james) == [r]
     # raised again: replaced whole, for whom it names, by id or handle
     again = ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={
         "id": "deploy/creds", "title": "Deployed", "state": "STATE_DONE", "people": [{"id": {"value": member(env, "james")}}]}))
     assert again["needRecord"]["state"] == "STATE_DONE" and "action" not in again["needRecord"]
-    assert int(again["needRecord"]["version"]) > int(r["version"]) and [x["state"] for x in mine(env)] == ["done"]
+    assert int(again["needRecord"]["version"]) > int(r["version"])
+    assert [x["state"] for x in records(c, james)] == ["STATE_DONE"]
 
     # what raise_need_record refuses, by needs' own checks
     for more, status, why in (({"state": "STATE_DONE", "kind": "KIND_AUTH"}, 400, "kind"),
@@ -120,21 +123,21 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
                               ({"title": ""}, 422, "title")):
         r = c.post(f"{NEXT}/needRecords:raise", headers=scene, json={"id": "deploy", "title": "x", **more})
         assert r.status_code == status and why in r.text, (more, r.text)
-    assert len(mine(env)) == 1
+    assert len(records(c, james)) == 1
 
     # another agent's ids are its own: clearing "deploy" is its own deploy, so nothing there
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=editor, json={"id": "deploy"})) == {
         "record": {"value": "agents/editor/deploy"}}
-    assert len(mine(env)) == 1
+    assert len(records(c, james)) == 1
     # a clear takes everything under the id; an empty one, all of yours
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=scene, json={"id": "deploy"})) == {
         "record": {"value": "agents/scene/deploy"}, "cleared": True}
-    assert mine(env) == []
+    assert records(c, james) == []
     ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={"id": "a", "title": "A"}))
     ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={"id": "b/c", "title": "B"}))
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=scene, json={})) == {
         "record": {"value": "agents/scene"}, "cleared": True}
-    assert mine(env) == []
+    assert records(c, james) == []
 
     # only an agent: a person asks in a post, and a node reports its whole set
     for who in (james, env["mac"]):
@@ -171,6 +174,6 @@ def test_the_tools(env):  # noqa: F811
     text, err = call(c, scene, "raise_need_record", id="deploy", title="Keys for the deploy", kind="auth",
                      people=["james"])
     assert not err and line(text, "id") == "agents/scene/deploy" and line(text, "kind") == "auth", text
-    assert [r["id"] for r in mine(env)] == ["agents/scene/deploy"]
+    assert [r["id"]["value"] for r in records(c, james)] == ["agents/scene/deploy"]
     text, err = call(c, scene, "clear_need_record", id="deploy")
-    assert not err and line(text, "cleared") == "true" and mine(env) == [], text
+    assert not err and line(text, "cleared") == "true" and records(c, james) == [], text
