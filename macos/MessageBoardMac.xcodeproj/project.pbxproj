@@ -302,6 +302,7 @@
 		FE00D713BAAD3BBF0675BC83 /* PaneBlocksViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472E6B2E53A5687EF4C287BF /* PaneBlocksViewTests.swift */; };
 		FE9A3973A6100D529A831853 /* TodayFake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BBB3E9162E16CBCB255FB7 /* TodayFake.swift */; };
 		2E4717BE97DC85F3926DAC14 /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CEF9BA1A8D990AA4705F1A /* Typed.swift */; };
+		7CEFA7D757C133B08E443434 /* StreamFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B88E1E64471F7246F02875C /* StreamFrames.swift */; };
 		46C1E32E46F66C149A40FDDB /* TypedIds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278EFA0563F6342096AC3780 /* TypedIds.swift */; };
 		E48876AB778F3D7A0BD20407 /* TypedBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9926617B19F18C242BD02220 /* TypedBlocks.swift */; };
 		BE70C5D2D16AEAFC3B90522E /* BoardV1+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A212AF831673B766A18A8A /* BoardV1+Events.swift */; };
@@ -614,6 +615,7 @@
 		FD40973993A5DC44796093C4 /* settings */ = {isa = PBXFileReference; lastKnownFileType = folder; name = settings; path = ../settings; sourceTree = SOURCE_ROOT; };
 		FEE6E3E7A5365F2A8DEAC33B /* Keys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Keys.swift; path = ../ios/MessageBoard/Support/Keys.swift; sourceTree = "<group>"; };
 		A1CEF9BA1A8D990AA4705F1A /* Typed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typed.swift; sourceTree = "<group>"; };
+		9B88E1E64471F7246F02875C /* StreamFrames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamFrames.swift; sourceTree = "<group>"; };
 		278EFA0563F6342096AC3780 /* TypedIds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedIds.swift; sourceTree = "<group>"; };
 		9926617B19F18C242BD02220 /* TypedBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedBlocks.swift; sourceTree = "<group>"; };
 		A0A212AF831673B766A18A8A /* BoardV1+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Events.swift"; sourceTree = "<group>"; };
@@ -734,6 +736,7 @@
 				302B008306C4CC35B48A9957 /* V1Models.swift */,
 				A387BA6ED8B34D279E3BC5A6 /* Generated */,
 				A1CEF9BA1A8D990AA4705F1A /* Typed.swift */,
+				9B88E1E64471F7246F02875C /* StreamFrames.swift */,
 				278EFA0563F6342096AC3780 /* TypedIds.swift */,
 				9926617B19F18C242BD02220 /* TypedBlocks.swift */,
 				A0A212AF831673B766A18A8A /* BoardV1+Events.swift */,
@@ -1552,6 +1555,7 @@
 				E48876AB778F3D7A0BD20407 /* TypedBlocks.swift in Sources */,
 				46C1E32E46F66C149A40FDDB /* TypedIds.swift in Sources */,
 				2E4717BE97DC85F3926DAC14 /* Typed.swift in Sources */,
+				7CEFA7D757C133B08E443434 /* StreamFrames.swift in Sources */,
 				086A1B877B44B2C1E9221977 /* Vault.swift in Sources */,
 				3B189AA15C0D680817782960 /* VignetteRow.swift in Sources */,
 				A691F471F07746DC4CFC1DC3 /* VimKeys.swift in Sources */,

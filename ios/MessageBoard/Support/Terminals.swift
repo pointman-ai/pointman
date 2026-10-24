@@ -290,22 +290,36 @@ protocol OutsideLink: AnyObject {
     func close()
 }
 
-/// The stream as a terminal uses it: a WebSocket to `/v1/stream` with the app's token, `hello` as an
-/// app, then JSON frames both ways. Events also come on it; the terminal leaves them be. `send`
-/// queues: frames leave in the order they're sent, which the seq each side checks depends on.
+/// The stream to core as terminals and panes use it: a WebSocket to `/v1/stream` with the app's token, the app's hello,
+/// then stream.proto's Frames both ways (StreamFrames). Events also come on it; terminals and panes leave them be.
+/// `send` queues: frames leave in the order they're sent, which the seq each side checks depends on.
+protocol CoreSocket: AnyObject {
+    func send(_ frame: Frame)
+    func receive() async throws -> Frame
+    func close()
+    /// Is it still there? A link that doesn't answer within `within` is ended, so its reader finds out.
+    @discardableResult func check(within: Duration) async -> Bool
+    /// core keeps a shell open while no app looks at it, for its opener to reattach (its welcome's `keepsShells`)
+    var keepsShells: Bool { get }
+}
+
+extension CoreSocket {
+    @discardableResult func check(within: Duration) async -> Bool { true }
+    var keepsShells: Bool { false }
+}
+
+/// A direct path to a node (TerminalDirect.swift; docs/dev/terminals.md, "Direct paths"): its own JSON lines, which
+/// aren't stream.proto's and don't change with it (`term`, `term_ack`, `term_ctl`, a video pane's `video_ctl`, `ping`).
 protocol TermSocket: AnyObject {
     func send(_ frame: [String: Any])
     func receive() async throws -> [String: Any]
     func close()
     /// Is it still there? A link that doesn't answer within `within` is ended, so its reader finds out.
     @discardableResult func check(within: Duration) async -> Bool
-    /// core keeps a shell open while no app looks at it, for its opener to reattach (its `welcome`)
-    var keepsShells: Bool { get }
 }
 
 extension TermSocket {
     @discardableResult func check(within: Duration) async -> Bool { true }
-    var keepsShells: Bool { false }
 }
 
 /// true for the first caller only: a pong and its deadline race, and one answers
@@ -321,7 +335,7 @@ final class FirstOnly: @unchecked Sendable {
     }
 }
 
-final class StreamSocket: TermSocket {
+final class StreamSocket: CoreSocket {
     private let task: URLSessionWebSocketTask
     private var ping: Task<Void, Never>?
     private(set) var keepsShells = false
@@ -340,23 +354,27 @@ final class StreamSocket: TermSocket {
         socket.task.maximumMessageSize = 1 << 20                    // core's frame limit (stream.md)
         socket.task.resume()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        socket.send(["t": "hello", "protocol": 1, "kind": "app", "app": app, "version": version])
+        socket.send(StreamFrames.hello(app: app, version: version))
         while true {
-            let frame: [String: Any]
-            do { frame = try await socket.receive() } catch {
+            let data: Data
+            do { data = try await socket.message() } catch {
                 socket.close()
                 throw TerminalProblem(StreamSocket.words(error))
             }
-            switch frame["t"] as? String {
-            case "welcome":
-                socket.keepsShells = frame["keeps_shells"] as? Bool ?? false
+            if let refused = StreamFrames.refusal(data) {         // a hello this core can't take, in the old shape
+                socket.close()
+                throw StreamRefused(message: refused.isEmpty ? "The board turned this app down." : refused)
+            }
+            guard let frame = StreamFrames.frame(data) else { continue }
+            if let welcome = frame.appWelcome {
+                socket.keepsShells = welcome.keepsShells ?? false
                 socket.keepAlive()
                 return socket
-            case "error":
+            }
+            if let error = frame.error {
                 socket.close()
-                throw TerminalProblem("Core turned the stream down: \(frame["error"] as? String ?? "no reason given").")
-            default:
-                continue
+                let why = error.message.flatMap { $0.isEmpty ? nil : $0 } ?? "no reason given"
+                throw StreamRefused(message: "Core turned the stream down: \(why).")
             }
         }
     }
@@ -390,18 +408,23 @@ final class StreamSocket: TermSocket {
         return ponged
     }
 
-    func send(_ frame: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+    func send(_ frame: Frame) {
+        guard let data = StreamFrames.data(frame) else { return }
         task.send(.string(String(decoding: data, as: UTF8.self))) { [task] error in
             if error != nil { task.cancel(with: .goingAway, reason: nil) }     // the reader then says it dropped
         }
     }
 
-    func receive() async throws -> [String: Any] {
+    /// The next frame; one that isn't a Frame reads as one of no kind, which every reader skips.
+    func receive() async throws -> Frame {
+        StreamFrames.frame(try await message()) ?? Frame()
+    }
+
+    private func message() async throws -> Data {
         switch try await task.receive() {
-        case .string(let text): return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
-        case .data(let data): return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        @unknown default: return [:]
+        case .string(let text): return Data(text.utf8)
+        case .data(let data): return data
+        @unknown default: return Data()
         }
     }
 
@@ -411,6 +434,7 @@ final class StreamSocket: TermSocket {
     }
 
     static func words(_ error: Error) -> String {
+        if let refused = error as? StreamRefused { return refused.message }
         if let e = error as? URLError {
             switch e.code {
             case .badServerResponse: return "This board doesn't have the stream switched on, so terminals can't open yet."

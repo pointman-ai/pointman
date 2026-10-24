@@ -9,7 +9,7 @@ import Foundation
 
 /// Where a pane's frames go: the stream (shared by the app's panes), or a test's fake.
 protocol PaneLink: AnyObject {
-    func send(_ frame: [String: Any])
+    func send(_ frame: Frame)
 }
 
 /// What the person is looking at, as ids only (panes.md, "Context"): sent with the open and to every
