@@ -431,8 +431,8 @@ struct BoardV1 {
     /// list shows it once it runs. `want` is the versions they keep to (`""`: any, so the newest: an Update); left out,
     /// what each kept to before.
     func install(_ ext: String, on nodes: McpScope = .all, want: String? = nil, in ws: String) async throws {
-        let body = Components.Schemas.InstallExtensionRequest(extension: .init(ext), nodes: nodes.machines, want: want)
-        switch try await client.installExtension(path: .init(workspace: ws, extension: ext), body: .json(body)) {
+        let body = Components.Schemas.InstallExtensionRequest(_extension: .init(ext), nodes: nodes.machines, want: want)
+        switch try await client.installExtension(path: .init(workspace: ws, _extension: ext), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -453,8 +453,8 @@ struct BoardV1 {
 
     /// Stops an extension on its nodes, every one unless `nodes` names some, and turns it off there (owners and admins).
     func remove(_ ext: String, from nodes: McpScope = .all, in ws: String) async throws {
-        let body = Components.Schemas.UninstallExtensionRequest(extension: .init(ext), nodes: nodes.machines)
-        switch try await client.uninstallExtension(path: .init(workspace: ws, extension: ext), body: .json(body)) {
+        let body = Components.Schemas.UninstallExtensionRequest(_extension: .init(ext), nodes: nodes.machines)
+        switch try await client.uninstallExtension(path: .init(workspace: ws, _extension: ext), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
