@@ -36,10 +36,7 @@ def core(tmp_path, monkeypatch):
         device(tmp_path, "james")                                 # his phone: a device (pairing.py)
         editor = make_token(tmp_path, "editor", "member", "human")
         scene = make_token(tmp_path, "scene", "member", "agent")
-        general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                       if ch["name"] == "general")
-        thread = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james,
-                        json={"title": "Loft", "text": "@scene relight the loft"}).json()["id"]
+        thread = new_thread(c, james, "Loft", "@scene relight the loft")
         n = int(thread[4:])
         # scene's one session on studio, as the node reports it, working on the post in Loft
         assert c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
@@ -47,6 +44,16 @@ def core(tmp_path, monkeypatch):
         open_run(tmp_path, "scene", n)
         yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "thread": thread, "n": n,
                "data": tmp_path}
+
+
+def new_thread(c, who, title, text) -> str:
+    """A thread in #general, started with these words: its id (thr_12)."""
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()["channels"]
+                   if ch.get("name") == "general")
+    r = c.post("/v1/workspaces/ws_1/threads", headers=who,
+               json={"channel": general, "title": title, "blocks": [{"text": {"markdown": text}}]})
+    assert r.status_code == 201, r.text
+    return r.json()["thread"]["id"]["value"]
 
 
 def device(data, name):
@@ -230,10 +237,7 @@ def test_a_question_goes_in_the_thread_the_agent_is_working_in(core):
     """One agent is one session (James, thread 1018 [5655]): the node names only the agent, and its card goes
     in the thread of the agent's running run, else of its latest."""
     c, james, mac = core["c"], core["james"], core["mac"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
-    kerning = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james,
-                     json={"title": "Kerning", "text": "@scene tighten it"}).json()["id"]
+    kerning = new_thread(c, james, "Kerning", "@scene tighten it")
     loft = rows(core, "SELECT id FROM agent_runs")[0]["id"]                     # the fixture's run, in Loft
     later = open_run(core["data"], "scene", int(kerning[4:]))
     c.patch(f"/api/runs/{later}", headers=mac, json={"status": "done"})
@@ -573,8 +577,8 @@ def test_terminals_left_open_by_the_last_core_close_at_start(tmp_path, monkeypat
 
 def pair_from(c, asker, name):
     """A new device paired with a code the asker's app made: its headers."""
-    code = c.post("/v1/me/pairings", headers=asker, json={"name": name}).json()["code"]
-    token = c.post("/v1/pair", json={"code": code, "name": name}).json()["token"]
+    code = c.post("/v1/me/pairings", headers=asker, json={"pairing": {"name": name}}).json()["pairing"]["code"]
+    token = c.post("/v1/me/apps", json={"pairingCode": code, "app": {"name": name}}).json()["token"]
     return {"Authorization": f"Bearer {token}"}
 
 
