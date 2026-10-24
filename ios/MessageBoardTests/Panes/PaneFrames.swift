@@ -45,6 +45,26 @@ enum PaneFrames {
     /// A text block as blocks.proto's.
     static func text(_ name: String, _ markdown: String) -> [String: Any] { ["name": name, "text": ["markdown": markdown]] }
 
+    /// A sent input's event as the node reads it: its fields, and its `kind`.
+    static func event(_ frame: Frame) -> [String: Any]? {
+        guard let input = frame.pane?.input else { return nil }
+        var event = (json(frame)["pane"] as? [String: Any])?["input"].flatMap { ($0 as? [String: Any])?["fields"] as? [String: Any] } ?? [:]
+        event["kind"] = input.kind
+        return event
+    }
+
+    /// A sent input's event as sorted JSON text (its fields and `kind`), its numbers as the wire writes them: read back
+    /// without JSONSerialization, which writes 0.9877 as 0.98770000000000002.
+    static func eventText(_ frame: Frame) -> String? {
+        guard let input = frame.pane?.input, let kind = input.kind else { return nil }
+        var event: [String: JSONValue] = input.fields.flatMap { try? BoardV1.protoEncoder.encode($0) }
+            .flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) } ?? [:]
+        event["kind"] = .string(kind)
+        let sorted = JSONEncoder()
+        sorted.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? sorted.encode(event)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     /// A frame as its JSON, to look into.
     static func json(_ frame: Frame) -> [String: Any] {
         StreamFrames.data(frame).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]

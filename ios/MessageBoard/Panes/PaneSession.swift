@@ -23,16 +23,6 @@ struct PaneContext: Hashable {
     var post: String?
     var file: String?
 
-    var json: [String: Any] {
-        var c: [String: Any] = [:]
-        if let thread { c["thread"] = thread }
-        if let item { c["item"] = item }
-        if let agent { c["agent"] = agent }
-        if let post { c["post"] = post }
-        if let file { c["file"] = file }
-        return c
-    }
-
     /// As stream.proto and CreatePane carry it: ids as messages, the agent by handle.
     var typed: Components.Schemas.PaneContext {
         .init(agent: agent.map { .init(handle: $0) }, file: file.map { .init($0) }, item: item, post: post.map { .init($0) },

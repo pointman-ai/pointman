@@ -16,18 +16,10 @@ import UIKit
 @MainActor
 final class PaneControlTests: XCTestCase {
     final class Sent: PaneLink {
-        var frames: [[String: Any]] = []
-        func send(_ frame: [String: Any]) { frames.append(frame) }
+        var frames: [Frame] = []
+        func send(_ frame: Frame) { frames.append(frame) }
         /// the input events sent, as sorted JSON
-        var events: [String] {
-            frames.filter { $0["op"] as? String == "input" }.compactMap { f in
-                (f["event"] as? [String: Any]).map(PaneControlTests.json)
-            }
-        }
-    }
-
-    nonisolated static func json(_ object: [String: Any]) -> String {
-        String(decoding: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+        var events: [String] { frames.compactMap(PaneFrames.eventText) }
     }
 
     override func tearDown() {
@@ -41,10 +33,20 @@ final class PaneControlTests: XCTestCase {
     func screen(_ link: Sent, ext: String = "screen", until: Double? = nil) -> PaneSession {
         let pane = PaneSession(PaneOpened(id: "pane_31", extension: ext, machine: "air", state: "opening",
                                           video: VideoKey(raw: Data(0..<32), machine: "air")), link: link)
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "opened", "format": "video", "title": "Screen"])
-        if let until { pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": until,
-                                     "by": ["person": "james", "device": "James's iPad"]]) }
+        pane.receive(PaneFrames.opened("pane_31", "video", ["title": "Screen"]))
+        if let until { pane.receive(Self.controlled(until: until)) }
         return pane
+    }
+
+    /// `controlled` from the node: held until `until` (seconds since 1970) by James's iPad, or nobody, and why.
+    static func controlled(_ id: String = "pane_31", until: Double?, reason: String? = nil) -> Frame {
+        var c: [String: Any] = [:]
+        if let until {
+            c["until"] = try? ProtoDates().encode(Date(timeIntervalSince1970: until))
+            c["by"] = ["person": ["handle": "james"], "device": "James's iPad"]
+        }
+        if let reason { c["reason"] = reason }
+        return PaneFrames.ctl(id, "controlled", c)
     }
 
     var later: TimeInterval { Date().timeIntervalSince1970 + 600 }
@@ -75,7 +77,9 @@ final class PaneControlTests: XCTestCase {
     // MARK: - inputs on the wire
 
     func testEachInputAsItGoes() {
-        func j(_ e: RemoteEvent) -> String { Self.json(e.json) }
+        func j(_ e: RemoteEvent) -> String {
+            PaneFrames.eventText(Frame(pane: .init(id: .init("pane_31"), input: e.typed))) ?? ""
+        }
         XCTAssertEqual(j(.pointer(x: 0.25, y: 0.5, phase: .move)), #"{"kind":"pointer","phase":"move","x":0.25,"y":0.5}"#)
         XCTAssertEqual(j(.pointer(x: 0.123456, y: 0.987654, phase: .down, button: .left, clicks: 2)),
                        #"{"button":"left","clicks":2,"kind":"pointer","phase":"down","x":0.1235,"y":0.9877}"#, "4 places")
@@ -206,7 +210,7 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(link.events, [], "nor while it's asked for")
 
         let until = later
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": until, "by": ["person": "james", "device": "James's iPad"]])
+        pane.receive(Self.controlled(until: until))
         XCTAssertTrue(control.on)
         XCTAssertFalse(control.asking)
         XCTAssertEqual(control.grant?.person, "james")
@@ -215,14 +219,13 @@ final class PaneControlTests: XCTestCase {
         pane.sendRemote(.key(code: 0, chars: "a", mods: ["shift"], down: true))
         pane.sendRemote(.text("hi"))
         XCTAssertEqual(link.events, [#"{"chars":"a","code":0,"kind":"key","mods":["shift"],"phase":"down"}"#, #"{"kind":"text","text":"hi"}"#])
-        let inputs = link.frames.filter { $0["op"] as? String == "input" }
-        XCTAssertEqual(inputs.map { $0["t"] as? String }, ["pane", "pane"], "pane inputs, through core")
-        XCTAssertEqual(inputs.map { $0["id"] as? String }, ["pane_31", "pane_31"])
-        XCTAssertEqual(inputs.map { $0["seq"] as? UInt64 }, [0, 1], "this side's seq")
+        let inputs = link.frames.compactMap(\.pane).filter { $0.input != nil }
+        XCTAssertEqual(inputs.count, 2, "pane inputs, through core")
+        XCTAssertEqual(inputs.map(\.id?.value), ["pane_31", "pane_31"])
+        XCTAssertEqual(inputs.map { StreamFrames.number($0.seq) }, [0, 1], "this side's seq")
 
         // the extension says no: off, and why
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": NSNull(),
-                      "reason": "Turn on Accessibility for pointman-node: System Settings › Privacy & Security › Accessibility"])
+        pane.receive(Self.controlled(until: nil, reason: "Turn on Accessibility for pointman-node: System Settings › Privacy & Security › Accessibility"))
         XCTAssertFalse(control.on)
         XCTAssertEqual(control.problem, "Turn on Accessibility for pointman-node: System Settings › Privacy & Security › Accessibility")
         pane.sendRemote(.text("after"))
@@ -236,9 +239,9 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(control.problem, "Pointman isn't open on air, so it couldn't show it's being controlled")
 
         // a grant already past, or another pane's: nothing
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": Date().timeIntervalSince1970 - 5])
+        pane.receive(Self.controlled(until: Date().timeIntervalSince1970 - 5))
         XCTAssertFalse(control.on)
-        pane.receive(["t": "pane_ctl", "id": "pane_99", "op": "controlled", "until": later])
+        pane.receive(Self.controlled("pane_99", until: later))
         XCTAssertFalse(control.on)
     }
 
@@ -261,7 +264,7 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(pane.control?.on, false, "past until: off without waiting for the node")
 
         let other = screen(Sent(), until: later)
-        other.receive(["t": "pane_ctl", "id": "pane_31", "op": "closed", "reason": "closed"])
+        other.receive(PaneFrames.ctl("pane_31", "closed", ["reason": "closed"]))
         XCTAssertEqual(other.control?.on, false)
     }
 

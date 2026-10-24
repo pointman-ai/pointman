@@ -34,9 +34,13 @@ final class PaneCardTests: XCTestCase {
 
     private var seq: UInt64 = 1
 
-    private func patch(_ pane: PaneSession, _ ops: [[String: Any]]) {
-        pane.receive(["t": "pane", "id": "pane_14", "seq": seq, "op": "patch", "patch": ops])
+    /// The node's answer: lin_2 put whole by its id (a board item's edit), with `changes` over what Self.board() has.
+    private func put(_ pane: PaneSession, _ changes: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        var item = (Self.board()["items"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "lin_2" } ?? [:]
+        item.merge(changes) { _, new in new }
+        pane.receive(PaneFrames.edit("pane_14", seq: seq, [["putItems": ["items": [["board": item]]]]]))
         seq += 1
+        XCTAssertFalse(pane.stale, "the edit applied", file: file, line: line)
     }
 
     func testTheToolsPeopleLabelsAndSprints() throws {
@@ -61,9 +65,8 @@ final class PaneCardTests: XCTestCase {
         source.open("lin_2")
         XCTAssertEqual(source.opened, "lin_2")
         XCTAssertEqual(link.events.last?["kind"] as? String, "open")
-        patch(pane, [["op": "add", "path": "/i/lin_2/body", "value": "Imports **everything**."],
-                     ["op": "add", "path": "/i/lin_2/comments", "value": [["author": "ana", "body": "On it", "at": "2026-10-09T10:00:00Z"]]],
-                     ["op": "add", "path": "/i/lin_2/children", "value": ["ALA-3"]]])
+        put(pane, ["body": "Imports **everything**.", "comments": [["author": "ana", "body": "On it", "at": "2026-10-09T10:00:00Z"]],
+                   "children": ["ALA-3"]])
         let detail = try XCTUnwrap(source.board?.details["lin_2"])
         XCTAssertEqual(detail.body, "Imports **everything**.")
         XCTAssertEqual(detail.comments?.map(\.body), ["On it"])
@@ -82,10 +85,10 @@ final class PaneCardTests: XCTestCase {
         // the same again sends nothing
         source.edit("lin_2", "owner", .string("ana"))
         XCTAssertEqual(link.events.count, 1)
-        patch(pane, [["op": "replace", "path": "/i/lin_2/owner", "value": "ana"]])
+        put(pane, ["owner": "ana"])
         XCTAssertEqual(source.field("lin_2", "owner"), .string("ana"))
         // the tool puts it elsewhere later: the card follows the tool, not what was sent
-        patch(pane, [["op": "replace", "path": "/i/lin_2/owner", "value": "james"]])
+        put(pane, ["owner": "james"])
         XCTAssertEqual(source.field("lin_2", "owner"), .string("james"))
     }
 
@@ -94,7 +97,7 @@ final class PaneCardTests: XCTestCase {
         let (pane, source) = PaneBoardTests().live(link, board: Self.board())
         source.edit("lin_2", "priority", .string("urgent"))
         XCTAssertEqual(source.field("lin_2", "priority"), .string("urgent"))
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 1, "op": "refused", "input": 0, "reason": "Linear says no"])
+        pane.receive(PaneFrames.pane("pane_14", seq: 1, "refused", ["reason": "Linear says no"]))
         XCTAssertNil(source.field("lin_2", "priority"), "back to the node's: none")
     }
 
@@ -105,7 +108,7 @@ final class PaneCardTests: XCTestCase {
         XCTAssertEqual(link.events.last?["kind"] as? String, "comment")
         XCTAssertEqual(link.events.last?["body"] as? String, "Shipping today")
         XCTAssertEqual(source.saying(on: "lin_2"), ["Shipping today"])
-        patch(pane, [["op": "add", "path": "/i/lin_2/comments", "value": [["author": "james", "body": "Shipping today"]]]])
+        put(pane, ["comments": [["author": "james", "body": "Shipping today"]]])
         XCTAssertEqual(source.saying(on: "lin_2"), [])
         XCTAssertEqual(source.board?.details["lin_2"]?.comments?.count, 1)
     }
@@ -126,7 +129,7 @@ final class PaneCardTests: XCTestCase {
             items.append(["id": "lin_10", "ref": "ALA-10", "level": "task", "kind": "task", "title": "Voice telemetry",
                           "state": "Todo", "category": "todo", "rank": "a0"])
         }
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 1, "op": "set", "board": after])
+        pane.receive(PaneFrames.set("pane_14", seq: 1, board: after))
         XCTAssertFalse(source.cards(in: .todo).contains { $0.id.hasPrefix("adding:") })
         XCTAssertTrue(source.cards(in: .todo).contains { $0.id == "lin_10" })
     }
@@ -137,6 +140,12 @@ final class PaneCardTests: XCTestCase {
         XCTAssertEqual(PaneInput.comment(item: "lin_1", body: "hi").event,
                        .object(["kind": .string("comment"), "item": .string("lin_1"), "body": .string("hi")]))
         XCTAssertNil(PaneInput.comment(item: "lin_1", body: "hi").block)
+        // as stream.proto's PaneInput: the kind, and the rest of the event as its fields
+        let typed = PaneInput.comment(item: "lin_1", body: "hi").typed
+        XCTAssertEqual(typed?.kind, "comment")
+        XCTAssertEqual(typed.flatMap { try? BoardV1.protoEncoder.encode($0) }, Data(#"{"fields":{"body":"hi","item":"lin_1"},"kind":"comment"}"#.utf8))
+        XCTAssertEqual(PaneInput.create(fields: ["title": .string("x")]).typed.flatMap { try? BoardV1.protoEncoder.encode($0) },
+                       Data(#"{"fields":{"fields":{"title":"x"}},"kind":"create"}"#.utf8), "a create's own `fields` among them")
     }
 
     /// An estimate shows whole without its ".0", and one too big for an Int as it is (iobugs, thread 7376).

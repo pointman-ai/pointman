@@ -33,13 +33,6 @@ struct PaneRequest: Hashable {
     var target: JSONValue
     var machine: String?
     var context = PaneContext()
-
-    /// `POST …/panes`'s body
-    var body: [String: Any] {
-        var b: [String: Any] = ["extension": ext, "open": open, "target": PaneJSON.any(target) ?? [:], "context": context.json]
-        if let machine { b["machine"] = machine }
-        return b
-    }
 }
 
 @MainActor @Observable
