@@ -65,7 +65,7 @@ KINDS = [
     ({"type": "empty", "id": "e", "title": "Nothing yet", "note": "come back later"}, "empty"),
     # panes.md's, typed in their own views (TYPES-9)
     ({"type": "waterfall", "id": "wf", "title": "Security check, 22 Oct", "state": "live",
-      "started": "2026-10-22T02:18:00Z", "compact": True, "thread": 17979,
+      "started": "2026-10-22T02:18:00Z", "compact": True, "thread": 17979, "machine": "mac-m4",
       "totals": {"ms": 4512000, "cost_usd": 69.41, "tokens": 2460000, "tokens_cached": 216000000, "llm_calls": 514,
                  "tool_calls": 590, "errors": 15},
       "spans": [{"id": "a:pm-cli", "parent": None, "kind": "agent", "name": "@pm-cli", "agent": "pm-cli",

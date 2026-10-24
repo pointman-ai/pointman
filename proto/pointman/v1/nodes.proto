@@ -8,6 +8,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
 
 // A node: the program on a machine that runs its agents and extensions.
 message Node {
@@ -182,8 +183,9 @@ message Health {
     repeated Action needs = 8;
     // Why, in a line.
     optional string why = 9;
-    // Whose sign-in it is.
-    optional MemberId person = 10;
+    // Whose sign-in it is: core answers with their id; an extension's health.check names them by handle, which it
+    // knows (TYPES-9).
+    optional MemberRef person = 10;
     // An extension: the versions its node keeps it to (rota==0.3.0); `latest` is the newest of those.
     optional string want = 11;
     // An agent profile's newer version that waits for an owner's OK.
