@@ -72,7 +72,7 @@ pub fn groups() -> Vec<Group> {
 /// Routes an approval card never carries (core's approvals.NEVER, under /v1): a token, a pairing, a device's key, an
 /// approval itself. What only people may call there is made in an app alone, never from a machine (James, thread 7431
 /// [13870]), so it has no command here; core's table marks its group `app`, and cli_mirror.rs holds the two equal.
-const NEVER: [&str; 10] = [
+const NEVER: [&str; 11] = [
     "/v1/node",
     "/v1/auth",
     "/v1/admin",
@@ -81,6 +81,7 @@ const NEVER: [&str; 10] = [
     "/v1/me/devices",
     "/v1/me/tokens",
     "/v1/me/nodes",
+    "/v1/me/machines",
     "/v1/workspaces/*/tokens",
     "/v1/workspaces/*/approvals",
 ];

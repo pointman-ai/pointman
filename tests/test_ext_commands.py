@@ -10,9 +10,11 @@ import pytest
 from messageboard.extensions import manifest
 from messageboard.server import db, pane_agents
 from tests.conftest import put_in_catalogue
-from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, general_id, new_thread, ok
+
+WS = "/v1/workspaces/ws_1"
 
 TALLY = """[extension]
 id = "tally"
@@ -129,9 +131,35 @@ def installed(env, machine="studio"):
 
 
 def thread(env) -> str:
-    general = channel_id(env["client"], env["james"], "general")
-    return env["client"].post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", headers=env["iphone"],
-                              json={"title": "Counts", "text": "hi"}).json()["id"]
+    return new_thread(env["client"], env["iphone"], "Counts", "hi")["id"]["value"]
+
+
+def say(env, thr: str, text: str, who=None):
+    """`text` posted in thread `thr` (CreatePost), as James's iPhone unless `who`."""
+    return env["client"].post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+                              headers=who or env["iphone"])
+
+
+def got(env, pid: str) -> dict:
+    return ok(env["client"].get(f"{WS}/posts/{pid}", headers=env["iphone"]))     # GetPost
+
+
+def ran(post: dict) -> dict:
+    """How the command a post runs is going: its extensionAnswer block."""
+    return next(b["extensionAnswer"] for b in post["blocks"] if "extensionAnswer" in b)
+
+
+def words(post: dict) -> str:
+    """The post's words: its first block, before the extension's answer's own."""
+    return post["blocks"][0]["text"]["markdown"]
+
+
+def handles(answer: dict) -> dict[str, str]:
+    return {m["id"]["value"]: m["handle"] for m in answer["linked"]["members"]}
+
+
+def commands(c, who) -> list[dict]:
+    return ok(c.get(f"{WS}/commands", headers=who))["commands"]                  # ListCommands
 
 
 def claim_and_finish(env, kind, **patch):
@@ -158,7 +186,7 @@ def test_the_menu_lists_it_where_its_installed(tally):
     c, james = tally["client"], tally["iphone"]
 
     def entry():
-        return next((x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json() if x["name"] == "tally"), None)
+        return next((x for x in commands(c, james) if x["name"] == "tally"), None)
     assert entry() is None                       # on no machine yet
     installed(tally)
     e = entry()
@@ -167,7 +195,7 @@ def test_the_menu_lists_it_where_its_installed(tally):
                           {"name": "bump", "summary": "Bump"}]
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
     assert e["args"][0]["choices"] == ["usage", "bump"] and e["args"][1]["verbs"] == ["bump"]
-    assert e["args"][1]["optional"] is False and e["args"][1]["hint"] == "how much"
+    assert "omittable" not in e["args"][1] and e["args"][1]["hint"] == "how much"
 
 
 def test_the_menu_says_which_form_a_verb_opens(tally):
@@ -175,8 +203,7 @@ def test_the_menu_says_which_form_a_verb_opens(tally):
     put_in_catalogue(tally["data"] / "board.db",
                      {"extension.toml": (TALLY + ACCOUNTS).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     installed(tally)
-    e = next(x for x in tally["client"].get("/v1/workspaces/ws_1/commands", headers=tally["iphone"]).json()
-             if x["name"] == "tally")
+    e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "tally")
     assert e["verbs"][-1] == {"name": "add", "summary": "Add an account", "form": "account"}
     assert "form" not in e["verbs"][0]
 
@@ -187,20 +214,25 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     thr = thread(tally)
 
     def post(text):
-        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+        return say(tally, thr, text)
+
+    def mentioned() -> dict:
+        """James's unread mentions in general (ListUnreadMentions)."""
+        return ok(c.get(f"{WS}/channels/{general_id(c, james)}/mentions", headers=james))
 
     r = post("/tally bump 3")
     assert r.status_code == 201, r.text
-    p = r.json()
-    assert p["author"]["handle"] == "mac" and answer(tally, p["id"]) == []
-    assert p["extension"]["status"] == "running" and p["extension"]["asked_by"] == "james"
-    assert p["extension"]["machine"] == "studio" and p["extension"]["command"] == "tally.bump"
-    assert p["mentions"] == []
+    p, who = r.json()["post"], handles(r.json())
+    pid = p["id"]["value"]
+    assert who[p["author"]["value"]] == "mac" and answer(tally, pid) == []
+    assert ran(p)["state"] == "STATE_RUNNING" and who[ran(p)["askedBy"]["value"]] == "james"
+    assert ran(p)["machine"] == {"value": "studio"} and ran(p)["command"] == "tally.bump"
+    assert mentioned() == {}
     # wrong verbs and params are said at once; another word is an ordinary post
     assert "usage, bump" in post("/tally frob").json()["error"]["message"]
     assert "integer" in post("/tally bump lots").json()["error"]["message"]
     assert post("/tally bump").status_code == 400                     # by is required
-    assert post("/nottally hi").json()["text"] == "/nottally hi"
+    assert words(post("/nottally hi").json()["post"]) == "/nottally hi"
 
     job = claim_and_finish(tally, "tally.bump", status="done", result={
         "text": "Counted 3. @james", "blocks": [
@@ -212,36 +244,36 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
             {"type": "chart", "spec": {**loss_spec(), "type": "donut"}},
             {"type": "video"}]})
     assert job["params"] == {"by": 3}
-    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
-    assert got["text"] == "Counted 3. @james" and got["mentions"] == []           # updated, never a mention
-    blocks = answer(tally, p["id"])                      # the post's block rows, after its words
+    now = got(tally, pid)["post"]
+    assert words(now) == "Counted 3. @james" and mentioned() == {}              # updated, never a mention
+    blocks = answer(tally, pid)                          # the post's block rows, after its words
     assert [b["type"] for b in blocks] == ["text", "chart", "actions"]
     assert blocks[1]["spec"]["title"] == "Loss by step"
     assert [b["title"] for b in blocks[2]["buttons"]] == ["Again", "Reset"]
-    assert got["extension"]["status"] == "done" and len(got["extension"]["problems"]) == 3
-    assert got["kind"] == "chart"                                                 # an answer with a chart
+    assert ran(now)["state"] == "STATE_DONE" and len(ran(now)["problems"]) == 3
+    assert any("chart" in b for b in now["blocks"])                              # an answer with a chart
 
-    # a tap runs its button's command as the person, on the same machine
-    r = c.post(f"/v1/workspaces/ws_1/posts/{p['id']}/actions/1", headers=james)
+    # a tap runs its button's command as the person, on the same machine (TapAction)
+    r = c.post(f"{WS}/posts/{pid}/actions/1:tap", headers=james)
     assert r.status_code == 200, r.text
-    assert r.json()["extension"]["status"] == "running" and r.json()["extension"]["tapped_by"] == "james"
-    assert c.post(f"/v1/workspaces/ws_1/posts/{p['id']}/actions/0", headers=james).status_code == 400   # still busy
+    tapped = ran(r.json()["post"])
+    assert tapped["state"] == "STATE_RUNNING" and handles(r.json())[tapped["tappedBy"]["value"]] == "james"
+    assert c.post(f"{WS}/posts/{pid}/actions/0:tap", headers=james).status_code == 400   # still busy
     job = claim_and_finish(tally, "tally.reset", status="failed", message="the counter is locked")
     assert job["params"] == {}
-    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
-    assert got["extension"]["status"] == "failed" and got["extension"]["error"] == "the counter is locked"
-    assert [b["type"] for b in answer(tally, p["id"])] == ["text", "chart", "actions"]   # what was there stays
-    assert c.post(f"/v1/workspaces/ws_1/posts/{p['id']}/actions/9", headers=james).status_code == 400
+    now = got(tally, pid)["post"]
+    assert ran(now)["state"] == "STATE_FAILED" and ran(now)["error"] == "the counter is locked"
+    assert [b["type"] for b in answer(tally, pid)] == ["text", "chart", "actions"]   # what was there stays
+    assert c.post(f"{WS}/posts/{pid}/actions/9:tap", headers=james).status_code == 400
 
 
 def test_a_first_answer_that_fails_says_why(tally):
-    c, james = tally["client"], tally["iphone"]
     installed(tally)
     thr = thread(tally)
-    p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james).json()
+    p = ok(say(tally, thr, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="failed", message="no counters yet")
-    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
-    assert got["text"] == "Tally couldn't do `/tally …`: no counters yet" and got["extension"]["status"] == "failed"
+    now = got(tally, p["id"]["value"])["post"]
+    assert words(now) == "Tally couldn't do `/tally …`: no counters yet" and ran(now)["state"] == "STATE_FAILED"
 
 
 PANES = """
@@ -273,19 +305,18 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
     """EXT-16 (docs/dev/review.md, "Opening one"): `/review`'s answer opens the review pane."""
     put_in_catalogue(tally["data"] / "board.db",
                      {"extension.toml": (TALLY + PANES).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
-    c, james = tally["client"], tally["iphone"]
     device = a_device(tally)
     installed(tally)
     thr = thread(tally)
 
     def ask(pane):
-        p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james).json()
-        assert p["extension"]["asked_on"] == device
+        p = ok(say(tally, thr, "/tally usage"), 201)["post"]
+        assert ran(p)["askedOn"] == {"value": f"dev_{device}"}
         claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
-        return c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
+        return got(tally, p["id"]["value"])["post"]
 
-    got = ask({"open": "counters", "target": {"counter": "all"}})
-    assert got["text"] == "3 counters" and got["extension"]["pane"]["open"] == "counters"
+    now = ask({"open": "counters", "target": {"counter": "all"}})
+    assert words(now) == "3 counters" and ran(now)["pane"]["open"] == "counters"
     conn = db.connect(tally["data"] / "board.db")
     member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
@@ -297,49 +328,51 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
     # only a pane of its own that a command opens, with an object for a target
     for pane, why in ([{"open": "picker"}, "a command opens"], [{"open": "nope"}, "a command opens"],
                       ["counters", "an object"], [{"open": "counters", "target": "all"}, "target"]):
-        got = ask(pane)
-        assert got["extension"]["status"] == "done" and "pane" not in got["extension"]
-        assert any(p.startswith("pane: ") and why in p for p in got["extension"]["problems"]), got["extension"]
+        now = ran(ask(pane))
+        assert now["state"] == "STATE_DONE" and "pane" not in now
+        assert any(p.startswith("pane: ") and why in p for p in now["problems"]), now
     # from an app with no device key (or an agent, or the CLI) the answer's posted, and no pane opens
     other = app_token(tally["data"], "james", "iPad")
-    p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=other).json()
-    assert "asked_on" not in p["extension"]
+    p = ok(say(tally, thr, "/tally usage", other), 201)["post"]
+    assert "askedOn" not in ran(p)
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
-    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
-    assert got["text"] == "3 counters" and "pane" not in got["extension"]
-    assert "pane: it opens for a person who ran the command from an app" in got["extension"]["problems"]
+    now = got(tally, p["id"]["value"])["post"]
+    assert words(now) == "3 counters" and "pane" not in ran(now)
+    assert "pane: it opens for a person who ran the command from an app" in ran(now)["problems"]
 
 
 def test_nowhere_to_run_it(tally):
-    c, james = tally["client"], tally["iphone"]
     thr = thread(tally)
-    r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james)
+    r = say(tally, thr, "/tally usage")
     assert r.status_code == 400 and "isn't on any machine here" in r.json()["error"]["message"]
 
 
 def test_a_panel_on_the_telemetry_board(tally):
     c, james = tally["client"], tally["iphone"]
     installed(tally)
-    board = c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()
-    there = {a["panel"]: a for a in board["available"]}
+    def board() -> dict:
+        return ok(c.get(f"{WS}/telemetry", headers=james))["telemetry"]          # GetTelemetry
+
+    there = {a["panel"]: a for a in board()["available"]}
     assert there["tally/counters@studio"]["title"] == "Counters"
     assert there["tally/counters@studio"]["description"] == "Tally: Each counter now"
-    r = c.put("/v1/workspaces/ws_1/telemetry/layout", headers=james,
-              json={"panels": [{"panel": "tally/counters@studio", "size": "small"}, {"panel": "tokens"}]})
+    r = c.patch(f"{WS}/telemetry/layout", headers=james, json={"panels": [            # UpdateTelemetryLayout
+        {"panel": "tally/counters@studio", "size": "PANEL_SIZE_SMALL"}, {"panel": "tokens"}]})
     assert r.status_code == 200, r.text
-    assert c.put("/v1/workspaces/ws_1/telemetry/layout", headers=james,
-                 json={"panels": [{"panel": "tally/nope@studio"}]}).status_code == 400
+    assert c.patch(f"{WS}/telemetry/layout", headers=james,
+                   json={"panels": [{"panel": "tally/nope@studio"}]}).status_code == 400
 
     # looking at the board asks the machine for it; until it answers, it isn't shown, but it's in the layout
-    board = c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()
-    assert "tally/counters@studio" not in [p["panel"] for p in board["panels"]]
-    assert board["layout"] == [{"panel": "tally/counters@studio", "size": "small"}, {"panel": "tokens", "size": "medium"}]
+    now = board()
+    assert "tally/counters@studio" not in [p["panel"] for p in now["panels"]]
+    assert now["layout"] == [{"panel": "tally/counters@studio", "size": "PANEL_SIZE_SMALL"},
+                             {"panel": "tokens", "size": "PANEL_SIZE_MEDIUM"}]
     claim_and_finish(tally, "tally.usage", status="done",
                      result={"text": "3 counted", "blocks": [{"type": "text", "markdown": "x"},
                                                               {"type": "chart", "spec": loss_spec()}]})
-    panels = {p["panel"]: p for p in c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()["panels"]}
-    assert panels["tally/counters@studio"]["size"] == "small"
-    assert panels["tally/counters@studio"]["spec"]["title"] == "Loss by step"
+    panels = {p["panel"]: p for p in board()["panels"]}
+    assert panels["tally/counters@studio"]["size"] == "PANEL_SIZE_SMALL"
+    assert panels["tally/counters@studio"]["chart"]["title"] == "Loss by step"
     # fresh: not asked again
     assert c.post("/api/requests/claim", json={"kinds": ["tally.usage"], "machine": "studio"},
                   headers=tally["mac"]).json() is None
@@ -375,22 +408,21 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
     asked which; a command that's one machine's still asks, and a machine named still wins."""
     put_in_catalogue(tally["data"] / "board.db", {"extension.toml": TALLY.replace(
         'slash = "usage"', 'slash = "usage"\nmachines = "any"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
-    c, james = tally["client"], tally["iphone"]
     installed(tally, "studio")
     installed(tally, "air")
     thr = thread(tally)
 
     def post(text):
-        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+        return say(tally, thr, text)
 
     r = post("/tally usage")
     assert r.status_code == 201, r.text
-    assert r.json()["extension"]["machine"] == "air"                     # the first by name
-    assert post("/tally usage studio").json()["extension"]["machine"] == "studio"
+    assert ran(r.json()["post"])["machine"] == {"value": "air"}                 # the first by name
+    assert ran(post("/tally usage studio").json()["post"])["machine"] == {"value": "studio"}
     r = post("/tally bump 3")
     assert r.status_code == 400 and "which machine? It's on air, studio" in r.json()["error"]["message"]
     r = post("/tally bump 3 studio")
-    assert r.status_code == 201 and r.json()["extension"]["machine"] == "studio"
+    assert r.status_code == 201 and ran(r.json()["post"])["machine"] == {"value": "studio"}
     jobs = rows_of(tally, "SELECT kind, machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
     assert jobs == [("tally.usage", "air"), ("tally.usage", "studio"), ("tally.bump", "studio")]
 
@@ -408,14 +440,13 @@ def test_an_answer_opens_an_all_pane_with_no_machine(tally):
     the whole group; one that doesn't still opens on the machine that answered."""
     put_in_catalogue(tally["data"] / "board.db", {"extension.toml": (TALLY + PANES).replace(
         'opens = ["command"]', 'opens = ["command"]\nmachines = "all"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
-    c, james = tally["client"], tally["iphone"]
     device = a_device(tally)
     installed(tally)
     thr = thread(tally)
-    p = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": "/tally usage"}, headers=james).json()
+    p = ok(say(tally, thr, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
-    got = c.get(f"/v1/workspaces/ws_1/posts/{p['id']}", headers=james).json()["post"]
-    assert got["extension"]["pane"]["open"] == "counters", got["extension"]
+    now = ran(got(tally, p["id"]["value"])["post"])
+    assert now["pane"]["open"] == "counters", now
     conn = db.connect(tally["data"] / "board.db")
     member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
@@ -430,15 +461,15 @@ def test_a_command_any_machine_runs_where_a_node_is_online(tally):
     any takes the first of those whose node is online now, and the first by name only when none is."""
     put_in_catalogue(tally["data"] / "board.db", {"extension.toml": TALLY.replace(
         'slash = "usage"', 'slash = "usage"\nmachines = "any"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
-    c, james = tally["client"], tally["iphone"]
+    c = tally["client"]
     installed(tally, "studio")                       # the Mac's node, bound to the studio
     installed(tally, "air")                          # the Air, first by name, last heard of an hour ago
     thr = thread(tally)
 
     def ran_on(text):
-        r = c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+        r = say(tally, thr, text)
         assert r.status_code == 201, r.text
-        return r.json()["extension"]["machine"]
+        return ran(r.json()["post"])["machine"]["value"]
 
     assert ran_on("/tally usage") == "air"                                 # none online: the first by name
     hb = {"hostname": "studio", "extensions": [{"id": "tally", "version": "0.1.0", "state": "running"}]}

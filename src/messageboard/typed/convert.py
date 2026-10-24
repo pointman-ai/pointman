@@ -196,7 +196,14 @@ def text_ref_pb(r, block: ids_pb2.BlockId | None, about: dict[int, ids_pb2.Objec
     elif kind in OBJECTS and ident:
         field, cls = OBJECTS[kind]
         getattr(out.object, field).CopyFrom(cls(value=ident))
+    labelled(out, r.ref.label)
     return out
+
+
+def labelled(out: text_pb2.TextRef, label: str | None) -> None:
+    """A ref's label where no summary in Linked says it (a link, a kind with no id type yet), unless it's the words."""
+    if label and label != out.written and out.object.WhichOneof("kind") in (None, "url"):
+        out.label = label
 
 
 def activity_pb(q, by_handle: dict[str, int], about: dict[int, ids_pb2.ObjectId],
