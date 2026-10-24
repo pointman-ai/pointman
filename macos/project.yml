@@ -334,8 +334,8 @@ targets:
     # a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents and
     # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. One
     # entitlement: audio input, which the hardened runtime needs for a call's mic (VOICE-10; release.sh signs with the
-    # file). xcodegen rewrites the file from `properties`, so the key is here too and survives a regeneration; its
-    # comment doesn't, so put that back. LeftTheSandbox carries the old container's settings over
+    # file). xcodegen writes `properties` over the file when they differ (it emptied it once), and leaves it, comment
+    # and all, while they match: keep the two the same. LeftTheSandbox carries the old container's settings over
     entitlements:
       path: MessageBoardMac/MessageBoardMac.entitlements
       properties:
