@@ -858,7 +858,7 @@ final class TerminalDirectTests: XCTestCase {
         } catch {
             XCTAssertEqual(LoadFailure(error).message, "this token isn't a device's: pair the app first")
         }
-        XCTAssertEqual(asked.withLock { $0 }, ["POST /v1/workspaces/ws_1/relays Bearer mb_device"])
+        XCTAssertEqual(asked.withLock { $0 }, ["POST /next/v1/workspaces/ws_1/relays:register Bearer mb_device"])
         XCTAssertEqual(fake.events, [], "nothing bound, nothing dialed")
         XCTAssertEqual(fake.home.problem, "no relay: this token isn't a device's: pair the app first")
     }
@@ -866,7 +866,7 @@ final class TerminalDirectTests: XCTestCase {
     /// Core's answer read as the list: URLs and QUIC ports, none for null.
     func testCoresAnswerIsTheList() async throws {
         let v1 = BoardV1(base: URL(string: "https://relays.invalid")!, token: "mb_device", transport: StubTransport { _, _, _ in
-            (200, Data(#"{"relays": [{"url": "https://sin1.relay.pointman.network/", "quic_port": 7842}, {"url": "https://x.invalid/", "quic_port": null}]}"#.utf8))
+            (200, Data(#"{"relays": [{"url": "https://sin1.relay.pointman.network/", "quicPort": 7842}, {"url": "https://x.invalid/"}]}"#.utf8))
         })
         let relays = try await v1.relays(endpoint: String(repeating: "ab", count: 32), in: "ws_1")
         XCTAssertEqual(relays, [IrohRelay(url: "https://sin1.relay.pointman.network/", quicPort: 7842), IrohRelay(url: "https://x.invalid/")])

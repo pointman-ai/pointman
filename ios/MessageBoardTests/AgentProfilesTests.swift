@@ -21,10 +21,8 @@ final class AgentProfilesTests: XCTestCase {
     private func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try Self.extensions(json) }
 
     /// A ListExtensions answer as the app keeps its extensions.
-    static func extensions(_ json: String = list) throws -> [BoardV1.Extension] {
-        let got = try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8))
-        let linked = Linked(got.linked)
-        return (got.extensions ?? []).compactMap { BoardV1.Extension($0, linked: linked) }
+    nonisolated static func extensions(_ json: String = list) throws -> [BoardV1.Extension] {
+        BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
     }
 
     /// /spawn as core lists it (flagcore, thread 7431 [13561]): its type's choices are the clients and their models, and
@@ -626,7 +624,7 @@ final class PendingProfileTests: XCTestCase {
     """
 
     /// A ListHealth answer as the app keeps it.
-    static func machines(_ json: String = health) throws -> [BoardV1.NodeHealth] {
+    nonisolated static func machines(_ json: String = health) throws -> [BoardV1.NodeHealth] {
         let got = try BoardV1.decode(Components.Schemas.ListHealthResponse.self, from: Data(json.utf8))
         return (got.health ?? []).compactMap { BoardV1.NodeHealth($0, linked: Linked(got.linked)) }
     }

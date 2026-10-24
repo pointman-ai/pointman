@@ -770,24 +770,16 @@ final class McpCore: @unchecked Sendable {
 @MainActor
 final class ExtensionKindsTests: XCTestCase {
     static let list = """
-    [{"id": "linear", "name": "linear", "version": "1", "settings": {}, "kind": "mcp", "url": "https://mcp.linear.app/mcp",
-      "oauth": false, "scope": "all", "agents": ["loupe"]},
-     {"id": "warp", "name": "Warp Drive", "version": "2.0.0", "settings": {}, "kind": "teleporter", "adds": ["commands"],
-      "runs_in": "node", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "beaming"}]},
-     {"id": "codex", "name": "Codex CLI", "version": "", "settings": {}, "kind": "client", "runs_in": "node", "state": "ready",
-      "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "scope": "all",
-      "nodes": [{"node": "mac-m4", "machine": "mac-m4", "via": "stream", "state": "installed", "status": {"how": "cask"}},
-                {"node": "nixos", "machine": "nixos", "via": "stream", "state": "installed", "version": "0.154.0",
-                 "status": {"how": "pointman"}}]},
-     {"id": "gemini", "name": "Gemini CLI", "version": "", "settings": {}, "kind": "client", "runs_in": "node",
-      "state": "available", "nodes": []},
-     {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "settings": {}, "kind": "behaviour", "adds": ["guidance"],
-      "agents": ["loupe"]}]
+    {"extensions": [
+      {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"value": "mem_16"}]}},
+      {"id": {"value": "warp"}, "name": "Warp Drive", "version": "2.0.0", "kind": "KIND_TELEPORTER", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "beaming"}]},
+      {"id": {"value": "codex"}, "name": "Codex CLI", "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "installed", "how": "cask", "status": {"how": "cask"}}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.154.0", "state": "installed", "how": "pointman", "status": {"how": "pointman"}}]},
+      {"id": {"value": "gemini"}, "name": "Gemini CLI", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+      {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}]}],
+     "linked": {"members": [{"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
     """
 
-    private func extensions(_ json: String = list) throws -> [BoardV1.Extension] {
-        try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
-    }
+    private func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try AgentProfilesTests.extensions(json) }
 
     func testAKindThisAppDoesntKnowDecodesAndTheRestShow() throws {
         let list = try extensions()

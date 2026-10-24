@@ -30,7 +30,7 @@ final class AgentVoiceTests: XCTestCase {
     """
 
     /// The agents above as the app keeps them (core's typed Agent, read as ListAgents answers it).
-    static func decodedAgents() throws -> [BoardV1.Agent] {
+    nonisolated static func decodedAgents() throws -> [BoardV1.Agent] {
         try BoardV1.decode([Components.Schemas.Agent].self, from: Data(agents.utf8)).compactMap { BoardV1.Agent($0, linked: .none) }
     }
 

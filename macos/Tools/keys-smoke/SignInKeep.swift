@@ -111,25 +111,28 @@ final class SignInCore: @unchecked Sendable {
             case ("GET", "/v1/me"):
                 return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
                               "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
-            case ("POST", "\(ws)/extensions/github/sign-in"):
+            case ("POST", "/next\(ws)/signIns"):                              // CreateSignIn, a form's on its machine
                 let id = "sgn_\(7 + started)"
                 started += 1
                 if nextWaits { waiting.insert(id) }
                 let label = body?["label"] as? String ?? "work"
-                return (200, ["id": id, "state": "starting", "item": "github.\(label)"])
-            case ("GET", _) where path.hasPrefix("\(ws)/sign-ins/sgn_"):
+                return (201, ["signIn": ["id": ["value": id], "state": "STATE_STARTING", "secret": "github.\(label)"]])
+            case ("GET", _) where path.hasPrefix("/next\(ws)/signIns/sgn_"):
                 let id = String(path.split(separator: "/").last ?? "")
-                if waiting.contains(id) {
-                    if approved.contains(id) { return (200, ["id": id, "state": "done", "item": "github.work", "version": 1]) }
-                    return (200, ["id": id, "state": "waiting", "url": Self.link, "code": "WDJB-MJHT", "waits": true,
-                                  "prompt": "Enter WDJB-MJHT at \(Self.link), signed in as the GitHub account to add."])
+                func signIn(_ fields: [String: Any]) -> (Int, Any?) {
+                    (200, ["signIn": fields.merging(["id": ["value": id]]) { $1 }])
                 }
-                if sent[id] == nil { return (200, ["id": id, "state": "code", "url": Self.link, "prompt": Self.prompt]) }
-                return (200, ["id": id, "state": "done", "item": "github.work", "version": 1])
-            case ("POST", _) where path.hasPrefix("\(ws)/sign-ins/sgn_") && path.hasSuffix("/code"):
-                let id = String(path.split(separator: "/").dropLast().last ?? "")
+                if waiting.contains(id) {
+                    if approved.contains(id) { return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1]) }
+                    return signIn(["state": "STATE_WAITING", "url": Self.link, "code": "WDJB-MJHT", "waits": true,
+                                   "prompt": "Enter WDJB-MJHT at \(Self.link), signed in as the GitHub account to add."])
+                }
+                if sent[id] == nil { return signIn(["state": "STATE_CODE", "url": Self.link, "prompt": Self.prompt]) }
+                return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1])
+            case ("POST", _) where path.hasPrefix("/next\(ws)/signIns/sgn_") && path.hasSuffix(":answer"):
+                let id = String((path.split(separator: "/").last ?? "").dropLast(":answer".count))
                 sent[id, default: []].append(body?["code"] as? String ?? "")
-                return (200, ["id": id, "state": "storing"])
+                return (200, ["signIn": ["id": ["value": id], "state": "STATE_STORING"]])
             case ("GET", "/next\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
                 return (200, ["posts": [Self.post], "linked": Self.linked])
             case ("GET", "/next\(ws)/threads/thr_120"):
@@ -163,7 +166,9 @@ final class SignInCore: @unchecked Sendable {
             item: "github.{label}", value: "(gh[pousr]_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,255})",
             placeholder: "github_pat_…", needed: 0, signIn: true)]),
     ])]
-    model.extensions = (try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(#"[{"id": "github", "name": "GitHub", "version": "0.7.0", "settings": {}}]"#.utf8)))
+    model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self,
+                                            from: Data(#"{"extensions": [{"id": {"value": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#.utf8)))
+        .map(BoardV1.Extension.listed)
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")
     let thread = decode(ForumThread.self, ["id": 120, "channel_id": 3, "title": "pointman-tuis", "author": james,
@@ -221,8 +226,8 @@ final class SignInCore: @unchecked Sendable {
     @MainActor func state() -> String {
         let shown = fields().map { "\($0 is NSSecureTextField ? "hidden" : "text") \"\($0 is NSSecureTextField ? String(repeating: "•", count: $0.stringValue.count) : $0.stringValue)\"" }
         return "panels \(nav.panels.tree.leaves.map { $0.content?.kind.rawValue ?? "empty" }), pages \(pages().map { $0.content?.url ?? "-" }), "
-            + "fields [\(shown.joined(separator: ", "))], sign-ins started \(core.hits("POST /v1/workspaces/ws_1/extensions/github/sign-in")), "
-            + "asked \(core.hits("GET /v1/workspaces/ws_1/sign-ins/sgn_7")) times, codes \(core.codes()), notice \(model.notice ?? "none")"
+            + "fields [\(shown.joined(separator: ", "))], sign-ins started \(core.hits("POST /next/v1/workspaces/ws_1/signIns")), "
+            + "asked \(core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7")) times, codes \(core.codes()), notice \(model.notice ?? "none")"
     }
     let threadPanel = nav.panels.focused
 
@@ -243,13 +248,13 @@ final class SignInCore: @unchecked Sendable {
     await press("enter", window: window)
     await until(8) { !pages().isEmpty }
     await settle(1.5)
-    let askedThen = core.hits("GET /v1/workspaces/ws_1/sign-ins/sgn_7")
+    let askedThen = core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7")
     await settle(2.5)
-    let carriesOn = core.hits("GET /v1/workspaces/ws_1/sign-ins/sgn_7") > askedThen
+    let carriesOn = core.hits("GET /next/v1/workspaces/ws_1/signIns/sgn_7") > askedThen
     check("Sign in's page opens in a panel beside the thread, and the form stays: its label, the code field, one sign-in still followed",
           pages().count == 1 && pages().first?.content?.url == SignInCore.link
             && nav.panels.tree.panel(threadPanel)?.content == .thread(120) && label() != nil && codeField() != nil
-            && core.hits("POST /v1/workspaces/ws_1/extensions/github/sign-in") == 1 && carriesOn, state())
+            && core.hits("POST /next/v1/workspaces/ws_1/signIns") == 1 && carriesOn, state())
     await shots("signin-after", window)
 
     // Return in the code sends it, once; once the value's stored, the page's panel closes and the form with it
@@ -285,7 +290,7 @@ final class SignInCore: @unchecked Sendable {
 
     // the rest in a function of its own: fewer awaits in one body for the compiler to copy (1018 [11376])
     @MainActor func sideAndWaiting() async {
-        let start = "POST /v1/workspaces/ws_1/extensions/github/sign-in"
+        let start = "POST /next/v1/workspaces/ws_1/signIns"
         @MainActor func mid(_ v: NSView) -> CGPoint { let r = v.convert(v.bounds, to: nil); return CGPoint(x: r.midX, y: r.midY) }
         @MainActor func labelField(_ typed: String) -> NSTextField? {
             fields().first { !($0 is NSSecureTextField) && $0.stringValue == typed }

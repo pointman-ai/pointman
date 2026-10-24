@@ -376,8 +376,8 @@ struct BoardV1 {
         try await Self.everyPage { after in
             switch try await client.listExtensions(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
-                let got = try ok.body.json, linked = Linked(got.linked)
-                return ((got.extensions ?? []).compactMap { Extension($0, linked: linked) }, got.page?.next)
+                let got = try ok.body.json
+                return (Extension.listed(got), got.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }

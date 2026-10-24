@@ -234,6 +234,12 @@ extension BoardV1 {
 }
 
 extension BoardV1.Extension {
+    /// A ListExtensions answer's, its agents by handle from its members.
+    static func listed(_ got: Components.Schemas.ListExtensionsResponse) -> [BoardV1.Extension] {
+        let linked = Linked(got.linked)
+        return (got.extensions ?? []).compactMap { BoardV1.Extension($0, linked: linked) }
+    }
+
     /// core's Extension; nil without its id.
     init?(_ e: Components.Schemas.Extension, linked: Linked) {
         guard let id = e.id?.value else { return nil }

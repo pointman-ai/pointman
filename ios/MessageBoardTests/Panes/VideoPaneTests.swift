@@ -106,14 +106,11 @@ final class VideoPaneTests: XCTestCase {
     /// The list says which panes are video, and which machines run each extension
     func testTheListSaysWhichPanesAreVideo() throws {
         let json = #"""
-        [{"id": "cam", "name": "Cam", "version": "0.1.0", "settings": {},
-          "nodes": [{"node": "node_2", "machine": "nixos", "state": "running"}, {"node": "node_1", "machine": "mac-m4", "state": "running"},
-                    {"node": "node_3", "machine": "studio", "state": "off"}],
-          "panes": [{"id": "live", "title": "Camera", "format": "video", "opens": ["menu", "command"]}]},
-         {"id": "rota", "name": "Rota", "version": "0.10.0", "settings": {}, "nodes": [{"node": "node_1", "state": "running"}],
-          "panes": [{"id": "board", "title": "Rota board", "format": "blocks", "opens": ["menu"]}]}]
+        {"extensions": [
+          {"id": {"value": "cam"}, "name": "Cam", "version": "0.1.0", "panes": [{"id": "live", "title": "Camera", "format": "FORMAT_VIDEO", "opens": ["OPENS_MENU", "OPENS_COMMAND"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_2"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_3"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "off"}]},
+          {"id": {"value": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """#
-        let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let list = try AgentProfilesTests.extensions(json)
         let before = (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running)
         defer { (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running) = before }
         ExtensionPanes.learn(from: list)
@@ -211,11 +208,10 @@ final class VideoPaneTests: XCTestCase {
     /// screen's extensions list, its live pane in `format`
     private static func screen(format: String) throws -> [BoardV1.Extension] {
         let json = """
-        [{"id": "screen", "name": "Screen", "version": "0.1.0", "settings": {},
-          "nodes": [{"node": "node_1", "machine": "mac-m4", "state": "running"}],
-          "panes": [{"id": "live", "title": "Screen", "format": "\(format)", "opens": ["menu"]}]}]
+        {"extensions": [
+          {"id": {"value": "screen"}, "name": "Screen", "version": "0.1.0", "panes": [{"id": "live", "title": "Screen", "format": "FORMAT_\(format.uppercased())", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """
-        return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        return try AgentProfilesTests.extensions(json)
     }
 
     /// What ExtensionPanes holds, and keeps in UserDefaults, put back after a test
