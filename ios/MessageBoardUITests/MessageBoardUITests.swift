@@ -166,10 +166,13 @@ final class MessageBoardUITests: XCTestCase {
         return try XCTUnwrap(((made["thread"] as? [String: Any])?["id"] as? [String: Any])?["value"] as? String, "\(made)")
     }
 
-    /// A reply in a thread (CreatePost).
-    private func reply(_ thread: String, _ text: String, token: String? = nil) throws {
-        let made = try api(try v1("posts"), ["thread": ["value": thread], "blocks": blocks(text)], token: token)
-        XCTAssertNotNil(made["post"], "\(made)")
+    /// A reply in a thread (CreatePost): its id, `post_12`. `sideOf`: answering that post, in its side thread.
+    @discardableResult
+    private func reply(_ thread: String, _ text: String, sideOf root: String? = nil, token: String? = nil) throws -> String {
+        var body: [String: Any] = ["thread": ["value": thread], "blocks": blocks(text)]
+        if let root { body["replyTo"] = ["value": root]; body["sideOf"] = ["value": root] }
+        let made = try api(try v1("posts"), body, token: token)
+        return try XCTUnwrap(((made["post"] as? [String: Any])?["id"] as? [String: Any])?["value"] as? String, "\(made)")
     }
 
     /// A page of a thread's posts (ListPosts): each one's id (`post_12`) and its words, its first text block's.
@@ -1590,11 +1593,10 @@ final class MessageBoardUITests: XCTestCase {
     /// dragging the posts down puts it away, and so does a tap on them. On a side thread of 14 replies made here: pushed
     /// in on the iPhone, beside its thread on the iPad. Screenshots of each step (light or dark, as the simulator is).
     func testSideThreadPutsTheKeyboardAway() throws {
-        let made = try api(try v1("channels/ch_1/threads"), ["title": "Side keys \(stamp())", "text": "Where should the relay go?"])
-        let id = try XCTUnwrap(made["id"] as? String)
-        let root = try XCTUnwrap(try api(try v1("threads/\(id)/posts"), ["text": "Singapore, from the latency numbers."])["id"] as? String)
+        let id = try newThread("Side keys \(stamp())", "Where should the relay go?")
+        let root = try reply(id, "Singapore, from the latency numbers.")
         for n in 1...14 {
-            try api(try v1("threads/\(id)/posts"), ["text": "Side reply \(n) of 14: a line to scroll through.", "reply_to": root, "side_of": root])
+            try reply(id, "Side reply \(n) of 14: a line to scroll through.", sideOf: root)
         }
         let n = String(id.split(separator: "_").last ?? "")
         let app = try launch(["-DailiesThread", n])
