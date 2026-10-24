@@ -1,10 +1,12 @@
-//! The stream's frames (docs/dev/stream.md) as stream.proto's Frame, and back (TYPES-6, docs/dev/types.md): the node's
-//! half of core's typed/stream.py, which is the spec, and proto/fixtures/stream holds both to the same frames.
+//! The stream's frames (docs/dev/stream.md, protocol 2) as stream.proto's Frame, and today's `{"t": …}` objects for
+//! them (TYPES-6, TYPES-12): the node's half of core's typed/stream.py, and proto/fixtures/stream holds both to the same
+//! frames.
 //!
-//! Until the switch (TYPES-12) the wire is today's `{"t": …}` objects, which proto.rs, stream.rs, terminals.rs and
-//! the panes build and read as they do now. [`typed`] reads one of today's frames as a Frame, [`today`] writes a Frame
-//! as today's frame, and the `From` impls below type proto.rs's own (`Hello`, `Update`, `Call`; `Incoming::typed`). A frame comes back the same as it went in, the same being what its readers take alike: a field left
-//! out, null or empty, and a number by its value (2 and 2.0).
+//! The wire is the Frame in the standard JSON (stream.rs, cli/attach.rs). The node's own frames go as theirs (the
+//! `From` impls for proto.rs's `Hello`, `Update` and `Call`, and [`command_of`] for a command coming in). The terminals
+//! and the panes still build and read today's objects, which [`typed`] and [`today`] turn into Frames and back at the
+//! stream; so does the tests' stand-in core (`pointman frames`). A frame comes back the same as it went in, the same
+//! being what its readers take alike: a field left out, null or empty, and a number by its value (2 and 2.0).
 //!
 //! - **hello and welcome** are a node's or an app's: an app's hello says `kind: "app"`, an app's welcome names its
 //!   `app`.
@@ -15,26 +17,21 @@
 //!   `term_resume`, in seconds today), a terminal's and a page's bytes base64 both ways, a file's `last` is `!more`.
 //! - **A command's params** are its kind's message (jobs.proto's JobParams, through jobparams.rs), an extension's
 //!   command's whole: they come back as that message carries them, a null or empty field left out.
-//! - **What stays free-form** (a call's query and body, a reply's body, a board, a patch's values, a pane input's
-//!   fields, a target) comes back with its whole numbers as integers: a Struct keeps each as a double.
-//! - **A pane's content** is panes.proto's PaneContent and its changes PaneEdits (`edit`, TYPES-9). A `set` from a node
-//!   on the typed protocol has blocks.proto's blocks and is written back so; one from before it has today's block
-//!   dicts, read one way: text and heading typed, every other kind kept whole as a Custom block (its type, and its
-//!   fields as a Struct). Core's typed/blocks.py types more families (a Chart where the node keeps Custom), which
-//!   matters only before the switch: from then the node never converts today's block dicts, since extensions hand it
-//!   Blocks already (pane.set typed, TYPES-9).
+//! - **What stays free-form** (a call's query and body, a reply's body, a board, a pane input's fields, a target) comes
+//!   back with its whole numbers as integers: a Struct keeps each as a double.
+//! - **A pane's content** is panes.proto's PaneContent and its changes PaneEdits (`edit`, TYPES-9): a `set`'s blocks are
+//!   blocks.proto's, as extensions hand them to the node.
 //! - **An event** is core's to make (from its EventOut), one way: [`today`] writes none.
-#![cfg_attr(not(test), allow(dead_code))] // until the switch (TYPES-12) sends and reads them
 
 use base64::alphabet;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use buffa_types::google::protobuf::{value::Kind as PbKind, Any, Duration, ListValue, Struct, Timestamp};
+use buffa_types::google::protobuf::{value::Kind as PbKind, Duration, ListValue, Struct, Timestamp};
 
-use crate::proto::{Call, Command, Extension, Hello, Incoming, Update};
-use crate::types::pointman::v1::{self as pb, block, frame, node_offer, pane_ctl_frame, pane_frame, term_ctl_frame};
+use crate::proto::{Call, Command, Extension, Hello, Update};
+use crate::types::pointman::v1::{self as pb, frame, node_offer, pane_ctl_frame, pane_frame, term_ctl_frame};
 
 type Obj = Map<String, Value>;
 type PbValue = buffa_types::google::protobuf::Value;
@@ -42,8 +39,6 @@ type PbValue = buffa_types::google::protobuf::Value;
 /// Base64 as Python's b64decode(validate=True) reads it: padded, nothing outside the alphabet.
 const B64: GeneralPurpose =
     GeneralPurpose::new(&alphabet::STANDARD, GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
-/// What a Custom block's fields are packed as.
-const STRUCT_URL: &str = "type.googleapis.com/google.protobuf.Struct";
 /// A Timestamp's range: years 1 to 9999.
 const SECONDS: std::ops::RangeInclusive<i64> = -62_135_596_800..=253_402_300_799;
 
@@ -166,11 +161,6 @@ fn ints(v: Value) -> Value {
     }
 }
 
-/// A set's blocks as blocks.proto's JSON, not today's block dicts: none says its `type` (core's panes.typed).
-fn typed_blocks(blocks: &[Value]) -> bool {
-    !blocks.is_empty() && blocks.iter().all(|b| b.as_object().is_some_and(|o| !o.contains_key("type")))
-}
-
 /// A Struct as a JSON object, its keys in order.
 fn plain_struct(s: &Struct) -> Value {
     let mut keys: Vec<&String> = s.fields.keys().collect();
@@ -267,9 +257,8 @@ fn handle_out(m: &pb::MemberRef) -> Value {
 }
 
 /// A job's number, from its JobId (`job_412`).
-fn job_number(id: &pb::JobId) -> Option<Value> {
-    let n: i64 = id.value.strip_prefix("job_").unwrap_or(&id.value).parse().ok()?;
-    Some(Value::from(n))
+fn job_number(id: &pb::JobId) -> Option<i64> {
+    id.value.strip_prefix("job_").unwrap_or(&id.value).parse().ok()
 }
 
 fn job(v: &Value) -> Option<pb::JobId> {
@@ -322,6 +311,13 @@ fn insert_some<T: Into<Value>>(out: &mut Obj, k: &str, v: Option<T>) {
 }
 
 // ---------------------------------------------------------------- the way in
+
+/// A Frame off the wire: what this side doesn't know (a field, an op, a kind, an enum's word) skipped, never refused
+/// for it.
+pub fn read(text: &str) -> serde_json::Result<pb::Frame> {
+    let open = buffa::json::JsonParseOptions::new().ignore_unknown_enum_values(true);
+    buffa::json::with_json_parse_options(&open, || serde_json::from_str(text))
+}
 
 /// One of today's frames as a Frame; None for a kind or an op this side doesn't know, or one that isn't one (a field
 /// of the wrong type). An event frame is core's to make: never from today's.
@@ -626,12 +622,10 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
                 Some(board) => s.board = object(board)?.into(),
                 None => {
                     let blocks = d.get("blocks")?.as_array()?;
-                    s.blocks = if typed_blocks(blocks) {
-                        // a node on the typed protocol sends blocks.proto's (TYPES-9)
-                        blocks.iter().map(|b| serde_json::from_value(b.clone()).ok()).collect::<Option<_>>()?
-                    } else {
-                        blocks.iter().map(block_pb).collect::<Option<_>>()?
-                    };
+                    s.blocks = blocks
+                        .iter()
+                        .map(|b| b.as_object().and_then(|_| serde_json::from_value(b.clone()).ok()))
+                        .collect::<Option<_>>()?;
                 }
             }
             s.into()
@@ -643,19 +637,6 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
                 .map(|e| e.as_object().and_then(|_| serde_json::from_value::<pb::PaneEdit>(e.clone()).ok()))
                 .collect::<Option<_>>()?;
             p::Edit { edits, ..Default::default() }.into()
-        }
-        "patch" => {
-            let mut x = p::Patch::default();
-            for o in d.get("patch")?.as_array()? {
-                let o = o.as_object()?;
-                let mut op =
-                    p::patch::Op { op: text(o.get("op")?)?, path: text(o.get("path")?)?, ..Default::default() };
-                if let Some(v) = o.get("value") {
-                    op.value = pb_value(v).into();
-                }
-                x.ops.push(op);
-            }
-            x.into()
         }
         "input" => {
             let event = d.get("event")?.as_object()?;
@@ -855,126 +836,6 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
     Some(out)
 }
 
-// ---------------------------------------------------------------- blocks: text and heading, else Custom
-
-/// One of today's blocks as a Block: text and heading as Text when that holds all of it, else Custom, whole. None:
-/// not a block (not an object).
-fn block_pb(v: &Value) -> Option<pb::Block> {
-    let d = v.as_object()?;
-    if let Some(b) = text_block(d).filter(|b| block_dict(b).is_some_and(|back| same(Some(&back), Some(v), None))) {
-        return Some(b);
-    }
-    Some(custom(d))
-}
-
-fn named(d: &Obj) -> pb::Block {
-    pb::Block { name: d.get("id").and_then(Value::as_str).map(str::to_string), ..Default::default() }
-}
-
-fn text_block(d: &Obj) -> Option<pb::Block> {
-    let t = match d.get("type")?.as_str()? {
-        "text" => pb::Text { markdown: text(d.get("markdown")?)?, ..Default::default() },
-        "heading" => {
-            let mut heading = pb::text::Heading {
-                level: match d.get("level") {
-                    Some(v) if !falsy(v) => int(v)?,
-                    _ => 0,
-                },
-                ..Default::default()
-            };
-            if let Some(v) = given(d, "subtitle") {
-                heading.subtitle = Some(text(v)?);
-            }
-            pb::Text { markdown: text(d.get("text")?)?, heading: heading.into(), ..Default::default() }
-        }
-        _ => return None,
-    };
-    Some(pb::Block { family: Some(t.into()), ..named(d) })
-}
-
-/// A block kept as it came: its type, and the rest of its fields as a Struct.
-fn custom(d: &Obj) -> pb::Block {
-    let rest: Obj = d.iter().filter(|(k, _)| *k != "type" && *k != "id").map(|(k, v)| (k.clone(), v.clone())).collect();
-    let kind = match d.get("type") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) if !falsy(v) => v.to_string(),
-        _ => String::new(),
-    };
-    let c = pb::Custom { r#type: kind, value: Any::pack(&pb_struct(&rest), STRUCT_URL).into(), ..Default::default() };
-    pb::Block { family: Some(c.into()), ..named(d) }
-}
-
-/// A Block as today's block dict; None for a family the node doesn't write (core's typed/blocks.py writes them all).
-fn block_dict(b: &pb::Block) -> Option<Value> {
-    let mut out = Obj::new();
-    let put = |out: &mut Obj, kind: &str| {
-        out.insert("type".into(), kind.into());
-        insert_some(out, "id", b.name.as_deref());
-    };
-    match b.family.as_ref()? {
-        block::Family::Custom(c) => {
-            // as Python's Unpack takes it: by the type's name, whatever the URL's host
-            let any = c.value.as_option()?;
-            if any.type_url.rsplit('/').next() != STRUCT_URL.rsplit('/').next() {
-                return None;
-            }
-            let rest: Struct = any.unpack_unchecked().ok()?;
-            put(&mut out, &c.r#type);
-            if let Value::Object(fields) = plain_struct(&rest) {
-                out.extend(fields);
-            }
-        }
-        block::Family::Text(t) => match t.heading.as_option() {
-            Some(h) => {
-                put(&mut out, "heading");
-                out.insert("text".into(), t.markdown.as_str().into());
-                insert_some(&mut out, "level", (h.level != 0).then_some(h.level));
-                insert_some(&mut out, "subtitle", h.subtitle.as_deref());
-            }
-            None => {
-                put(&mut out, "text");
-                out.insert("markdown".into(), t.markdown.as_str().into());
-            }
-        },
-        _ => return None,
-    }
-    Some(Value::Object(out))
-}
-
-fn empty(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Array(a)) => a.is_empty(),
-        Some(Value::Object(o)) => o.is_empty(),
-        _ => false,
-    }
-}
-
-/// a and b say the same to the apps, as typed/blocks.py's same(): missing, null and empty alike, numbers by value, a
-/// focus of one mark as a list of it.
-fn same(a: Option<&Value>, b: Option<&Value>, key: Option<&str>) -> bool {
-    if key == Some("focus") {
-        let one = |v: Option<&Value>| match v {
-            Some(Value::String(s)) => Some(Value::Array(vec![Value::from(s.as_str())])),
-            other => other.cloned(),
-        };
-        return same(one(a).as_ref(), one(b).as_ref(), None);
-    }
-    match (a, b) {
-        (Some(Value::Object(x)), Some(Value::Object(y))) => x
-            .keys()
-            .chain(y.keys())
-            .filter(|k| !(empty(x.get(*k)) && empty(y.get(*k))))
-            .all(|k| same(x.get(k), y.get(k), Some(k))),
-        (Some(Value::Array(x)), Some(Value::Array(y))) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(Some(x), Some(y), key))
-        }
-        (Some(Value::Bool(_)), _) | (_, Some(Value::Bool(_))) => a == b,
-        (Some(Value::Number(x)), Some(Value::Number(y))) => x.as_f64() == y.as_f64(),
-        _ => a.unwrap_or(&Value::Null) == b.unwrap_or(&Value::Null) && empty(a) == empty(b),
-    }
-}
-
 // ---------------------------------------------------------------- the way out
 
 /// A Frame as today's frame, its fields as today's senders write them; None for a kind or an op this side doesn't
@@ -1153,20 +1014,6 @@ fn pane_out(f: &pb::PaneFrame) -> Option<Value> {
                 x.edits.iter().map(|e| serde_json::to_value(e).ok().map(ints)).collect::<Option<_>>()?;
             ("edit", json!({"edits": edits}))
         }
-        Op::Patch(x) => {
-            let ops: Vec<Value> = x
-                .ops
-                .iter()
-                .map(|o| {
-                    let mut op = json!({"op": o.op, "path": o.path});
-                    if let Some(v) = o.value.as_option() {
-                        op["value"] = plain(v);
-                    }
-                    op
-                })
-                .collect();
-            ("patch", json!({"patch": ops}))
-        }
         Op::Input(x) => {
             let mut event = Obj::new();
             event.insert("kind".into(), x.kind.as_str().into());
@@ -1303,6 +1150,26 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// `pointman frames typed|today` (hidden: the tests' stand-in core keeps one of each running): each line of stdin, one
+/// of today's frames (`typed`) or a Frame (`today`), written to stdout the other way, a line each; `null` for one that
+/// isn't one.
+pub fn convert(to_typed: bool) -> anyhow::Result<()> {
+    use std::io::{BufRead, Write};
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let got = if to_typed {
+            serde_json::from_str(&line).ok().and_then(|v| typed(&v)).map(|f| serde_json::to_string(&f))
+        } else {
+            read(&line).ok().and_then(|f| today(&f)).map(|v| serde_json::to_string(&v))
+        };
+        out.write_all(got.transpose()?.as_deref().unwrap_or("null").as_bytes())?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- the node's own frames, typed
 
 fn offer_pb(kinds: &[String], extensions: &[Extension], clients: &[crate::clients::Installed]) -> pb::NodeOffer {
@@ -1391,74 +1258,30 @@ impl From<&Call<'_>> for pb::CallFrame {
     }
 }
 
-/// A job as stream.rs takes it from core, typed: what CommandFrame says.
-impl From<&Command> for pb::CommandFrame {
-    fn from(c: &Command) -> Self {
-        pb::CommandFrame {
-            id: id!(JobId, format!("job_{}", c.id)).into(),
-            kind: c.kind.clone(),
-            params: crate::jobparams::params_pb(&c.kind, &c.params).unwrap_or_default().into(),
-            machine: c.machine.clone().map(|m| id!(MachineId, m)).into(),
-            created_at: c.created_at.and_then(stamp).into(),
-            created_by: c.created_by.as_deref().map(handle_of).into(),
-            ..Default::default()
-        }
-    }
+/// A command as the node's jobs take it (proto.rs's Command): its params its kind's member in the standard JSON
+/// (jobparams::params_of), its id core's number, who asked by handle. None when its id isn't a job's.
+pub fn command_of(c: &pb::CommandFrame) -> Option<Command> {
+    Some(Command {
+        id: job_number(&c.id)?,
+        kind: c.kind.clone(),
+        params: crate::jobparams::params_of(&c.params),
+        machine: c.machine.as_option().map(|m| m.value.clone()),
+        created_at: c.created_at.as_option().map(|t| t.seconds as f64 + f64::from(t.nanos) / 1e9),
+        created_by: c.created_by.as_option().and_then(|m| match &m.kind {
+            Some(pb::member_ref::Kind::Handle(h)) => Some(h.clone()),
+            _ => None,
+        }),
+    })
 }
 
-impl Incoming {
-    /// What core sent, typed: a reply, command, cancel, (a node's) welcome or error; None for another kind, or one
-    /// missing what it must say.
-    pub fn typed(&self) -> Option<pb::Frame> {
-        let kind: frame::Kind = match self.t.as_str() {
-            "reply" => pb::ReplyFrame {
-                id: u64::try_from(self.id?).ok()?,
-                status: self.status?.into(),
-                body: raw_body(self.body.as_deref()),
-                ..Default::default()
-            }
-            .into(),
-            "command" => {
-                let params = job_params(self.kind.as_deref()?, self.params.as_ref())?;
-                pb::CommandFrame {
-                    id: id!(JobId, format!("job_{}", self.id?)).into(),
-                    kind: self.kind.clone()?,
-                    params: params.into(),
-                    machine: self.machine.clone().map(|m| id!(MachineId, m)).into(),
-                    created_at: match self.created_at {
-                        Some(at) => Some(stamp(at)?),
-                        None => None,
-                    }
-                    .into(),
-                    created_by: self.created_by.as_deref().map(handle_of).into(),
-                    ..Default::default()
-                }
-                .into()
-            }
-            "cancel" => {
-                pb::CancelFrame { id: id!(JobId, format!("job_{}", self.id?)).into(), ..Default::default() }.into()
-            }
-            "welcome" => {
-                let resume = |s: Option<f64>| match s {
-                    Some(s) => seconds(s).map(Some),
-                    None => Some(None),
-                };
-                pb::NodeWelcomeFrame {
-                    protocol: self.protocol?,
-                    core: self.core.clone()?,
-                    node: self.node.clone()?,
-                    ping: seconds(self.ping?)?.into(),
-                    pane_resume: resume(self.pane_resume)?.into(),
-                    term_resume: resume(self.term_resume)?.into(),
-                    ..Default::default()
-                }
-                .into()
-            }
-            "error" => pb::ErrorFrame { message: self.error.clone()?, ..Default::default() }.into(),
-            _ => return None,
-        };
-        Some(pb::Frame { kind: Some(kind), ..Default::default() })
-    }
+/// A cancel's job, as core's number.
+pub fn cancel_of(c: &pb::CancelFrame) -> Option<i64> {
+    job_number(&c.id)
+}
+
+/// A Duration in seconds (welcome's ping and resumes).
+pub fn secs(d: &Duration) -> f64 {
+    d.seconds as f64 + f64::from(d.nanos) / 1e9
 }
 
 #[cfg(test)]
@@ -1506,7 +1329,7 @@ mod tests {
     #[test]
     fn every_fixture_reads_and_writes_the_same() {
         let cases = cases();
-        assert!(cases.len() >= 61, "{} cases in proto/fixtures/stream", cases.len());
+        assert!(cases.len() >= 65, "{} cases in proto/fixtures/stream", cases.len());
         for (file, c) in &cases {
             let what = format!("{file}: {}", c["name"]);
             let frame = frame_of(&c["typed"]);
@@ -1516,9 +1339,6 @@ mod tests {
                 continue; // one way: core makes them from its EventOut
             }
             assert_eq!(typed(&c["today"]).as_ref(), Some(&frame), "{what}: today's frame read");
-            if c["one_way"] == true {
-                continue; // a node's before TYPES-9: its blocks are written back as blocks.proto's
-            }
             let written = today(&frame).unwrap_or_else(|| panic!("{what}: not written"));
             assert!(alike(&written, &c["today"]), "{what}: today's frame written as {written}");
         }
@@ -1544,21 +1364,13 @@ mod tests {
         let c = case("hello.json", "node");
         let offer = offer_of(&c["today"]);
         let hello = Hello::new("studio", "studio", &offer);
-        let mut want = c["today"].clone();
-        want["version"] = VERSION.into();
-        assert_eq!(serde_json::to_value(&hello).unwrap(), want);
-        let mut typed_hello = frame_of(&c["typed"]);
-        if let Some(frame::Kind::NodeHello(h)) = typed_hello.kind.as_mut() {
-            h.version = VERSION.into();
-        }
-        assert_eq!(frame(pb::NodeHelloFrame::from(&hello)), typed_hello);
-        assert_eq!(typed(&want), Some(typed_hello));
+        let mut want = c["typed"].clone();
+        want["nodeHello"]["version"] = VERSION.into();
+        assert_eq!(serde_json::to_value(frame(pb::NodeHelloFrame::from(&hello))).unwrap(), want);
 
         let c = case("update.json", "update");
-        let offer = offer_of(&c["today"]);
-        let update = Update::new(&offer);
-        assert_eq!(serde_json::to_value(&update).unwrap(), c["today"]);
-        assert_eq!(frame(pb::UpdateFrame::from(&update)), frame_of(&c["typed"]));
+        let update = Update::new(&offer_of(&c["today"]));
+        assert_eq!(serde_json::to_value(frame(pb::UpdateFrame::from(&update))).unwrap(), c["typed"]);
 
         // a Today section's target goes as a Struct
         let section = TodaySection {
@@ -1570,8 +1382,8 @@ mod tests {
         let ext =
             Extension { id: "rota".into(), version: "0.9.1".into(), state: "running".into(), today: vec![section] };
         let offer = crate::proto::Offer { extensions: vec![ext], ..Default::default() };
-        let update = Update::new(&offer);
-        assert_eq!(Some(frame(pb::UpdateFrame::from(&update))), typed(&serde_json::to_value(&update).unwrap()));
+        let f = frame(pb::UpdateFrame::from(&Update::new(&offer)));
+        assert_eq!(today(&f).unwrap()["extensions"][0]["today"][0]["target"], json!({"team": "eng", "n": 2}));
 
         for name in ["a tool call", "a query, no body"] {
             let c = case("call.json", name);
@@ -1580,7 +1392,6 @@ mod tests {
                 allowed_headers(t["headers"].as_object().unwrap().iter().map(|(k, v)| (k, v.as_str().unwrap())));
             let body = (!t["body"].is_null()).then(|| RawValue::from_string(t["body"].to_string()).unwrap());
             let call = Call {
-                t: "call",
                 id: t["id"].as_u64().unwrap(),
                 method: t["method"].as_str().unwrap(),
                 path: t["path"].as_str().unwrap(),
@@ -1588,41 +1399,46 @@ mod tests {
                 headers: &headers,
                 body: body.as_deref(),
             };
-            assert_eq!(serde_json::to_value(&call).unwrap(), *t, "{name}");
             assert_eq!(frame(pb::CallFrame::from(&call)), frame_of(&c["typed"]), "{name}");
         }
     }
 
+    /// Core's commands and cancels, as the stream hands them to the node's jobs: the command's params its kind's member,
+    /// the same as the test's stand-in core's today's params make (jobparams::params_pb).
     #[test]
-    fn what_core_sends_reads_through_incoming() {
+    fn what_core_sends_reads_as_the_nodes_jobs() {
         let mut read = 0;
         for (file, c) in cases() {
             let t = &c["today"];
-            let node_reads = ["reply", "command", "cancel", "error", "welcome"].contains(&t["t"].as_str().unwrap());
-            if c["from"] != "core" || !node_reads || t.get("app").is_some() {
-                continue;
-            }
-            let f: Incoming = serde_json::from_str(&t.to_string()).unwrap();
-            assert_eq!(f.typed(), Some(frame_of(&c["typed"])), "{file}: {}", c["name"]);
-            read += 1;
-            if f.t == "command" {
-                // and the job as stream.rs hands it on, created_at kept
-                let job = Command {
-                    id: f.id.unwrap(),
-                    kind: f.kind.clone().unwrap(),
-                    params: f.params.clone().unwrap_or_default(),
-                    machine: f.machine.clone(),
-                    created_at: f.created_at,
-                    created_by: f.created_by.clone(),
-                };
-                assert_eq!(Some(frame(pb::CommandFrame::from(&job))), f.typed(), "{}", c["name"]);
+            let what = format!("{file}: {}", c["name"]);
+            match frame_of(&c["typed"]).kind {
+                Some(frame::Kind::Command(f)) => {
+                    let job = command_of(&f).unwrap();
+                    assert_eq!((job.id, job.kind.as_str()), (t["id"].as_i64().unwrap(), t["kind"].as_str().unwrap()));
+                    assert_eq!(job.machine.as_deref(), t["machine"].as_str(), "{what}");
+                    assert_eq!(job.created_at, t["created_at"].as_f64(), "{what}");
+                    assert_eq!(job.created_by.as_deref(), t["created_by"].as_str(), "{what}");
+                    let (_, member) = c["typed"]["command"]["params"].as_object().unwrap().iter().next().unwrap();
+                    assert_eq!(&job.params, member, "{what}");
+                    let made = crate::jobparams::params_pb(&job.kind, &t["params"]).unwrap();
+                    assert_eq!(crate::jobparams::params_of(&made), job.params, "{what}");
+                    read += 1;
+                }
+                Some(frame::Kind::Cancel(f)) => {
+                    assert_eq!(cancel_of(&f), t["id"].as_i64(), "{what}");
+                    read += 1;
+                }
+                _ => {}
             }
         }
-        assert_eq!(read, 9, "core's replies, commands, cancel, error and a node's welcome");
-        let f: Incoming = serde_json::from_str(r#"{"t": "command", "id": 412}"#).unwrap();
-        assert_eq!(f.typed(), None, "a command needs its kind");
-        let f: Incoming = serde_json::from_str(r#"{"t": "gap", "cursor": "evt_1"}"#).unwrap();
-        assert_eq!(f.typed(), None, "not a frame the node reads");
+        assert_eq!(read, 3, "core's commands and cancel");
+        let f = pb::CancelFrame { id: id!(JobId, "job_x".into()).into(), ..Default::default() };
+        assert_eq!(cancel_of(&f), None);
+        // welcome's durations in seconds
+        let Some(frame::Kind::NodeWelcome(w)) = frame_of(&case("welcome.json", "node")["typed"]).kind else {
+            panic!("a node's welcome")
+        };
+        assert_eq!(secs(&w.ping), 20.0);
     }
 
     #[test]
@@ -1632,6 +1448,8 @@ mod tests {
             json!({"t": "term_ctl", "id": "term_7", "op": "teleport"}),
             json!({"t": "pane", "id": "pane_12", "seq": 1, "op": "teleport"}),
             json!({"t": "pane_ctl", "id": "pane_12", "op": "teleport"}),
+            // a JSON Patch: gone at the switch (TYPES-12), edit is the only way
+            json!({"t": "pane", "id": "pane_12", "seq": 1, "op": "patch", "patch": [{"op": "remove", "path": "/b/x"}]}),
             json!({"t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "hologram"}),
             json!({"t": "term_ctl", "id": "term_7", "op": "driver", "handle": "scene", "until": 1, "mode": "fly"}),
             json!({"t": 7}),
@@ -1701,7 +1519,7 @@ mod tests {
         // and the node's own call's body goes byte for byte, spaces and all
         let raw = RawValue::from_string(r#"{"jsonrpc": "2.0", "id": 3}"#.into()).unwrap();
         let (query, headers) = (Obj::new(), std::collections::BTreeMap::new());
-        let call = Call { t: "call", id: 1, method: "POST", path: "/mcp", query: &query, headers: &headers, body: Some(&raw) };
+        let call = Call { id: 1, method: "POST", path: "/mcp", query: &query, headers: &headers, body: Some(&raw) };
         assert_eq!(pb::CallFrame::from(&call).body.as_deref(), Some(r#"{"jsonrpc": "2.0", "id": 3}"#));
         // a command's created_at, to the nanosecond and back to the same double
         for at in [1791040000.25, 1791040001.5, 1_791_040_000.123_456_7, 1791040000.0] {
@@ -1717,34 +1535,16 @@ mod tests {
     }
 
     #[test]
-    fn blocks_other_than_text_and_heading_stay_whole() {
-        let blocks = json!([
-            {"type": "heading", "id": "h", "text": "PR 42", "level": 2, "subtitle": "merged"},
-            {"type": "heading", "text": "No level"},
-            {"type": "text", "markdown": "Plain."},
-            {"type": "text", "id": "t", "markdown": "With a tone", "tone": "good"},
-            {"type": "list", "id": "l", "items": [{"id": "r1", "title": "One", "count": 3}]},
-            {"type": "stat", "label": "Tests", "value": "1584/0", "tone": "good"},
-        ]);
-        let v = json!({"t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": blocks});
+    fn a_sets_blocks_are_blocks_protos() {
+        let v = json!({"t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": [
+            {"name": "h", "text": {"markdown": "PR 42", "heading": {"level": 2, "subtitle": "merged"}}},
+            {"name": "s", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [["1584/0"]]}}}]});
         let f = typed(&v).unwrap();
         let Some(frame::Kind::Pane(p)) = &f.kind else { panic!("a pane frame") };
         let Some(pane_frame::Op::Set(s)) = &p.op else { panic!("a set") };
-        let families: Vec<&str> = s
-            .blocks
-            .iter()
-            .map(|b| match b.family.as_ref().unwrap() {
-                block::Family::Text(_) => "text",
-                block::Family::Custom(_) => "custom",
-                _ => "other",
-            })
-            .collect();
-        assert_eq!(families, ["text", "text", "text", "custom", "custom", "custom"]);
+        assert_eq!(s.blocks.len(), 2);
         assert_eq!(s.blocks[0].name.as_deref(), Some("h"));
-        let back: Vec<Value> = s.blocks.iter().map(|b| block_dict(b).unwrap()).collect();
-        assert!(alike(&Value::Array(back), &blocks), "read the way they came");
-        let written = today(&f).unwrap();
-        assert_eq!(written["blocks"][0], json!({"name": "h", "text": {"markdown": "PR 42", "heading": {"level": 2, "subtitle": "merged"}}}));
+        assert!(alike(&today(&f).unwrap(), &v), "written back as it came");
         // a block that isn't an object: the frame isn't one
         let v = json!({"t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": ["text"]});
         assert_eq!(typed(&v), None);

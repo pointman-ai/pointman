@@ -3,14 +3,17 @@
 //! app. The app keeps the terminal on its stream, since core relays a terminal's frames only for the app
 //! that opened it, and passes them to and from here over a socket it made for this one attach:
 //!
-//! 1. attach connects and says hello: `{"v": 1, "pid", "tty"}` (and `"ticket"`, from
+//! 1. attach connects and says hello: `{"v": 2, "pid", "tty"}` (and `"ticket"`, from
 //!    `$POINTMAN_ATTACH_TICKET`, when it's `--port` on 127.0.0.1 rather than a socket).
 //! 2. The app checks it's this user and this process, deletes the socket, and sends one line:
-//!    `{"v": 1, "terminal", "key", "epoch", "signed", "seq_up", "cols", "rows"}` (and `kind`, `machine`,
-//!    `handle` when it has them).
-//! 3. From then on, `term` and `term_ctl` frames both ways, one a line, exactly as on the stream: the app
-//!    forwards them unchanged. Sealing is here (terminals.rs's: ChaCha20-Poly1305 under the key, the nonce
-//!    the direction and the seq), so core and the node don't change.
+//!    `{"v": 2, "terminal", "key", "epoch", "signed", "seq_up", "cols", "rows"}` (and `kind`, `machine`,
+//!    `handle` when it has them). Version 2 is the stream's protocol 2 (TYPES-12): 1 had today's frames.
+//! 3. From then on, terminal frames both ways, one a line, exactly as on the stream: stream.proto's Frame in
+//!    the standard JSON, a TermFrame or a TermCtlFrame (`{"term": …}`, `{"termCtl": …}`), which the app
+//!    forwards unchanged. attach builds and reads today's `term` and `term_ctl` objects and frames.rs turns
+//!    them into Frames and back at the line, as stream.rs does. Sealing is here (terminals.rs's:
+//!    ChaCha20-Poly1305 under the key, the nonce the direction and the seq), so core and the node don't
+//!    change; a signed terminal's sealed controls are JSON inside the ciphertext, never a frame.
 //!
 //! Resume (docs/dev/terminals.md, "Resume"): while the node is away (`term_ctl away`) what's typed waits;
 //! on `term_ctl resumed {epoch}` both ways switch to that epoch's key and count from 0 again, and for 10 s a
@@ -36,6 +39,7 @@ use clap::Args;
 use serde_json::{json, Map, Value};
 use zeroize::Zeroize;
 
+use crate::frames;
 use crate::terminals::{epoch_key, Sealer, TO_APP, TO_NODE};
 
 #[derive(Args)]
@@ -66,6 +70,8 @@ const CHUNK: usize = 16 * 1024;
 const MAX_QUEUED: usize = 64 * 1024;
 /// A line from the app longer than this isn't a frame (the stream's own limit is 1 MiB).
 const MAX_LINE: usize = 4 << 20;
+/// The handoff's version: 2, frames as on the stream's protocol 2.
+const VERSION: u32 = 2;
 /// How long after a resume a frame sealed under the epoch before is dropped rather than closing.
 const OLD_EPOCH_GRACE: Duration = Duration::from_secs(10);
 
@@ -92,8 +98,9 @@ impl Drop for Handoff {
 
 pub fn handoff(line: &[u8]) -> Result<Handoff> {
     let v: Value = serde_json::from_slice(line).context("the app's first line isn't JSON")?;
-    if v["v"] != 1 {
-        bail!("the app speaks version {} of the handoff, and this pointman speaks 1: pointman upgrade", v["v"]);
+    if v["v"] != VERSION {
+        let update = if v["v"].as_u64().is_some_and(|n| n > u64::from(VERSION)) { "pointman upgrade" } else { "update the Pointman app" };
+        bail!("the app speaks version {} of the handoff, and this pointman speaks {VERSION}: {update}", v["v"]);
     }
     let terminal = v["terminal"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| anyhow!("no terminal"))?;
     let mut raw = B64.decode(v["key"].as_str().unwrap_or_default()).unwrap_or_default();
@@ -135,8 +142,10 @@ impl<W: Write> Up<W> {
         self.seq = 0;
     }
 
+    /// One of today's frames, as the line the app passes on: its Frame.
     fn line(&mut self, v: &Value) -> io::Result<()> {
-        let mut bytes = serde_json::to_vec(v)?;
+        let f = frames::typed(v).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a terminal's frame"))?;
+        let mut bytes = serde_json::to_vec(&f)?;
         bytes.push(b'\n');
         self.out.write_all(&bytes)?;
         self.out.flush()
@@ -249,15 +258,13 @@ impl Reader {
     }
 
     pub fn take_at(&mut self, line: &[u8], now: Instant) -> Down {
-        let Ok(f) = serde_json::from_slice::<Value>(line) else { return Down::Other };
+        // a Frame, read as today's object
+        let read = std::str::from_utf8(line).ok().and_then(|l| frames::read(l).ok());
+        let Some(f) = read.as_ref().and_then(frames::today) else { return Down::Other };
         if f["id"] != self.id.as_str() {
             return Down::Other;
         }
-        // a control's fields sit beside its op, or under it ({"op": "opened", "opened": {"cols": …}})
-        let field = |k: &str| {
-            let op = f["op"].as_str().unwrap_or_default();
-            [&f[k], &f[op][k], &f["args"][k]].into_iter().find(|v| !v.is_null()).cloned().unwrap_or(Value::Null)
-        };
+        let field = |k: &str| f[k].clone();
         match f["t"].as_str() {
             Some("term") => {
                 let (Some(seq), Some(data)) = (f["seq"].as_u64(), f["data"].as_str()) else {
@@ -486,7 +493,7 @@ pub fn run(a: AttachArgs) -> Result<()> {
 }
 
 fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
-    let mut hello = json!({"v": 1, "pid": std::process::id(), "tty": tty_name()});
+    let mut hello = json!({"v": VERSION, "pid": std::process::id(), "tty": tty_name()});
     if let Ok(t) = std::env::var("POINTMAN_ATTACH_TICKET") {
         hello["ticket"] = t.into();
         std::env::remove_var("POINTMAN_ATTACH_TICKET"); // nothing started from here inherits it
@@ -725,7 +732,7 @@ mod tests {
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
     fn line(signed: bool) -> Vec<u8> {
-        serde_json::to_vec(&json!({"v": 1, "terminal": "term_7", "key": B64.encode([7u8; 32]), "signed": signed,
+        serde_json::to_vec(&json!({"v": 2, "terminal": "term_7", "key": B64.encode([7u8; 32]), "signed": signed,
                                    "seq_up": 3, "cols": 120, "rows": 40}))
         .unwrap()
     }
@@ -736,8 +743,16 @@ mod tests {
         c.decrypt(Nonce::from_slice(&n), B64.decode(f["data"].as_str().unwrap()).unwrap().as_slice()).unwrap()
     }
 
+    /// What attach wrote, each line a Frame, as today's object.
     fn sent(buf: &[u8]) -> Vec<Value> {
-        buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect()
+        let today = |l: &[u8]| frames::today(&frames::read(std::str::from_utf8(l).unwrap()).unwrap()).unwrap();
+        buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(today).collect()
+    }
+
+    /// One of today's frames as the app passes it on: its Frame's line.
+    fn wire(today: &[u8]) -> Vec<u8> {
+        let v: Value = serde_json::from_slice(today).unwrap();
+        serde_json::to_vec(&frames::typed(&v).unwrap_or_else(|| panic!("{v} isn't a frame"))).unwrap()
     }
 
     #[test]
@@ -745,10 +760,11 @@ mod tests {
         let h = handoff(&line(true)).unwrap();
         assert_eq!((h.terminal.as_str(), h.signed, h.seq_up, h.kind.as_str()), ("term_7", true, 3, "shell"));
         assert_eq!(h.key, [7u8; 32]);
-        assert!(handoff(br#"{"v": 2, "terminal": "t", "key": ""}"#).err().unwrap().to_string().contains("version 2"));
-        let short = json!({"v": 1, "terminal": "t", "key": B64.encode([1u8; 16])});
+        let old = handoff(br#"{"v": 1, "terminal": "t", "key": ""}"#).err().unwrap().to_string();
+        assert!(old.contains("version 1") && old.contains("speaks 2"), "{old}");
+        let short = json!({"v": 2, "terminal": "t", "key": B64.encode([1u8; 16])});
         assert!(handoff(&serde_json::to_vec(&short).unwrap()).is_err());
-        assert!(handoff(br#"{"v": 1, "key": "AAAA"}"#).is_err());
+        assert!(handoff(br#"{"v": 2, "key": "AAAA"}"#).is_err());
     }
 
     #[test]
@@ -776,6 +792,11 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Value>(&close[1..]).unwrap()["op"], "close");
         // and core's own close, in the clear, so it records why
         assert_eq!(f[4], json!({"t": "term_ctl", "id": "term_7", "op": "close", "reason": "closed in the terminal"}));
+        // each line a Frame, as on the stream
+        let lines: Vec<Value> = buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+        assert_eq!(lines[0]["term"]["id"], json!({"value": "term_7"}));
+        assert_eq!(lines[0]["term"]["seq"], "3");
+        assert_eq!(lines[4], json!({"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "closed in the terminal"}}}));
     }
 
     #[test]
@@ -799,29 +820,32 @@ mod tests {
         let h = handoff(&line(true)).unwrap();
         let node = Sealer::new(&[7u8; 32]);
         let frame = |seq: u64, text: &str| {
-            serde_json::to_vec(
+            wire(&serde_json::to_vec(
                 &json!({"t": "term", "id": "term_7", "seq": seq, "data": node.seal(TO_APP, seq, text.as_bytes())}),
             )
-            .unwrap()
+            .unwrap())
         };
         let mut r = Reader::new(&h);
-        let opened = br#"{"t": "term_ctl", "id": "term_7", "op": "opened", "cols": 100, "rows": 30}"#;
-        assert_eq!(r.take(opened), Down::Opened { cols: Some(100), rows: Some(30) });
+        let opened = wire(br#"{"t": "term_ctl", "id": "term_7", "op": "opened", "cols": 100, "rows": 30}"#);
+        assert_eq!(r.take(&opened), Down::Opened { cols: Some(100), rows: Some(30) });
         assert_eq!(r.take(&frame(0, "$ ")), Down::Output(b"$ ".to_vec()));
         assert_eq!(r.take(&frame(1, "ok")), Down::Output(b"ok".to_vec()));
         // another terminal's frames aren't this one's business
-        assert_eq!(r.take(br#"{"t": "term", "id": "term_8", "seq": 9, "data": ""}"#), Down::Other);
+        assert_eq!(r.take(&wire(br#"{"t": "term", "id": "term_8", "seq": 9, "data": ""}"#)), Down::Other);
+        // nor is a line in today's JSON, which isn't a Frame
+        assert_eq!(r.take(br#"{"t": "term_ctl", "id": "term_7", "op": "closed", "reason": "x"}"#), Down::Other);
         assert!(matches!(r.take(&frame(5, "late")), Down::Broken(_)));
         let mut r = Reader::new(&h);
         let other = Sealer::new(&[8u8; 32]);
         let wrong = json!({"t": "term", "id": "term_7", "seq": 0, "data": other.seal(TO_APP, 0, b"x")});
-        assert!(matches!(r.take(&serde_json::to_vec(&wrong).unwrap()), Down::Broken(_)));
-        let closed = br#"{"t": "term_ctl", "id": "term_7", "op": "closed", "reason": "the shell exited (0)"}"#;
-        assert_eq!(r.take(closed), Down::Closed("the shell exited (0)".into()));
+        assert!(matches!(r.take(&wire(&serde_json::to_vec(&wrong).unwrap())), Down::Broken(_)));
+        let closed = wire(br#"{"t": "term_ctl", "id": "term_7", "op": "closed", "reason": "the shell exited (0)"}"#);
+        assert_eq!(r.take(&closed), Down::Closed("the shell exited (0)".into()));
         assert_eq!(
-            r.take(br#"{"t": "term_ctl", "id": "term_7", "op": "close", "close": {"reason": "idle"}}"#),
+            r.take(br#"{"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "idle"}}}"#),
             Down::Closed("idle".into())
         );
+        assert_eq!(r.take(br#"{"termCtl": {"id": {"value": "term_7"}, "close": {}}}"#), Down::Closed("closed".into()));
     }
 
     /// Terminal resume (docs/dev/terminals.md, "Resume"): the epoch's key both ways, from seq 0, and the old
@@ -832,7 +856,7 @@ mod tests {
         let hex = |k: [u8; 32]| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(epoch_key(&key, 1)), "09f407ba72fbe37969293c0c5b86af4a6fe4bd12dd75c2245343ddd95c213ec2");
         let line = |epoch: Option<u32>| {
-            let mut v = json!({"v": 1, "terminal": "term_7", "key": B64.encode(key), "signed": false, "seq_up": 4});
+            let mut v = json!({"v": 2, "terminal": "term_7", "key": B64.encode(key), "signed": false, "seq_up": 4});
             if let Some(e) = epoch {
                 v["epoch"] = e.into();
             }
@@ -842,15 +866,15 @@ mod tests {
         let h = handoff(&line(Some(0))).unwrap();
         let frame = |epoch: u32, seq: u64, text: &str| {
             let s = Sealer::new(&epoch_key(&key, epoch));
-            serde_json::to_vec(
+            wire(&serde_json::to_vec(
                 &json!({"t": "term", "id": "term_7", "seq": seq, "data": s.seal(TO_APP, seq, text.as_bytes())}),
             )
-            .unwrap()
+            .unwrap())
         };
         let ctl = |op: &str, more: Value| {
             let mut v = json!({"t": "term_ctl", "id": "term_7", "op": op});
             v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            serde_json::to_vec(&v).unwrap()
+            wire(&serde_json::to_vec(&v).unwrap())
         };
 
         let mut r = Reader::new(&h);
