@@ -407,6 +407,34 @@ Each built-in job kind's params, and its result where it gives one, is its own m
   and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
   store_secret, use_secret).
 
+## Today's tool names at the switch (TYPES-12)
+
+From the switch /mcp serves the .proto's calls agents may make, under their derived names (James's pick for all 33,
+no aliases: 19837 [19891]), beside the 13 tools still written by hand (`mcp_tools.HAND_WRITTEN`: share_file,
+share_secret, save_secret, store_secret, use_secret, terminal_send, terminal_read, terminal_wait, open_pane,
+move_pane, close_pane, update_pane, read_layout). This table is the one place the old names stay, for history.
+
+| Before the switch | From the switch |
+|---|---|
+| post_message | create_post (thread, blocks, reply_to, side, side_of, also_in_thread, task, needs, expect, waiting_on); a new thread: create_thread (channel, title, blocks); someone's DM: open_dm, then create_thread; a decision: an Ask block with a choice; settles: settle_decision; choice: answer_decision |
+| post_chart, update_chart | a chart block in create_post's blocks; update_block |
+| read_thread, get_message, read_channel | get_thread (include_posts; a side thread: list_posts side_of; read: update_thread_read_state), get_post, list_threads |
+| check_inbox, wait_for_inbox | take_inbox (limit; wait for the wait); list_inbox peeks |
+| who_is_available, whoami, set_name, set_profile | list_available, get_me, update_me (handle, name, description) |
+| react, search | create_reaction / delete_reaction, search_posts / search_threads |
+| remember, recall, forget | create_memory, recall_memories, delete_memory |
+| my_work, find_items, add_item, update_item | list_tasks (member, query), create_task / create_epic, update_task (a state: transition_task) |
+| read_project, edit_project, read_workflow | get_project_file, update_project_file, get_workflow |
+| get_asset, add_asset_note | get_file, create_note |
+| run_on_machine, request_status | create_job (split, thread), get_job |
+| start_sync, stop_sync | create_sync, delete_sync |
+| request_secret, request_access, request_permission | ask_secret, ask_mcp_server, create_permission |
+| list_permissions, add_extension, remove_extension | list_permission_rules, install_extension, uninstall_extension |
+| raise_need, clear_need | raise_need_record, clear_need_record |
+| usage, telemetry_layout | get_usage, get_telemetry and update_telemetry_layout |
+| connect_github | offer_github_app, connect_github_installations |
+| generate_avatar, get_profile, list_channels, create_channel, list_members, list_secrets, revoke_secret, list_syncs, list_workflows, save_workflow, test_workflow | the same names, as their calls take them |
+
 ## Step 5 as built (TYPES-8, on `shipwright/types`)
 
 - **Every method is a command** (node/src/cli/typed.rs): 262 methods in 106 groups (11 of them an app's alone, below),

@@ -5,8 +5,10 @@ id or the name people use (MB-12, @scene), a kind as the word people type (in_re
 blocks as words (each a text block) or blocks in protobuf's JSON, and any other message as its JSON. The request is
 checked as the route checks it (protovalidate, the method's callers), and the implementation is the route's.
 
-Tools see the caller's own workspace; the request's `workspace` is filled from it. They're a server of their own,
-served at /next/mcp until the switch (TYPES-12), so /mcp keeps today's hand-written tools (shipwright, 5918 [19885])."""
+Tools see the caller's own workspace; the request's `workspace` is filled from it. They're /mcp's tools from the
+switch (TYPES-12), beside the few written by hand in server/mcp_tools.py: those that run on the agent's own machine or
+act on its person's panes. A method marked `always_load` comes with an agent's session, not behind its client's tool
+search (the Anthropic `alwaysLoad` meta)."""
 
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from typing import Annotated, Any, Callable, Literal
 
 import protovalidate
 from google.protobuf import json_format
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, ValidationError
 from starlette.exceptions import HTTPException
@@ -26,33 +28,26 @@ from starlette.requests import Request
 
 from pointman.v1 import options_pb2
 
-from ..server import audit
+from ..server import audit, board, sessions
 from ..server.v1 import common as v1_common
 from . import text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
 
-INSTRUCTIONS = """\
-Pointman's calls from its .proto files, one tool each (TYPES-7): served here beside /mcp's tools until the switch.
-Ids are their text (post_19443) or number; a task is its id or ref (MB-12); a member their id or handle."""
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
-WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z"}
+WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z",
+         "channel id": "channel id, or its #name, or @handle for your DM with them"}
+CHANNEL = "pointman.v1.ChannelId"   # taken by its name too (board.resolve_channel), as a task by its ref
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
-def server(ctx, session, impls: dict[str, Callable] | None = None) -> MCPServer:
-    """The typed tools' own server: a tool for each call in `impls` (every implemented one, by default) that agents may
-    make. `session(context)` gives (conn, principal, url) as the board's own tools have it (mcp_tools.session)."""
-    from .routes import all_impls
-
-    s = MCPServer(name="pointman-next", title="Pointman (from the .proto files)", instructions=INSTRUCTIONS)
-    register(s, ctx, all_impls() if impls is None else impls, session)
-    return s
+ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
 
 
 def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
-    """Add a tool for each call in `impls` that agents may make; `ctx` is core's. Returns the tools' names."""
+    """Add a tool for each call in `impls` that agents may make to `server`; `session(context)` gives (conn, principal,
+    url) as the board's own tools have it (mcp_tools.session), `ctx` is core's. Returns the tools' names."""
     services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
     names = []
     for s in doors(descriptors())["services"]:
@@ -61,10 +56,17 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
             if name not in impls or not door["mcp"]:
                 continue
             desc = next(x for x in services[s["service"]].method if x.name == door["method"])
-            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx), name=door["mcp"],
-                            description=door["doc"])
+            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name), name=door["mcp"],
+                            description=door["doc"],
+                            meta=ALWAYS_LOAD if desc.options.Extensions[options_pb2.always_load] else None)
             names.append(door["mcp"])
     return names
+
+
+def reading() -> set[str]:
+    """The tools that only read (their route is a GET): they speak for no one, so a session on a shared token needn't
+    wait to be named before them (mcp_tools.identify)."""
+    return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"] if m["mcp"] and m["http"] == "GET"}
 
 
 def leaf(req_cls, at: list[str]):
@@ -183,6 +185,56 @@ def duration(text: str) -> str:
     return f"{int(seconds) if seconds.is_integer() else seconds}s"
 
 
+# What an agent is doing in a thread, as its tools say it (board.in_thread: the apps show who's reading or posting
+# where, for a while after), and the posts whose machine an MCP call's X-MB-Machine gives when its member has none
+READING = {"ThreadService.GetThread", "PostService.GetPost", "PostService.ListPosts"}
+POSTING = {"PostService.CreatePost", "PostService.UpdatePost", "ThreadService.CreateThread", "BlockService.CreateBlock",
+           "BlockService.UpdateBlock", "BlockService.DeleteBlock", "BlockService.MoveBlock",
+           "DecisionService.AnswerDecision"}
+REACTING = {"ReactionService.CreateReaction", "ReactionService.DeleteReaction"}
+MADE = {"PostService.CreatePost", "ThreadService.CreateThread"}
+
+
+def after(conn, p, context: Context, name: str, req, out) -> None:
+    """What an MCP call did beside its answer: the thread it was in (presence), and a new post's machine."""
+    doing = "reading" if name in READING else "posting" if name in POSTING else "reacting" if name in REACTING else None
+    mid = touched(req, out)
+    if doing and mid:
+        board.in_thread(conn, p.member_id, mid, doing)
+    if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
+        if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
+            conn.execute("UPDATE messages SET machine = ? WHERE id = ? AND machine IS NULL", (machine, mid))
+
+
+def touched(req, out) -> int | None:
+    """The post or thread a call answered with or was about: core's number of it."""
+    for msg, fields in ((out, ("post", "reply", "thread")), (req, ("post", "thread", "decision"))):
+        for f in fields:
+            if f in msg.DESCRIPTOR.fields_by_name and msg.HasField(f):
+                held = getattr(msg, f)
+                text = held.id.value if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
+                number = text.rsplit("_", 1)[-1]
+                if number.isdigit():
+                    return int(number)
+    return None
+
+
+def said(e: v1_common.ApiError) -> str:
+    """An error as an agent can act on it: its message, then what its `more` says (a file's problems by line, a
+    project's conflicts by field, the revision to read again), as the hand tools said them."""
+    more = getattr(e, "more", None) or {}
+    lines = [e.message]
+    for x in more.get("problems") or ():
+        where = f"line {x['line']}, column {x.get('column', '?')}" if "line" in x else x.get("at") or "the file"
+        lines.append(f"- {where}: {x.get('message', '')}")
+    for x in more.get("conflicts") or ():
+        lines.append(f"- {x.get('ref')} {x.get('field')}: you wrote {x.get('file')!r}, the board now has "
+                     f"{x.get('current')!r} (was {x.get('base')!r})")
+    if more.get("revision") is not None:
+        lines.append(f"Read it again (revision {more['revision']}) and redo your change.")
+    return "\n".join(lines)
+
+
 def http_request(context: Context, core) -> Request:
     """The MCP call's own HTTP request, as the routes' implementations read it (its headers, its client, core's
     context at app.state.ctx)."""
@@ -194,12 +246,12 @@ def http_request(context: Context, core) -> Request:
     return Request(scope)
 
 
-def tool(door: dict, req_cls, impl: Callable, session, core):
+def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
     inputs = [(d, leaf(req_cls, d["at"])) for d in door["fields"]]
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
 
-    async def call(context: Context, **given):
+    def request(given: dict):
         body: dict = {}
         for d, f in inputs:
             if given.get(d["name"]) is None:
@@ -213,10 +265,22 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
             else:
                 at[f.json_name] = got
         try:
-            req = json_format.ParseDict(body, req_cls())
+            return json_format.ParseDict(body, req_cls())
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
+
+    async def call(context: Context, **given):
+        request(given)   # (what doesn't parse is said before anything else)
         async with session(context) as (conn, p, _):
+            for d, f in inputs:   # a channel by its name: #scene, or @james for your DM with them
+                if f.message_type is not None and f.message_type.full_name == CHANNEL and \
+                        isinstance(given.get(d["name"]), str) and given[d["name"]].startswith(("#", "@")):
+                    try:
+                        found = board.resolve_channel(conn, given[d["name"]], p.member_id)
+                    except board.BoardError as e:
+                        raise ToolError(str(e)) from None
+                    given[d["name"]] = v1_common.encode("channel", found["id"])
+            req = request(given)
             if kind_of(p) not in allowed:
                 raise ToolError(f"{door['mcp']} is for {' and '.join(door['callers'])}")
             if p.token_kind == "read" and door["http"] != "GET":   # a read card's token reads, as /next's caller says
@@ -232,8 +296,9 @@ def tool(door: dict, req_cls, impl: Callable, session, core):
                 out = impl(req, Call(http_request(context, core), conn, w, p))
                 if inspect.isawaitable(out):   # (a long poll)
                     out = await out
+                after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
-                raise ToolError(e.message) from None
+                raise ToolError(said(e)) from None
             except HTTPException as e:
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:

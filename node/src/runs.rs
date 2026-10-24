@@ -42,11 +42,19 @@ use crate::stream::Stream;
 /// The board's tools in a few words (wake.py's BOARD_STEPS).
 fn board_step(tool: &str) -> &'static str {
     match tool {
+        "create_post" => "Posting on the board",
+        "get_thread" | "list_posts" => "Reading the thread",
+        "take_inbox" | "list_inbox" => "Checking its inbox",
+        "share_file" => "Sharing a file",
+        "get_file" => "Looking at a file",
+        "get_post" => "Reading a message",
+        "list_available" => "Seeing who's around",
+        "create_reaction" => "Reacting to a post",
+        // history, not an alias: run logs from before the switch (TYPES-12) name the tools as they were then
         "post_message" => "Posting on the board",
         "read_thread" => "Reading the thread",
         "check_inbox" => "Checking its inbox",
         "wait_for_inbox" => "Waiting for an answer",
-        "share_file" => "Sharing a file",
         "get_asset" => "Looking at a file",
         "get_message" => "Reading a message",
         "who_is_available" => "Seeing who's around",
@@ -1671,8 +1679,9 @@ mod tests {
             r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/wake.py"}}]}}"#
         ));
         assert_eq!((seen.activity.as_deref(), seen.steps), (Some("Reading wake.py"), 1));
-        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__pointman__post_message","input":{}}]}}"#);
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__pointman__create_post","input":{}}]}}"#);
         assert_eq!((seen.activity.as_deref(), seen.steps), (Some("Posting on the board"), 2));
+        assert_eq!(board_step("post_message"), "Posting on the board", "a log from before the switch");
         assert_eq!(seen.ending(false, "").0, "failed"); // no result yet
         seen.take(r#"{"type":"result","is_error":false,"result":"Posted the plan.","total_cost_usd":0.42}"#);
         assert_eq!(seen.ending(false, ""), ("done", Some("Posted the plan.".into()), None, Some(0.42)));

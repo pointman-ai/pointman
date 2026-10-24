@@ -29,7 +29,9 @@ import "pointman/v1/projects.proto";
 
 service PostService {
   // Post in a thread: the answer first, then the blocks.
-  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse);
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
+    option (pointman.v1.always_load) = true;
+  }
 
   // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
   // what they link and what's around them.
@@ -41,6 +43,7 @@ service PostService {
 
   // One post, with what it links and what's around it.
   rpc GetPost(GetPostRequest) returns (GetPostResponse) {
+    option (pointman.v1.always_load) = true;
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
@@ -73,7 +76,9 @@ service PostService {
 // Reactions: one emoji at a time, yours.
 service ReactionService {
   // Add your reaction to a post. Adding it twice is the same as once.
-  rpc CreateReaction(CreateReactionRequest) returns (CreateReactionResponse);
+  rpc CreateReaction(CreateReactionRequest) returns (CreateReactionResponse) {
+    option (pointman.v1.always_load) = true;
+  }
   // Take your reaction off a post.
   rpc DeleteReaction(DeleteReactionRequest) returns (DeleteReactionResponse);
 }
