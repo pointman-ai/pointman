@@ -6,7 +6,7 @@ from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ok(r, status=200) -> dict:

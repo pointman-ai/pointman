@@ -352,10 +352,6 @@ class SyncPatch(BaseModel):
     backfilled: bool | None = None
 
 
-class EditIn(BaseModel):
-    body: str
-
-
 class ReadIn(BaseModel):
     message_id: int
 
@@ -3417,12 +3413,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = messages_out(conn, [root, *replies], p.member_id)
         return {"root": out[0], "replies": out[1:]}
 
-    @app.patch("/api/messages/{mid}")
-    def edit_message(mid: int, body: EditIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        with db.transaction(conn):
-            board.edit(conn, mid, p.member_id, body.body, admin=p.admin)
-        return messages_out(conn, [board.message(conn, mid)], p.member_id)[0]
-
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         with db.transaction(conn):
@@ -3786,10 +3776,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
-    # the calls from the .proto files (TYPES-4, docs/dev/types.md), under /next until the switch (TYPES-12)
-    from ..typed import routes as typed_routes
-    next_app = typed_routes.build(ctx, typed_routes.all_impls())
-    app.mount(typed_routes.PREFIX, next_app)
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
@@ -3826,8 +3812,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                         "last_seen": r["last_seen"]})
         return out
 
-    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until everything has moved
-    v1_app = v1.build(ctx)
+    # /v1 (v1/, docs/dev/api-v1.md): the calls from the .proto files (TYPES-12) and the plain routes beside them
+    from ..typed import routes as typed_routes
+    v1_app = v1.build(ctx, typed_routes.all_impls())
     app.mount("/v1", v1_app)
 
     # /v1/node: every route a node uses, served by the same handlers under /v1, so a node moves off

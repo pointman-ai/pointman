@@ -23,9 +23,19 @@ import "pointman/v1/projects.proto";
 
 service TaskService {
   // Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
-  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One task, by id or ref (MB-12).
-  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new task in a project: under the project itself, an epic, or another task.
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   // Change a task's fields. Its state changes by a transition.
@@ -46,9 +56,19 @@ service TaskService {
 
 service EpicService {
   // Epics, in the one manual order (or best match first, for words).
-  rpc ListEpics(ListEpicsRequest) returns (ListEpicsResponse);
+  rpc ListEpics(ListEpicsRequest) returns (ListEpicsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One epic, by id or ref (MB-40).
-  rpc GetEpic(GetEpicRequest) returns (GetEpicResponse);
+  rpc GetEpic(GetEpicRequest) returns (GetEpicResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new epic in a project: under the project itself, or another epic.
   rpc CreateEpic(CreateEpicRequest) returns (CreateEpicResponse);
   // Change a epic's fields. Its state changes by a transition.
@@ -67,9 +87,19 @@ service EpicService {
 
 service ProjectService {
   // Every live project, or the archived ones, with where each one's board comes from.
-  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One project, by id or key (MB).
-  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new project, with its key: core's own, or one an extension serves (owners and admins).
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
   // Change a project's fields. Its state changes by a transition.
@@ -94,9 +124,19 @@ service ProjectService {
 
 service InitiativeService {
   // Initiatives, in the one manual order (or best match first, for words).
-  rpc ListInitiatives(ListInitiativesRequest) returns (ListInitiativesResponse);
+  rpc ListInitiatives(ListInitiativesRequest) returns (ListInitiativesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One initiative, by id.
-  rpc GetInitiative(GetInitiativeRequest) returns (GetInitiativeResponse);
+  rpc GetInitiative(GetInitiativeRequest) returns (GetInitiativeResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new initiative.
   rpc CreateInitiative(CreateInitiativeRequest) returns (CreateInitiativeResponse);
   // Change an initiative's fields. Its state changes by a transition.
@@ -124,7 +164,12 @@ service MoveService {
 // Teams' sprints.
 service SprintService {
   // The workspace's sprints, earliest first.
-  rpc ListSprints(ListSprintsRequest) returns (ListSprintsResponse);
+  rpc ListSprints(ListSprintsRequest) returns (ListSprintsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new sprint for a team.
   rpc CreateSprint(CreateSprintRequest) returns (CreateSprintResponse);
 }
@@ -132,7 +177,12 @@ service SprintService {
 // Projects' milestones.
 service MilestoneService {
   // Milestones, by target date.
-  rpc ListMilestones(ListMilestonesRequest) returns (ListMilestonesResponse);
+  rpc ListMilestones(ListMilestonesRequest) returns (ListMilestonesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // A new milestone in a project.
   rpc CreateMilestone(CreateMilestoneRequest) returns (CreateMilestoneResponse);
 }
@@ -140,7 +190,12 @@ service MilestoneService {
 // A project as its file: read it with its revision, and send it back changed. Applied whole or not at all.
 service ProjectFileService {
   // The project's file as it is now, keeping the comments and order of the last one applied.
-  rpc GetProjectFile(GetProjectFileRequest) returns (GetProjectFileResponse);
+  rpc GetProjectFile(GetProjectFileRequest) returns (GetProjectFileResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Apply a project's file (making the project, if its key is new), in one step. With `revision` (the one you
   // read), what you changed is merged with what changed on the board since, and an item you took out is dropped;
   // without it, the file wins and nothing is dropped. A file with mistakes is refused, each with its line.
@@ -150,7 +205,12 @@ service ProjectFileService {
 // The workspace's own file: teams and their sprint cadences, initiatives, and kinds.
 service WorkspaceFileService {
   // The workspace's file as it is now.
-  rpc GetWorkspaceFile(GetWorkspaceFileRequest) returns (GetWorkspaceFileResponse);
+  rpc GetWorkspaceFile(GetWorkspaceFileRequest) returns (GetWorkspaceFileResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Apply the workspace's file, as a project's is. A kind is refused while items would be left in a state it no
   // longer has. Owners and admins.
   rpc UpdateWorkspaceFile(UpdateWorkspaceFileRequest) returns (UpdateWorkspaceFileResponse);

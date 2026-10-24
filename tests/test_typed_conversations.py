@@ -8,7 +8,7 @@ from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: 
 from tests.test_typed_mcp import line
 from tests.test_v1 import png, upload
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ok(r, status=200) -> dict:
@@ -339,7 +339,7 @@ def test_commands(env):  # noqa: F811
 
 
 def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
-    d = env["client"].get("/next/openapi.json").json()
+    d = env["client"].get("/v1/openapi.json").json()
     for path, methods in {
         "/v1/workspaces/{workspace}/channels": {"get", "post"},
         "/v1/workspaces/{workspace}/channels/{channel}": {"get", "patch", "delete"},

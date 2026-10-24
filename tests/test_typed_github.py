@@ -5,13 +5,13 @@ channel following one, a link's live state, the App's offer, a repo's rename and
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_github_app import fake, made, state_of  # noqa: F401  (fixtures)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 REPO = "pointman-ai/message-board"
 
 
 def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     c, james, scene = made["client"], made["james"], made["env"]["scene"]
-    r = c.get("/next/v1/github", headers=james)
+    r = c.get("/v1/github", headers=james)
     assert r.status_code == 200, r.text
     gh = r.json()["github"]
     assert gh["hookUrl"] == "http://testserver/v1/hooks/github" and gh["connected"] and "pull_request" in gh["events"]
@@ -66,7 +66,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
 
 def test_the_app_offered_once_and_a_repo_renamed(env, fake):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    assert "app" not in c.get("/next/v1/github", headers=james).json()["github"]
+    assert "app" not in c.get("/v1/github", headers=james).json()["github"]
     r = c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"})
     assert r.status_code == 200, r.text
     thread = r.json()["thread"]["value"]

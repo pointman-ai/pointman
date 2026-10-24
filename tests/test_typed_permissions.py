@@ -6,7 +6,7 @@ an app; a machine's rules are read by its node. Without a list, an agent asks fo
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
 from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (core: a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ask(core, who=None, **over):

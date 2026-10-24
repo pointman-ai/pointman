@@ -585,8 +585,10 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         text, _ = call(c, james, "list_available")
         assert "out_of_usage: true" in who(text, "scene") and f"out_of_usage_until: {AT}" in who(text, "scene"), text
         assert "status: wakes" not in who(text, "scene")
-        rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-        assert rows["scene"]["status"] is None
+        got = c.get("/v1/workspaces/ws_1/available", headers=james).json()
+        handles = {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+        rows = {handles[m["member"]["value"]]: m for m in got["available"]}
+        assert "status" not in rows["scene"]                                  # away
         # the same thread again: not told twice
         limited(run_of("@scene are you there?", loft["id"]))
         assert said(loft["id"]) == [note]

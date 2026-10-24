@@ -5,7 +5,7 @@ from tests.test_board import call, env  # noqa: F401  (a fixture)
 from tests.test_replies import general
 from tests.test_typed_mcp import line
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:

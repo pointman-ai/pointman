@@ -6,6 +6,7 @@ from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
+WS = "/v1/workspaces/ws_1"
 PARTS = [
     {"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
     {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.2", "latest": "2.1.4", "state": "ok",
@@ -29,34 +30,38 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
                  headers=mac)
     assert bad.status_code == 400 and "needs" in bad.json()["error"]["message"]
 
-    nodes = c.get("/v1/workspaces/ws_1/health", headers=james).json()
-    assert [n["machine"] for n in nodes] == ["studio"] and not nodes[0]["stale"]
+    got = c.get(f"{WS}/health", headers=james).json()
+    nodes = got["health"]
+    assert [n["machine"] for n in nodes] == [{"value": "studio"}] and not nodes[0].get("stale")
     parts = {p["id"]: p for p in nodes[0]["parts"]}
     # only what needs something (or is failing); core adds blender's latest from its catalogue
     assert set(parts) == {"client/claude", "extension/blender", "mcp/linear", "extension/swap/work"}
-    assert parts["extension/blender"]["latest"] == "0.1.1" and parts["extension/blender"]["needs"] == ["update"]
-    assert parts["mcp/linear"]["for"] == "scene" and parts["extension/swap/work"]["parent"] == "extension/swap"
+    assert parts["extension/blender"]["latest"] == "0.1.1" and parts["extension/blender"]["needs"] == ["ACTION_UPDATE"]
+    handles = {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+    assert handles[parts["mcp/linear"]["person"]["id"]["value"]] == "scene"
+    assert parts["extension/swap/work"]["parent"] == "extension/swap"
     assert nodes[0]["summary"] == ("studio: outdated: claude 2.1.2 → 2.1.4, extension/blender 0.0.9 → 0.1.1 · "
                                    "needs sign-in: linear (@scene), extension/swap/work (@james)")
-    everything = c.get("/v1/workspaces/ws_1/health", params={"all": True}, headers=james).json()[0]["parts"]
+    everything = c.get(f"{WS}/health", params={"all": True}, headers=james).json()["health"][0]["parts"]
     assert len(everything) == 6
     # a new report replaces the last
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS[:1]}, headers=mac)
-    assert c.get("/v1/workspaces/ws_1/health", headers=james).json()[0]["summary"] == "studio: all up to date"
+    assert c.get(f"{WS}/health", headers=james).json()["health"][0]["summary"] == "studio: all up to date"
 
 
 def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=mac)
-    fix = lambda h, *items: c.post("/v1/workspaces/ws_1/health/fix",  # noqa: E731
-                                   json={"items": [dict(zip(("machine", "part", "action"), i)) for i in items]}, headers=h)
+    fix = lambda h, *items: c.post(f"{WS}/health:fix", headers=h, json={"fixes": [  # noqa: E731
+        {"machine": {"value": m}, "part": part, "action": f"ACTION_{action.upper()}"} for m, part, action in items]})
     # owners update; a sign-in is its person's; all or nothing
     r = fix(james, ("studio", "client/claude", "update"), ("studio", "extension/swap/work", "auth"))
-    assert r.status_code == 201, r.text
-    jobs = r.json()
-    assert [(j["part"], j["action"]) for j in jobs] == [("client/claude", "update"), ("extension/swap/work", "auth")]
+    assert r.status_code == 200, r.text
+    jobs = r.json()["jobs"]
+    assert [(j["part"], j["action"]) for j in jobs] == [("client/claude", "ACTION_UPDATE"),
+                                                        ("extension/swap/work", "ACTION_AUTH")]
     assert fix(james, ("studio", "mcp/linear", "auth")).status_code == 403          # scene's to do
-    assert fix(scene, ("studio", "mcp/linear", "auth")).status_code == 201
+    assert fix(scene, ("studio", "mcp/linear", "auth")).status_code == 200
     assert fix(scene, ("studio", "client/claude", "update")).status_code == 403     # not an owner
     r = fix(james, ("studio", "client/claude", "restart"))
     assert r.status_code == 400 and "doesn't need 'restart'" in r.json()["error"]["message"]
@@ -71,8 +76,8 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     assert [r["machine"] for r in rows] == ["studio"] * 3
     assert params[1]["person"] == "james" and params[2]["person"] == "scene" and params[0]["force"] is False
     # check now: a health.check job per node
-    r = c.post("/v1/workspaces/ws_1/health/check", json={}, headers=james)
-    assert r.status_code == 201 and [j["machine"] for j in r.json()] == ["studio"]
+    r = c.post(f"{WS}/health:check", json={}, headers=james)
+    assert r.status_code == 200 and [j["machine"] for j in r.json()["jobs"]] == [{"value": "studio"}], r.text
     # guests read, don't fix
     guest = app_token(env["data"], "scene", "x")
     conn = db.connect(env["data"] / "board.db")
@@ -81,7 +86,7 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
                      "(SELECT id FROM members WHERE handle = 'scene')")
     finally:
         conn.close()
-    assert c.get("/v1/workspaces/ws_1/health", headers=guest).status_code == 200
+    assert c.get(f"{WS}/health", headers=guest).status_code == 200
     assert fix(guest, ("studio", "mcp/linear", "auth")).status_code == 403
 
 

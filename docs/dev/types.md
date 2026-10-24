@@ -363,7 +363,7 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 - **Until the switch the wire is today's JSON:** the same fields under the same names (`from` and `for` by their JSON
   names). Where the type doesn't say how a field goes, `(pointman.v1.v1_form)` does: an id as core's number (12, not
   thr_12), a Timestamp as unix seconds, a Duration in milliseconds. Otherwise an id is its text, a Timestamp RFC 3339,
-  a Duration seconds and an enum its word in lower case. At the switch both bridges and `v1_form` go.
+  a Duration seconds and an enum its word in lower case. At the switch the wire's bridge goes; core's rows keep today's dicts, so `params_pb`/`params_dict` and `v1_form` stay as their mapping (below, "The switch").
 - **Null, an empty list and an empty map are the same as leaving a field out**, as every reader takes them. A map's
   null value (an MCP record's secret with no seal here) is an empty message.
 - **Readers skip what they don't know:** an unknown kind goes to `extension`, an unknown field or word is skipped.
@@ -669,6 +669,27 @@ its messages in protobuf's standard JSON, and `initialize` says protocol 2.
 - **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it
   gets stdlib types generated from the descriptors; the Rust SDK (pointman-extension, public) gets buffa's types from
   a copy of the descriptor set. Each extension repo moves on a `types` branch, released at the switch.
+
+## The switch (TYPES-12, on `shipwright/switch`)
+
+Every program moves to the .proto's JSON in one release (thread 20439). What changes, and what stays as it is:
+
+| Where | From the switch | Stays as it is |
+|---|---|---|
+| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
+| The stream | stream.proto's frames only, protocol 2; a hello in today's shape gets one old-shape error, then 4400 | |
+| Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
+| Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
+| Posts | every post is its block rows, every writer through blockrows; the move-in runs at deploy, core stopped | the records (decisions, questions, permissions, secret requests, spawns, extension answers) |
+| MCP | /mcp is the typed tools under derived names (James, [19891]) and the 13 hand-written ones | |
+| Nodes, extensions | the node is 0.2.0; extensions on the typed protocol ask for `node >=0.2.0` | |
+
+- **Tests ask what's served.** A test that sent today's /v1 JSON moves onto its typed call, keeping what it checks. A
+  test-only mount of today's /v1 would keep testing a layer nobody can call, so there's none. A check that only proved
+  typed equals today's JSON goes, naming the typed test that covers it.
+- **The release, in order:** the apps uploaded to TestFlight and the Mac download published first (nothing changes
+  yet); James's go; core deployed with the move-in, core stopped while it runs (~6 min at production's size); every
+  node upgraded; the extensions released; the apps installed.
 
 ## Later
 

@@ -3,7 +3,7 @@ by people and agents, cancelled by whoever asked or a person, read by a node onl
 
 from tests.test_board import env  # noqa: F401  (a fixture)
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def ask(c, who, **more):

@@ -1,6 +1,6 @@
 """Core's web routes from the .proto files (TYPES-4, docs/dev/types.md): each method that core implements gets the route
 its doors give it (doors.py), taking and answering protobuf's standard JSON, checked by protovalidate on the way in.
-Until the switch (TYPES-12) they're served under /next, beside today's /v1, so nothing changes for anyone.
+Since the switch (TYPES-12) they're /v1 (server/v1/__init__.py), beside the routes that stay plain there.
 
 A route builds the method's request from the body (POST, PATCH) or the query (GET, DELETE) and its path's variables
 (each given as text: an id's fills its `value`, a ref's the member of its oneof the text is, as from_text says),
@@ -18,7 +18,7 @@ from datetime import date
 from typing import Callable
 
 import protovalidate
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from google.protobuf import json_format, symbol_database
 
@@ -26,12 +26,9 @@ from buf.validate import validate_pb2
 from pointman.v1 import options_pb2
 
 from ..server import node_binding
-from ..server.v1.common import ApiError, Workspace, bounded, caller, conn, install_errors, workspace
+from ..server.v1.common import ApiError, Workspace, caller, conn, workspace
 from .doors import descriptors, doors
 from .jsonout import as_json
-
-PREFIX = "/next"
-
 
 @dataclass
 class Call:
@@ -144,28 +141,16 @@ def all_impls() -> dict[str, Callable]:
     return out
 
 
-def build(ctx, impls: dict[str, Callable]) -> FastAPI:
-    """The app core mounts at /next: the routes of `impls`, with /v1's errors ({"error": {code, message}})."""
-    app = FastAPI(title="Pointman API, from the .proto files", openapi_url=None, docs_url=None, redoc_url=None,
-                  dependencies=[Depends(bounded)])   # every number in a body finite and within ±2^53, as /v1
-    app.state.ctx = ctx
-    install_errors(app)
-    app.include_router(router(impls))
-    from .openapi import spec   # (it reads the doors too)
-    document = spec(impls)
-    app.add_api_route("/openapi.json", lambda: document, methods=["GET"], include_in_schema=False)
-    return app
-
-
 def router(impls: dict[str, Callable]) -> APIRouter:
-    """The routes of every method in `impls` ({"PostService.CreatePost": fn(request, Call) -> response})."""
+    """The routes of every method in `impls` ({"PostService.CreatePost": fn(request, Call) -> response}), as /v1's app
+    has them: a door's path without its /v1."""
     r = APIRouter()
     methods = {f"{s['service']}.{m['method']}": (s, m) for s in doors(descriptors())["services"] for m in s["methods"]}
     services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
     for name, fn in impls.items():
         s, m = methods[name]
         desc = next(x for x in services[s["service"]].method if x.name == m["method"])
-        r.add_api_route(served(m["path"]), endpoint(desc, m, fn), methods=[m["http"]], name=name,
+        r.add_api_route(served(m["path"].removeprefix("/v1")), endpoint(desc, m, fn), methods=[m["http"]], name=name,
                         summary=m["doc"] or None)
     return r
 

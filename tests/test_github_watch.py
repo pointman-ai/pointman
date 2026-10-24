@@ -25,7 +25,7 @@ def thread(made):
     return r.json()["id"], ch
 
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 
 
 def say(made, thr, text):

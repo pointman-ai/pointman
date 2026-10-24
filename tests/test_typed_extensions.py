@@ -15,7 +15,7 @@ from tests.test_mcp_access import linear, setup
 from tests.test_v1 import app_token
 from tests.test_mcp_servers import store
 
-NEXT = "/next/v1/workspaces/ws_1"
+NEXT = "/v1/workspaces/ws_1"
 TERSE = ('[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
          'summary = "Short answers."\n\n[behavior]\n')
 
@@ -36,7 +36,7 @@ def extensions(c, who) -> dict:
 
 def test_the_catalogue_and_the_workspaces_list(catalogue):
     c, james, scene, mac = catalogue["client"], catalogue["james"], catalogue["scene"], catalogue["mac"]
-    r = c.get("/next/v1/packages", headers=mac)                          # nodes read it too
+    r = c.get("/v1/packages", headers=mac)                          # nodes read it too
     assert r.status_code == 200, r.text
     packages = {p["id"]["value"]: p for p in r.json()["packages"]}
     sheep = packages["sheep"]
@@ -45,12 +45,12 @@ def test_the_catalogue_and_the_workspaces_list(catalogue):
     assert len(sheep["source"]["sha256"]) == 64 and sheep["source"]["addedAt"].endswith("Z")
     assert sheep["settings"]["type"] == "object"                       # its own JSON Schema, free-form
     assert set(packages) >= {"sheep", "terse"} and "detect" not in packages["terse"]
-    assert c.get("/next/v1/packages", headers=james, params={"limit": 1}).json()["page"]["next"]
+    assert c.get("/v1/packages", headers=james, params={"limit": 1}).json()["page"]["next"]
 
-    r = c.get("/next/v1/packages/terse/versions", headers=scene)
+    r = c.get("/v1/packages/terse/versions", headers=scene)
     assert r.status_code == 200 and r.json()["versions"] == [{"version": "0.1.0", "state": "STATE_APPROVED"}], r.text
-    assert c.get("/next/v1/packages/nothere/versions", headers=james).status_code == 404
-    assert c.get("/next/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
+    assert c.get("/v1/packages/nothere/versions", headers=james).status_code == 404
+    assert c.get("/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
 
     listed = extensions(c, scene)
     assert listed["terse"]["kind"] == "KIND_BEHAVIOUR" and listed["terse"]["state"] == "STATE_AVAILABLE"
@@ -196,7 +196,7 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
     r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota", "tag": "v9.9.9"})
     assert r.status_code >= 400 and r.status_code == c.post("/v1/workspaces/ws_1/extensions", headers=james, json={
         "repo": "pointman-ai/mb-rota", "tag": "v9.9.9"}).status_code
-    assert c.get("/next/v1/packages/rota/versions", headers=james).json()["versions"] == [
+    assert c.get("/v1/packages/rota/versions", headers=james).json()["versions"] == [
         {"version": "0.6.0", "state": "STATE_APPROVED"}]
 
 

@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from messageboard.server.app import create_app
 from tests.test_server import make_token
+from tests.test_terminals import new_thread
 
 HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["node_ping"]}
@@ -248,31 +249,30 @@ def first(ws, kind, limit=20):
 
 def test_an_app_gets_events_live_and_makes_calls(core):
     c, james, scene = core["c"], core["james"], core["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
     with connect(c, james, {**APP, "kinds": ["node_ping"]}) as (ws, welcome):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
-        t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-                   headers=scene).json()
+        t = new_thread(c, scene, "Loft", "Too blue?")
         e = events(ws, 1)[0]
         assert e["t"] == "event" and e["type"] == "thread.created" and e["data"]["post"]["text"] == "Too blue?"
-        assert e["data"]["thread"] == t["id"] and e["cursor"].startswith("evt_")
+        assert e["data"]["thread"] == t and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert replies(ws, 1)[1]["body"]["handle"] == "james"
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
         # an app takes no jobs, whatever it says it takes
         c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         r = ws.receive_json()
         while r["t"] == "event":
             r = ws.receive_json()
-        assert r["t"] == "reply" and r["id"] == 2 and r["body"]
-        assert all(n["via"] == "http" for n in r["body"])                    # and it isn't a node
+        assert r["t"] == "reply" and r["id"] == 2 and r["body"]["nodes"]
+        assert all(n["via"] == "VIA_HTTP" for n in r["body"]["nodes"])     # and it isn't a node
         assert c.get("/api/requests", headers=james, params={"status": "queued"}).json()[0]["kind"] == "node_ping"
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
-    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer"}, headers=scene)
+    r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
+               json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+    assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")
         assert missed["data"]["post"]["text"] == "warmer"
@@ -289,14 +289,13 @@ def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+              if ch["kind"] == "KIND_DM")
     with connect(c, editor, APP) as (ws, _):
-        c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "just us"},
-               headers=james)
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "all", "text": "everyone"},
-               headers=james)
+        r = c.post("/v1/workspaces/ws_1/threads", headers=james,
+                   json={"channel": dm["id"], "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
+        assert r.status_code == 201, r.text
+        new_thread(c, james, "all", "everyone")
         e = events(ws, 1)[0]
         assert e["data"]["post"]["text"] == "everyone"        # the DM's never came
 
@@ -329,8 +328,6 @@ def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
     read = v1_events.read
     monkeypatch.setattr(v1_events, "read", lambda *a, **kw: looked.append(a[3]) or read(*a, **kw))
     c, james, scene = core["c"], core["james"], core["scene"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
-                   if ch["name"] == "general")
     conn = db.connect(core["data"] / "board.db")
     try:
         conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
@@ -353,8 +350,7 @@ def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
         time.sleep(1.0)
         assert len(looked) == before
         # in his own workspace: it hears it at once
-        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
-               headers=scene)
+        new_thread(c, scene, "Loft", "Too blue?")
         e = first(ws, "thread.created")
         assert e["data"]["post"]["text"] == "Too blue?" and len(looked) > before
 
@@ -431,4 +427,4 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         got = replies(ws, 2)
         assert got[1]["status"] == 400 and got[1]["body"] == {"detail": "query.n: Infinity isn't a finite number"}
-        assert got[2]["status"] == 200 and got[2]["body"]["handle"] == "james"
+        assert got[2]["status"] == 200 and got[2]["body"]["me"]["handle"] == "james"

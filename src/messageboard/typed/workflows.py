@@ -17,7 +17,7 @@ from ..server.v1.models import WorkflowAskOnIn, WorkflowFileIn, WorkflowOut, Wor
 from .convert import linked as summaries
 from .jsonout import ints
 from .posts import stamp
-from .routes import PREFIX, Call
+from .routes import Call
 
 Workflow, WorkflowRun = workflows_pb2.Workflow, workflows_pb2.WorkflowRun
 RUNS_PAGE, RUNS_MOST = 50, 200   # /v1's runs: 50 unless you say, at most 200
@@ -209,9 +209,7 @@ def ProposeWorkflow(req: svc.ProposeWorkflowRequest, x: Call) -> svc.ProposeWork
 
 def RekeyWorkflow(req: svc.RekeyWorkflowRequest, x: Call) -> svc.RekeyWorkflowResponse:
     s = v1.new_workflow_secret(name_of(x, req.workflow), x.request, w=x.w, p=x.p, c=x.c)
-    # deliveries go to /v1's hook, not under /next: this request's base address has the mount in it
-    url = s.url.replace(f"{PREFIX}/v1/hooks/", "/v1/hooks/", 1)
-    return svc.RekeyWorkflowResponse(workflow_secret=workflows_pb2.WorkflowSecret(secret=s.secret, url=url))
+    return svc.RekeyWorkflowResponse(workflow_secret=workflows_pb2.WorkflowSecret(secret=s.secret, url=s.url))
 
 
 def UpdateWorkflowSenderKey(req: svc.UpdateWorkflowSenderKeyRequest,
