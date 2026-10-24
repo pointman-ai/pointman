@@ -36,6 +36,8 @@ INSTRUCTIONS = """\
 Pointman's calls from its .proto files, one tool each (TYPES-7): served here beside /mcp's tools until the switch.
 Ids are their text (post_19443) or number; a task is its id or ref (MB-12); a member their id or handle."""
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
+DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
+WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z"}
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
@@ -132,7 +134,7 @@ def one_annotation(f):
 def described(d: dict) -> str:
     """An input's description: its comment, then what its door type and limits say that its JSON type doesn't."""
     more = ([] if d["type"].removeprefix("list of ") in PLAIN or d["type"].startswith(("one of", "list of one of"))
-            else [d["type"]]) + d["limits"]
+            else [WORDS.get(d["type"], d["type"])]) + d["limits"]
     return (d["doc"] + (f" ({'; '.join(more)})" if more else "")).strip()
 
 
@@ -159,7 +161,9 @@ def value_one(f, given):
             if prefix:
                 return {"value": f"{prefix}_{text}"} if held is m else \
                     {next(g for g in ref_members(m) if g.message_type is held).json_name: {"value": f"{prefix}_{text}"}}
-        if m.full_name in ("google.protobuf.Timestamp", "google.protobuf.Duration"):
+        if m.full_name == "google.protobuf.Duration":
+            return duration(text)
+        if m.full_name == "google.protobuf.Timestamp":
             return text
         if not (is_id(m) or ref_members(m) or m.full_name == "google.type.Date"):
             try:
@@ -167,6 +171,16 @@ def value_one(f, given):
             except ValueError:
                 raise ToolError(f"{f.name}: a {m.name}, as JSON") from None
     return from_text(f, text)
+
+
+def duration(text: str) -> str:
+    """A duration as people write it (45m, 1h30m, 90s, or a number of seconds), as its JSON: 2700s."""
+    found = DURATION.match(text.strip())
+    if not found or not any(found.groups()):
+        return text   # (for the parse to refuse, saying what a duration is)
+    h, m, s = (float(g) if g else 0 for g in found.groups())
+    seconds = h * 3600 + m * 60 + s
+    return f"{int(seconds) if seconds.is_integer() else seconds}s"
 
 
 def http_request(context: Context, core) -> Request:

@@ -132,6 +132,8 @@ def test_calls_through_the_tools(env):  # noqa: F811
     post = line(text, "id")
     assert line(text, "author").startswith("@scene (mem_") and f"“Types” ({thread})" == line(text, "thread")
     assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
+    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
+    assert not err, text
     got, err = call(c, james, "get_post", post=int(post.removeprefix("post_")))   # an id's number is the id
     assert not err and line(got, "id") == post
     listed, err = call(c, scene, "list_posts", thread=thread, limit=1)
