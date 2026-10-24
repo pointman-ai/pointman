@@ -221,36 +221,21 @@ enum TermKey: String, CaseIterable, Identifiable {
     }
 }
 
-/// A frame on the stream, both ways: `term` (sealed bytes) and `term_ctl` (opened, closed, resize,
-/// keys, close). Fields sit beside `op`, as the rest of the stream's messages are flat.
+/// A terminal's frames on core's stream (stream.proto's TermFrame and TermCtlFrame): `term`, its sealed bytes, and
+/// `termCtl`, its controls (opened, closed, resize, keys, close…), each by the terminal's id.
 enum TermFrame {
-    static func term(_ id: String, seq: UInt64, data: String) -> [String: Any] {
-        ["t": "term", "id": id, "seq": seq, "data": data]
+    static func term(_ id: String, seq: UInt64, data: String) -> Frame {
+        Frame(term: .init(data: data, id: .init(value: id), seq: StreamFrames.text(seq)))
     }
 
-    static func control(_ id: String, _ op: String, _ fields: [String: Any] = [:]) -> [String: Any] {
-        var f = fields
-        f["t"] = "term_ctl"
-        f["id"] = id
-        f["op"] = op
-        return f
+    static func control(_ id: String, _ ctl: Components.Schemas.TermCtlFrame) -> Frame {
+        var ctl = ctl
+        ctl.id = .init(value: id)
+        return Frame(termCtl: ctl)
     }
 
-    /// A field of a term_ctl, beside its op or under it ({"op": "opened", "opened": {"cols": …}}).
-    static func field<T>(_ frame: [String: Any], _ key: String) -> T? {
-        if let v = frame[key] as? T { return v }
-        if let op = frame["op"] as? String, let inner = frame[op] as? [String: Any], let v = inner[key] as? T { return v }
-        if let inner = frame["args"] as? [String: Any], let v = inner[key] as? T { return v }
-        return nil
-    }
-
-    /// seq as JSON gives it: an Int, or a Double from JSONSerialization
-    static func seq(_ frame: [String: Any]) -> UInt64? {
-        if let n = frame["seq"] as? UInt64 { return n }
-        if let n = frame["seq"] as? Int, n >= 0 { return UInt64(n) }
-        if let n = frame["seq"] as? Double { return UInt64(exactly: n) }     // 1e20 trapped as UInt64(n) (iobugs)
-        return nil
-    }
+    /// The app's close, which core records, and its node hears unless the close is sealed for it.
+    static func close(_ id: String, _ reason: String) -> Frame { control(id, .init(close: .init(reason: reason))) }
 
     /// Why it closed, in words: core's and the node's reasons are short codes or a sentence.
     static func reason(_ code: String?) -> String {
@@ -283,10 +268,45 @@ enum TermFrame {
     }
 }
 
+/// A control the app sends a terminal's node: a `termCtl` core relays, or for a signed terminal sealed inside a `term`
+/// as JSON (`{"op": "resize", "cols", "rows"}`), which core never sees and stream.proto doesn't carry, so it stays as
+/// it was. A driver goes only sealed.
+enum TermControl {
+    case resize(cols: Int, rows: Int)
+    case keys(Bool)
+    case close(String)
+    /// an agent let in until a time (unix seconds), or taken back
+    case driver(handle: String, until: Int, mode: TerminalDriver.Mode)
+    case noDriver
+
+    var sealed: [String: Any] {
+        switch self {
+        case .resize(let cols, let rows): return ["op": "resize", "cols": cols, "rows": rows]
+        case .keys(let on): return ["op": "keys", "on": on]
+        case .close(let reason): return ["op": "close", "reason": reason]
+        case .driver(let handle, let until, let mode): return ["op": "driver", "handle": handle, "until": until, "mode": mode.rawValue]
+        case .noDriver: return ["op": "driver", "handle": NSNull()]
+        }
+    }
+
+    /// As core relays it; nil for one that only goes sealed.
+    var ctl: Components.Schemas.TermCtlFrame? {
+        switch self {
+        case .resize(let cols, let rows): return .init(resize: .init(cols: Int32(clamping: cols), rows: Int32(clamping: rows)))
+        case .keys(let on): return .init(keys: .init(on: on))
+        case .close(let reason): return .init(close: .init(reason: reason))
+        case .driver, .noDriver: return nil
+        }
+    }
+}
+
 /// Where a terminal's frames go when it's open in your own terminal app: the app's end of
 /// `pointman attach`'s socket (the Mac's AttachRelay), or a test's fake.
 protocol OutsideLink: AnyObject {
-    func send(_ frame: [String: Any])
+    /// attach's first line: the terminal, its key and where the counts are (TerminalSession.handoff), not a frame
+    func handoff(_ line: [String: Any])
+    /// a terminal's frame, as on the stream
+    func send(_ frame: Frame)
     func close()
 }
 
@@ -502,15 +522,17 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var lastEpoch: (cipher: TermCipher, until: Date)?
     /// it was live when its node went away (a resume makes it live again, else it's still opening)
     @ObservationIgnored private var liveBeforeAway = false
-    @ObservationIgnored private var socket: TermSocket?
+    @ObservationIgnored private var socket: CoreSocket?
     @ObservationIgnored private var reader: Task<Void, Never>?
     /// how to reach the stream again: core keeps a terminal 30 s after its opener's apps drop off
-    @ObservationIgnored private var connect: (() async throws -> TermSocket)?
+    @ObservationIgnored private var connect: (() async throws -> CoreSocket)?
+    /// core turned the stream down when it came back (this app needs an update): said, and not tried again
+    @ObservationIgnored private var refused: StreamRefused?
     /// it dropped and came back: what the node sent in between is lost
     private(set) var reconnected = 0
     /// core's stream is coming back: what's for core waits for it, in order
     @ObservationIgnored private var coreDown = false
-    @ObservationIgnored private var forCore: [[String: Any]] = []
+    @ObservationIgnored private var forCore: [Frame] = []
     @ObservationIgnored private var awaySince: Date?
     /// asked core for the same shell again after the stream came back (core keeps it): typing waits for the
     /// node's `resumed`, or carries on in this epoch if none comes in time (an older node)
@@ -528,7 +550,7 @@ final class TerminalSession: Identifiable {
     static var beat: Duration = .seconds(300)
     @ObservationIgnored private var sendSeq: UInt64 = 0
     /// the node's frames in seq order, from core and the direct path both
-    @ObservationIgnored private var order = SeqOrder<[String: Any]>()
+    @ObservationIgnored private var order = SeqOrder<FromNode>()
     @ObservationIgnored private var gapTimer: Task<Void, Never>?
     /// how long a frame above the next waits for the gap to fill before it's taken anyway
     static var gapHold: Duration = .seconds(2)
@@ -537,7 +559,7 @@ final class TerminalSession: Identifiable {
     /// the view's size in cells: the shell is opened at it, and follows it
     @ObservationIgnored private var viewSize: Size?
     /// frames for a terminal id we don't know yet: the node can answer before core's reply arrives
-    @ObservationIgnored private var unclaimed: [[String: Any]] = []
+    @ObservationIgnored private var unclaimed: [Frame] = []
     /// input typed before the node said it's open, sent once it has
     @ObservationIgnored private var queued: [Data] = []
 
@@ -553,7 +575,7 @@ final class TerminalSession: Identifiable {
     /// attach is connected
     private(set) var outsideLinked = false
     @ObservationIgnored private var outside: OutsideLink?
-    @ObservationIgnored private var forOutside: [[String: Any]] = []
+    @ObservationIgnored private var forOutside: [Frame] = []
     /// the highest seq attach sent: the app's own close for it goes after
     @ObservationIgnored private var outsideSeq: UInt64?
 
@@ -573,7 +595,7 @@ final class TerminalSession: Identifiable {
     /// what was sent on the path and not acked yet
     @ObservationIgnored private var unacked = Unacked()
     /// frames waiting to go on the path while half its window is unacked, in order
-    @ObservationIgnored private var waitingForAcks: [[String: Any]] = []
+    @ObservationIgnored private var waitingForAcks: [Frame] = []
     /// when an ack last took something off (or the path attached): a path is slow while that moves
     @ObservationIgnored private var ackMoved = Date()
     @ObservationIgnored private var ackTimer: Task<Void, Never>?
@@ -601,8 +623,12 @@ final class TerminalSession: Identifiable {
     /// Its key, sealed to the machine's (the vault's v1 in the terminal's own domain).
     func sealedKey(to machineKey: String) throws -> String { try base.sealed(to: machineKey, for: target) }
 
-    /// a frame from a path, already opened there: its plaintext rides with it
-    private static let opened = "_opened"
+    /// The node's sealed bytes, from core or a path: one from a path is opened there, and its plaintext rides with it.
+    private struct FromNode {
+        let seq: UInt64
+        let data: String
+        var plain: Data? = nil
+    }
 
     /// What a signed terminal's frame starts with: keystrokes, or a control as JSON.
     static let keysTag: UInt8 = 0x00
@@ -613,7 +639,7 @@ final class TerminalSession: Identifiable {
 
     /// Opens it: the stream first, so nothing the node sends is missed, then core's POST with the key
     /// sealed to the machine (`sealedKey(to:)`), and its signature when it's signed.
-    func start(socket connect: @escaping () async throws -> TermSocket,
+    func start(socket connect: @escaping () async throws -> CoreSocket,
                open: @escaping (TerminalRequest) async throws -> String,
                sealedKey sealed: String, openID: String? = nil, signature: SignedRequest? = nil,
                driverUntil: Int? = nil) async {
@@ -634,13 +660,13 @@ final class TerminalSession: Identifiable {
                 driver = TerminalDriver(handle: handle, until: Date(timeIntervalSince1970: TimeInterval(until)))
             }
             guard phase.isOpen else {                                // ended while core was opening it
-                socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+                socket.send(TermFrame.close(id, "app"))
                 Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }
                 return
             }
             let waiting = unclaimed
             unclaimed = []
-            for frame in waiting where frame["id"] as? String == id { await take(frame) }
+            for frame in waiting { take(frame, for: id) }
         } catch is CancellationError {
             finish("You closed it.")
         } catch {
@@ -658,7 +684,7 @@ final class TerminalSession: Identifiable {
         viewSize = size
         if !first, isLive, target.kind == .shell {
             // a session's pane is the agent's: it keeps its size, and the view draws it at that
-            control("resize", ["cols": cols, "rows": rows])
+            control(.resize(cols: cols, rows: rows))
         }
     }
 
@@ -690,7 +716,7 @@ final class TerminalSession: Identifiable {
     func takeKeys(_ on: Bool = true) {
         guard target.kind == .session, terminalID != nil, phase.isOpen else { return }
         keysOn = on
-        control("keys", ["on": on])
+        control(.keys(on))
     }
 
     /// A shell this device opened, signed, can be handed to an agent: the grant is a sealed control, so
@@ -701,14 +727,14 @@ final class TerminalSession: Identifiable {
     func hand(to handle: String, _ mode: TerminalDriver.Mode, for length: TimeInterval = TerminalDriver.grant) {
         guard canHandOver else { return }
         let until = TerminalDriver.until(length)
-        control("driver", ["handle": handle, "until": until, "mode": mode.rawValue])
+        control(.driver(handle: handle, until: until, mode: mode))
         driver = TerminalDriver(handle: handle, until: Date(timeIntervalSince1970: TimeInterval(until)), mode: mode)
     }
 
     /// Take back: the agent stops typing here at once.
     func takeBack() {
         guard signed, isLive, driver != nil else { return }
-        control("driver", ["handle": NSNull()])
+        control(.noDriver)
         driver = nil
     }
 
@@ -721,8 +747,8 @@ final class TerminalSession: Identifiable {
             outside = nil
         }
         if let id = terminalID, let socket {
-            if signed, isLive { control("close", ["reason": "app"]) }          // the node's, sealed
-            socket.send(TermFrame.control(id, "close", ["reason": "app"]))    // and core's, so it records it
+            if signed, isLive { control(.close("app")) }                       // the node's, sealed
+            socket.send(TermFrame.close(id, "app"))                           // and core's, so it records it
             let link = link
             self.link = nil                                                     // finish leaves it to go after
             Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }   // after the close has gone
@@ -740,9 +766,9 @@ final class TerminalSession: Identifiable {
         return viewSize ?? Size(cols: 80, rows: 24)
     }
 
-    private func read(_ socket: TermSocket) async {
+    private func read(_ socket: CoreSocket) async {
         while !Task.isCancelled {
-            let frame: [String: Any]
+            let frame: Frame
             do { frame = try await socket.receive() } catch {
                 guard phase.isOpen, !Task.isCancelled else { return }
                 coreDown = true
@@ -753,24 +779,22 @@ final class TerminalSession: Identifiable {
                     waiting.forEach(again.send)
                     reader = Task { [weak self] in await self?.read(again) }
                     if kept { reattach() }                       // frames went past while it was down
+                } else if let refused {
+                    finish(refused.message)
                 } else {
                     finish(openedAt == nil ? StreamSocket.words(error) : "The connection dropped.")
                 }
                 return
             }
-            switch frame["t"] as? String {
-            case "term", "term_ctl":
-                guard let id = frame["id"] as? String else { continue }
-                if let mine = terminalID {
-                    if id == mine { await take(frame) }
-                } else if unclaimed.count < 512 {
-                    unclaimed.append(frame)
-                }
-            case "error":
-                finish("Core closed the stream: \(frame["error"] as? String ?? "no reason given").")
+            if let error = frame.error {
+                finish("Core closed the stream: \(error.message.flatMap { $0.isEmpty ? nil : $0 } ?? "no reason given").")
                 return
-            default:
-                continue                                 // events, gaps, replies: not the terminal's
+            }
+            guard frame.term != nil || frame.termCtl != nil else { continue }   // events, gaps, panes: not the terminal's
+            if let mine = terminalID {
+                take(frame, for: mine)
+            } else if unclaimed.count < 512 {
+                unclaimed.append(frame)
             }
         }
     }
@@ -795,83 +819,89 @@ final class TerminalSession: Identifiable {
 
     /// The stream again after a drop (a phone's blip, a network change), within the 30 s core holds
     /// the terminal for: three tries, 1, 3 and 8 s apart; for about 2 min when core keeps the shell.
-    private func reconnect() async -> TermSocket? {
+    private func reconnect() async -> CoreSocket? {
         guard let connect else { return nil }
         for wait in kept ? [1.0, 3.0, 8.0, 15, 30, 30, 30] : [1.0, 3.0, 8.0] {
             try? await Task.sleep(for: .seconds(wait))
             guard phase.isOpen else { return nil }
-            if let socket = try? await connect() {
+            do {
+                let socket = try await connect()
                 guard phase.isOpen else { socket.close(); return nil }
                 self.socket = socket
                 reconnected += 1
                 return socket
+            } catch let no as StreamRefused {
+                refused = no                                     // asking again won't change its answer
+                return nil
+            } catch {
+                continue
             }
         }
         return nil
     }
 
-    private func take(_ frame: [String: Any]) async {
-        guard phase.isOpen else { return }
-        if frame["t"] as? String == "term" {
-            guard let seq = TermFrame.seq(frame) else { return }
-            if let last = lastEpoch, Date() < last.until, let data = frame["data"] as? String,
-               !cipher.opens(data, seq: seq), last.cipher.opens(data, seq: seq) {
-                return                                    // sealed before the resume: dropped
-            }
-            order.offer(seq, frame).forEach(takeInOrder)
-            saySkipped()
-            holdForGap()
-            return
+    /// A terminal's frame from core: this one's only.
+    private func take(_ frame: Frame, for id: String) {
+        if let term = frame.term, term.id?.value == id {
+            guard let seq = StreamFrames.number(term.seq), let data = term.data else { return }
+            take(FromNode(seq: seq, data: data))
+        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+            take(ctl)
         }
-        let op = frame["op"] as? String
-        if op == "opened", direct == nil, let info = DirectInfo(opened: frame) {
+    }
+
+    private func take(_ bytes: FromNode) {
+        guard phase.isOpen else { return }
+        if bytes.plain == nil, let last = lastEpoch, Date() < last.until,
+           !cipher.opens(bytes.data, seq: bytes.seq), last.cipher.opens(bytes.data, seq: bytes.seq) {
+            return                                        // sealed before the resume: dropped
+        }
+        order.offer(bytes.seq, bytes).forEach(takeInOrder)
+        saySkipped()
+        holdForGap()
+    }
+
+    private func take(_ ctl: Components.Schemas.TermCtlFrame) {
+        guard phase.isOpen else { return }
+        if let opened = ctl.opened, direct == nil, let info = DirectInfo(opened.direct) {
             direct = info
             attachSoon()
         }
-        if op == "direct" {
+        if let d = ctl.direct {
             // the node's word on its paths comes through core, so it can come after this app attached again:
             // a path goes by its own signals only (a close, the ack stall, the cap; loupe, 6653 [6737]). Where
             // it can be reached can come after `opened` too, once iroh is up (ttydirect, 7347 [7527])
-            if let info = DirectInfo(opened: frame), info != direct { reachable(info) }
+            if let info = DirectInfo(d.direct), info != direct { reachable(info) }
             return
         }
-        if op == "away" { nodeAway() }
-        if op == "resumed" {
-            let n: Int? = TermFrame.field(frame, "epoch")
-            if let n, n >= 0, n <= Int(UInt32.max) { resumed(UInt32(n), screen: TermFrame.field(frame, "screen") == true) }
-        }
-        if op == "driver" {                               // the node's word on who types: set, renewed, gone
-            let handle: String? = TermFrame.field(frame, "handle")
-            let until: NSNumber? = TermFrame.field(frame, "until")
-            let mode = (TermFrame.field(frame, "mode") as String?).flatMap(TerminalDriver.Mode.init) ?? .type
-            driver = handle.flatMap { h in until.map { TerminalDriver(handle: h, until: Date(timeIntervalSince1970: $0.doubleValue), mode: mode) } }
+        if ctl.away != nil { nodeAway() }
+        if let r = ctl.resumed, let n = r.epoch, let epoch = UInt32(exactly: n) { resumed(epoch, screen: r.screen == true) }
+        if let d = ctl.driver {                           // the node's word on who types: set, renewed, gone
+            let mode = BoardV1.word(d.mode, "DRIVER_MODE_").flatMap(TerminalDriver.Mode.init) ?? .type
+            driver = d.agent?.handle.flatMap { h in d.until.map { TerminalDriver(handle: h, until: $0, mode: mode) } }
             return
         }
         if outsideApp != nil {
-            relay(frame)
+            relay(Frame(termCtl: ctl))
             return
         }
-        switch op {
-        case "opened" where phase != .away:
-            let cols: Int? = TermFrame.field(frame, "cols"), rows: Int? = TermFrame.field(frame, "rows")
-            opened(cols.flatMap { c in rows.map { Size(cols: c, rows: $0) } })
-        case "closed", "close":
-            let reason: String? = TermFrame.field(frame, "reason")
+        if let o = ctl.opened, phase != .away {
+            opened(o.cols.flatMap { c in o.rows.map { Size(cols: Int(c), rows: Int($0)) } })
+        } else if ctl.closed != nil || ctl.close != nil {
+            let reason = ctl.closed?.reason ?? ctl.close?.reason
             socket?.close()
             finish(TermFrame.reason(reason), ended: endedByItself(reason))
-        default:
-            break
         }
     }
 
     /// The node's next frame, in seq order whichever path it came by: opened here, or passed to attach.
-    private func takeInOrder(_ frame: [String: Any]) {
+    private func takeInOrder(_ bytes: FromNode) {
         guard phase.isOpen else { return }
         if outsideApp != nil {
-            relay(frame)
-        } else if let seq = TermFrame.seq(frame), let data = frame["data"] as? String {
+            relay(TermFrame.term(terminalID ?? "", seq: bytes.seq, data: bytes.data))
+        } else {
             do {
-                let plain = try (frame[Self.opened] as? Data) ?? cipher.open(data, seq: seq)
+                let plain = try bytes.plain ?? cipher.open(bytes.data, seq: bytes.seq)
                 bytesIn += plain.count
                 if phase == .opening { opened(nil) }           // output means it's attached
                 deliver(plain)
@@ -933,15 +963,13 @@ final class TerminalSession: Identifiable {
     }
 
     /// A control to the node: sealed inside a frame for a signed terminal, else as core relays it.
-    private func control(_ op: String, _ fields: [String: Any]) {
+    private func control(_ c: TermControl) {
         guard let id = terminalID else { return }
         if signed {
-            var json = fields
-            json["op"] = op
-            guard let body = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) else { return }
+            guard let body = try? JSONSerialization.data(withJSONObject: c.sealed, options: [.sortedKeys]) else { return }
             seal(Data([Self.controlTag]) + body)
-        } else {
-            put(TermFrame.control(id, op, fields))
+        } else if let ctl = c.ctl {
+            put(TermFrame.control(id, ctl))
         }
     }
 
@@ -949,8 +977,8 @@ final class TerminalSession: Identifiable {
 
     /// A frame to the node: on the attached path, else through core. A `term` sent on the path is kept
     /// until the node acks it. While half the window is unacked, frames wait their turn for acks.
-    private func put(_ frame: [String: Any]) {
-        guard let link else {
+    private func put(_ frame: Frame) {
+        guard let link, let line = DirectLine.line(frame) else {
             toCore(frame)
             return
         }
@@ -958,15 +986,15 @@ final class TerminalSession: Identifiable {
             waitingForAcks.append(frame)
             return
         }
-        link.send(frame)
-        if frame["t"] as? String == "term", let seq = TermFrame.seq(frame) {
+        link.send(line)
+        if let term = frame.term, let seq = StreamFrames.number(term.seq) {
             unacked.add(seq, frame)
             if unacked.full { dropLink() }
         }
     }
 
     /// A frame for core: now, or once its stream is back if it's coming back.
-    private func toCore(_ frame: [String: Any]) {
+    private func toCore(_ frame: Frame) {
         if coreDown {
             if forCore.count < 4096 { forCore.append(frame) }
         } else {
@@ -1057,16 +1085,14 @@ final class TerminalSession: Identifiable {
             case "term":
                 // the cleartext around a frame can be forged on the network: one that doesn't open drops
                 // this path, not the terminal, and it's opened once, here
-                guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String,
+                guard let seq = DirectLine.seq(frame), let data = frame["data"] as? String,
                       let plain = try? cipher.open(data, seq: seq) else {
                     dropLink()
                     return
                 }
-                var opened = frame
-                opened[Self.opened] = plain
-                await take(opened)
+                take(FromNode(seq: seq, data: data, plain: plain))
             case "term_ack":
-                if let seq = TermFrame.seq(frame) { acked(through: seq) }
+                if let seq = DirectLine.seq(frame) { acked(through: seq) }
             default:
                 continue                                // the node's controls come through core
             }
@@ -1109,7 +1135,7 @@ final class TerminalSession: Identifiable {
     private func reattach() {
         guard let id = terminalID, phase.isOpen, let socket else { return }
         reattaching = Date()
-        socket.send(TermFrame.control(id, "reattach"))
+        socket.send(TermFrame.control(id, .init(reattach: .init())))
         reattachTimer?.cancel()
         reattachTimer = Task { [weak self] in
             try? await Task.sleep(for: Self.reattachWait)
@@ -1152,11 +1178,11 @@ final class TerminalSession: Identifiable {
         gapTimer?.cancel()
         gapTimer = nil
         leaveLink()
-        forCore.removeAll { $0["t"] as? String == "term" }      // sealed under the last epoch
+        forCore.removeAll { $0.term != nil }                    // sealed under the last epoch
         phase = wasLive ? .live : .opening
         if wasLive {
-            if target.kind == .session { control("keys", ["on": keysOn]) }
-            else if let size = viewSize { control("resize", ["cols": size.cols, "rows": size.rows]) }   // it may have changed meanwhile
+            if target.kind == .session { control(.keys(keysOn)) }
+            else if let size = viewSize { control(.resize(cols: size.cols, rows: size.rows)) }   // it may have changed meanwhile
             let waiting = queued
             queued = []
             waiting.forEach(send)
@@ -1184,14 +1210,11 @@ final class TerminalSession: Identifiable {
     // MARK: - your own terminal app
 
     /// A frame from the node, for attach: as it came, or kept until attach connects.
-    private func relay(_ frame: [String: Any]) {
-        var frame = frame
-        frame[Self.opened] = nil                        // attach opens its own
-        let op = frame["op"] as? String
-        if frame["t"] as? String == "term" || op == "opened" { if phase == .opening { opened(nil) } }
+    private func relay(_ frame: Frame) {
+        if frame.term != nil || frame.termCtl?.opened != nil { if phase == .opening { opened(nil) } }
         if let outside { outside.send(frame) } else if forOutside.count < 4096 { forOutside.append(frame) }
-        if frame["t"] as? String == "term_ctl", op == "closed" || op == "close" {
-            let reason: String? = TermFrame.field(frame, "reason")
+        if let ctl = frame.termCtl, ctl.closed != nil || ctl.close != nil {
+            let reason = ctl.closed?.reason ?? ctl.close?.reason
             socket?.close()
             outside?.close()
             finish(TermFrame.reason(reason), ended: endedByItself(reason))
@@ -1202,7 +1225,7 @@ final class TerminalSession: Identifiable {
     func handoff(cols: Int = 120, rows: Int = 40) -> [String: Any]? {
         guard let id = terminalID else { return nil }
         // kind lets attach take a session's keys (Ctrl-] k); machine and handle title its window (pm-cli, [5344])
-        var line: [String: Any] = ["v": 1, "terminal": id, "key": base.raw.base64EncodedString(), "epoch": epoch, "signed": signed,
+        var line: [String: Any] = ["v": 2, "terminal": id, "key": base.raw.base64EncodedString(), "epoch": epoch, "signed": signed,
                                    "seq_up": sendSeq, "cols": cols, "rows": rows, "kind": target.kind.rawValue,
                                    "machine": target.machine]
         if let handle = target.handle { line["handle"] = handle }
@@ -1217,30 +1240,27 @@ final class TerminalSession: Identifiable {
         }
         self.outside = outside
         outsideLinked = true
-        outside.send(first)
+        outside.handoff(first)
         let waiting = forOutside
         forOutside = []
         waiting.forEach(outside.send)
     }
 
-    /// A frame from attach, for the node through core: this terminal's only, `term` and `term_ctl`.
-    func fromOutside(_ frame: [String: Any]) {
-        guard phase.isOpen, outside != nil, let id = terminalID, frame["id"] as? String == id else { return }
-        switch frame["t"] as? String {
-        case "term":
-            if let seq = TermFrame.seq(frame) { outsideSeq = max(outsideSeq ?? seq, seq) }
+    /// A frame from attach, for the node through core: this terminal's only, `term` and `termCtl`.
+    func fromOutside(_ frame: Frame) {
+        guard phase.isOpen, outside != nil, let id = terminalID else { return }
+        if let term = frame.term, term.id?.value == id {
+            if let seq = StreamFrames.number(term.seq) { outsideSeq = max(outsideSeq ?? seq, seq) }
             put(frame)
-        case "term_ctl":
-            if frame["op"] as? String == "close" {
-                link?.send(frame)
+        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+            if ctl.close != nil {
+                if let line = DirectLine.line(frame) { link?.send(line) }
                 socket?.send(frame)                      // core's too, so it records it
                 outside?.close()
                 finish("Closed in \(outsideApp ?? "your terminal").")
             } else {
                 put(frame)
             }
-        default:
-            break
         }
     }
 
@@ -1253,9 +1273,9 @@ final class TerminalSession: Identifiable {
         if let id = terminalID, let socket {
             if signed, isLive {
                 sendSeq = (outsideSeq.map { $0 + 1 }) ?? sendSeq
-                control("close", ["reason": "app"])
+                control(.close("app"))
             }
-            socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+            socket.send(TermFrame.close(id, "app"))
             let link = link
             self.link = nil
             Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }

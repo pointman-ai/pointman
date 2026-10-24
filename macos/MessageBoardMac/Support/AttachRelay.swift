@@ -6,7 +6,8 @@ import Foundation
 // terminal on its stream and relays: it listens on a Unix socket in a 0700 folder of its own container,
 // takes one connection only, from this user (getpeereid) and from the process that says hello
 // (LOCAL_PEERPID), deletes the socket, and from then on passes NDJSON both ways: attach's hello
-// {v, pid, tty} in, the key line out, then `term` and `term_ctl` frames exactly as on the stream.
+// {v, pid, tty} in, the key line out, then a terminal's `term` and `termCtl` Frames exactly as on the stream
+// (stream.proto, from TYPES-12: both lines' `v` is 2, so an attach from before is turned down, and turns this down).
 
 final class AttachRelay: OutsideLink, @unchecked Sendable {
     /// What attach says first: who it is, and where its window is (for bringing it forward).
@@ -99,7 +100,7 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
                 }
                 lock.withLock { peer = fd }
                 guard let line = readLine(deadline: Date().addingTimeInterval(5)),
-                      let hello = Self.hello(line), hello.v == 1, !known || hello.pid == pid else {
+                      let hello = Self.hello(line), hello.v == 2, !known || hello.pid == pid else {
                     close()
                     return done.resume(throwing: Problem("pointman attach didn't say hello as expected."))
                 }
@@ -135,18 +136,28 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
     }
 
     /// Reads attach's frames, one a line, handing each over on the main actor; `ended` once it's gone.
-    func start(_ frame: @escaping @MainActor ([String: Any]) -> Void, ended: @escaping @MainActor () -> Void) {
+    func start(_ frame: @escaping @MainActor (Frame) -> Void, ended: @escaping @MainActor () -> Void) {
         reads.async { [self] in
             while let line = readLine(deadline: nil) {
-                guard let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
-                Task { @MainActor in frame(o) }
+                guard let f = StreamFrames.frame(line) else { continue }
+                Task { @MainActor in frame(f) }
             }
             Task { @MainActor in ended() }
         }
     }
 
-    func send(_ frame: [String: Any]) {
-        guard let body = try? JSONSerialization.data(withJSONObject: frame) else { return }
+    func handoff(_ line: [String: Any]) {
+        guard let body = try? JSONSerialization.data(withJSONObject: line) else { return }
+        write(body)
+    }
+
+    func send(_ frame: Frame) {
+        guard let body = StreamFrames.data(frame) else { return }
+        write(body)
+    }
+
+    /// One line to attach, after what's already on its way.
+    private func write(_ body: Data) {
         let bytes = body + Data([0x0A])
         writes.async { [self] in
             let fd = lock.withLock { peer }
