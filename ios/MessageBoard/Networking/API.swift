@@ -817,9 +817,9 @@ struct API {
     /// this device's time zone, newest first.
     func telemetryEvents(_ kind: String, from: Date, to: Date) async throws -> [TelemetryEvent] {
         let calendar = Calendar(identifier: .gregorian)
-        func day(_ date: Date) -> Components.Schemas.Date {
+        func day(_ date: Date) -> String {   // `2026-10-11`, as core reads a day in a query
             let d = calendar.dateComponents([.year, .month, .day], from: date)
-            return .init(day: d.day, month: d.month, year: d.year)
+            return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
         }
         let query = Operations.ListTelemetryEvents.Input.Query(events: kind, fromDay: day(from), toDay: day(to),
                                                                tz: Int32(TimeZone.current.secondsFromGMT() / 60))
@@ -1106,11 +1106,9 @@ struct API {
         }
     }
 
-    /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end. TYPES-11: the spec gives
-    /// `day` the Date object, which goes as `year=…&month=…&day=…` where core reads `day=2026-10-11` (listed for
-    /// shipwright).
+    /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end.
     func todos(day: String? = nil) async throws -> TodoDay {
-        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: BoardV1.day(day))) {
+        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: day)) {
         case .ok(let ok): return TodoDay(try ok.body.json)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }

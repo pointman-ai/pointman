@@ -3374,7 +3374,7 @@ internal enum Operations {
                 /// The day; unset, today where you are.
                 ///
                 /// - Remark: Generated from `#/paths/v1/me/todos/GET/query/day`.
-                internal var day: Components.Schemas.Date?
+                internal var day: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -3382,7 +3382,7 @@ internal enum Operations {
                 ///   - day: The day; unset, today where you are.
                 internal init(
                     tz: Swift.String,
-                    day: Components.Schemas.Date? = nil
+                    day: Swift.String? = nil
                 ) {
                     self.tz = tz
                     self.day = day
@@ -32142,11 +32142,11 @@ internal enum Operations {
                 /// The first day.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/from_day`.
-                internal var fromDay: Components.Schemas.Date
+                internal var fromDay: Swift.String
                 /// The last day.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/to_day`.
-                internal var toDay: Components.Schemas.Date
+                internal var toDay: Swift.String
                 /// Your time zone: minutes east of UTC.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/telemetry/events/GET/query/tz`.
@@ -32160,8 +32160,8 @@ internal enum Operations {
                 ///   - tz: Your time zone: minutes east of UTC.
                 internal init(
                     events: Swift.String,
-                    fromDay: Components.Schemas.Date,
-                    toDay: Components.Schemas.Date,
+                    fromDay: Swift.String,
+                    toDay: Swift.String,
                     tz: Swift.Int32? = nil
                 ) {
                     self.events = events
