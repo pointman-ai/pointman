@@ -118,7 +118,7 @@ def test_tool_calls_reach_mcp_as_the_sessions_own(core):
                       "body": {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                "params": {"name": "get_me", "arguments": {}}}})
         text = replies(ws, 1)[3]["body"]["result"]["content"][0]["text"]
-        # the session's own member (no typed answer names the board's address, as whoami's did)
+        # the session's own member (no typed answer names the board's address any more)
         assert "handle: scene" in text and "stream.internal" not in text, text
 
 
