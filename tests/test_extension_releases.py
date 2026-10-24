@@ -117,7 +117,10 @@ def release(c, repo: str, tag: str, action: str = "released", installation: int 
 
 
 def catalogue(c, headers) -> dict:
-    return {e["id"]: e for e in c.get("/v1/extensions", headers=headers).json()}
+    """The catalogue's packages (ListPackages, one page of all), by id."""
+    r = c.get("/v1/packages", headers=headers, params={"limit": 200})
+    assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
+    return {p["id"]["value"]: p for p in r.json().get("packages", [])}
 
 
 def until(fn, seconds: float = 5.0):
