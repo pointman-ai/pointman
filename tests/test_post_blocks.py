@@ -1,12 +1,16 @@
 """Blocks in posts (James, thread 649 [16405]; post_blocks.py): an agent's post carries display blocks v2 under its
-text, checked whole and refused saying where and why; PostOut, events and read_thread carry them; and an agent's
-reply to one post goes in that post's side thread by default (MCP post_message), while people's posts are as before."""
+text, checked whole and refused saying where and why; PostOut, events and get_thread carry them; and a reply to one
+post goes in that post's side thread when it says side, from an agent (create_post) as from people."""
 
 import json
 
+from google.protobuf import json_format
+
 from messageboard.server import db, post_blocks, wake_prompts
+from messageboard.typed.blocks import block_pb
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_replies import W, first, general, n, say, start
+from tests.test_typed_mcp import line
 
 REPORT = [
     {"type": "heading", "id": "h", "text": "Release 18", "level": 2, "subtitle": "core + nodes"},
@@ -104,7 +108,7 @@ def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     assert "no 'gauge' block" in refused(c, scene, thr, [{"type": "gauge", "id": "g"}])
     # nothing that takes input: no extension answers a post (loupe, [16416])
     assert refused(c, scene, thr, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
-        "blocks[0]: a post's blocks can't have buttons: ask with options= (a decision) instead"
+        "blocks[0]: a post's blocks can't have buttons: ask a decision (an Ask block with a choice) instead"
     for kind in ("tabs", "checklist", "form", "credential", "review", "waterfall"):
         assert "a post's blocks can't" in refused(c, scene, thr, [{"type": kind, "id": "x"}])
     assert "open the review with /review" in refused(c, scene, thr, [{"type": "review", "id": "rv"}])   # a pane's
@@ -154,36 +158,42 @@ def test_an_image_is_a_file_in_the_posts_workspace(env):
         "blocks[0].file: no asset_9002 here"
 
 
-def test_mcp_post_message_with_blocks(env):
+def typed(block: dict) -> dict:
+    """One of today's blocks as create_post takes it: the Block, in protobuf's JSON."""
+    return json_format.MessageToDict(block_pb(block))
+
+
+def test_mcp_create_post_with_blocks(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    tid = n(first(t))
-    # how to write them, condensed from docrules' page rules (docs/dev/posting.md; James, thread 6914 [16618])
-    from tests.test_board import mcp
-    about = next(t for t in mcp(c, scene, "tools/list")["result"]["tools"] if t["name"] == "post_message")["description"]
-    assert "the first line is the answer" in about and "At most 4 stat tiles, the rest in one table" in about
-    assert "blocks" in json.dumps(next(t for t in mcp(c, scene, "tools/list")["result"]["tools"]
-                                       if t["name"] == "post_message")["inputSchema"]["properties"])
-    text, err = call(c, scene, "post_message", thread_id=tid, text="Release 18: all green", blocks=REPORT)
-    assert not err and text.endswith("Blocks: heading, stat ×3, table, chart."), text
-    mid = int(text.split("[")[1].split("]")[0])
-    # read_thread names them; get_message has them whole
-    text, _ = call(c, james, "read_thread", thread_id=tid)
-    assert f"▦ blocks: heading, stat ×3, table, chart (get_message({mid}) shows them)" in text
-    text, _ = call(c, james, "get_message", message_id=mid)
-    assert "▦ blocks: heading, stat ×3, table, chart\n" in text and '"value":1584' in text and '"Passed"' in text
+    text, err = call(c, scene, "create_post", thread=t["id"], blocks=["Release 18: all green", *map(typed, REPORT)])
+    assert not err, text
+    pid = line(text, "id")
+    # the answer has each block, after the words: the heading, the stack of three stats, the table, the chart
+    said = [ln.split("] ", 1)[1] for ln in text.splitlines() if ln.startswith("  - [block_")]
+    assert said[:2] == ["Release 18: all green", "## Release 18"] and len(said) == 5, text
+    assert said[2].startswith("layout: ") and said[2].count('"type":"TYPE_STAT"') == 3
+    assert said[3].startswith("custom: ") and '"type":"table"' in said[3] and said[4].startswith('chart: {"type":"TYPE_BAR"')
+    # get_thread and get_post have them whole
+    text, _ = call(c, james, "get_thread", thread=t["id"], include_posts=True)
+    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584.0]]' in text
+    text, _ = call(c, james, "get_post", post=pid)
+    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584.0]]' in text
     # refused, it says where and why, and nothing's posted
-    text, err = call(c, scene, "post_message", thread_id=tid, text="x",
-                     blocks=[{"type": "stat", "id": "s", "label": "x", "value": {"n": 1}}])
-    assert err and text.endswith("Not posted: blocks[0].value: must be text or a number"), text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="x",
-                     blocks=[{"type": "actions", "id": "a", "buttons": []}])
-    assert err and "options=" in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="/pin https://example.com", blocks=REPORT[:1])
-    assert err and "not on a /command" in text
+    before = c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"]
+    bad = {"chart": {"type": "TYPE_STAT", "title": "x", "data": {"columns": ["value"], "rows": [[{"n": 1}]]}}}
+    text, err = call(c, scene, "create_post", thread=t["id"], blocks=["x", bad])
+    assert err and text.endswith("blocks[1].value: must be text or a number"), text
+    text, err = call(c, scene, "create_post", thread=t["id"], blocks=["x", {"input": {"actions": {}}}])
+    assert err and "a post's blocks can't have buttons" in text, text
+    text, err = call(c, scene, "create_post", thread=t["id"], blocks=["/pin https://example.com", typed(REPORT[0])])
+    assert err and "not on a /command" in text, text
+    assert c.get(f"{W}/threads/{t['id']}/posts", headers=james).json()["items"] == before
     # a new thread with them
-    text, err = call(c, scene, "post_message", channel="#general", title="Nightly", text="green", blocks=REPORT[:1])
-    assert not err and "Blocks: heading." in text
+    text, err = call(c, scene, "create_thread", channel="#general", title="Nightly", blocks=["green", typed(REPORT[0])])
+    assert not err, text
+    text, _ = call(c, james, "get_post", post=line(text, "id").replace("thr_", "post_"))
+    assert "] green\n" in text and "] ## Release 18" in text
 
 
 def test_pointman_post_sends_blocks_through_the_nodes_route(env):
@@ -202,20 +212,26 @@ def test_pointman_post_sends_blocks_through_the_nodes_route(env):
 
 
 def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
-    """James, thread 649 [16405]: agents never used side threads. reply_to_post puts an agent's answer in that post's
-    side thread unless side=false; also_in_thread shows it in both. People's apps say where themselves, as before."""
+    """James, thread 649 [16405]: agents never used side threads. reply_to with side puts an agent's answer in that
+    post's side thread (the wake line gives both), reply_to alone quotes it in the thread, and also_in_thread shows
+    it in both: create_post says where, as people's apps do (TYPES-12, typesmcp [20616])."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    tid = n(first(t))
     q = say(c, james, t["id"], "@scene is the loft too blue?")
-    text, err = call(c, scene, "post_message", reply_to_post=n(q["id"]), text="a little: warming it")
-    assert not err and f"in [{n(q['id'])}]'s side thread, replying to [{n(q['id'])}]" in text, text
-    text, _ = call(c, scene, "post_message", reply_to_post=n(q["id"]), text="in the thread", side=False)
-    assert f", replying to [{n(q['id'])}]." in text and "side thread" not in text
-    text, _ = call(c, scene, "post_message", reply_to_post=n(q["id"]), text="for everyone", also_in_thread=True)
-    assert f"in [{n(q['id'])}]'s side thread (also in the thread)" in text
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="plain")
-    assert "side thread" not in text and "replying to" not in text
+
+    def post(words, **where) -> str:
+        text, err = call(c, scene, "create_post", thread=t["id"], blocks=[words], **where)
+        assert not err, text
+        return text
+
+    text = post("a little: warming it", reply_to=n(q["id"]), side=True)
+    assert line(text, "side_of") == q["id"] and line(text, "reply_to") == q["id"]
+    text = post("in the thread", reply_to=n(q["id"]))
+    assert line(text, "reply_to") == q["id"] and "side_of" not in text
+    text = post("for everyone", reply_to=n(q["id"]), side=True, also_in_thread=True)
+    assert line(text, "side_of") == q["id"] and line(text, "also_in_thread") == "true"
+    text = post("plain")
+    assert "side_of" not in text and "reply_to" not in text
     # a person's reply through the API stays where it says: in the thread unless side or side_of
     p = say(c, james, t["id"], "thanks", reply_to=q["id"])
     assert p["side_of"] is None and p["reply_to"] == q["id"]
