@@ -23,27 +23,59 @@ def app_token(data_dir, handle, name):
     return {"Authorization": f"Bearer {token}"}
 
 
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def general_id(c, who, ws="ws_1") -> str:
+    """The id of a workspace's general channel."""
+    return next(ch["id"]["value"] for ch in ok(c.get(f"/v1/workspaces/{ws}/channels", headers=who))["channels"]
+                if ch.get("name") == "general")
+
+
+def new_thread(c, who, title, *words, channel=None, ws="ws_1", **more) -> dict:
+    """A thread started with CreateThread, its words as text blocks (in general unless `channel`): its thread."""
+    return ok(c.post(f"/v1/workspaces/{ws}/threads", headers=who, json={
+        "channel": {"value": channel or general_id(c, who, ws)}, "title": title,
+        "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["thread"]
+
+
+def new_post(c, who, thr, *words, ws="ws_1", **more) -> dict:
+    """A post in thread `thr` with CreatePost, its words as text blocks: its post."""
+    return ok(c.post(f"/v1/workspaces/{ws}/posts", headers=who, json={
+        "thread": {"value": thr}, "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["post"]
+
+
+def text_of(post) -> str:
+    """A post's words: its text blocks' markdown."""
+    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+
+
 def test_the_spec_is_served_and_names_every_route(env):
     spec = env["client"].get("/v1/openapi.json").json()
-    assert spec["info"]["title"] == "Pointman API"
+    assert spec["info"]["title"] == "Pointman API, from the .proto files"
     paths = set(spec["paths"])
-    for p in ("/me", "/apps", "/apps/{app}", "/workspaces", "/workspaces/{ws}", "/workspaces/{ws}/nodes",
-              "/workspaces/{ws}/channels", "/workspaces/{ws}/channels/{ch}/threads", "/workspaces/{ws}/threads/{thr}",
-              "/workspaces/{ws}/threads/{thr}/posts", "/workspaces/{ws}/search", "/workspaces/{ws}/members",
-              "/workspaces/{ws}/files", "/workspaces/{ws}/files/{file}", "/workspaces/{ws}/files/{file}/versions",
-              "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete",
-              "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
-              "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop", "/workspaces/{ws}/agents",
-              "/workspaces/{ws}/agents/{handle}", "/workspaces/{ws}/dms", "/workspaces/{ws}/threads/{thr}/pins",
-              "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}", "/workspaces/{ws}/secrets",
-              "/workspaces/{ws}/secrets/{name}", "/workspaces/{ws}/secrets/{name}/revoke",
-              "/workspaces/{ws}/secrets/{name}/access/{handle}", "/workspaces/{ws}/jobs", "/workspaces/{ws}/jobs/{job}",
-              "/workspaces/{ws}/jobs/{job}/cancel", "/workspaces/{ws}/machines",
-              "/workspaces/{ws}/machines/{machine}/approve", "/me/devices/{device}/join",
-              "/me/devices/{device}/leave"):
-        assert p in paths, p
+    for p in ("/me", "/me/apps", "/me/apps/{app}", "/workspaces", "/workspaces/{workspace}",
+              "/workspaces/{workspace}/nodes", "/workspaces/{workspace}/channels", "/workspaces/{workspace}/threads",
+              "/workspaces/{workspace}/threads/{thread}", "/workspaces/{workspace}/posts",
+              "/workspaces/{workspace}/threads:search", "/workspaces/{workspace}/posts:search",
+              "/workspaces/{workspace}/members", "/workspaces/{workspace}/files", "/workspaces/{workspace}/files/{file}",
+              "/workspaces/{workspace}/files/{file}/versions", "/workspaces/{workspace}/uploads",
+              "/workspaces/{workspace}/uploads/{upload}:complete", "/workspaces/{workspace}/events",
+              "/workspaces/{workspace}/available", "/workspaces/{workspace}/runs", "/workspaces/{workspace}/runs/{run}",
+              "/workspaces/{workspace}/runs/{run}:stop", "/workspaces/{workspace}/agents",
+              "/workspaces/{workspace}/agents/{agent}", "/workspaces/{workspace}/dms:open",
+              "/workspaces/{workspace}/threads/{thread}/pins", "/workspaces/{workspace}/notes",
+              "/workspaces/{workspace}/notes/{note}", "/workspaces/{workspace}/secrets",
+              "/workspaces/{workspace}/secrets/{secret}", "/workspaces/{workspace}/secrets/{secret}:revoke",
+              "/workspaces/{workspace}/jobs", "/workspaces/{workspace}/jobs/{job}",
+              "/workspaces/{workspace}/jobs/{job}:cancel", "/workspaces/{workspace}/machines",
+              "/workspaces/{workspace}/machines/{machine}:approve", "/me/devices/{device}:join",
+              "/me/devices/{device}:leave"):
+        assert f"/v1{p}" in paths, p
     # each machine's own device approvals (D2) are gone: a device joins once, for every machine
-    assert not [p for p in paths if p.startswith("/workspaces/{ws}/machines/{machine}/devices")]
+    assert not [p for p in paths if p.startswith("/v1/workspaces/{workspace}/machines/{machine}/devices")]
     # two models with one name get their module's path as a name instead
     # ("messageboard__server__v1__models__AppOut"), which renames the type every generated client uses
     clashes = [n for n in spec["components"]["schemas"] if n.startswith("messageboard__")]
@@ -52,18 +84,19 @@ def test_the_spec_is_served_and_names_every_route(env):
 
 def test_me_workspaces_and_errors(env):
     c, james = env["client"], env["james"]
-    me = c.get("/v1/me", headers=james).json()
-    assert me["handle"] == "james" and me["kind"] == "human" and me["id"].startswith("mem_")
-    assert me["workspaces"] == [{"id": "ws_1", "slug": "james", "name": "James's board", "role": "owner"}]
-    assert me["app"]["current"] and me["app"]["id"].startswith("app_")
+    me = c.get("/v1/me", headers=james).json()["me"]
+    assert me["handle"] == "james" and me["kind"] == "KIND_PERSON" and me["id"]["value"].startswith("mem_")
+    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
+                                 "role": "ROLE_OWNER"}]
+    assert me["app"]["current"] and me["app"]["id"]["value"].startswith("app_")
     # errors: always {"error": {"code", "message"}}
     r = c.get("/v1/me")
     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthenticated"
     r = c.get("/v1/workspaces/ws_99", headers=james)
     assert r.status_code == 404 and r.json()["error"] == {"code": "not_found", "message": "no such workspace"}
-    # a malformed id is a not_found, not a 500
-    assert c.get("/v1/workspaces/1", headers=james).json()["error"]["code"] == "not_found"
-    assert c.get("/v1/workspaces/ws_1/threads/post_1", headers=james).json()["error"]["code"] == "not_found"
+    # a malformed id is refused in that shape (an id's pattern, on the way in), not a 500
+    assert c.get("/v1/workspaces/1", headers=james).json()["error"]["code"] == "invalid_request"
+    assert c.get("/v1/workspaces/ws_1/threads/post_1", headers=james).json()["error"]["code"] == "invalid_request"
 
 
 def test_responses_say_cores_own_time(env):
@@ -81,32 +114,34 @@ def test_responses_say_cores_own_time(env):
 def test_apps_signed_in_as_you_and_signing_one_out(env):
     c = env["client"]
     phone = app_token(env["data"], "james", "iPhone")
-    mine = c.get("/v1/apps", headers=phone).json()
+    mine = c.get("/v1/me/apps", headers=phone).json()["apps"]
     names = {a["name"]: a for a in mine}
     assert "iPhone" in names and names["iPhone"]["current"]
-    other = next(a for a in mine if not a["current"])
-    assert c.delete(f"/v1/apps/{other['id']}", headers=phone).status_code == 204
-    assert other["id"] not in {a["id"] for a in c.get("/v1/apps", headers=phone).json()}
+    other = next(a for a in mine if not a.get("current"))
+    assert c.delete(f"/v1/me/apps/{other['id']['value']}", headers=phone).status_code == 200
+    assert other["id"] not in [a["id"] for a in c.get("/v1/me/apps", headers=phone).json()["apps"]]
     # only your own, and only apps: an agent's token isn't yours to sign out
-    assert c.delete("/v1/apps/app_99999", headers=phone).status_code == 404
-    assert c.get("/v1/apps", headers=env["scene"]).json()["error"]["code"] == "forbidden"
+    assert c.delete("/v1/me/apps/app_99999", headers=phone).status_code == 404
+    assert c.get("/v1/me/apps", headers=env["scene"]).json()["error"]["code"] == "forbidden"
 
 
 def test_nodes(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "platform": "macOS-26", "version": "0.1.0",
                                                   "disk_free_gb": 412.5}}, headers=mac)
-    nodes = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()
+    nodes = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
     assert len(nodes) == 1
     n = nodes[0]
-    assert n["id"].startswith("node_") and n["online"] and n["machine"] == "studio" and n["disk_free_gb"] == 412.5
+    assert n["id"]["value"].startswith("node_") and n["online"] and n["machine"] == {"value": "studio"}
+    assert n["diskFreeGb"] == 412.5
     # a node reads as its machine's own member (MB-549), and never posts as anyone
     assert c.get("/v1/workspaces/ws_1/channels", headers=mac).status_code == 200
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
                    if ch["name"] == "general")
-    r = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Hi", "text": "hi"}, headers=mac)
+    r = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "Hi",
+                                                    "blocks": [{"text": {"markdown": "hi"}}]}, headers=mac)
     assert r.status_code == 403 and r.json()["error"] == {"code": "forbidden",
-                                                         "message": "nodes don't read or post; an app or an agent does"}
+                                                         "message": "CreateThread is for people and agents"}
 
 
 def test_threads_posts_paging_and_idempotency(env):
