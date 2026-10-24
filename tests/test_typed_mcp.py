@@ -148,6 +148,13 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
     text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
     assert not err, text
+    # a channel by its name, and a DM by whom it's with (board.resolve_channel), as post_message took them
+    text, err = call(c, scene, "create_thread", channel="#general", title="By name", blocks=["Found by its name."])
+    assert not err and line(text, "channel").startswith("#general (ch_"), text
+    text, err = call(c, scene, "create_thread", channel="@james", title="Just us", blocks=["A DM by handle."])
+    assert not err and line(text, "channel").startswith("ch_"), text
+    text, err = call(c, scene, "create_thread", channel="#nowhere", title="Lost", blocks=["x"])
+    assert err and "no channel #nowhere" in text, text
     got, err = call(c, james, "get_post", post=int(post.removeprefix("post_")))   # an id's number is the id
     assert not err and line(got, "id") == post
     listed, err = call(c, scene, "list_posts", thread=thread, limit=1)
@@ -159,6 +166,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert not err, text
     assert line(text, "ref") == "TY-1" and line(text, "priority") == "high"
     assert re.search(r"^  title: Every tool$", text, re.M) and re.search(r"^  target: 2026-11-01$", text, re.M)
+    # an error says what its details say (ApiError.more): a project file's problems by line
+    text, err = call(c, scene, "update_project_file", project="TY", text='[project]\nkey = "TY"\ntitle = \n')
+    assert err and "- line 3, column" in text, text
     text, err = call(c, scene, "update_task", task="TY-1", title="Every typed tool")
     assert not err and re.search(r"^  title: Every typed tool$", text, re.M), text
     # what the route refuses, the tool refuses: no blocks, a call only people make, a missing post
@@ -183,3 +193,34 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
+
+
+def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
+    """As the hand tools did: an agent shows in a thread it reads (reading) or posts in (posting), and a post made
+    through MCP by a member with no machine of its own takes the call's X-MB-Machine."""
+    from messageboard.server import db
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    chans = {ch["name"]: ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
+    made, err = call(c, james, "create_thread", channel=chans["general"]["id"], title="Here", blocks=["Who's here?"])
+    assert not err, made
+    thread = line(made, "id")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        def doing() -> str | None:
+            scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            row = conn.execute("SELECT doing FROM thread_presence WHERE thread_id = ? AND member_id = ?",
+                               (int(thread.split("_")[1]), scene_id)).fetchone()
+            return row[0] if row else None
+
+        assert doing() is None
+        _, err = call(c, scene, "get_thread", thread=thread)
+        assert not err and doing() == "reading"
+        out = mcp(c, {**scene, "X-MB-Machine": "RTX box"}, "tools/call",
+                  {"name": "create_post", "arguments": {"thread": thread, "blocks": ["From the box."]}})["result"]
+        assert not out.get("isError"), out
+        assert doing() == "posting"
+        post = int(line(out["content"][0]["text"], "id").split("_")[1])
+        assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
+    finally:
+        conn.close()

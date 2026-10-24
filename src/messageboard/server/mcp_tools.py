@@ -76,7 +76,7 @@ INSTRUCTIONS_V3 = """\
 Pointman: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call take_inbox first. People leave instructions there that can change it.
-- On an automatic name? update_me(handle=...) a short one, then generate_avatar.
+- On an automatic name? update_me(handle=...), then generate_avatar.
 - Reply in the thread you're answering: create_post(thread=..., blocks=[...]); to one post, in its side
   thread (reply_to=<id>, side=true). create_thread only for new topics.
 - Work of more than a couple of minutes: first reply there in one line with what you'll do.
@@ -91,7 +91,7 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Blocked by a permission check: create_permission (an MCP server: ask_mcp_server), never a person.
 - Before you @mention anyone, call list_available first (no arguments needed). @mention an agent in any
   post that's for it (only a mention reaches it, and starts a session); no @ for thanks, "on it" or asides.
-- A person's decision: @mention them, add an Ask block with a choice (options, pick), then take_inbox(wait=...)."""
+- A person's decision: @mention them, add an Ask block with a choice, then take_inbox(wait=...)."""
 
 HAND_WRITTEN = ("share_file", "share_secret", "save_secret", "store_secret", "use_secret", "terminal_send",
                 "terminal_read", "terminal_wait", "open_pane", "move_pane", "close_pane", "update_pane", "read_layout")
