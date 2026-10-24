@@ -325,7 +325,7 @@ fn pair(flag: &str, g: &str) -> Result<(String, Option<String>)> {
 
 /// The catalogue's MCP servers (extensions of kind mcp), as `pm list` shows them among the extensions: name, `mcp`,
 /// and whether it's ready, then where it is and how it signs in, its nodes and agents, and where it's signed in.
-pub fn list_lines(servers: &[&Value], all: &Catalogue) -> Vec<String> {
+pub(super) fn list_lines(servers: &[&Value], all: &Catalogue) -> Vec<String> {
     let mut out = vec![];
     for e in servers {
         let v = &e["mcpServer"];
@@ -485,7 +485,7 @@ struct Plan {
 /// names and the changes are yours, approved on your device.
 pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize> {
     let shown = file.display().to_string().replacen(&crate::config::home().display().to_string(), "~", 1);
-    let text = match std::fs::read_to_string(file) {
+    let raw = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             println!("No {shown} here, so nothing to import");
@@ -493,8 +493,8 @@ pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize>
         }
         Err(e) => return Err(e).with_context(|| format!("reading {shown}")),
     };
-    let config: Value = serde_json::from_str(&text).with_context(|| format!("{shown} isn't JSON"))?;
-    drop(text);
+    let config: Value = serde_json::from_str(&raw).with_context(|| format!("{shown} isn't JSON"))?;
+    drop(raw);
     let Some(found) = config["mcpServers"].as_object().filter(|m| !m.is_empty()) else {
         println!("{shown} has no servers of its own (a project's aren't imported), so nothing to import");
         return Ok(0);
