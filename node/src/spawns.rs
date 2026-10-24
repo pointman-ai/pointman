@@ -7,7 +7,7 @@
 //!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
 //!   wake.toml here. One from a profile (AP1, MB-399) needs it installed here, as its wakes read it
 //!   (profiles.rs); otherwise it fails before the folder is made (`profile_missing`).
-//! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
+//! - **rename_agent** (its update_me handle): the token file follows it to the new name; its MCP configs go,
 //!   made again under the new name at its next wake.
 //! - **despawn** (a /despawn post): the agent's resident session closes (or its `claude -p` run stops),
 //!   as `agent.stop` does, so it doesn't stay open in the node or in Machines; then the token file goes
